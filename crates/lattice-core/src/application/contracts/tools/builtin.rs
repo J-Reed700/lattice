@@ -1,7 +1,11 @@
-//! The names of the tools Lattice ships. The registry registers each tool
-//! under one of these, the executor routes on them, and settings refuse a
-//! custom tool that would take one, since it would replace the built-in tool
-//! in every chat.
+//! The names of the tools Lattice offers in every chat. The registry
+//! registers most of them, the conversation adds the history tools to each
+//! turn, and settings refuse a custom tool that would take one, since the
+//! model would see one tool and the call would run the other.
+//!
+//! A source's own tools (a folder, a course, a review) are not here: they
+//! come with one kind of chat, and in it they take the place of a custom tool
+//! of the same name.
 
 pub const SEMANTIC_SEARCH: &str = "semantic_search";
 pub const GET_DOCUMENT: &str = "get_document";
@@ -18,9 +22,14 @@ pub const WIKI_SEARCH: &str = "wiki_search";
 pub const WIKI_SUMMARY: &str = "wiki_summary";
 /// Carries on from where an earlier result stopped.
 pub const READ_MORE: &str = "read_more";
+/// Finds where something was said in the conversation.
+pub const SEARCH_CONVERSATION_HISTORY: &str = "search_conversation_history";
+/// Reads the conversation's text back exactly.
+pub const READ_CONVERSATION_HISTORY: &str = "read_conversation_history";
+pub const SEARCH_SAVED_KNOWLEDGE: &str = "search_saved_knowledge";
 
 /// Every built-in tool.
-pub const ALL: [&str; 12] = [
+pub const ALL: [&str; 15] = [
     SEMANTIC_SEARCH,
     GET_DOCUMENT,
     LIST_DOCUMENTS,
@@ -33,6 +42,9 @@ pub const ALL: [&str; 12] = [
     WIKI_SEARCH,
     WIKI_SUMMARY,
     READ_MORE,
+    SEARCH_CONVERSATION_HISTORY,
+    READ_CONVERSATION_HISTORY,
+    SEARCH_SAVED_KNOWLEDGE,
 ];
 
 /// Whether `name` belongs to a built-in tool.

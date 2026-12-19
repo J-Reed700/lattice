@@ -26,6 +26,7 @@ mod recall;
 mod search;
 pub(crate) mod view;
 
+use lattice_core::application::contracts::tools::builtin;
 use read::execute_read;
 pub use recall::{
     build_recall_query, exact_identifiers, recall_for_turn, relevance_by_message,
@@ -35,10 +36,10 @@ pub use recall::{
 use search::execute_search;
 
 /// Tool the model calls to find where something was said.
-pub const TOOL_SEARCH_CONVERSATION_HISTORY: &str = "search_conversation_history";
+pub const TOOL_SEARCH_CONVERSATION_HISTORY: &str = builtin::SEARCH_CONVERSATION_HISTORY;
 /// Tool the model calls to read the text back exactly.
-pub const TOOL_READ_CONVERSATION_HISTORY: &str = "read_conversation_history";
-pub const TOOL_SEARCH_SAVED_KNOWLEDGE: &str = "search_saved_knowledge";
+pub const TOOL_READ_CONVERSATION_HISTORY: &str = builtin::READ_CONVERSATION_HISTORY;
+pub const TOOL_SEARCH_SAVED_KNOWLEDGE: &str = builtin::SEARCH_SAVED_KNOWLEDGE;
 
 /// §9.1 step 5: candidates one search returns. The history search tool's
 /// largest page; a result names the offset its next page starts at, so every

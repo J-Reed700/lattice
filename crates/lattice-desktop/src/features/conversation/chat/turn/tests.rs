@@ -1026,6 +1026,48 @@ fn a_source_that_offers_the_library_keeps_its_tools() {
     }
 }
 
+/// A source runs every call to a tool it owns, so a custom tool of the same
+/// name gives way in its turns: the model sees the source's schema, once.
+#[test]
+fn a_custom_tool_named_after_a_source_tool_gives_way_in_its_turns() {
+    let runtime = FakeRuntime {
+        tools: Some(Arc::new(LibraryTools)),
+        ..FakeRuntime::default()
+    };
+    let llm: Arc<dyn LLMPort> = Arc::new(ToolCalling);
+    let folder: TurnSource = Arc::new(Folder);
+    let custom = lattice_core::application::contracts::settings::CustomToolSettingsDto {
+        enabled: true,
+        name: "read_file".to_string(),
+        description: "A custom tool that borrows a folder tool's name".to_string(),
+        endpoint: "https://example.org/search".to_string(),
+        query_param: "q".to_string(),
+        max_results_param: None,
+        default_max_results: 5,
+    };
+    let offered = |source: Option<&TurnSource>| {
+        super::assemble::offered_tools(
+            &runtime,
+            &llm,
+            std::slice::from_ref(&custom),
+            source,
+            SearchFlags::from_preferences(None),
+            None,
+            super::assemble::Grounding {
+                can_open_pages: false,
+                has_grounded_context: false,
+            },
+        )
+        .into_iter()
+        .filter(|tool| tool.name == "read_file")
+        .map(|tool| tool.description)
+        .collect::<Vec<_>>()
+    };
+
+    assert_eq!(offered(None), vec![custom.description.clone()]);
+    assert_eq!(offered(Some(&folder)), vec![String::new()]);
+}
+
 /// An Explorer turn reads the library only when the user turns it on, so
 /// only then is it handed the tools that search it; a document the message
 /// names stays readable either way.

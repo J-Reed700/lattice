@@ -27,9 +27,7 @@ mod tests;
 pub use source_result::{SourceBody, SourceResult};
 
 pub use crate::application::contracts::tools::builtin::READ_MORE;
-
-const GET_DOCUMENT: &str = "get_document";
-const READ_CONVERSATION_HISTORY: &str = "read_conversation_history";
+use crate::application::contracts::tools::builtin::{GET_DOCUMENT, READ_CONVERSATION_HISTORY};
 
 /// A passage of a document, or a web page, a reply may cite.
 #[derive(Debug, Clone, PartialEq, Eq)]
