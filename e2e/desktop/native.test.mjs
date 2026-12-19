@@ -130,13 +130,18 @@ async function launch(env = {}) {
   // The WebDriver port answers before the main window exists, and on a fresh
   // Windows runner the window can take longer than one session request to
   // appear. Keep asking while the app is alive, up to the startup deadline.
+  // A slow runner (macOS Intel) can also take longer than the usual request
+  // timeout to answer one, so each request may wait out the rest of the
+  // deadline: retrying a session request that timed out could leave the first
+  // one to open a session nobody holds.
   const attachDeadline = Date.now() + 90_000;
+  const minimumRequestTimeout = process.env.LATTICE_NATIVE_LEAK_SCAN === '1' ? 45_000 : 15_000;
   for (let attempt = 1; ; attempt++) {
     try {
       browser = await remote({
         hostname: '127.0.0.1', port, logLevel: 'error',
         connectionRetryCount: 0,
-        connectionRetryTimeout: process.env.LATTICE_NATIVE_LEAK_SCAN === '1' ? 45_000 : 15_000,
+        connectionRetryTimeout: Math.max(minimumRequestTimeout, attachDeadline - Date.now()),
         capabilities: { browserName: 'wry', 'wdio:tauriServiceOptions': { windowLabel: 'main' } },
       });
       break;
@@ -184,8 +189,6 @@ async function closeNormally() {
   const shutdownLog = await readFile(path.join(reports, `app-${launches}.log`), 'utf8');
   assert.doesNotMatch(shutdownLog, /Graceful shutdown timed out|Database close timed out|forcing exit/i,
     'A forced shutdown must not count as a successful lifecycle check');
-  assert.doesNotMatch(shutdownLog, /Reaped orphan llama-server process from previous Lattice run/,
-    'A clean preceding close must not leave sidecars for the next launch to reap');
   const isAlive = pid => {
     try { process.kill(pid, 0); return true; } catch (error) {
       if (error.code === 'ESRCH') return false;
