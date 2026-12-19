@@ -1,41 +1,44 @@
 use super::*;
 use crate::features::conversation::chat::ports::ChatRetrieval;
+use lattice_core::application::contracts::tools::builtin;
 
 pub(super) const CORE_TOOL_NAMES: [&str; 5] = [
-    "semantic_search",
-    "get_document",
-    "list_documents",
-    "list_attachments",
-    "read_more",
+    builtin::SEMANTIC_SEARCH,
+    builtin::GET_DOCUMENT,
+    builtin::LIST_DOCUMENTS,
+    builtin::LIST_ATTACHMENTS,
+    builtin::READ_MORE,
 ];
 /// The core tools that search or list the library. An Explorer turn reads the
 /// library only when the user turns it on, so only then is it offered these.
-pub(super) const LIBRARY_TOOL_NAMES: [&str; 2] = ["semantic_search", "list_documents"];
+pub(super) const LIBRARY_TOOL_NAMES: [&str; 2] =
+    [builtin::SEMANTIC_SEARCH, builtin::LIST_DOCUMENTS];
 /// The tools that read or reach beyond a source's own content and the
 /// conversation: documents and attachments of the library, the web, the wiki,
 /// pictures from the web. The user's custom tools reach outside too. A source
 /// whose content others wrote is offered none of them (`offers_outside_tools`).
 pub(super) const OUTSIDE_TOOL_NAMES: [&str; 9] = [
-    "get_document",
-    "list_attachments",
-    "web_search",
-    "fetch_url_content",
-    "find_sources",
-    "follow_links",
-    "find_image",
-    "wiki_search",
-    "wiki_summary",
+    builtin::GET_DOCUMENT,
+    builtin::LIST_ATTACHMENTS,
+    builtin::WEB_SEARCH,
+    builtin::FETCH_URL_CONTENT,
+    builtin::FIND_SOURCES,
+    builtin::FOLLOW_LINKS,
+    builtin::FIND_IMAGE,
+    builtin::WIKI_SEARCH,
+    builtin::WIKI_SUMMARY,
 ];
 pub(super) const OPTIONAL_BUILTIN_TOOL_NAMES: [&str; 7] = [
-    "web_search",
-    "fetch_url_content",
-    "find_sources",
-    "follow_links",
-    "find_image",
-    "wiki_search",
-    "wiki_summary",
+    builtin::WEB_SEARCH,
+    builtin::FETCH_URL_CONTENT,
+    builtin::FIND_SOURCES,
+    builtin::FOLLOW_LINKS,
+    builtin::FIND_IMAGE,
+    builtin::WIKI_SEARCH,
+    builtin::WIKI_SUMMARY,
 ];
-pub(super) const WIKI_OPTIONAL_TOOL_NAMES: [&str; 2] = ["wiki_search", "wiki_summary"];
+pub(super) const WIKI_OPTIONAL_TOOL_NAMES: [&str; 2] =
+    [builtin::WIKI_SEARCH, builtin::WIKI_SUMMARY];
 
 pub(super) fn build_optional_tool_allowlist(
     tool_preferences: Option<&ToolPreferences>,
@@ -72,12 +75,14 @@ pub(super) fn kept_with_grounded_context(
     is_custom_tool: bool,
 ) -> bool {
     match tool_name {
-        "semantic_search" | "get_document" | "list_attachments" | "find_image" | "read_more" => {
-            true
-        }
-        "fetch_url_content" | "follow_links" => policy.can_open_pages,
-        "web_search" | "find_sources" => policy.allow_web_search,
-        "wiki_search" | "wiki_summary" => policy.allow_wiki_search,
+        builtin::SEMANTIC_SEARCH
+        | builtin::GET_DOCUMENT
+        | builtin::LIST_ATTACHMENTS
+        | builtin::FIND_IMAGE
+        | builtin::READ_MORE => true,
+        builtin::FETCH_URL_CONTENT | builtin::FOLLOW_LINKS => policy.can_open_pages,
+        builtin::WEB_SEARCH | builtin::FIND_SOURCES => policy.allow_web_search,
+        builtin::WIKI_SEARCH | builtin::WIKI_SUMMARY => policy.allow_wiki_search,
         _ => is_custom_tool,
     }
 }
@@ -93,7 +98,7 @@ pub(super) fn deep_research_searches_again(
     search_flags.deep_research_mode
         && supports_tools
         && optional_builtin_tool_allowed(
-            "web_search",
+            builtin::WEB_SEARCH,
             build_optional_tool_allowlist(tool_preferences).as_ref(),
             false,
         )
@@ -109,18 +114,35 @@ pub(super) fn optional_builtin_tool_allowed(
     allowlist: Option<&HashSet<String>>,
     allow_url_fetch: bool,
 ) -> bool {
-    if (tool_name == "fetch_url_content" || tool_name == "follow_links") && allow_url_fetch {
+    if (tool_name == builtin::FETCH_URL_CONTENT || tool_name == builtin::FOLLOW_LINKS)
+        && allow_url_fetch
+    {
         return true;
     }
-    let gate = if tool_name == "find_image" {
-        "web_search"
+    let gate = if tool_name == builtin::FIND_IMAGE {
+        builtin::WEB_SEARCH
     } else {
         tool_name
     };
     allowlist.is_some_and(|list| {
         list.contains(gate)
-            || (matches!(gate, "find_sources" | "follow_links") && list.contains("web_search"))
+            || (matches!(gate, builtin::FIND_SOURCES | builtin::FOLLOW_LINKS)
+                && list.contains(builtin::WEB_SEARCH))
     })
+}
+
+/// The saved custom tools a turn may offer: the enabled ones whose name no
+/// shipped tool claims. Settings saved before those names were reserved can
+/// still hold a custom tool called, say, `web_search` or
+/// `search_conversation_history`. Validation, the registry and the executor
+/// already refuse it; offering its schema would also hide the real tool's
+/// schema while a call to that name still runs the real tool.
+pub(super) fn offerable_custom_tools(
+    custom_tools: &[CustomToolSettingsDto],
+) -> impl Iterator<Item = &CustomToolSettingsDto> {
+    custom_tools
+        .iter()
+        .filter(|tool| tool.enabled && !builtin::is_builtin(tool.name.trim()))
 }
 
 pub(super) fn build_llm_tool_definitions(
@@ -135,9 +157,7 @@ pub(super) fn build_llm_tool_definitions(
     }
 
     let enabled_custom_tools: std::collections::HashMap<String, &CustomToolSettingsDto> =
-        custom_tools
-            .iter()
-            .filter(|tool| tool.enabled)
+        offerable_custom_tools(custom_tools)
             .map(|tool| (tool.name.clone(), tool))
             .collect();
 

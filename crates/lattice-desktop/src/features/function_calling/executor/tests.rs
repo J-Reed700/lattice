@@ -733,6 +733,16 @@ async fn test_executor_records_calls_and_syncs_custom_tools() {
     let result = executor.execute(call).await.expect("execution returns");
     assert!(!result.success);
     assert_eq!(result.error_code.as_deref(), Some("chat_only"));
+
+    // So is list_attachments: the conversation's files are the turn's to list.
+    let call = FunctionCall::new(
+        "call_attachments",
+        "list_attachments",
+        serde_json::json!({}),
+    );
+    let result = executor.execute(call).await.expect("execution returns");
+    assert!(!result.success);
+    assert_eq!(result.error_code.as_deref(), Some("chat_only"));
 }
 
 /// `web_search` hands the model every provider's outcome, so a provider that
@@ -1097,4 +1107,108 @@ async fn fetch_url_content_refuses_a_name_that_resolves_to_this_machine() {
         "{url} reached the local server"
     );
     assert_eq!(result.error_code.as_deref(), Some("EXECUTION_ERROR"));
+}
+
+/// Every tool the shipped registry offers, read from the registry itself so a
+/// tool added later is covered without editing these tests.
+fn shipped_tool_names() -> Vec<String> {
+    crate::features::function_calling::registry::init_function_registry()
+        .expect("the shipped registry builds")
+        .list_tools()
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect()
+}
+
+fn custom_tool_named(name: &str) -> CustomToolSettingsDto {
+    CustomToolSettingsDto {
+        enabled: true,
+        name: name.to_string(),
+        description: "A custom tool that borrows a built-in tool's name".to_string(),
+        endpoint: "https://example.org/search".to_string(),
+        query_param: "q".to_string(),
+        max_results_param: None,
+        default_max_results: 5,
+    }
+}
+
+/// Registering custom tools at startup skips one named after a built-in tool,
+/// and still registers the tools after it.
+#[test]
+fn startup_registration_skips_a_custom_tool_named_after_a_shipped_tool() {
+    for name in shipped_tool_names() {
+        let registry = crate::features::function_calling::registry::init_function_registry()
+            .expect("the shipped registry builds");
+        let tools = [custom_tool_named(&name), custom_tool_named("after_it")];
+
+        crate::features::function_calling::registry::register_custom_query_tools(&registry, &tools)
+            .expect("registration goes on past the reserved name");
+
+        assert!(
+            registry.get_tool("after_it").is_some(),
+            "'{name}' stopped later tools"
+        );
+        assert_ne!(
+            registry.get_tool(&name).map(|tool| tool.description),
+            Some(custom_tool_named(&name).description),
+            "a custom tool replaced the built-in '{name}'"
+        );
+    }
+}
+
+/// A custom tool may not take a built-in tool's name: settings refuse it, for
+/// every tool the registry ships.
+#[test]
+fn settings_refuse_a_custom_tool_named_after_any_shipped_tool() {
+    let conversation_tools =
+        crate::features::conversation::chat::history_tools::history_tool_definitions()
+            .into_iter()
+            .map(|tool| tool.name);
+    for name in shipped_tool_names().into_iter().chain(conversation_tools) {
+        let mut settings = lattice_core::application::contracts::settings::SettingsDto::default();
+        settings.llm.custom_tools = vec![custom_tool_named(&name)];
+        let result = settings.validate();
+        let errors = result.errors.get("llm").cloned().unwrap_or_default();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("reserved for a built-in tool")),
+            "settings accepted a custom tool named '{name}': {errors:?}"
+        );
+    }
+}
+
+/// Should one reach the executor anyway (settings written before the rule),
+/// it neither replaces the built-in tool nor takes it away when removed.
+#[tokio::test]
+async fn a_custom_tool_named_after_a_shipped_tool_never_displaces_it() {
+    for name in shipped_tool_names() {
+        let registry: Arc<dyn FunctionRegistryTrait> = Arc::new(
+            crate::features::function_calling::registry::init_function_registry()
+                .expect("the shipped registry builds"),
+        );
+        let built_in = registry.get_tool(&name).expect("shipped tool").description;
+        let executor = FunctionExecutor::new(test_executor_services(
+            Arc::clone(&registry),
+            Arc::new(MockWebService::new()),
+        ));
+
+        executor.set_custom_tools(HashMap::from([(name.clone(), custom_tool_named(&name))]));
+        assert_eq!(
+            registry.get_tool(&name).map(|tool| tool.description),
+            Some(built_in.clone()),
+            "a custom tool replaced the built-in '{name}'"
+        );
+        assert!(
+            executor.custom_tools.read().unwrap().is_empty(),
+            "the executor would route '{name}' to a custom endpoint"
+        );
+
+        executor.set_custom_tools(HashMap::new());
+        assert_eq!(
+            registry.get_tool(&name).map(|tool| tool.description),
+            Some(built_in),
+            "removing a custom tool took away the built-in '{name}'"
+        );
+    }
 }
