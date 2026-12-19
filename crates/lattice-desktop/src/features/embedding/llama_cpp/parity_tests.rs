@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::features::llm::engine::gguf_metadata::read_model_info;
+use crate::features::llm::engine::sidecar_manager::SidecarBinary;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -28,18 +29,7 @@ fn env_path(name: &str) -> PathBuf {
 
 /// The bundled build for this platform, as `binaries/` holds it.
 fn bundled_binary() -> PathBuf {
-    let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "aarch64-apple-darwin"
-    } else if cfg!(target_os = "macos") {
-        "x86_64-apple-darwin"
-    } else if cfg!(target_os = "windows") {
-        "x86_64-pc-windows-msvc.exe"
-    } else {
-        "x86_64-unknown-linux-gnu"
-    };
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("binaries")
-        .join(format!("llama-server-{triple}"))
+    SidecarBinary::Primary.host_staged_path()
 }
 
 /// A llama-server this test spawned with the embedding flags of design §5.1,

@@ -26,7 +26,7 @@ A judge's pass rate is a smoke signal until a person has checked a sample of its
 ## Before you start
 
 - A clean tree at the commit to measure.
-- `crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin`. A fresh worktree needs `crates/lattice-desktop/binaries/` copied in from the main checkout.
+- `crates/lattice-desktop/binaries/lattice-llama-server-aarch64-apple-darwin`. A fresh worktree needs `crates/lattice-desktop/binaries/` copied in from the main checkout.
 - The 9B weights at `~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf`, and the embedding model's GGUF at `~/.cache/lattice/models/qwen3-embedding-0.6b/Qwen3-Embedding-0.6B-f16.gguf`, with its `tokenizer.json` beside it.
 - Port 8089 free. The sweep starts the 9B itself and refuses to start if anything else is listening there. Do not run the chat eval, the course e2e test or another sweep at the same time; the sweep holds `artifacts/baseline/.lock`.
 - The app's settings file (`~/Library/Application Support/tech.lattice.app/settings.json`, or `LATTICE_APP_SETTINGS`). The claim step copies it.

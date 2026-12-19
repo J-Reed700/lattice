@@ -15,7 +15,7 @@ use crate::features::embedding::llama_cpp::{
     EmbeddingHeader, EmbeddingLaunch, EmbeddingServerStarter, LlamaEmbeddingService,
 };
 use crate::features::llm::engine::sidecar_manager::{
-    build_server_args, new_api_token, SidecarConfig,
+    build_server_args, new_api_token, SidecarBinary, SidecarConfig,
 };
 use crate::features::llm::engine::system::backend_devices::parse_list_devices;
 use crate::features::search::engine::llama_reranker::{RerankLaunch, RerankServerStarter};
@@ -147,18 +147,7 @@ impl StandaloneServers {
 
 /// The bundled build for this platform, as `binaries/` holds it.
 fn bundled_binary() -> PathBuf {
-    let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "aarch64-apple-darwin"
-    } else if cfg!(target_os = "macos") {
-        "x86_64-apple-darwin"
-    } else if cfg!(target_os = "windows") {
-        "x86_64-pc-windows-msvc.exe"
-    } else {
-        "x86_64-unknown-linux-gnu"
-    };
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("binaries")
-        .join(format!("llama-server-{triple}"))
+    SidecarBinary::Primary.host_staged_path()
 }
 
 #[async_trait]

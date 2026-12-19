@@ -22,7 +22,7 @@ Usage (Python >= 3.9, standard library only, any working directory):
     python3 crates/lattice-desktop/scripts/verify_llama_binaries.py --print-targets FORMAT
 
 PATH is a binary or a directory; a directory contributes every
-`llama-server-*` file inside it. Exit status: 0 when every binary passed (or
+`lattice-llama-server-*` file inside it. Exit status: 0 when every binary passed (or
 was skipped only because this host lacks the Vulkan loader, unless --strict),
 1 when any check failed, 2 for usage or lock-file errors.
 
@@ -214,29 +214,36 @@ _MAC = "aarch64-apple-darwin"
 _WIN = "x86_64-pc-windows-msvc"
 _LINUX = "x86_64-unknown-linux-gnu"
 
+# Every release file is `lattice-llama-server[-cpu]-<triple>`. The name is
+# Lattice's own because the installer puts sidecars beside the app executable,
+# which on Linux is /usr/bin, where Debian and Ubuntu's llama.cpp-tools package
+# already owns `llama-server`: dpkg refuses to install a file another package
+# owns.
+BINARY_PREFIX = "lattice-llama-server-"
+
 # Every file a release must contain, by exact name. Tauri's externalBin wants
-# `<name>-<triple>`; the CPU fallbacks use the `llama-server-cpu-` prefix and
-# are spawned when the GPU build cannot start or initialise. Metal's `bfloat`
-# needs macOS 14, so GGML_METAL_USE_BF16 is not here: llama-build.yml adds it
-# only when the lock's macos_min allows it.
+# `<name>-<triple>`; the CPU fallbacks are spawned when the GPU build cannot
+# start or initialise. Metal's `bfloat` needs macOS 14, so GGML_METAL_USE_BF16
+# is not here: llama-build.yml adds it only when the lock's macos_min allows
+# it.
 TARGETS: Dict[str, Target] = {
-    f"llama-server-{_MAC}": Target(
-        _MAC, "macos", "aarch64", "metal", "macos-14",
+    f"{BINARY_PREFIX}{_MAC}": Target(
+        _MAC, "macos", "aarch64", "metal", "macos-15",
         "-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON"),
     # Intel Macs use CPU inference. Do not require the runner's AVX extensions.
-    "llama-server-x86_64-apple-darwin": Target(
+    f"{BINARY_PREFIX}x86_64-apple-darwin": Target(
         "x86_64-apple-darwin", "macos", "x86_64", "cpu", "macos-15-intel",
         "-DCMAKE_OSX_ARCHITECTURES=x86_64 -DGGML_METAL=OFF -DGGML_BLAS=OFF "
         "-DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF"),
     # Vulkan covers NVIDIA, AMD and Intel GPUs without the CUDA toolchain.
-    f"llama-server-{_WIN}.exe": Target(
+    f"{BINARY_PREFIX}{_WIN}.exe": Target(
         _WIN, "windows", "x86_64", "vulkan", "windows-2022", "-DGGML_VULKAN=ON"),
-    f"llama-server-cpu-{_WIN}.exe": Target(
+    f"{BINARY_PREFIX}cpu-{_WIN}.exe": Target(
         _WIN, "windows", "x86_64", "cpu", "windows-2022", ""),
     # ubuntu-22.04 keeps the glibc requirement at the lock's glibc_max.
-    f"llama-server-{_LINUX}": Target(
+    f"{BINARY_PREFIX}{_LINUX}": Target(
         _LINUX, "linux", "x86_64", "vulkan", "ubuntu-22.04", "-DGGML_VULKAN=ON"),
-    f"llama-server-cpu-{_LINUX}": Target(
+    f"{BINARY_PREFIX}cpu-{_LINUX}": Target(
         _LINUX, "linux", "x86_64", "cpu", "ubuntu-22.04", ""),
 }
 EXPECTED_FILES: Tuple[str, ...] = tuple(TARGETS)
@@ -1200,7 +1207,7 @@ def collect_binaries(paths: Sequence[str]) -> List[Path]:
         path = Path(raw)
         if path.is_dir():
             files.extend(sorted(child for child in path.iterdir()
-                                if child.name.startswith("llama-server-") and child.is_file()))
+                                if child.name.startswith(BINARY_PREFIX) and child.is_file()))
         elif path.is_file():
             files.append(path)
         else:
@@ -1250,7 +1257,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Verify that llama-server sidecar binaries are self-contained "
                     "and runnable on users' machines.")
     parser.add_argument("paths", nargs="*", metavar="PATH",
-                        help="binary files, or directories holding llama-server-* files")
+                        help="binary files, or directories holding lattice-llama-server-* files")
     parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK,
                         help=f"pin file (default: {DEFAULT_LOCK})")
     parser.add_argument("--require-hashes", action="store_true",
@@ -1340,7 +1347,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _say(f"FAIL --require-run: no binary was executed (host is {host[1]} {host[0]})")
         failed = True
     if not files:
-        _say(f"FAIL no llama-server-* binaries found in: {', '.join(args.paths)}")
+        _say(f"FAIL no lattice-llama-server-* binaries found in: {', '.join(args.paths)}")
         failed = True
     if args.expect_all:
         present = {path.name for path in files}

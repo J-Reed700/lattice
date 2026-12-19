@@ -19,14 +19,14 @@ Each guarantee has a check that fails loudly when it breaks:
 
 | File | Platform | Backend |
 |---|---|---|
-| `llama-server-aarch64-apple-darwin` | macOS Apple Silicon | Metal |
-| `llama-server-x86_64-apple-darwin` | macOS Intel | CPU |
-| `llama-server-x86_64-pc-windows-msvc.exe` | Windows x64 | Vulkan |
-| `llama-server-cpu-x86_64-pc-windows-msvc.exe` | Windows x64 | CPU (AVX2), fallback |
-| `llama-server-x86_64-unknown-linux-gnu` | Linux x64 | Vulkan |
-| `llama-server-cpu-x86_64-unknown-linux-gnu` | Linux x64 | CPU (AVX2), fallback |
+| `lattice-llama-server-aarch64-apple-darwin` | macOS Apple Silicon | Metal |
+| `lattice-llama-server-x86_64-apple-darwin` | macOS Intel | CPU |
+| `lattice-llama-server-x86_64-pc-windows-msvc.exe` | Windows x64 | Vulkan |
+| `lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe` | Windows x64 | CPU (AVX2), fallback |
+| `lattice-llama-server-x86_64-unknown-linux-gnu` | Linux x64 | Vulkan |
+| `lattice-llama-server-cpu-x86_64-unknown-linux-gnu` | Linux x64 | CPU (AVX2), fallback |
 
-Tauri's `externalBin` names files `<name>-<target-triple>`, so the CPU fallbacks are a second sidecar, `binaries/llama-server-cpu`, bundled on Windows and Linux through `tauri.windows.conf.json` and `tauri.linux.conf.json`.
+Tauri's `externalBin` names files `<name>-<target-triple>`, so the CPU fallbacks are a second sidecar, `binaries/lattice-llama-server-cpu`, bundled on Windows and Linux through `tauri.windows.conf.json` and `tauri.linux.conf.json`.
 
 ## Local development
 
