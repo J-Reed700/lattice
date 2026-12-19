@@ -791,6 +791,12 @@ pub(super) fn offered_tools(
     // need to open the file the question is about. A closed-book turn reads
     // nothing outside its message, the folder included.
     if let Some(source) = source.filter(|_| supports_tools && !flags.closed_book) {
+        // The source runs every call to a name it owns, so a custom tool of
+        // that name gives way: the model must see the schema of the tool that
+        // will run.
+        turn_tools.retain(|tool| {
+            !(enabled_custom_names.contains(tool.name.as_str()) && source.owns_tool(&tool.name))
+        });
         source.add_tools(&mut turn_tools);
     }
     turn_tools

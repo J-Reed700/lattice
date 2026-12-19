@@ -1150,7 +1150,11 @@ fn startup_registration_skips_a_custom_tool_named_after_a_shipped_tool() {
 /// every tool the registry ships.
 #[test]
 fn settings_refuse_a_custom_tool_named_after_any_shipped_tool() {
-    for name in shipped_tool_names() {
+    let conversation_tools =
+        crate::features::conversation::chat::history_tools::history_tool_definitions()
+            .into_iter()
+            .map(|tool| tool.name);
+    for name in shipped_tool_names().into_iter().chain(conversation_tools) {
         let mut settings = lattice_core::application::contracts::settings::SettingsDto::default();
         settings.llm.custom_tools = vec![custom_tool_named(&name)];
         let result = settings.validate();

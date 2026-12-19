@@ -119,7 +119,9 @@ fn runnable(
     custom_tools
         .into_iter()
         .filter(|(name, tool)| {
-            tool.enabled && !builtin::is_builtin(name) && !builtin::is_builtin(tool.name.trim())
+            tool.enabled
+                && !builtin::is_builtin(name.trim())
+                && !builtin::is_builtin(tool.name.trim())
         })
         .collect()
 }
