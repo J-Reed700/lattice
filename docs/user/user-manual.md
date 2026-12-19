@@ -125,8 +125,8 @@ Other ways in:
 - Quick capture can import a link from your clipboard.
 
 Importing needs an embedding model. If you see "embedding model is not ready",
-install one in **Settings > AI > Models** and choose **Set as Embedding** on it
-under **Settings > AI > Downloaded**.
+install one in **Settings → Models & AI → Catalog** and choose **Set as Embedding** on it
+under **Settings → Models & AI → Models & Roles**.
 
 ### Supported file types
 
@@ -139,7 +139,7 @@ under **Settings > AI > Downloaded**.
   Clojure, CSS and shell scripts
 - **Audio**: MP3, WAV, Ogg, FLAC, AAC and M4A. Lattice transcribes the recording
   on your computer, then indexes the transcript. Install a transcription model
-  from **Settings > AI > Models** first.
+  from **Settings → Models & AI → Catalog** first.
 
 Images, video, archives, executables and WMA audio can't be imported. Lattice
 doesn't run OCR, so a scanned PDF needs a text layer before its text can be
@@ -167,7 +167,7 @@ Search (⌘1) finds documents in your library. Pick a mode under the search box:
 
 Results update as you type. Open a result to read the document. Retrieval
 options such as reranking, maximum results and the similarity threshold are in
-**Settings > Search**.
+**Settings → Search & Indexing → Retrieval**.
 
 ---
 
@@ -213,7 +213,7 @@ conversation to:
 
 Choose a **space** to see only that space's conversations. Open the spaces
 panel in the sidebar to create a space, give it an accent colour, or archive
-it. You can also create spaces in **Settings > Spaces**.
+it.
 
 ### Asking
 
@@ -238,7 +238,7 @@ Drop files onto the chat to attach them to the conversation.
 
 - Numbered citations link to the passages used. Hover to preview a passage;
   click to open the source.
-- With **Verify responses** on (in **Settings > AI > Prompts**, on by default),
+- With **Verify responses** on (in **Settings → Models & AI → Tuning**, on by default),
   Lattice checks claims against the passages they cite and marks which ones it
   could and couldn't verify.
 - A turn record shows what was searched and which sources were pulled in.
@@ -274,7 +274,7 @@ lines they quote, and open in the same panel (see [Explorer](#explorer) and
 ### Memory
 
 With **Remember requirements in a conversation** on (the default, in
-**Settings > AI > Chat**), Lattice records the constraints, decisions and goals
+**Settings → Models & AI → Tuning**), Lattice records the constraints, decisions and goals
 you state, with the words they came from, and keeps them in view for later
 turns. The conversation's memory panel shows what it has kept.
 
@@ -301,7 +301,7 @@ If saving fails, **Retry saving** keeps the finished synthesis without running
 the model again.
 
 To keep plain Markdown copies of your notes outside Lattice, turn on
-**Mirror notes to disk** in **Settings > Vault**. Notes go to `~/Lattice` unless
+**Mirror notes to disk** in **Settings → Storage & Backups → Vault**. Notes go to `~/Lattice` unless
 you choose another folder. Turn on **Watch for external edits** to bring
 changes made in another editor back into Lattice (takes effect after a
 restart).
@@ -913,7 +913,7 @@ Open Settings with **⌘,**. The buttons at the bottom of the tab list
 
 ## Backup, Restore and Export
 
-All of this is in **Settings > Vault**.
+All of this is in **Settings → Storage & Backups → Vault**.
 
 ### Backups on this computer
 
