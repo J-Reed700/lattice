@@ -733,6 +733,16 @@ async fn test_executor_records_calls_and_syncs_custom_tools() {
     let result = executor.execute(call).await.expect("execution returns");
     assert!(!result.success);
     assert_eq!(result.error_code.as_deref(), Some("chat_only"));
+
+    // So is list_attachments: the conversation's files are the turn's to list.
+    let call = FunctionCall::new(
+        "call_attachments",
+        "list_attachments",
+        serde_json::json!({}),
+    );
+    let result = executor.execute(call).await.expect("execution returns");
+    assert!(!result.success);
+    assert_eq!(result.error_code.as_deref(), Some("chat_only"));
 }
 
 /// `web_search` hands the model every provider's outcome, so a provider that

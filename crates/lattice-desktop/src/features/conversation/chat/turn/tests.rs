@@ -1068,6 +1068,69 @@ fn a_custom_tool_named_after_a_source_tool_gives_way_in_its_turns() {
     assert_eq!(offered(Some(&folder)), vec![String::new()]);
 }
 
+/// A custom tool saved before shipped tool names were reserved is not offered
+/// under a shipped name: its schema would stand in for the real tool's while
+/// a call still ran the real tool. The history tools keep their own schema,
+/// and a custom `web_search` does not slip in while web search is off.
+#[test]
+fn a_saved_custom_tool_named_after_a_shipped_tool_is_not_offered() {
+    let runtime = FakeRuntime {
+        tools: Some(Arc::new(LibraryTools)),
+        ..FakeRuntime::default()
+    };
+    let llm: Arc<dyn LLMPort> = Arc::new(ToolCalling);
+    let saved =
+        |name: &str| lattice_core::application::contracts::settings::CustomToolSettingsDto {
+            enabled: true,
+            name: name.to_string(),
+            description: format!("A custom tool saved as {name}"),
+            endpoint: "https://example.org/search".to_string(),
+            query_param: "q".to_string(),
+            max_results_param: None,
+            default_max_results: 5,
+        };
+    let custom = [
+        saved(lattice_core::application::contracts::tools::builtin::SEARCH_CONVERSATION_HISTORY),
+        saved(&format!(
+            " {} ",
+            lattice_core::application::contracts::tools::builtin::WEB_SEARCH
+        )),
+    ];
+    let offered = super::assemble::offered_tools(
+        &runtime,
+        &llm,
+        &custom,
+        None,
+        SearchFlags::from_preferences(None),
+        None,
+        super::assemble::Grounding {
+            can_open_pages: false,
+            has_grounded_context: false,
+        },
+    );
+
+    let history = offered
+        .iter()
+        .filter(|tool| {
+            tool.name
+                == lattice_core::application::contracts::tools::builtin::SEARCH_CONVERSATION_HISTORY
+        })
+        .collect::<Vec<_>>();
+    let shipped = crate::features::conversation::chat::history_tools::history_tool_definitions()
+        .into_iter()
+        .find(|tool| {
+            tool.name
+                == lattice_core::application::contracts::tools::builtin::SEARCH_CONVERSATION_HISTORY
+        })
+        .expect("history search is a shipped tool");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].description, shipped.description);
+    assert!(offered
+        .iter()
+        .all(|tool| tool.name.trim()
+            != lattice_core::application::contracts::tools::builtin::WEB_SEARCH));
+}
+
 /// An Explorer turn reads the library only when the user turns it on, so
 /// only then is it handed the tools that search it; a document the message
 /// names stays readable either way.

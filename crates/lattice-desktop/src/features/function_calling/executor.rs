@@ -220,9 +220,11 @@ impl FunctionExecutorTrait for FunctionExecutor {
             builtin::FOLLOW_LINKS => self.handle_follow_links(&normalized_arguments).await,
             builtin::WIKI_SEARCH => self.handle_wiki_search(&normalized_arguments).await,
             builtin::WIKI_SUMMARY => self.handle_wiki_summary(&normalized_arguments).await,
-            builtin::FIND_IMAGE => Ok(FunctionResult::error(
+            // Listed and validated here, but a chat turn answers these itself
+            // (`tool_loop`): there is nothing to run outside one.
+            builtin::FIND_IMAGE | builtin::LIST_ATTACHMENTS => Ok(FunctionResult::error(
                 "chat_only",
-                "find_image runs inside a chat turn",
+                format!("{} runs inside a chat turn", call.name),
             )),
             _ => match self
                 .custom_tools

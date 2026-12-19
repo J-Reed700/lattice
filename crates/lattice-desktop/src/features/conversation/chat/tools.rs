@@ -131,6 +131,20 @@ pub(super) fn optional_builtin_tool_allowed(
     })
 }
 
+/// The saved custom tools a turn may offer: the enabled ones whose name no
+/// shipped tool claims. Settings saved before those names were reserved can
+/// still hold a custom tool called, say, `web_search` or
+/// `search_conversation_history`. Validation, the registry and the executor
+/// already refuse it; offering its schema would also hide the real tool's
+/// schema while a call to that name still runs the real tool.
+pub(super) fn offerable_custom_tools(
+    custom_tools: &[CustomToolSettingsDto],
+) -> impl Iterator<Item = &CustomToolSettingsDto> {
+    custom_tools
+        .iter()
+        .filter(|tool| tool.enabled && !builtin::is_builtin(tool.name.trim()))
+}
+
 pub(super) fn build_llm_tool_definitions(
     container: &dyn ChatRetrieval,
     llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
@@ -143,9 +157,7 @@ pub(super) fn build_llm_tool_definitions(
     }
 
     let enabled_custom_tools: std::collections::HashMap<String, &CustomToolSettingsDto> =
-        custom_tools
-            .iter()
-            .filter(|tool| tool.enabled)
+        offerable_custom_tools(custom_tools)
             .map(|tool| (tool.name.clone(), tool))
             .collect();
 
