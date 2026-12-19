@@ -738,9 +738,7 @@ pub(super) fn offered_tools(
         custom_tools,
         grounding.can_open_pages,
     );
-    let enabled_custom_names: HashSet<&str> = custom_tools
-        .iter()
-        .filter(|tool| tool.enabled)
+    let enabled_custom_names: HashSet<&str> = offerable_custom_tools(custom_tools)
         .map(|tool| tool.name.as_str())
         .collect();
     let grounded_policy = GroundedToolPolicy {

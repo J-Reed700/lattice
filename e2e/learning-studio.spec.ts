@@ -942,20 +942,14 @@ async function runCanvasJourney(
   await panel
     .getByLabel("Describe your drawing or its meaning", { exact: true })
     .fill("A visual summary of the measure and sample limits.");
-  // Leave by keyboard: a click first waits on animation frames to see the
-  // button hold still, and with the canvas open CI WebKit falls far enough
-  // behind on frames that the wait outlasts the action timeout.
-  await page.getByRole("button", { name: "All programs", exact: true }).press("Enter");
+  await pressWhenEnabled(page.getByRole("button", { name: "All programs", exact: true }));
   await expect(page.getByRole("button", { name: "Saving your work…", exact: true })).toBeDisabled();
   await releaseLostSave();
   await expect(panel.getByRole("alert")).toContainText(
     "Canvas save response was lost after persistence.",
   );
   await expect(panel).toBeVisible();
-  // By keyboard for the same reason as leaving above: with the canvas open,
-  // CI WebKit can fall behind on frames long enough that a click's wait for
-  // the button to hold still outlasts the action timeout.
-  await panel.getByRole("button", { name: "Retry", exact: true }).press("Enter");
+  await pressWhenEnabled(panel.getByRole("button", { name: "Retry", exact: true }));
   await expect(panel.locator('[aria-live="polite"]')).toContainText("Saved");
   await expect
     .poll(() =>
