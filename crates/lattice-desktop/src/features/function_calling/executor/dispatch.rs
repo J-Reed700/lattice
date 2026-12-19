@@ -4,8 +4,9 @@
 //! dispatch table in [`super`], so every handler receives already-normalized
 //! arguments.
 
-use super::{FunctionExecutor, TOOL_LIST_DOCUMENTS, TOOL_SEMANTIC_SEARCH, TOOL_WEB_SEARCH};
+use super::FunctionExecutor;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use lattice_core::application::contracts::tools::builtin;
 
 /// Providers `web_search` offered once and no longer does.
 const RETIRED_SEARCH_PROVIDERS: [&str; 2] = ["bing", "bing_html"];
@@ -31,11 +32,14 @@ impl FunctionExecutor {
         function_name: &str,
         arguments: &serde_json::Value,
     ) -> serde_json::Value {
-        if function_name == TOOL_WEB_SEARCH {
+        if function_name == builtin::WEB_SEARCH {
             return Self::without_retired_providers(arguments);
         }
 
-        if !matches!(function_name, TOOL_SEMANTIC_SEARCH | TOOL_LIST_DOCUMENTS) {
+        if !matches!(
+            function_name,
+            builtin::SEMANTIC_SEARCH | builtin::LIST_DOCUMENTS
+        ) {
             return arguments.clone();
         }
 

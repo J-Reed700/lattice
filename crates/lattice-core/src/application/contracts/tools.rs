@@ -1,6 +1,7 @@
 //! Tool vocabulary: the tools the registry offers, the calls a model makes and
 //! their results, and the input and output records of the built-in tools.
 
+pub mod builtin;
 mod calls;
 mod dto;
 pub mod explorer;
