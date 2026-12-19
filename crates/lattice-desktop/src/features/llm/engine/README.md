@@ -71,7 +71,7 @@ that every quantization fits in memory or runs well on every machine.
 
 ## The llama-server binary
 
-`tauri.conf.json` bundles `binaries/llama-server` as an `externalBin`. The
+`tauri.conf.json` bundles `binaries/lattice-llama-server` as an `externalBin`. The
 release is pinned by `crates/lattice-desktop/scripts/llama-server.lock`, fetched by
 `crates/lattice-desktop/scripts/fetch-llama-binaries.sh` and checked by
 `crates/lattice-desktop/scripts/verify_llama_binaries.py`; CI builds come from

@@ -190,7 +190,7 @@ for file in "${FILES[@]}"; do
   [[ "$(file_hash "$STAGING/$file")" == "$published" ]] || die "$file does not match $RELEASE's SHA256SUMS.txt"
 done
 rm "$STAGING/SHA256SUMS.txt"
-chmod +x "$STAGING"/llama-server-*
+for file in "${FILES[@]}"; do chmod +x "$STAGING/$file"; done
 
 if [[ "$MODE" == update-lock ]]; then
   # Prove the published files are sound, and that the host's binary really ran,
@@ -247,7 +247,8 @@ fi
 # ---------------------------------------------------------------------------
 # Install: replace the sidecars and drop anything stale.
 # ---------------------------------------------------------------------------
-for stale in "$BINARIES_DIR"/llama-server-* "$BINARIES_DIR"/SHA256SUMS.txt; do
+# `*llama-server-*` also clears files installed under an earlier name.
+for stale in "$BINARIES_DIR"/*llama-server-* "$BINARIES_DIR"/SHA256SUMS.txt; do
   [[ -e "$stale" ]] || continue
   keep=0
   for file in "${FILES[@]}"; do

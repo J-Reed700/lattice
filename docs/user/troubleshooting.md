@@ -94,7 +94,7 @@ Start with the notice Lattice shows in the chat:
 - **llama.cpp** or **Ollama** use a server you run yourself. Check the server URL, and use **Test llama.cpp connection** for a llama.cpp server.
 - **OpenAI** or **Anthropic** need an API key, which Lattice stores in your system keychain.
 
-**"Lattice's bundled llama-server can't run on this machine."** Lattice runs local models with a llama.cpp engine that ships with the app. The message ends with what to do:
+**"The bundled lattice-llama-server can't run on this machine."** Lattice runs local models with a llama.cpp engine that ships with the app. The message ends with what to do:
 
 - *"Update your graphics driver to get a Vulkan runtime"* (Windows and Linux). Until you do, Lattice runs models on the CPU, which works but is slower.
 - *"…uses its compatibility build instead"*. Your CPU lacks an instruction set the faster build needs. Nothing to fix.

@@ -53,20 +53,40 @@ impl SidecarBinary {
         let beside = dir.join(self.file_name());
         #[cfg(all(debug_assertions, not(test)))]
         {
-            let staged = option_env!("TAURI_ENV_TARGET_TRIPLE").map(|triple| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("binaries")
-                    .join(format!(
-                        "{}-{}{}",
-                        self.label(),
-                        triple,
-                        std::env::consts::EXE_SUFFIX
-                    ))
-            });
+            let staged =
+                option_env!("TAURI_ENV_TARGET_TRIPLE").map(|triple| self.staged_path(triple));
             Ok(resolve_installed_path(beside, staged))
         }
         #[cfg(not(all(debug_assertions, not(test))))]
         Ok(beside)
+    }
+
+    /// The pinned build for `triple` in `crates/lattice-desktop/binaries/`,
+    /// where the fetch script installs it.
+    pub fn staged_path(self, triple: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join(format!(
+                "{}-{}{}",
+                self.label(),
+                triple,
+                std::env::consts::EXE_SUFFIX
+            ))
+    }
+
+    /// The pinned build for the platform this was compiled for, as tests and
+    /// the standalone tools run it.
+    pub fn host_staged_path(self) -> PathBuf {
+        let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            "aarch64-apple-darwin"
+        } else if cfg!(target_os = "macos") {
+            "x86_64-apple-darwin"
+        } else if cfg!(target_os = "windows") {
+            "x86_64-pc-windows-msvc"
+        } else {
+            "x86_64-unknown-linux-gnu"
+        };
+        self.staged_path(triple)
     }
 
     pub(super) fn bundled() -> &'static [SidecarBinary] {
