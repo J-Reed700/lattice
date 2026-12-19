@@ -6,11 +6,12 @@
 // search and file reads, library indexing and search, index close/reopen) and
 // samples resident memory each cycle: the app's process tree (sidecars
 // included) and, on macOS, the WebKit processes that appeared with it, which
-// are not its descendants. Reports the trend after warm-up, not a pass/fail.
+// are not its descendants. Reports the trend after warm-up without judging it;
+// it fails only when the workload cannot start or the app does not close cleanly.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
-import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import { remote } from 'webdriverio';
 import { listProcesses, sampleProcessTree, scanNativeLeaks } from './resources.mjs';
 
 const minutes = Number(process.env.SOAK_MINUTES ?? 60);
+assert.ok(Number.isFinite(minutes) && minutes > 0, `SOAK_MINUTES must be a positive number of minutes, not ${process.env.SOAK_MINUTES}`);
 const output = path.resolve('e2e-results/desktop');
 const reports = path.join(output, 'soak', String(Date.now()));
 const manifest = JSON.parse(await readFile(path.join(output, 'manifest.json'), 'utf8'));
@@ -49,6 +51,11 @@ async function invoke(command, args = {}) {
 }
 
 async function launch() {
+  if (process.platform === 'darwin') {
+    const session = execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-l'], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(/"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(session), false,
+      'A soak needs an unlocked macOS desktop; a locked one pauses the WebKit views it measures');
+  }
   const socket = net.createServer();
   await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
   const port = socket.address().port;
@@ -64,8 +71,11 @@ async function launch() {
     stdio: ['ignore', log, log],
   });
   closeSync(log);
+  let spawnError;
+  app.on('error', error => { spawnError = error; });
   const deadline = Date.now() + 90_000;
   for (;;) {
+    if (spawnError) throw spawnError;
     assert.equal(app.exitCode, null, 'Native app exited before WebDriver became ready');
     try {
       if ((await fetch(`http://127.0.0.1:${port}/status`, { signal: AbortSignal.timeout(1000) })).ok) break;
@@ -82,6 +92,7 @@ async function launch() {
       });
       break;
     } catch (error) {
+      assert.equal(app.exitCode, null, `Native app exited while WebDriver was attaching: ${error}`);
       if (!/No window could be found/.test(String(error)) || Date.now() > attachDeadline) throw error;
       await delay(1000);
     }
@@ -123,16 +134,22 @@ test(`desktop memory soak (${minutes} min)`, { timeout: (minutes + 20) * 60_000 
     : process.platform === 'win32' ? process.env.APPDATA
       : process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share');
   assert.match(manifest.identifier, /^tech\.lattice\.compatibility\./, 'Soak only a test candidate, never the real app');
-  const previous = `previous-${Date.now()}`;
+  // Each soak starts from an empty library. The last run's reports stay in
+  // their own folder; its data (the model included) is not kept.
   for (const folder of [path.join(dataRoot, manifest.identifier), scratchHome]) {
-    await rename(folder, `${folder}.${previous}`).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await rm(folder, { recursive: true, force: true });
   }
 
   const webkitBefore = new Set((await webkitProcesses()).map(row => row.pid));
   await launch();
+  let webkit = [];
   try {
     const skip = await browser.$('button=Not now');
     await skip.waitForDisplayed({ timeout: 60_000 });
+    // The page has drawn, so its WebKit processes are running. Taken now,
+    // before the model download, so another app's WebKit processes that start
+    // meanwhile are not counted as Lattice's.
+    webkit = (await webkitProcesses()).filter(row => !webkitBefore.has(row.pid)).map(row => row.pid);
     await skip.click();
 
     // The reads cycle over a sample of the tree near its root. These bounds
@@ -193,7 +210,6 @@ test(`desktop memory soak (${minutes} min)`, { timeout: (minutes + 20) * 60_000 
       }
       console.log(`[soak] embedding model ready and library indexing started after ${Math.round((Date.now() - modelStarted) / 1000)}s`);
     }
-    const webkit = (await webkitProcesses()).filter(row => !webkitBefore.has(row.pid)).map(row => row.pid);
 
     const leaksBaseline = process.env.LATTICE_NATIVE_LEAK_SCAN === '1' ? await scanNativeLeaks(app.pid) : null;
     if (leaksBaseline) await writeFile(path.join(reports, 'leaks-baseline.txt'), leaksBaseline.output ?? '');
@@ -255,7 +271,9 @@ test(`desktop memory soak (${minutes} min)`, { timeout: (minutes + 20) * 60_000 
     const leaksEnd = process.env.LATTICE_NATIVE_LEAK_SCAN === '1' ? await scanNativeLeaks(app.pid) : null;
     if (leaksEnd) await writeFile(path.join(reports, 'leaks-end.txt'), leaksEnd.output ?? '');
 
-    const settled = samples.filter(sample => sample.elapsedMs > minutes * 60_000 * 0.15);
+    // After warm-up; a run too short to have any falls back to every sample.
+    const afterWarmUp = samples.filter(sample => sample.elapsedMs > minutes * 60_000 * 0.15);
+    const settled = afterWarmUp.length > 0 ? afterWarmUp : samples;
     const mean = (rows, key) => rows.reduce((sum, row) => sum + row[key], 0) / rows.length;
     const edge = Math.max(5, Math.floor(settled.length / 10));
     const summary = {
@@ -285,11 +303,18 @@ test(`desktop memory soak (${minutes} min)`, { timeout: (minutes + 20) * 60_000 
     console.log(`[soak] summary ${JSON.stringify(summary, null, 1)}`);
     console.log(`[soak] reports in ${reports}`);
 
-    // A long session must still close cleanly.
+    // A long session must still close cleanly, without the forced exit that
+    // shutdown falls back to.
     await browser.execute(() => { setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 20); }).catch(() => {});
     const closeDeadline = Date.now() + 60_000;
     while (app.exitCode === null && app.signalCode === null && Date.now() < closeDeadline) await delay(200);
-    console.log(`[soak] close exit code ${app.exitCode} signal ${app.signalCode}`);
+    const forced = (await readFile(path.join(reports, 'app.log'), 'utf8'))
+      .match(/Graceful shutdown timed out|Database close timed out|forcing exit/i)?.[0] ?? null;
+    summary.close = { exitCode: app.exitCode, signal: app.signalCode, forced };
+    await writeFile(path.join(reports, 'samples.json'), JSON.stringify({ summary, samples, failures }, null, 1));
+    console.log(`[soak] close ${JSON.stringify(summary.close)}`);
+    assert.equal(app.exitCode, 0, `A long session must close cleanly: ${JSON.stringify(summary.close)}`);
+    assert.equal(forced, null, `Shutdown was forced: ${forced}`);
   } finally {
     if (app && app.exitCode === null && app.signalCode === null) {
       app.kill();
