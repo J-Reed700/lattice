@@ -72,9 +72,9 @@ If Lattice can't start, it shows a dialog and quits.
 The first time Lattice opens, it suggests a chat model and an embedding model that fit your machine, and it shows the total download size first. Downloads come from Hugging Face.
 
 - **Not enough space.** The setup dialog says "Not enough free disk" with the space needed. Models are stored in `~/.cache/lattice/models/`, so the space has to be free on the drive that holds your home folder.
-- **The download stops or fails.** Check your connection and retry from **Settings > AI > Models**. If the error mentions a rate limit, Hugging Face is throttling downloads. Wait a minute and retry.
-- **A model in the catalog needs a token.** Some models on Hugging Face are gated. Create a token on Hugging Face and paste it in the **Hugging Face** section of **Settings > AI > Models**.
-- **You skipped setup.** Open **Settings > AI > Models**, download a chat model and an embedding model, then give each its role in **Settings > AI > Downloaded** (Set as Chat, Set as Embedding).
+- **The download stops or fails.** Check your connection and retry from **Settings → Models & AI → Catalog**. If the error mentions a rate limit, Hugging Face is throttling downloads. Wait a minute and retry.
+- **A model in the catalog needs a token.** Some models on Hugging Face are gated. Create a token on Hugging Face and paste it in the **Hugging Face** section of **Settings → Models & AI → Catalog**.
+- **You skipped setup.** Open **Settings → Models & AI → Catalog**, download a chat model and an embedding model, then give each its role in **Settings → Models & AI → Models & Roles** (Set as Chat, Set as Embedding).
 
 ---
 
@@ -82,17 +82,17 @@ The first time Lattice opens, it suggests a chat model and an embedding model th
 
 Start with the notice Lattice shows in the chat:
 
-- **"No chat model yet."** Download a chat model in **Settings > AI > Models** and set it as Chat in **Settings > AI > Downloaded**.
+- **"No chat model yet."** Download a chat model in **Settings → Models & AI → Catalog** and set it as Chat in **Settings → Models & AI → Models & Roles**.
 - **"Chat model is downloading…"** Wait for the download to finish.
 - **"Warming up the model…"** The local engine is loading the model. A large model can take a while on first use.
 - **"The chat model didn't load."** Use **Open model settings** and try again. If it fails again, try a smaller model.
 
-**Check the provider.** In **Settings > AI > Chat > Provider**:
+**Check the provider.** In **Settings → Models & AI → Connections**:
 
 - **Auto** tries the built-in engine, then a llama.cpp server, then Ollama.
 - **Local only** uses only models running inside Lattice.
-- **llama.cpp** or **Ollama** use a server you run yourself. Check the server URL, and use **Test llama.cpp connection** for a llama.cpp server.
-- **OpenAI** or **Anthropic** need an API key, which Lattice stores in your system keychain.
+- **OpenAI-compatible / llama.cpp** or **Ollama** use a server you run yourself. Check the server URL and authentication method, and test the connection.
+- **OpenAI**, **Anthropic**, or **Google Gemini** need an API key, which Lattice stores in your system keychain.
 
 **"The bundled lattice-llama-server can't run on this machine."** Lattice runs local models with a llama.cpp engine that ships with the app. The message ends with what to do:
 
@@ -100,15 +100,15 @@ Start with the notice Lattice shows in the chat:
 - *"…uses its compatibility build instead"*. Your CPU lacks an instruction set the faster build needs. Nothing to fix.
 - *"Reinstall Lattice."* The engine file is damaged or is for the wrong kind of processor. Reinstall, and on a Mac check that you installed the build for your processor.
 
-**The answer stops partway.** In **Settings > AI > Tuning**, **Stall timeout** is how many seconds a reply may go silent before Lattice treats it as dead. It doesn't cap total answer time. Raise it on slow hardware or with a slow remote server.
+**The answer stops partway.** In **Settings → Models & AI → Tuning**, **Stall timeout** is how many seconds a reply may go silent before Lattice treats it as dead. It doesn't cap total answer time. Raise it on slow hardware or with a slow remote server.
 
-**The model runs out of memory, or falls back to the CPU.** A downloaded model loads with the largest window it was trained for unless you set a smaller one. Set one in the model's **Configure model** menu in **Settings > AI > Downloaded**, or set **Default context window** on that page for every model. Otherwise, choose a smaller model.
+**The model runs out of memory, or falls back to the CPU.** A downloaded model loads with the largest window it was trained for unless you set a smaller one. Set one in the model's **Configure model** menu in **Settings → Models & AI → Models & Roles**, or set **Default context window** on that page for every model. Otherwise, choose a smaller model.
 
 ---
 
 ## Chat is slow
 
-- **The model is running on the CPU.** This happens on Intel Macs and on Windows or Linux machines without a working Vulkan driver. Use a smaller chat model, or point Lattice at a faster machine running llama.cpp (**Settings > AI > Chat**, provider **llama.cpp**).
+- **The model is running on the CPU.** This happens on Intel Macs and on Windows or Linux machines without a working Vulkan driver. Use a smaller chat model, or point Lattice at a faster machine running `llama-server` (**Settings → Models & AI → Connections**).
 - **Deep research is on.** Deep research runs several rounds of searching and reading and is much slower than a normal answer. Turn it off with `/deep` or by removing its chip in the message box.
 - **A big context.** Very long conversations and many attached documents make each turn slower. Use **Continue in new chat** from the conversation's menu to carry a summary into a fresh conversation, or `/compact` to fold older messages into a summary.
 
@@ -118,9 +118,9 @@ Start with the notice Lattice shows in the chat:
 
 - **Check the space.** A conversation in a space searches only the documents in that space. Move the document into the space, or ask from a conversation in the right space.
 - **Make sure the document finished importing.** Recently added files need to finish indexing before they can be found. Check **Import > History** for failures.
-- **Make sure an embedding model is active.** Searching by meaning needs one (**Settings > AI > Downloaded**, Set as Embedding). On the Search page, try **Keyword** mode to check whether the text is there at all.
+- **Make sure an embedding model is active.** Searching by meaning needs one (**Settings → Models & AI → Models & Roles**, Set as Embedding). On the Search page, try **Keyword** mode to check whether the text is there at all.
 - **Ask for your documents explicitly.** Type `/docs` or use the **Your documents** chip so every answer searches your library.
-- **No utility model.** Without one, Lattice uses basic query planning. Setting a small model as Utility in **Settings > AI > Downloaded** improves how questions are turned into searches.
+- **No utility model.** Without one, Lattice uses basic query planning. Setting a small model as Utility in **Settings → Models & AI → Models & Roles** improves how questions are turned into searches.
 
 ---
 
@@ -131,11 +131,11 @@ Start with the notice Lattice shows in the chat:
   are limited to 200 MB and two hours. Split the file or save a smaller copy.
 - **A scanned PDF has no searchable text.** Lattice has no OCR. Pages that are only images are skipped and the rest of the PDF is imported. Run the PDF through an OCR tool first.
 - **A password-protected or damaged file fails.** Remove the password or re-save the file in its original app, then import again.
-- **An audio file fails with "No transcription model is downloaded."** Audio is transcribed on your computer. Download a transcription model from **Settings > AI > Models**, then import again.
+- **An audio file fails with "No transcription model is downloaded."** Audio is transcribed on your computer. Download a transcription model from **Settings → Models & AI → Catalog**, then import again.
 - **A WMA recording fails.** WMA decoding is not supported yet. Convert it to
   MP3, WAV, Ogg, FLAC, AAC or M4A, then import the converted file.
 - **A web page won't import.** Some sites block automated readers or need you to sign in. Save the page as PDF or HTML and import the file instead.
-- **Adding a folder to Settings > Indexing doesn't import anything.** In this version, the **Watched folders** list in **Settings > General > Indexing** doesn't scan the folders or pick up new files. To import a folder, use **Add folder** in the command palette (⌘K), or add the files on the **Files** tab of **Import** (⌘I).
+- **Adding a folder to Settings → Search & Indexing → Indexing doesn't import anything.** In this version, the **Watched folders** list in **Settings → Search & Indexing → Indexing** doesn't scan the folders or pick up new files. To import a folder, use **Add folder** in the command palette (⌘K), or add the files on the **Files** tab of **Import** (⌘I).
 
 ---
 
@@ -143,7 +143,7 @@ Start with the notice Lattice shows in the chat:
 
 When you open a folder in Explorer (⌘6), Lattice builds a search index of it so the folder's chat can find code and text by meaning. The index's status is shown beside the folder path.
 
-- **No embedding model.** The index needs an active embedding model. Set one in **Settings > AI > Downloaded**. Explorer still works without it, and the chat finds things by text matching.
+- **No embedding model.** The index needs an active embedding model. Set one in **Settings → Models & AI → Models & Roles**. Explorer still works without it, and the chat finds things by text matching.
 - **Not indexed or Too large.** Lattice won't index a drive's root folder, your whole home folder or its own data folder, and folders with more than 20,000 files aren't indexed either. Open a smaller sub-folder instead. The chat's text search still works across the whole folder.
 - **Indexing is slow.** The pill shows the percentage and the time left. Indexing shares the GPU with the chat model, so it slows down while a reply is being written. Closing the folder pauses it; reopening resumes where it stopped.
 - **The index failed.** Click the status and choose **Retry**. To start over for that folder, choose **Rebuild index**.
@@ -155,7 +155,7 @@ The index is stored in Lattice's app data (`folder-index/`), never in your folde
 
 ## My notes don't appear as Markdown files
 
-Writing notes out as Markdown files is off by default. Turn on **Mirror notes to disk** in **Settings > General > Vault**. The first time you turn it on, Lattice writes out your existing notes. The default folder is `~/Lattice`, and **Choose** picks a different one.
+Writing notes out as Markdown files is off by default. Turn on **Mirror notes to disk** in **Settings → Storage & Backups → Vault**. The first time you turn it on, Lattice writes out your existing notes. The default folder is `~/Lattice`, and **Choose** picks a different one.
 
 To have edits you make to those files in another app flow back into Lattice, turn on **Watch for external edits**. It takes effect the next time Lattice starts.
 
@@ -163,7 +163,7 @@ To have edits you make to those files in another app flow back into Lattice, tur
 
 ## Backup and restore problems
 
-Backups are in **Settings > General > Vault**.
+Backups are in **Settings → Storage & Backups → Vault**.
 
 - **Restore… is greyed out.** Wait for indexing to finish, then restore.
 - **After restoring a local backup, things look wrong.** Quit Lattice and open it again. It can't reconnect to a restored database without a restart.
@@ -202,7 +202,7 @@ What survives:
 
 What doesn't: Lattice's copies of imported files in `~/.lattice/files/` are cleaned up the next time it starts, because nothing refers to them anymore.
 
-To get your data back, restore an off-device backup archive with **Restore from file** in **Settings > General > Vault**. Archives include your imported files. A local **Back up now** copy holds only the database. **Restore from file** appears only once off-device backup is set up on this computer. If it isn't, click **Set up encrypted backup** first. When the restore asks, enter the passphrase or recovery code of the archive you are restoring.
+To get your data back, restore an off-device backup archive with **Restore from file** in **Settings → Storage & Backups → Vault**. Archives include your imported files. A local **Back up now** copy holds only the database. **Restore from file** appears only once off-device backup is set up on this computer. If it isn't, click **Set up encrypted backup** first. When the restore asks, enter the passphrase or recovery code of the archive you are restoring.
 
 To reset only your settings, use **Reset all** at the bottom of the Settings sidebar.
 
@@ -212,10 +212,10 @@ To reset only your settings, use **Reset all** at the bottom of the Settings sid
 
 Report a bug if Lattice crashes, loses data, or a problem survives the steps above. Include:
 
-- **The Lattice version.** Find it in **Settings > General > Display**, under About.
+- **The Lattice version.** Find it in **Settings → General**, under About.
 - **Your operating system and version, and your processor** (Apple Silicon, Intel, AMD).
 - **What you did, what you expected, and what happened.**
-- **The app's diagnostics.** In **Settings > General > Logs**, use **Export logs**. Secrets are redacted, but read the file before sharing.
+- **The app's diagnostics.** In **Settings → System → Logs**, use **Export logs**. Secrets are redacted, but read the file before sharing.
 - **The engine log.** The newest `lattice.log.<date>` from the logs folder (see [the table above](#where-lattice-keeps-things)). It can contain file paths, URLs and search queries, so check it before sharing.
 - **Crash reports**, if any, from the `crashes/` folder in the app data folder.
 

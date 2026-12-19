@@ -1,13 +1,16 @@
 //! OpenTelemetry and structured tracing initialization.
 //!
 //! Provides two tracing modes:
-//! - **OTEL mode**: Exports spans via OTLP + stdout fmt + rotating file log
-//! - **Regular mode**: stdout fmt + rotating file log (no OTLP)
+//! - **OTEL mode** (opt-in `--features otel` builds only): Exports spans via OTLP + stdout fmt + rotating file log
+//! - **Regular mode** (default): stdout fmt + rotating file log (no OTLP)
 //!
 //! File logs are written to `<data_dir>/lattice/logs/` with daily rotation.
 
+#[cfg(feature = "otel")]
 use opentelemetry::{global, trace::TracerProvider, KeyValue};
+#[cfg(feature = "otel")]
 use opentelemetry_otlp::{SpanExporter, WithExportConfig};
+#[cfg(feature = "otel")]
 use opentelemetry_sdk::{trace::SdkTracerProvider, Resource};
 use std::sync::{Mutex, OnceLock};
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
@@ -17,6 +20,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 /// Global handle to the OTEL tracer provider, used for graceful shutdown.
 // global-state: the tracing subscriber is installed process-wide, so the
 // provider behind it lives as long as the process.
+#[cfg(feature = "otel")]
 static TRACER_PROVIDER: OnceLock<SdkTracerProvider> = OnceLock::new();
 
 /// Worker guards for the background log writers, owned for the process so
@@ -53,7 +57,8 @@ pub fn is_otel_enabled() -> bool {
 /// Initialize OpenTelemetry tracing with OTLP export, stdout, and file logging.
 ///
 /// Returns `Ok(true)` if OTEL was initialized, `Ok(false)` if OTEL is disabled
-/// (caller should set up regular tracing as fallback).
+/// or excluded from this build (caller should set up regular tracing as fallback).
+#[cfg(feature = "otel")]
 pub fn init_otel_tracing(
     service_name: &str,
     otlp_endpoint: Option<String>,
@@ -147,6 +152,21 @@ pub fn init_otel_tracing(
     Ok(true)
 }
 
+/// Fallback when compiled without `--features otel`: never links OTLP exporters
+/// and reports disabled so regular local logging runs instead.
+#[cfg(not(feature = "otel"))]
+pub fn init_otel_tracing(
+    _service_name: &str,
+    _otlp_endpoint: Option<String>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    if is_otel_enabled() {
+        eprintln!(
+            "[lattice] OpenTelemetry export requested, but this binary was built without the `otel` feature; rebuild with `--features otel` to enable OTLP export."
+        );
+    }
+    Ok(false)
+}
+
 /// `tokenizers` warns once per added token when it loads the Qwen3 tokenizer
 /// (IDs it expected but the file leaves implicit) — two dozen lines on every
 /// startup for a tokenizer that loads and works.
@@ -210,6 +230,7 @@ pub fn init_regular_tracing() {
 pub fn shutdown_tracing() {
     tracing::info!("Shutting down tracing");
 
+    #[cfg(feature = "otel")]
     if let Some(provider) = TRACER_PROVIDER.get() {
         // Flush any pending spans before the process exits.
         if let Err(e) = provider.shutdown() {
@@ -422,5 +443,11 @@ mod tests {
             "Log directory should end with lattice/logs: {:?}",
             dir
         );
+    }
+
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn init_otel_tracing_reports_inactive_when_feature_is_disabled() {
+        assert!(!init_otel_tracing("lattice-desktop", None).unwrap());
     }
 }

@@ -70,6 +70,9 @@ The npm entry points remain the supported shortcuts: `npm run dev`,
 `npm run build`, and `npm run build:node`. For direct invocation, use paths such
 as `bash scripts/dev/dev.sh help` or `bash scripts/build/build.sh --help`.
 Run the base-schema smoke check with `bash crates/lattice-desktop/scripts/test-migrations.sh`.
+OpenTelemetry OTLP trace export is excluded from default and release builds; opt
+in locally with `--features otel` (see
+`crates/lattice-desktop/src/infrastructure/observability/README.md`).
 
 ## Architecture conventions
 
