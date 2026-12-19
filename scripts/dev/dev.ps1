@@ -121,6 +121,7 @@ function Invoke-KillAll {
     Show-Info 'Killing llama-server sidecars...'
     Stop-ProcessesByName 'lattice-llama-server-cpu-x86_64-pc-windows-msvc',
                          'lattice-llama-server-x86_64-pc-windows-msvc',
+                         'lattice-llama-server-cpu',
                          'lattice-llama-server'
 
     Start-Sleep -Seconds 1
@@ -578,6 +579,7 @@ function Invoke-HealthCheck {
     $binaries = Join-Path $TauriDir 'binaries'
     $expected = @(
         'lattice-llama-server-aarch64-apple-darwin',
+        'lattice-llama-server-x86_64-apple-darwin',
         'lattice-llama-server-x86_64-pc-windows-msvc.exe',
         'lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe',
         'lattice-llama-server-x86_64-unknown-linux-gnu',

@@ -336,7 +336,7 @@ function Install-App {
     $exe = $null
     foreach ($dir in @((Join-Path $env:LOCALAPPDATA 'Lattice'), (Join-Path $env:LOCALAPPDATA 'Programs\Lattice'), (Join-Path $env:ProgramFiles 'Lattice'))) {
         if (-not (Test-Path $dir)) { continue }
-        $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(llama-server|uninstall)' } | Select-Object -First 1
+        $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(lattice-llama-server|uninstall)' } | Select-Object -First 1
         if ($exe) { break }
     }
     if (-not $exe) { Stop-Setup 'The installer finished but the Lattice executable was not found.' }
