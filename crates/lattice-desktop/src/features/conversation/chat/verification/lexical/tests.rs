@@ -274,6 +274,7 @@ fn the_out_of_rounds_note_is_not_a_claim() {
         super::super::super::tool_loop::OUT_OF_ROUNDS_NOTE,
         super::super::super::tool_loop::WINDOW_FULL_NOTE,
         super::super::super::tool_loop::OUT_OF_TIME_NOTE,
+        super::super::super::tool_loop::REPEATED_CALLS_NOTE,
     ] {
         let answer =
             format!("Bush beans mature within sixty days in shallow window boxes [s1].{note}");

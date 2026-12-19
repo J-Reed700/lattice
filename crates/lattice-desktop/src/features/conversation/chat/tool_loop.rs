@@ -15,6 +15,7 @@ mod loop_tests;
 mod research_notes;
 mod room;
 mod scoped_document_tools;
+mod stagnation;
 mod tool_sources;
 mod written_calls;
 
@@ -274,6 +275,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     // Why the next round has to answer, when a limit cut the round before it
     // short: the deadline passed, or the prompt no longer fit.
     let mut forced: Option<LastRound> = None;
+    let mut stagnation = stagnation::StagnationGuard::default();
     let mut condensed = 0;
     let mut iteration = first_round;
     // A reply with nothing in it is asked for once more: Claude's classifiers
@@ -339,6 +341,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                         "Condensed earlier tool results to keep researching"
                     );
                     calls.results_condensed(&notes.result_ids);
+                    stagnation.reset();
                 }
                 Ok(None) => {}
                 Err(error) if limits::ran_out(&clock, &turn_cancel) => {
@@ -645,6 +648,16 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 final_round::OUT_OF_TIME_RESULT,
             );
             forced = Some(LastRound::OutOfTime);
+        } else if forced.is_none() {
+            if let Some(hit) = stagnation.record_round(&tool_calls) {
+                warn!(
+                    conversation_id = conv_id,
+                    tool = %hit.tool,
+                    occurrences = hit.occurrences,
+                    "Model repeated identical tool calls without new progress; transitioning to answering round"
+                );
+                forced = Some(LastRound::RepeatedCalls);
+            }
         }
         names.save().await?;
         if let Some(journal) = journal {
@@ -730,6 +743,10 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 /// with a deadline of its own.
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
+
+/// The same, when the model repeated identical tool calls without new progress.
+pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
+    "\n\n_(Stopped here: the model repeated the same tool call before it finished — rewording the question or saying \"continue\" may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.
