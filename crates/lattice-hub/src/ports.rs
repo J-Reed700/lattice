@@ -7,15 +7,15 @@
 use async_trait::async_trait;
 
 use crate::domain::{
-    AcceptedChange, AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, EvidenceRef, Grant,
-    HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact, MemoryId, Passage, PassageQuery,
-    Proposal, QueueReceipt, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob,
-    TokenDigest, Trust,
+    AcceptedChange, AuditEntry, BlobDownload, BlobPresence, ClientId, ContentDigest, Cursor,
+    EvidenceRef, Grant, HubResult, ImportReceipt, ImportRequest, ListPage, ManifestEntry,
+    ManifestQuery, MemoryFact, MemoryId, Passage, PassageQuery, Proposal, QueueReceipt,
+    RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, TokenDigest, Trust,
 };
 use crate::policy::EffectiveScope;
 
-/// Incrementally readable, `Send` byte stream for staged blob uploads.
-pub type BlobStream = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+/// Incrementally readable, `Send` byte stream for staged blob uploads and downloads.
+pub use crate::domain::BlobStream;
 
 /// Hybrid passage search constrained strictly by `scope` before ranking.
 #[async_trait]
@@ -143,6 +143,34 @@ pub trait Ingestor: Send + Sync {
         scope: &EffectiveScope,
         req: ImportRequest,
     ) -> HubResult<ImportReceipt>;
+}
+
+/// Deterministic keyset-paginated reader listing readable library documents
+/// for hub → local pull sync.
+#[async_trait]
+pub trait DocumentManifest: Send + Sync {
+    /// Lists non-chat library documents permitted by `scope` ordered by
+    /// `(created_at, id)`, exposing only granted non-`Restricted` vaults.
+    async fn list_documents(
+        &self,
+        query: &ManifestQuery,
+        scope: &EffectiveScope,
+    ) -> HubResult<ListPage<ManifestEntry>>;
+}
+
+/// Scoped streaming reader serving library document blobs for pull sync.
+///
+/// Implementations must return [`crate::domain::HubError::NotFound`] if no
+/// readable non-chat document within `scope` references `sha256` (zero
+/// cross-vault existence oracle).
+#[async_trait]
+pub trait BlobReader: Send + Sync {
+    /// Opens an incremental read stream for `sha256` if permitted by `scope`.
+    async fn open_blob(
+        &self,
+        sha256: &ContentDigest,
+        scope: &EffectiveScope,
+    ) -> HubResult<BlobDownload>;
 }
 
 /// Sink for metadata-only audit entries (IDs and outcomes, never content).

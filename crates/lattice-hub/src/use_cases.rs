@@ -8,16 +8,17 @@ use std::sync::Arc;
 use chrono::Utc;
 
 use crate::domain::{
-    AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobPresence, ContentDigest, Cursor,
-    Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    MemoryFact, Passage, PassageQuery, Proposal, ProposalId, ProposalPayload, ProposalReceipt,
-    ProposalState, ProposeRequest, Provenance, QueryValidationError, QueueReason, RecallQuery,
-    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, Trust,
+    AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobDownload, BlobPresence, ContentDigest,
+    Cursor, Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId,
+    ListPage, ManifestEntry, ManifestQuery, MemoryFact, Passage, PassageQuery, Proposal,
+    ProposalId, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest, Provenance,
+    QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage, SourceRef,
+    SourceText, StagedBlob, Trust,
 };
 use crate::policy::{EffectiveScope, Import, Permit, Propose, Read, Recall, Revise, Search};
 use crate::ports::{
-    BlobStaging, BlobStream, Ingestor, MemoryRecall, MemoryWriter, PassageSearch, ProvenanceLookup,
-    ReviewQueue, SourceReader,
+    BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall, MemoryWriter,
+    PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
 };
 
 /// Executes scoped hybrid passage search.
@@ -368,5 +369,50 @@ impl ReviseMemory {
             receipt,
             QueueReason::RevisionRequiresReview,
         ))
+    }
+}
+
+/// Lists readable library documents for deterministic hub → local pull sync.
+pub struct ListManifest {
+    manifest: Arc<dyn DocumentManifest>,
+}
+
+impl ListManifest {
+    /// Wires manifest pagination to a [`DocumentManifest`] port.
+    pub fn new(manifest: Arc<dyn DocumentManifest>) -> Self {
+        Self { manifest }
+    }
+
+    /// Validates query bounds and lists documents visible under `permit`.
+    pub async fn run(
+        &self,
+        permit: Permit<Read>,
+        query: &ManifestQuery,
+    ) -> HubResult<ListPage<ManifestEntry>> {
+        query
+            .validate()
+            .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+        self.manifest.list_documents(query, permit.scope()).await
+    }
+}
+
+/// Streams a library document blob for hub → local pull sync.
+pub struct DownloadBlob {
+    reader: Arc<dyn BlobReader>,
+}
+
+impl DownloadBlob {
+    /// Wires blob downloads to a [`BlobReader`] port.
+    pub fn new(reader: Arc<dyn BlobReader>) -> Self {
+        Self { reader }
+    }
+
+    /// Opens a scoped streaming download for `sha256` under `permit`.
+    pub async fn run(
+        &self,
+        permit: Permit<Read>,
+        sha256: &ContentDigest,
+    ) -> HubResult<BlobDownload> {
+        self.reader.open_blob(sha256, permit.scope()).await
     }
 }

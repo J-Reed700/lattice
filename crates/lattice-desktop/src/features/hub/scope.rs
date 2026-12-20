@@ -162,3 +162,34 @@ pub fn decode_recall_cursor(cursor: &Cursor) -> HubResult<(String, String)> {
     }
     Ok((payload.created_at, payload.id))
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ManifestCursorPayload {
+    created_at: String,
+    id: String,
+}
+
+/// Encodes a deterministic `(created_at, id)` keyset cursor for `DocumentManifest`.
+pub fn encode_manifest_cursor(created_at: &str, id: &str) -> HubResult<Cursor> {
+    let payload = ManifestCursorPayload {
+        created_at: created_at.to_owned(),
+        id: id.to_owned(),
+    };
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|err| HubError::Internal(format!("failed to encode manifest cursor: {err}")))?;
+    Cursor::new(URL_SAFE_NO_PAD.encode(bytes))
+        .map_err(|err| HubError::Internal(format!("encoded manifest cursor is invalid: {err}")))
+}
+
+/// Decodes and validates a `DocumentManifest` cursor.
+pub fn decode_manifest_cursor(cursor: &Cursor) -> HubResult<(String, String)> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(cursor.as_str())
+        .map_err(|_| HubError::InvalidCursor)?;
+    let payload: ManifestCursorPayload =
+        serde_json::from_slice(&bytes).map_err(|_| HubError::InvalidCursor)?;
+    if payload.created_at.trim().is_empty() || payload.id.trim().is_empty() {
+        return Err(HubError::InvalidCursor);
+    }
+    Ok((payload.created_at, payload.id))
+}

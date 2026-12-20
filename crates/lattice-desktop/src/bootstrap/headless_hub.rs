@@ -4,6 +4,7 @@
 //! so `bin/lattice-hub` satisfies the `container-import` architecture rule.
 
 use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
+use crate::features::hub::pull_sync::HubPullSyncJobHandler;
 use crate::features::hub::uplink::{
     EnvOrFileTokenProvider, HubUplinkJobHandler, SpokeTokenProvider,
 };
@@ -45,7 +46,8 @@ pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String>
     Ok(id)
 }
 
-/// Registers the durable `hub.uplink` and `hub.memory_forward` job handlers on `container.jobs()`.
+/// Registers the durable `hub.uplink`, `hub.memory_forward`, and `hub.pull_sync`
+/// job handlers on `container.jobs()`.
 pub async fn register_hub_uplink_job(container: &Container, instance_id: InstanceId) {
     let tokens: Arc<dyn SpokeTokenProvider> = Arc::new(EnvOrFileTokenProvider);
     let uplink_handler = Arc::new(HubUplinkJobHandler::new(
@@ -56,6 +58,12 @@ pub async fn register_hub_uplink_job(container: &Container, instance_id: Instanc
     let memory_handler = Arc::new(HubMemoryForwardJobHandler::new(
         container.database().clone(),
         instance_id,
+        Arc::clone(&tokens),
+    ));
+    let pull_sync_handler = Arc::new(HubPullSyncJobHandler::new(
+        container.database().clone(),
+        Arc::clone(container.indexing.content_storage()),
+        container.core.data_dir().clone(),
         tokens,
     ));
     let failures = container
@@ -63,6 +71,7 @@ pub async fn register_hub_uplink_job(container: &Container, instance_id: Instanc
         .register_all(vec![
             uplink_handler.registration(),
             memory_handler.registration(),
+            pull_sync_handler.registration(),
         ])
         .await;
     for failure in failures {
