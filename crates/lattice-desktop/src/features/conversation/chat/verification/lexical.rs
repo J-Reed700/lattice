@@ -567,6 +567,7 @@ fn is_claim_candidate(sentence: &str) -> bool {
         super::super::tool_loop::OUT_OF_ROUNDS_NOTE,
         super::super::tool_loop::WINDOW_FULL_NOTE,
         super::super::tool_loop::OUT_OF_TIME_NOTE,
+        super::super::tool_loop::REPEATED_CALLS_NOTE,
     ]
     .into_iter()
     .any(|note| unwrapped.starts_with(app_note(note)))
