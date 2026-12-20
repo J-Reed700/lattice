@@ -74,7 +74,7 @@ The first time Lattice opens, it suggests a chat model and an embedding model th
 - **Not enough space.** The setup dialog says "Not enough free disk" with the space needed. Models are stored in `~/.cache/lattice/models/`, so the space has to be free on the drive that holds your home folder.
 - **The download stops or fails.** Check your connection and retry from **Settings → Models & AI → Catalog**. If the error mentions a rate limit, Hugging Face is throttling downloads. Wait a minute and retry.
 - **A model in the catalog needs a token.** Some models on Hugging Face are gated. Create a token on Hugging Face and paste it in the **Hugging Face** section of **Settings → Models & AI → Catalog**.
-- **You skipped setup.** Open **Settings → Models & AI → Catalog**, download a chat model and an embedding model, then give each its role in **Settings → Models & AI → Models & Roles** (Set as Chat, Set as Embedding).
+- **You skipped setup.** Open **Settings → Models & AI → Catalog**, download a chat model and an embedding model, then give each its role in **Settings → Models & AI → Models & Roles**: open the row's **Configure model** menu and switch on **Chat** or **Embedding**.
 
 ---
 
@@ -82,17 +82,17 @@ The first time Lattice opens, it suggests a chat model and an embedding model th
 
 Start with the notice Lattice shows in the chat:
 
-- **"No chat model yet."** Download a chat model in **Settings → Models & AI → Catalog** and set it as Chat in **Settings → Models & AI → Models & Roles**.
+- **"No chat model yet."** Download a chat model in **Settings → Models & AI → Catalog** and switch on its **Chat** role in **Settings → Models & AI → Models & Roles**.
 - **"Chat model is downloading…"** Wait for the download to finish.
 - **"Warming up the model…"** The local engine is loading the model. A large model can take a while on first use.
 - **"The chat model didn't load."** Use **Open model settings** and try again. If it fails again, try a smaller model.
 
-**Check the provider.** In **Settings → Models & AI → Connections**:
+**Check the default chat source.** In **Settings → Models & AI → Connections**:
 
-- **Auto** tries the built-in engine, then a llama.cpp server, then Ollama.
-- **Local only** uses only models running inside Lattice.
-- **OpenAI-compatible / llama.cpp** or **Ollama** use a server you run yourself. Check the server URL and authentication method, and test the connection.
-- **OpenAI**, **Anthropic**, or **Google Gemini** need an API key, which Lattice stores in your system keychain.
+- **Auto — local first, then self-hosted server** tries the built-in engine, then your self-hosted server.
+- **On this computer only** uses only models running inside Lattice.
+- **Self-hosted server** uses a server you run yourself, with the **OpenAI-compatible** or **Ollama** API format. Check the server URL and authentication method, and test the connection.
+- **OpenAI**, **Anthropic**, or **Google** need an API key, which Lattice stores in your system keychain.
 
 **"The bundled lattice-llama-server can't run on this machine."** Lattice runs local models with a llama.cpp engine that ships with the app. The message ends with what to do:
 
@@ -102,7 +102,7 @@ Start with the notice Lattice shows in the chat:
 
 **The answer stops partway.** In **Settings → Models & AI → Tuning**, **Stall timeout** is how many seconds a reply may go silent before Lattice treats it as dead. It doesn't cap total answer time. Raise it on slow hardware or with a slow remote server.
 
-**The model runs out of memory, or falls back to the CPU.** A downloaded model loads with the largest window it was trained for unless you set a smaller one. Set one in the model's **Configure model** menu in **Settings → Models & AI → Models & Roles**, or set **Default context window** on that page for every model. Otherwise, choose a smaller model.
+**The model runs out of memory, or falls back to the CPU.** A downloaded model loads with the largest window that fits your computer's memory when it starts, up to the window it was trained for, unless you set one. Set one in the model's **Configure model** menu in **Settings → Models & AI → Models & Roles**, or set **Default context window** on that page for every model. Otherwise, choose a smaller model.
 
 ---
 
@@ -118,7 +118,7 @@ Start with the notice Lattice shows in the chat:
 
 - **Check the space.** A conversation in a space searches only the documents in that space. Move the document into the space, or ask from a conversation in the right space.
 - **Make sure the document finished importing.** Recently added files need to finish indexing before they can be found. Check **Import > History** for failures.
-- **Make sure an embedding model is active.** Searching by meaning needs one (**Settings → Models & AI → Models & Roles**, Set as Embedding). On the Search page, try **Keyword** mode to check whether the text is there at all.
+- **Make sure an embedding model is active.** Searching by meaning needs one: switch on a model's **Embedding** role in its **Configure model** menu on **Settings → Models & AI → Models & Roles**. On the Search page, try **Keyword** mode to check whether the text is there at all.
 - **Ask for your documents explicitly.** Type `/docs` or use the **Your documents** chip so every answer searches your library.
 - **No utility model.** Without one, Lattice uses basic query planning. Setting a small model as Utility in **Settings → Models & AI → Models & Roles** improves how questions are turned into searches.
 

@@ -73,13 +73,15 @@ Only these things, and only when you use them:
 
 - **Model downloads** from Hugging Face. If you save a Hugging Face token, it's sent to Hugging Face with your downloads.
 - **URL imports.** Lattice fetches the page you asked for.
-- **Web search and Wikipedia** in Chat. These run only when you turn them on for a turn (`/web`, `/wiki`, or their chips). Web search queries go to DuckDuckGo and the pages it finds. Wikipedia queries go to wikipedia.org.
-- **Cloud models.** If you set the chat provider to OpenAI, Anthropic, or Google Gemini, your prompts and the passages retrieved from your library are sent to that provider.
+- **Web search and Wikipedia** in Chat. These run only when you turn them on for a turn (`/web`, `/wiki`, or their chips). Web search sends its queries to the finders switched on in **Settings → Search & Indexing → Web Sources**, then reads the pages they find. Finders include web search engines such as DuckDuckGo, scholarly indexes, package registries, code hosts and other public sources. The ones that need no key are on by default. Brave, Tavily and Exa stay off until you add a key, SearXNG until you set your own instance, and Crossref and Unpaywall until you enter a contact email, which is sent to them. Wikipedia queries go to wikipedia.org.
+- **Studio research.** Preparing and checking Studio outlines and lessons can search the web the same way to find references, and reads the pages it picks.
+- **Internet Archive.** When a page won't load, Lattice asks archive.org for a saved copy, which sends it the page's address. This is on by default. Turn off **Read pages from the Internet Archive** in **Settings → Search & Indexing → Web Sources** to stop it.
+- **Cloud models.** If you choose OpenAI, Anthropic, or Google as a chat source, your prompts and the passages retrieved from your library are sent to that provider.
 - **Your own servers.** A llama.cpp, Ollama, or OpenAI-compatible server you point Lattice at, and any custom tools you add in **Settings → Models & AI → Tools**.
 - **Code hosts.** Only if you add a GitHub or GitLab host and a token in **Review**. Lattice then asks that host for the pull or merge requests you open, and sends what you choose to publish: comments, replies and reviews. The token stays in your keychain. Avatars are fetched by Lattice, and pictures in a description only when you press **Load images**. With a cloud model, a review chat sends that turn's prompt and what the chat reads to the provider, like any chat.
 - **Update checks**, only when you click **Check for updates**.
 
-**Settings → System → Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data. Default and release builds also exclude OpenTelemetry exporters (`--features otel` is an opt-in developer build flag).
+**Settings → System → Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data. OpenTelemetry trace export is a developer tool. It runs only if `OTEL_ENABLED=true` or `OTEL_TRACES_EXPORTER=otlp` is set when Lattice starts, and releases after 1.0.0-r18 don't include it at all.
 
 ### Where is my data stored?
 
