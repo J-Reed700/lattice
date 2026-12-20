@@ -7,6 +7,7 @@ pub mod ids;
 pub mod ingest;
 pub mod proposal;
 pub mod records;
+pub mod sync;
 
 pub use access::{
     Capability, CapabilityIter, CapabilitySet, Grant, GrantBuilder, GrantError,
@@ -38,4 +39,8 @@ pub use records::{
     RecallQuery, SearchPage, SourceRef, SourceText, Validity, DEFAULT_RECALL_LIMIT,
     DEFAULT_REQUEST_TIMEOUT, DEFAULT_SEARCH_LIMIT, MAX_CURSOR_BYTES, MAX_QUERY_CHARS,
     MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
+};
+pub use sync::{
+    BlobDownload, BlobStream, ManifestEntry, ManifestQuery, VaultSummary, DEFAULT_MANIFEST_LIMIT,
+    MAX_MANIFEST_LIMIT,
 };

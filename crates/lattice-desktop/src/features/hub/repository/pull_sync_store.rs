@@ -1,0 +1,690 @@
+//! SQLite persistence for resumable hub -> local pull sync state, monotonic
+//! vault reconciliation, document deduplication/adoption, and the
+//! `hub_pulled_memories` relational idempotency ledger.
+
+pub use super::pull_sync_memory::{reconcile_memory_page, reconcile_memory_page_tx};
+use crate::features::hub::scope::sensitivity_rank;
+use chrono::Utc;
+use lattice_core::shared::persistence::{Database, WriteTx};
+use lattice_hub::domain::{HubError, HubResult, Sensitivity, Trust};
+use sqlx::Row;
+use std::str::FromStr;
+
+/// Remote vault metadata carried inside a manifest page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteVaultSummary {
+    pub id: String,
+    pub name: String,
+    pub sensitivity: Sensitivity,
+}
+
+/// Remote document metadata carried inside a manifest page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteManifestDoc {
+    pub document_id: String,
+    pub sha256: String,
+    pub filename: String,
+    pub title: String,
+    pub mime_type: Option<String>,
+    pub source_url: Option<String>,
+    pub size_bytes: u64,
+    pub vaults: Vec<RemoteVaultSummary>,
+    pub provenance_instance: String,
+    pub provenance_client: Option<String>,
+    pub provenance_trust: Trust,
+    pub provenance_observed_at: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Remote memory fact carried inside a `recall` page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMemoryFact {
+    pub id: String,
+    pub statement: String,
+    pub kind: String,
+    /// `"personal"` or `"space"`.
+    pub scope_kind: String,
+    pub vault_id: Option<String>,
+    pub valid_from: Option<String>,
+    pub valid_until: Option<String>,
+    pub verified_at: Option<String>,
+}
+
+/// Snapshot of the singleton `hub_pull_sync_state` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullSyncState {
+    pub hub_url: Option<String>,
+    pub hub_instance_id: Option<String>,
+    pub state: String,
+    pub doc_cursor: Option<String>,
+    pub docs_complete: bool,
+    pub memory_cursor: Option<String>,
+    pub memories_complete: bool,
+    pub disconnect_on_complete: bool,
+    pub docs_synced: u64,
+    pub docs_deduped: u64,
+    pub memories_synced: u64,
+    pub memories_deduped: u64,
+    pub last_error: Option<String>,
+}
+
+/// Counts produced by reconciling one memory recall page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryPageCounts {
+    pub synced: u64,
+    pub deduped: u64,
+}
+
+/// Metadata required to commit a newly downloaded blob into SQLite.
+#[derive(Debug, Clone)]
+pub struct CommitPulledDocumentParams {
+    pub local_document_id: String,
+    pub library_path: String,
+    pub doc: RemoteManifestDoc,
+}
+
+const fn trust_as_str(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Owner => "owner",
+        Trust::Client => "client",
+        Trust::Untrusted => "untrusted",
+    }
+}
+
+fn sensitivity_from_rank(rank: i64) -> Sensitivity {
+    match rank {
+        0 => Sensitivity::Public,
+        1 => Sensitivity::Personal,
+        2 => Sensitivity::Sensitive,
+        _ => Sensitivity::Restricted,
+    }
+}
+
+/// Reads the singleton pull-sync checkpoint row.
+pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    let row = sqlx::query(
+        "SELECT hub_url, hub_instance_id, state, doc_cursor, docs_complete, \
+                memory_cursor, memories_complete, disconnect_on_complete, \
+                docs_synced, docs_deduped, memories_synced, memories_deduped, last_error \
+         FROM hub_pull_sync_state WHERE id = 1",
+    )
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to load pull sync state: {err}")))?;
+    read.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
+
+    let Some(row) = row else {
+        return Ok(PullSyncState {
+            hub_url: None,
+            hub_instance_id: None,
+            state: "idle".to_owned(),
+            doc_cursor: None,
+            docs_complete: false,
+            memory_cursor: None,
+            memories_complete: false,
+            disconnect_on_complete: false,
+            docs_synced: 0,
+            docs_deduped: 0,
+            memories_synced: 0,
+            memories_deduped: 0,
+            last_error: None,
+        });
+    };
+
+    Ok(PullSyncState {
+        hub_url: row.get("hub_url"),
+        hub_instance_id: row.get("hub_instance_id"),
+        state: row.get("state"),
+        doc_cursor: row.get("doc_cursor"),
+        docs_complete: row.get::<i64, _>("docs_complete") != 0,
+        memory_cursor: row.get("memory_cursor"),
+        memories_complete: row.get::<i64, _>("memories_complete") != 0,
+        disconnect_on_complete: row.get::<i64, _>("disconnect_on_complete") != 0,
+        docs_synced: u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
+        docs_deduped: u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
+        memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
+        memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
+        last_error: row.get("last_error"),
+    })
+}
+
+/// Initializes a fresh pull-sync pass or resumes an interrupted pass for the
+/// exact same `hub_url`.
+pub async fn begin_or_resume_sync(
+    db: &Database,
+    hub_url: &str,
+    disconnect_on_complete: bool,
+) -> HubResult<PullSyncState> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let existing = sqlx::query(
+        "SELECT hub_url, hub_instance_id, state, doc_cursor, docs_complete, \
+                memory_cursor, memories_complete, disconnect_on_complete, \
+                docs_synced, docs_deduped, memories_synced, memories_deduped \
+         FROM hub_pull_sync_state WHERE id = 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to load sync state: {err}")))?;
+
+    let resume = existing.as_ref().is_some_and(|row| {
+        let prev_url: Option<String> = row.get("hub_url");
+        let prev_state: String = row.get("state");
+        prev_url.as_deref() == Some(hub_url) && matches!(prev_state.as_str(), "running" | "failed")
+    });
+
+    let next_state = if let (true, Some(row)) = (resume, existing) {
+        sqlx::query(
+            "UPDATE hub_pull_sync_state \
+             SET state = 'running', disconnect_on_complete = ?, last_error = NULL, updated_at = ? \
+             WHERE id = 1",
+        )
+        .bind(i64::from(disconnect_on_complete))
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to resume sync state: {err}")))?;
+
+        PullSyncState {
+            hub_url: Some(hub_url.to_owned()),
+            hub_instance_id: row.get("hub_instance_id"),
+            state: "running".to_owned(),
+            doc_cursor: row.get("doc_cursor"),
+            docs_complete: row.get::<i64, _>("docs_complete") != 0,
+            memory_cursor: row.get("memory_cursor"),
+            memories_complete: row.get::<i64, _>("memories_complete") != 0,
+            disconnect_on_complete,
+            docs_synced: u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
+            docs_deduped: u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
+            memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
+            memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
+            last_error: None,
+        }
+    } else {
+        sqlx::query(
+            "UPDATE hub_pull_sync_state \
+             SET hub_url = ?, hub_instance_id = NULL, state = 'running', \
+                 doc_cursor = NULL, docs_complete = 0, \
+                 memory_cursor = NULL, memories_complete = 0, \
+                 disconnect_on_complete = ?, \
+                 docs_synced = 0, docs_deduped = 0, \
+                 memories_synced = 0, memories_deduped = 0, \
+                 last_error = NULL, started_at = ?, updated_at = ?, completed_at = NULL \
+             WHERE id = 1",
+        )
+        .bind(hub_url)
+        .bind(i64::from(disconnect_on_complete))
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to start sync state: {err}")))?;
+
+        PullSyncState {
+            hub_url: Some(hub_url.to_owned()),
+            hub_instance_id: None,
+            state: "running".to_owned(),
+            doc_cursor: None,
+            docs_complete: false,
+            memory_cursor: None,
+            memories_complete: false,
+            disconnect_on_complete,
+            docs_synced: 0,
+            docs_deduped: 0,
+            memories_synced: 0,
+            memories_deduped: 0,
+            last_error: None,
+        }
+    };
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit sync state tx: {err}")))?;
+    Ok(next_state)
+}
+
+/// Pins the remote `hub_instance_id` on the current sync pass, failing if the
+/// server identity changed mid-sync.
+pub async fn record_hub_instance_id(db: &Database, hub_instance_id: &str) -> HubResult<()> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT hub_instance_id FROM hub_pull_sync_state WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to read hub_instance_id: {err}")))?
+            .flatten();
+
+    if let Some(ref prev) = existing {
+        if prev != hub_instance_id {
+            return Err(HubError::InvalidQuery(format!(
+                "hub instance identity changed mid-sync (expected {prev}, got {hub_instance_id})"
+            )));
+        }
+    } else {
+        sqlx::query(
+            "UPDATE hub_pull_sync_state SET hub_instance_id = ?, updated_at = ? WHERE id = 1",
+        )
+        .bind(hub_instance_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to record hub_instance_id: {err}")))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit hub_instance_id tx: {err}")))?;
+    Ok(())
+}
+
+/// Upserts missing vaults and enforces **monotonic sensitivity** (an existing
+/// local space's sensitivity is NEVER downgraded).
+pub async fn reconcile_vaults_tx(
+    tx: &mut WriteTx,
+    vaults: &[RemoteVaultSummary],
+    now: &str,
+) -> HubResult<()> {
+    for vault in vaults {
+        let incoming_rank = sensitivity_rank(vault.sensitivity);
+        let existing_raw: Option<String> =
+            sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
+                .bind(&vault.id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|err| HubError::Internal(format!("failed to check local space: {err}")))?;
+
+        match existing_raw {
+            None => {
+                let unique_name = resolve_unique_space_name_tx(tx, &vault.name, &vault.id).await?;
+                sqlx::query(
+                    "INSERT INTO conversation_spaces \
+                        (id, name, sensitivity, created_at, updated_at) \
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(&vault.id)
+                .bind(&unique_name)
+                .bind(vault.sensitivity.as_str())
+                .bind(now)
+                .bind(now)
+                .execute(&mut **tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to create local space: {err}"))
+                })?;
+            }
+            Some(ref current_raw) => {
+                let current_rank = Sensitivity::from_str(current_raw)
+                    .map(sensitivity_rank)
+                    .unwrap_or(3);
+                let effective = sensitivity_from_rank(current_rank.max(incoming_rank));
+                if effective.as_str() != current_raw.as_str() {
+                    sqlx::query(
+                        "UPDATE conversation_spaces SET sensitivity = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(effective.as_str())
+                    .bind(now)
+                    .bind(&vault.id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|err| {
+                        HubError::Internal(format!("failed to update space sensitivity: {err}"))
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks if a non-chat document with `sha256` already exists locally. If so,
+/// reconciles its vaults, memberships, and provenance atomically in one write
+/// tx and returns `Some(local_document_id)` (zero network blob download).
+pub async fn reconcile_existing_document_by_sha(
+    db: &Database,
+    doc: &RemoteManifestDoc,
+) -> HubResult<Option<String>> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let existing_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM documents WHERE owner_conversation_id IS NULL AND checksum = ? LIMIT 1",
+    )
+    .bind(&doc.sha256)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to check local document: {err}")))?;
+
+    let Some(local_id) = existing_id else {
+        tx.commit()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to commit read check tx: {err}")))?;
+        return Ok(None);
+    };
+
+    reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
+    link_document_vaults_and_provenance_tx(&mut tx, &local_id, doc).await?;
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit doc dedup tx: {err}")))?;
+    Ok(Some(local_id))
+}
+
+/// Commits a newly downloaded document, its vault memberships (with monotonic
+/// sensitivity), and provenance in **one** SQLite write transaction.
+///
+/// The caller must hold a `BlobLease` until this function returns. Returns
+/// `(local_document_id, was_inserted)` (`false` if a concurrent path inserted
+/// the same checksum first).
+pub async fn commit_pulled_document(
+    db: &Database,
+    params: &CommitPulledDocumentParams,
+) -> HubResult<(String, bool)> {
+    let now = Utc::now().to_rfc3339();
+    let doc = &params.doc;
+    let size_i64 = i64::try_from(doc.size_bytes)
+        .map_err(|_| HubError::Internal("document size overflows i64".into()))?;
+    let source_type = if doc
+        .source_url
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+    {
+        "web"
+    } else {
+        "local"
+    };
+    let file_type = std::path::Path::new(&doc.filename)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase);
+
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
+
+    let existing_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM documents WHERE owner_conversation_id IS NULL AND (checksum = ? OR file_path = ?) LIMIT 1",
+    )
+    .bind(&doc.sha256)
+    .bind(&params.library_path)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to recheck local document: {err}")))?;
+
+    let (local_id, inserted) = if let Some(id) = existing_id {
+        link_document_vaults_and_provenance_tx(&mut tx, &id, doc).await?;
+        (id, false)
+    } else {
+        sqlx::query(
+            "INSERT INTO documents \
+                (id, file_path, file_name, file_type, mime_type, size_bytes, \
+                 modified_at, indexed_at, checksum, status, created_at, updated_at, \
+                 source_type, canonical_url, owner_conversation_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)",
+        )
+        .bind(&params.local_document_id)
+        .bind(&params.library_path)
+        .bind(&doc.filename)
+        .bind(file_type.as_deref())
+        .bind(doc.mime_type.as_deref())
+        .bind(size_i64)
+        .bind(&doc.updated_at)
+        .bind(&now)
+        .bind(&doc.sha256)
+        .bind(&doc.created_at)
+        .bind(&doc.updated_at)
+        .bind(source_type)
+        .bind(doc.source_url.as_deref())
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to insert pulled document: {err}")))?;
+
+        link_document_vaults_and_provenance_tx(&mut tx, &params.local_document_id, doc).await?;
+        (params.local_document_id.clone(), true)
+    };
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit pulled doc tx: {err}")))?;
+    Ok((local_id, inserted))
+}
+
+async fn link_document_vaults_and_provenance_tx(
+    tx: &mut WriteTx,
+    local_document_id: &str,
+    doc: &RemoteManifestDoc,
+) -> HubResult<()> {
+    for vault in &doc.vaults {
+        sqlx::query(
+            "INSERT OR IGNORE INTO document_space_memberships (document_id, space_id) \
+             VALUES (?, ?)",
+        )
+        .bind(local_document_id)
+        .bind(&vault.id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to link pulled doc vault: {err}")))?;
+    }
+
+    sqlx::query(
+        "INSERT OR IGNORE INTO document_provenance \
+            (document_id, instance_id, client_id, trust, observed_at) \
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(local_document_id)
+    .bind(&doc.provenance_instance)
+    .bind(doc.provenance_client.as_deref())
+    .bind(trust_as_str(doc.provenance_trust))
+    .bind(&doc.provenance_observed_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to insert pulled doc provenance: {err}")))?;
+
+    Ok(())
+}
+
+/// Persists document manifest cursor progress and updated doc counters.
+pub async fn save_doc_progress(
+    db: &Database,
+    doc_cursor: Option<&str>,
+    docs_complete: bool,
+    docs_synced_delta: u64,
+    docs_deduped_delta: u64,
+) -> HubResult<()> {
+    let now = Utc::now().to_rfc3339();
+    let synced_i64 = i64::try_from(docs_synced_delta).unwrap_or(i64::MAX);
+    let deduped_i64 = i64::try_from(docs_deduped_delta).unwrap_or(i64::MAX);
+
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    sqlx::query(
+        "UPDATE hub_pull_sync_state \
+         SET doc_cursor = ?, docs_complete = ?, \
+             docs_synced = docs_synced + ?, docs_deduped = docs_deduped + ?, \
+             updated_at = ? \
+         WHERE id = 1",
+    )
+    .bind(doc_cursor)
+    .bind(i64::from(docs_complete))
+    .bind(synced_i64)
+    .bind(deduped_i64)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to save doc sync progress: {err}")))?;
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit doc sync progress: {err}")))?;
+    Ok(())
+}
+
+/// Returns `base_name` if unused in `conversation_spaces`, otherwise appends
+/// a deterministic short `vault_id` suffix so distinct space IDs never collide
+/// on `conversation_spaces.name UNIQUE`.
+pub(super) async fn resolve_unique_space_name_tx(
+    tx: &mut WriteTx,
+    base_name: &str,
+    vault_id: &str,
+) -> HubResult<String> {
+    let trimmed = base_name.trim();
+    let candidate_base = if trimmed.is_empty() {
+        vault_id
+    } else {
+        trimmed
+    };
+    let first_exists: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE name = ? LIMIT 1")
+            .bind(candidate_base)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to check space name: {err}")))?;
+    if first_exists.is_none() {
+        return Ok(candidate_base.to_owned());
+    }
+
+    let short_id: String = vault_id.chars().take(8).collect();
+    let mut attempt = 1usize;
+    loop {
+        let candidate = if attempt == 1 {
+            format!("{candidate_base} ({short_id})")
+        } else {
+            format!("{candidate_base} ({short_id}-{attempt})")
+        };
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE name = ? LIMIT 1")
+                .bind(&candidate)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|err| HubError::Internal(format!("failed to check space name: {err}")))?;
+        if exists.is_none() {
+            return Ok(candidate);
+        }
+        attempt = attempt.saturating_add(1);
+    }
+}
+
+/// Atomically marks pull sync completed (only when BOTH `docs_complete` and
+/// `memories_complete` are true) and, when `disconnect_on_complete` is set,
+/// transitions `hub_spoke_settings` back to `role = 'hub', memory_forwarding = 'off'`
+/// inside **one** SQLite write transaction.
+pub async fn complete_sync_and_maybe_disconnect(
+    db: &Database,
+    disconnect_on_complete: bool,
+) -> HubResult<PullSyncState> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let row = sqlx::query(
+        "SELECT hub_url, hub_instance_id, doc_cursor, docs_complete, \
+                memory_cursor, memories_complete, disconnect_on_complete, \
+                docs_synced, docs_deduped, memories_synced, memories_deduped \
+         FROM hub_pull_sync_state WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to verify sync completion: {err}")))?;
+
+    let docs_complete = row.get::<i64, _>("docs_complete") != 0;
+    let memories_complete = row.get::<i64, _>("memories_complete") != 0;
+    if !docs_complete || !memories_complete {
+        return Err(HubError::Internal(
+            "refusing to finalize pull sync before both documents and memories complete".into(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE hub_pull_sync_state \
+         SET state = 'completed', disconnect_on_complete = ?, last_error = NULL, \
+             updated_at = ?, completed_at = ? \
+         WHERE id = 1",
+    )
+    .bind(i64::from(disconnect_on_complete))
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to mark pull sync completed: {err}")))?;
+
+    if disconnect_on_complete {
+        sqlx::query(
+            "UPDATE hub_spoke_settings \
+             SET role = 'hub', memory_forwarding = 'off', updated_at = ? \
+             WHERE id = 1",
+        )
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to disconnect spoke mode: {err}")))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit sync completion tx: {err}")))?;
+
+    Ok(PullSyncState {
+        hub_url: row.get("hub_url"),
+        hub_instance_id: row.get("hub_instance_id"),
+        state: "completed".to_owned(),
+        doc_cursor: row.get("doc_cursor"),
+        docs_complete: true,
+        memory_cursor: row.get("memory_cursor"),
+        memories_complete: true,
+        disconnect_on_complete,
+        docs_synced: u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
+        docs_deduped: u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
+        memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
+        memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
+        last_error: None,
+    })
+}
+
+/// Marks the active pull sync as `'failed'` while preserving cursors and
+/// keeping `hub_spoke_settings.role` untouched so safe resume is guaranteed.
+pub async fn mark_sync_failed(db: &Database, error_message: &str) -> HubResult<()> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    sqlx::query(
+        "UPDATE hub_pull_sync_state \
+         SET state = 'failed', last_error = ?, updated_at = ? \
+         WHERE id = 1",
+    )
+    .bind(error_message)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to record pull sync failure: {err}")))?;
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit sync failure tx: {err}")))?;
+    Ok(())
+}

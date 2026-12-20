@@ -12,12 +12,12 @@ use chrono::{Duration, Utc};
 use lattice_hub::domain::{
     AcceptanceDecision, AcceptanceRules, Capability, CapabilitySet, ClientId, ContentDigest,
     Cursor, Denied, ErrorCode, EvidenceRef, FactKind, FactScope, Grant, GrantError,
-    GrantableSensitivity, ImportFilename, MemoryId, OperationId, PassageQuery, Principal,
-    ProposalId, ProposalValidationError, ProposeRequest, QueryValidationError, QueueReason,
-    RecallQuery, ReviseRequest, RevisionAction, Sensitivity, TokenDigest, Trust, Validity, VaultId,
-    VaultSelector, MAX_CURSOR_BYTES, MAX_EVIDENCE_REFS, MAX_FILENAME_BYTES,
-    MAX_MEMORY_STATEMENT_BYTES, MAX_OPERATION_ID_BYTES, MAX_QUERY_CHARS, MAX_RECALL_LIMIT,
-    MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
+    GrantableSensitivity, ImportFilename, ManifestQuery, MemoryId, OperationId, PassageQuery,
+    Principal, ProposalId, ProposalValidationError, ProposeRequest, QueryValidationError,
+    QueueReason, RecallQuery, ReviseRequest, RevisionAction, Sensitivity, TokenDigest, Trust,
+    Validity, VaultId, VaultSelector, VaultSummary, MAX_CURSOR_BYTES, MAX_EVIDENCE_REFS,
+    MAX_FILENAME_BYTES, MAX_MANIFEST_LIMIT, MAX_MEMORY_STATEMENT_BYTES, MAX_OPERATION_ID_BYTES,
+    MAX_QUERY_CHARS, MAX_RECALL_LIMIT, MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
 };
 use lattice_hub::policy::{Import, Policy, Propose, Read, Recall, Revise, Search};
 
@@ -1012,4 +1012,34 @@ fn revise_policy_requires_read_ceiling_and_non_empty_write_vaults() {
     );
     assert!(permit.scope().include_personal_memory());
     assert_eq!(permit.scope().vaults(), &VaultSelector::all());
+}
+
+#[test]
+fn manifest_query_bounds_and_vault_summary_reject_restricted() {
+    assert_eq!(
+        ManifestQuery::new(VaultSelector::all())
+            .with_limit(0)
+            .validate(),
+        Err(QueryValidationError::ZeroLimit)
+    );
+    assert_eq!(
+        ManifestQuery::new(VaultSelector::all())
+            .with_limit(MAX_MANIFEST_LIMIT + 1)
+            .validate(),
+        Err(QueryValidationError::LimitTooLarge {
+            requested: MAX_MANIFEST_LIMIT + 1,
+            max: MAX_MANIFEST_LIMIT,
+        })
+    );
+    assert!(ManifestQuery::new(VaultSelector::all())
+        .with_limit(MAX_MANIFEST_LIMIT)
+        .validate()
+        .is_ok());
+
+    let valid_json = r#"{"id":"v-1","name":"Notes","sensitivity":"personal"}"#;
+    let parsed: VaultSummary = serde_json::from_str(valid_json).unwrap();
+    assert_eq!(parsed.sensitivity, GrantableSensitivity::PERSONAL);
+
+    let restricted_json = r#"{"id":"v-2","name":"Secrets","sensitivity":"restricted"}"#;
+    assert!(serde_json::from_str::<VaultSummary>(restricted_json).is_err());
 }

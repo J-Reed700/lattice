@@ -7,30 +7,38 @@
 //! 3. On `200` (deduplicated) or successful `PUT`: call `POST <hub>/mcp` JSON-RPC
 //!    `tools/call` `import` with metadata and parse `ImportReceipt`.
 
+use crate::features::hub::repository::pull_sync_store::{
+    RemoteManifestDoc, RemoteMemoryFact, RemoteVaultSummary,
+};
 use futures::stream::try_unfold;
 use lattice_hub::domain::{
-    ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, BLOB_STREAM_BUFFER_BYTES,
+    ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, Sensitivity, Trust,
+    BLOB_STREAM_BUFFER_BYTES,
 };
 use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{redirect, Client, Response, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::str::FromStr;
 use std::time::Duration;
 use thiserror::Error;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use zeroize::Zeroizing;
 
 /// Connect timeout applied to spoke-to-hub requests.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Per-request transfer timeout for HEAD/MCP calls and streaming PUT uploads.
+/// Per-request transfer timeout for HEAD/MCP calls and streaming PUT/GET transfers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 /// Protocol version negotiated with the hub over Streamable HTTP.
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 /// Maximum HTTP JSON-RPC / error response body read into memory (matches the
 /// 1 MiB MCP Streamable HTTP body bound and guards against misbehaving proxies).
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+/// Maximum HTTP manifest page JSON body read into memory (4 MiB protocol bound
+/// sized for `MAX_MANIFEST_LIMIT = 200` metadata entries).
+const MAX_MANIFEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Errors returned by [`SpokeHttpClient`].
 #[derive(Debug, Error)]
@@ -92,6 +100,21 @@ pub struct SpokeRememberOutcome {
     pub already_existed: bool,
     /// Optional queue reason returned by the hub.
     pub queue_reason: Option<String>,
+}
+
+/// One page returned by `GET /v1/sync/documents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteManifestPage {
+    pub hub_instance_id: String,
+    pub items: Vec<RemoteManifestDoc>,
+    pub next_cursor: Option<String>,
+}
+
+/// One page returned by `tools/call` `recall`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRecallPage {
+    pub items: Vec<RemoteMemoryFact>,
+    pub next_cursor: Option<String>,
 }
 
 /// HTTP client pushing local spoke files to a hub without loading them into RAM.
@@ -526,6 +549,212 @@ impl SpokeHttpClient {
             deduplicated,
         })
     }
+
+    /// Fetches one keyset-paginated document manifest page (`GET /v1/sync/documents`).
+    pub async fn fetch_manifest_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<RemoteManifestPage, SpokeError> {
+        let mut url = self.endpoint("/v1/sync/documents")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("limit", &limit.to_string());
+            if let Some(cur) = cursor {
+                pairs.append_pair("cursor", cur);
+            }
+        }
+        let auth = build_auth_header(&self.token)?;
+        let resp = self
+            .http
+            .get(url)
+            .header(AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::Forbidden(body));
+            }
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                });
+            }
+        }
+
+        let raw_bytes = read_bounded_bytes(resp, MAX_MANIFEST_RESPONSE_BYTES).await?;
+        let payload: Value = serde_json::from_slice(&raw_bytes)
+            .map_err(|err| SpokeError::Protocol(format!("invalid manifest JSON: {err}")))?;
+
+        let hub_instance_id = payload
+            .get("hubInstanceId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| SpokeError::Protocol("manifest missing hubInstanceId".into()))?
+            .to_owned();
+        let next_cursor = payload
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+
+        let items_arr = payload
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or_else(|| SpokeError::Protocol("manifest missing items array".into()))?;
+        let mut items = Vec::with_capacity(items_arr.len());
+        for entry in items_arr {
+            items.push(parse_manifest_doc(entry, &hub_instance_id)?);
+        }
+
+        Ok(RemoteManifestPage {
+            hub_instance_id,
+            items,
+            next_cursor,
+        })
+    }
+
+    /// Streams `GET /v1/blobs/{sha256}` into `dest_part` in 64 KiB chunks,
+    /// enforcing `max_bytes`, verifying SHA-256 incrementally, and fsyncing
+    /// before returning the exact byte count written.
+    pub async fn download_blob_to_file(
+        &self,
+        sha256: &ContentDigest,
+        dest_part: &Path,
+        max_bytes: u64,
+    ) -> Result<u64, SpokeError> {
+        let url = self.endpoint(&format!("/v1/blobs/{}", sha256.to_hex()))?;
+        let auth = build_auth_header(&self.token)?;
+        let mut resp = self
+            .http
+            .get(url)
+            .header(AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::Forbidden(body));
+            }
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                });
+            }
+        }
+
+        if let Some(len) = resp.content_length() {
+            if len > max_bytes {
+                return Err(SpokeError::Protocol(format!(
+                    "blob exceeds max allowed size ({len} > {max_bytes} bytes)"
+                )));
+            }
+        }
+
+        if let Some(parent) = dest_part.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|err| {
+                SpokeError::Io(format!("failed to create {}: {err}", parent.display()))
+            })?;
+        }
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest_part)
+            .await
+            .map_err(|err| {
+                SpokeError::Io(format!("failed to create {}: {err}", dest_part.display()))
+            })?;
+
+        let mut hasher = Sha256::new();
+        let mut written: u64 = 0;
+        let write_result: Result<(), SpokeError> = async {
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?
+            {
+                let chunk_len = u64::try_from(chunk.len())
+                    .map_err(|_| SpokeError::Protocol("chunk length overflows u64".into()))?;
+                let next_written = written.saturating_add(chunk_len);
+                if next_written > max_bytes {
+                    return Err(SpokeError::Protocol(format!(
+                        "blob download exceeded {max_bytes} byte limit"
+                    )));
+                }
+                hasher.update(&chunk);
+                file.write_all(&chunk).await.map_err(|err| {
+                    SpokeError::Io(format!("failed to write {}: {err}", dest_part.display()))
+                })?;
+                written = next_written;
+            }
+            let computed: [u8; 32] = hasher.finalize().into();
+            if computed != *sha256.as_bytes() {
+                return Err(SpokeError::Protocol(
+                    "downloaded blob SHA-256 mismatch".into(),
+                ));
+            }
+            file.sync_all().await.map_err(|err| {
+                SpokeError::Io(format!("failed to fsync {}: {err}", dest_part.display()))
+            })?;
+            Ok(())
+        }
+        .await;
+
+        drop(file);
+        if let Err(err) = write_result {
+            let _ = tokio::fs::remove_file(dest_part).await;
+            return Err(err);
+        }
+        Ok(written)
+    }
+
+    /// Invokes the hub's `recall` MCP tool to fetch one keyset-paginated page
+    /// of memory facts within this spoke's granted read scope.
+    pub async fn recall_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<RemoteRecallPage, SpokeError> {
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "limit".to_owned(),
+            Value::Number(serde_json::Number::from(limit)),
+        );
+        if let Some(cur) = cursor {
+            args.insert("cursor".to_owned(), Value::String(cur.to_owned()));
+        }
+
+        let structured = self.call_mcp_tool("recall", args).await?;
+        let next_cursor = structured
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let items_arr = structured
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or_else(|| SpokeError::Protocol("recall response missing items array".into()))?;
+
+        let mut items = Vec::with_capacity(items_arr.len());
+        for entry in items_arr {
+            items.push(parse_remote_memory(entry)?);
+        }
+
+        Ok(RemoteRecallPage { items, next_cursor })
+    }
 }
 
 async fn read_bounded_bytes(mut resp: Response, max_bytes: usize) -> Result<Vec<u8>, SpokeError> {
@@ -568,6 +797,146 @@ async fn read_bounded_text(mut resp: Response, max_bytes: usize) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_manifest_doc(
+    entry: &Value,
+    fallback_instance: &str,
+) -> Result<RemoteManifestDoc, SpokeError> {
+    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
+        obj.get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| SpokeError::Protocol(format!("manifest entry missing '{field}'")))
+    };
+    let document_id = required_str(entry, "documentId")?;
+    let sha256 = required_str(entry, "sha256")?;
+    let filename = required_str(entry, "filename")?;
+    let title = entry
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or(&filename)
+        .to_owned();
+    let mime_type = entry
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let source_url = entry
+        .get("sourceUrl")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let size_bytes = entry.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
+    let created_at = required_str(entry, "createdAt")?;
+    let updated_at = required_str(entry, "updatedAt")?;
+
+    let mut vaults = Vec::new();
+    if let Some(arr) = entry.get("vaults").and_then(Value::as_array) {
+        for v in arr {
+            let id = required_str(v, "id")?;
+            let name = v
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&id)
+                .to_owned();
+            let sens_raw = v
+                .get("sensitivity")
+                .and_then(Value::as_str)
+                .unwrap_or("personal");
+            let sensitivity = Sensitivity::from_str(sens_raw).map_err(|err| {
+                SpokeError::Protocol(format!("invalid vault sensitivity '{sens_raw}': {err}"))
+            })?;
+            vaults.push(RemoteVaultSummary {
+                id,
+                name,
+                sensitivity,
+            });
+        }
+    }
+
+    let prov = entry.get("provenance");
+    let provenance_instance = prov
+        .and_then(|p| p.get("instance"))
+        .and_then(Value::as_str)
+        .unwrap_or(fallback_instance)
+        .to_owned();
+    let provenance_client = prov
+        .and_then(|p| p.get("client"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let provenance_trust = match prov.and_then(|p| p.get("trust")).and_then(Value::as_str) {
+        Some("owner") => Trust::Owner,
+        Some("client") => Trust::Client,
+        _ => Trust::Untrusted,
+    };
+    let provenance_observed_at = prov
+        .and_then(|p| p.get("observedAt"))
+        .and_then(Value::as_str)
+        .unwrap_or(&created_at)
+        .to_owned();
+
+    Ok(RemoteManifestDoc {
+        document_id,
+        sha256,
+        filename,
+        title,
+        mime_type,
+        source_url,
+        size_bytes,
+        vaults,
+        provenance_instance,
+        provenance_client,
+        provenance_trust,
+        provenance_observed_at,
+        created_at,
+        updated_at,
+    })
+}
+
+fn parse_remote_memory(entry: &Value) -> Result<RemoteMemoryFact, SpokeError> {
+    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
+        obj.get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| SpokeError::Protocol(format!("recall entry missing '{field}'")))
+    };
+    let id = required_str(entry, "id")?;
+    let statement = required_str(entry, "statement")?;
+    let kind = required_str(entry, "kind")?;
+
+    let scope_obj = entry
+        .get("scope")
+        .ok_or_else(|| SpokeError::Protocol("recall entry missing 'scope'".into()))?;
+    let scope_kind = required_str(scope_obj, "kind")?;
+    let vault_id = scope_obj
+        .get("vault_id")
+        .or_else(|| scope_obj.get("vaultId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    let validity = entry.get("validity");
+    let valid_from = validity
+        .and_then(|v| v.get("valid_from").or_else(|| v.get("validFrom")))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let valid_until = validity
+        .and_then(|v| v.get("valid_until").or_else(|| v.get("validUntil")))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let verified_at = validity
+        .and_then(|v| v.get("verified_at").or_else(|| v.get("verifiedAt")))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    Ok(RemoteMemoryFact {
+        id,
+        statement,
+        kind,
+        scope_kind,
+        vault_id,
+        valid_from,
+        valid_until,
+        verified_at,
+    })
 }
 
 fn build_auth_header(token: &Zeroizing<String>) -> Result<HeaderValue, SpokeError> {

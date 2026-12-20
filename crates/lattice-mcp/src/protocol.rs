@@ -1,4 +1,5 @@
-//! Stateless Streamable HTTP MCP router (`POST /mcp`, `HEAD|PUT /v1/blobs/{sha256}`, `GET /health`).
+//! Stateless Streamable HTTP MCP router (`POST /mcp`, `GET|HEAD|PUT /v1/blobs/{sha256}`,
+//! `GET /v1/sync/documents`, `GET /health`).
 
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, head, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lattice_hub::domain::{
@@ -21,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::Authenticator;
-use crate::blobs::{handle_blob_head, handle_blob_put};
+use crate::blobs::{handle_blob_get, handle_blob_head, handle_blob_put};
 use crate::jsonrpc::{
     accepted_notification, error_response, ok_response, JsonRpcRequest, INVALID_PARAMS,
     INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR,
@@ -33,6 +34,7 @@ use crate::schema::{
     TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
+use crate::sync::handle_sync_documents;
 use crate::version::{self, ProtocolVersion};
 
 /// Server identifier advertised in `initialize`.
@@ -74,9 +76,11 @@ struct InitializeParams {
 /// - `POST /mcp`: authenticated JSON-RPC 2.0 endpoint supporting `2025-06-18`,
 ///   `2025-03-26`, and `2024-11-05` with no `Mcp-Session-Id` requirement (1 MiB
 ///   body limit applied specifically to this route).
-/// - `HEAD|PUT /v1/blobs/{sha256}`: authenticated streaming staged-blob endpoint
-///   with `DefaultBodyLimit::disable()` so `BlobStaging` enforces its own
-///   streaming byte ceiling without buffering uploads in RAM.
+/// - `GET|HEAD|PUT /v1/blobs/{sha256}`: authenticated streaming blob endpoint
+///   with `DefaultBodyLimit::disable()` so uploads/downloads stream without
+///   buffering whole payloads in RAM.
+/// - `GET /v1/sync/documents`: authenticated paginated document manifest for
+///   hub → local pull sync.
 /// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
 ///
 /// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
@@ -90,10 +94,12 @@ pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy
         )
         .route(
             "/v1/blobs/{sha256}",
-            head(handle_blob_head)
+            get(handle_blob_get)
+                .head(handle_blob_head)
                 .put(handle_blob_put)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route("/v1/sync/documents", get(handle_sync_documents))
         .route("/health", get(handle_health))
         .layer(middleware::from_fn_with_state(
             security,

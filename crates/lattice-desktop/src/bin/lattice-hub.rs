@@ -10,19 +10,22 @@
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
+use lattice::features::hub::pull_sync::HubPullSyncService;
 use lattice::features::hub::repository::{grant_store, proposal_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
 use lattice::features::settings::repository::SettingsRepository;
 use lattice::infrastructure::setup::database::setup_database;
-use lattice_core::application::ports::SettingsRepositoryPort;
+use lattice::infrastructure::storage::content_addressed_storage::ContentAddressedStorage;
+use lattice_core::application::ports::{ContentAddressedStoragePort, SettingsRepositoryPort};
 use lattice_hub::domain::{Grant, ImportFilename, ImportMeta, Sensitivity, VaultId, VaultSelector};
 use lattice_mcp::OriginHostPolicy;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use url::Url;
 
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:7420";
@@ -46,7 +49,15 @@ enum Command {
         accept: bool,
     },
     Uplink(UplinkArgs),
+    PullSync(PullSyncArgs),
     Help,
+}
+
+struct PullSyncArgs {
+    hub_url: String,
+    data_dir: Option<PathBuf>,
+    token_file: Option<PathBuf>,
+    disconnect: bool,
 }
 
 struct UplinkArgs {
@@ -143,7 +154,43 @@ async fn async_main() -> Result<(), String> {
             accept,
         } => run_proposals_decide(data_dir, id, accept).await,
         Command::Uplink(args) => run_uplink(args).await,
+        Command::PullSync(args) => run_pull_sync(args).await,
     }
+}
+
+async fn run_pull_sync(args: PullSyncArgs) -> Result<(), String> {
+    let hub_url = Url::parse(&args.hub_url)
+        .map_err(|err| format!("invalid --hub URL '{}': {err}", args.hub_url))?;
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let token_ref = args.token_file.as_deref().and_then(Path::to_str);
+    let token = EnvOrFileTokenProvider
+        .resolve(token_ref)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let cas = Arc::new(ContentAddressedStorage::new().map_err(|err| err.to_string())?)
+        as Arc<dyn ContentAddressedStoragePort>;
+    let service = HubPullSyncService::new(conn.database().clone(), cas, &data_dir);
+    let state = service
+        .run_pull_sync(hub_url, token, args.disconnect)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    println!(
+        "pull-sync {}: docs_synced={} docs_deduped={} memories_synced={} memories_deduped={} disconnected={}",
+        state.state,
+        state.docs_synced,
+        state.docs_deduped,
+        state.memories_synced,
+        state.memories_deduped,
+        state.disconnect_on_complete
+    );
+    Ok(())
 }
 
 async fn run_uplink(args: UplinkArgs) -> Result<(), String> {
@@ -523,6 +570,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             let _ = iter.next();
             parse_uplink_args(iter)
         }
+        Some("pull-sync") => {
+            let _ = iter.next();
+            parse_pull_sync_args(iter)
+        }
         _ => parse_serve_args(iter),
     }
 }
@@ -550,6 +601,32 @@ fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, 
         file: file.ok_or_else(|| "--file is required".to_owned())?,
         vault,
         token_file,
+    }))
+}
+
+fn parse_pull_sync_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut hub_url = None;
+    let mut data_dir = None;
+    let mut token_file = None;
+    let mut disconnect = false;
+
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--hub" => hub_url = Some(next_value(&mut iter, "--hub")?),
+            "--data-dir" => data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?)),
+            "--token-file" => {
+                token_file = Some(PathBuf::from(next_value(&mut iter, "--token-file")?))
+            }
+            "--disconnect" => disconnect = true,
+            other => return Err(format!("unknown pull-sync flag '{other}'")),
+        }
+    }
+
+    Ok(Command::PullSync(PullSyncArgs {
+        hub_url: hub_url.ok_or_else(|| "--hub is required".to_owned())?,
+        data_dir,
+        token_file,
+        disconnect,
     }))
 }
 
@@ -729,6 +806,7 @@ fn print_usage() {
   lattice-hub proposals list [--state <pending|accepted|rejected>] [--limit <n>] [--data-dir <path>]
   lattice-hub proposals accept --id <id> [--data-dir <path>]
   lattice-hub proposals reject --id <id> [--data-dir <path>]
-  lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]"
+  lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]
+  lattice-hub pull-sync --hub <url> [--data-dir <path>] [--token-file <path>] [--disconnect]"
     );
 }

@@ -344,7 +344,7 @@ pub async fn apply_knowledge_command_tx(
     }
 }
 
-fn normalize_validity_bounds(
+pub(super) fn normalize_validity_bounds(
     valid_from: Option<&str>,
     valid_until: Option<&str>,
 ) -> HubResult<(Option<String>, Option<String>)> {
@@ -426,7 +426,7 @@ async fn ensure_inbox_conversation_tx(
     Ok(conv_id)
 }
 
-async fn insert_memory_note_tx(
+pub(super) async fn insert_memory_note_tx(
     tx: &mut WriteTx,
     conv_id: &str,
     text: &str,

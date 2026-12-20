@@ -5,20 +5,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::domain::{
-    AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest,
-    Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    MemoryFact, Passage, PassageQuery, Principal, ProposalReceipt, ProposeRequest, RecallQuery,
-    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
-    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
+    AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobDownload, BlobPresence, ClientId,
+    ContentDigest, Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest,
+    InstanceId, ListPage, ManifestEntry, ManifestQuery, MemoryFact, Passage, PassageQuery,
+    Principal, ProposalReceipt, ProposeRequest, RecallQuery, ReviseRequest, SearchPage, SourceRef,
+    SourceText, StagedBlob, VaultSelector, DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
 use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search};
 use crate::ports::{
-    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, MemoryWriter, PassageSearch,
-    ProvenanceLookup, ReviewQueue, SourceReader,
+    AuditLog, BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall,
+    MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
 };
 use crate::use_cases::{
-    ImportDocument, ProposeMemory, ReadSource, RecallMemory, ReviseMemory, SearchKnowledge,
-    StageBlob,
+    DownloadBlob, ImportDocument, ListManifest, ProposeMemory, ReadSource, RecallMemory,
+    ReviseMemory, SearchKnowledge, StageBlob,
 };
 
 /// Runtime settings for [`Hub`].
@@ -62,6 +62,8 @@ pub struct Hub {
     staging: Option<Arc<StageBlob>>,
     review_queue: Option<Arc<MemoryQueueWiring>>,
     memory_writer: Option<Arc<dyn MemoryWriter>>,
+    document_manifest: Option<Arc<ListManifest>>,
+    blob_reader: Option<Arc<DownloadBlob>>,
     hub_instance: InstanceId,
     audit: Arc<dyn AuditLog>,
     settings: HubSettings,
@@ -86,6 +88,8 @@ impl Hub {
             staging: None,
             review_queue: None,
             memory_writer: None,
+            document_manifest: None,
+            blob_reader: None,
             hub_instance: default_hub_instance(),
             audit,
             settings,
@@ -144,6 +148,27 @@ impl Hub {
         self
     }
 
+    /// Wires a [`DocumentManifest`] backend enabling [`Hub::list_documents`].
+    ///
+    /// Order-independent with [`Hub::with_blob_reader`].
+    pub fn with_document_manifest(mut self, manifest: Arc<dyn DocumentManifest>) -> Self {
+        self.document_manifest = Some(Arc::new(ListManifest::new(manifest)));
+        self
+    }
+
+    /// Wires a [`BlobReader`] backend enabling [`Hub::open_blob`].
+    ///
+    /// Order-independent with [`Hub::with_document_manifest`].
+    pub fn with_blob_reader(mut self, reader: Arc<dyn BlobReader>) -> Self {
+        self.blob_reader = Some(Arc::new(DownloadBlob::new(reader)));
+        self
+    }
+
+    /// Returns the hub's stable [`InstanceId`].
+    pub fn instance_id(&self) -> &InstanceId {
+        &self.hub_instance
+    }
+
     /// Returns `true` if document import is configured on this hub.
     pub fn supports_import(&self) -> bool {
         self.import.is_some()
@@ -162,6 +187,12 @@ impl Hub {
     /// Returns `true` if memory revisions (`revise`) are configured on this hub.
     pub fn supports_revise(&self) -> bool {
         self.review_queue.is_some()
+    }
+
+    /// Returns `true` if both document manifest listing and blob downloads are
+    /// configured on this hub.
+    pub fn supports_pull_sync(&self) -> bool {
+        self.document_manifest.is_some() && self.blob_reader.is_some()
     }
 
     /// Searches passages across `q.vaults` under `who`'s grant.
@@ -317,6 +348,49 @@ impl Hub {
                     hub_instance,
                 );
                 use_case.run(permit, req).await
+            },
+        )
+        .await
+    }
+
+    /// Lists readable library documents for deterministic hub → local pull sync.
+    pub async fn list_documents(
+        &self,
+        who: &Principal,
+        query: ManifestQuery,
+    ) -> HubResult<ListPage<ManifestEntry>> {
+        let wanted = query.vaults.clone();
+        let manifest = self.document_manifest.clone();
+        self.guarded_with_timeout::<Read, _, _>(
+            who,
+            &wanted,
+            "list_documents",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let use_case = manifest.ok_or(HubError::FeatureDisabled)?;
+                use_case.run(permit, &query).await
+            },
+        )
+        .await
+    }
+
+    /// Opens a scoped streaming download for `sha256`, bounded by
+    /// [`HubSettings::upload_timeout`].
+    pub async fn open_blob(
+        &self,
+        who: &Principal,
+        sha256: ContentDigest,
+    ) -> HubResult<BlobDownload> {
+        let wanted = VaultSelector::all();
+        let reader = self.blob_reader.clone();
+        self.guarded_with_timeout::<Read, _, _>(
+            who,
+            &wanted,
+            "blob_download",
+            self.settings.upload_timeout,
+            move |permit| async move {
+                let use_case = reader.ok_or(HubError::FeatureDisabled)?;
+                use_case.run(permit, &sha256).await
             },
         )
         .await

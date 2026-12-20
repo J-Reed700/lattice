@@ -1,7 +1,8 @@
-//! Streaming staged-blob HTTP routes (`HEAD|PUT /v1/blobs/{sha256}`).
+//! Streaming staged-blob HTTP routes (`GET|HEAD|PUT /v1/blobs/{sha256}`).
 //!
-//! Uses incremental `AsyncRead` streaming directly from `axum::body::Body` with
-//! zero full-body RAM buffering and no 1 MiB JSON-RPC body limit.
+//! Uses incremental `AsyncRead` streaming directly from `axum::body::Body` on
+//! uploads and chunked `futures::stream::try_unfold` streaming on downloads,
+//! with zero full-body RAM buffering and no 1 MiB JSON-RPC body limit.
 
 use std::io;
 use std::pin::Pin;
@@ -12,11 +13,11 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use futures::Stream;
-use lattice_hub::domain::{BlobPresence, ContentDigest, HubError};
+use futures::{stream, Stream};
+use lattice_hub::domain::{BlobPresence, ContentDigest, HubError, BLOB_STREAM_BUFFER_BYTES};
 use lattice_hub::ports::BlobStream;
 use serde_json::json;
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use crate::protocol::AppState;
 
@@ -99,8 +100,74 @@ pub(crate) async fn handle_blob_head(
             resp
         }
         Ok(BlobPresence::Missing) => StatusCode::NOT_FOUND.into_response(),
-        Err(err) => blob_error_response(&err, true),
+        Err(err) => hub_error_response(&err, true),
     }
+}
+
+/// Handles `GET /v1/blobs/{sha256}` (streaming read-only blob download).
+///
+/// Enforces read capability and scope via `Hub::open_blob` (returning `404` for
+/// missing or out-of-scope digests so no cross-vault existence oracle leaks).
+pub(crate) async fn handle_blob_get(
+    State(state): State<AppState>,
+    Path(raw_sha256): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let principal = match state.auth.principal(&headers).await {
+        Ok(principal) => principal,
+        Err(err) => return err.into_response(),
+    };
+
+    let sha256 = match parse_digest(&raw_sha256) {
+        Ok(digest) => digest,
+        Err(message) => return invalid_digest_response(message),
+    };
+
+    match state.hub.open_blob(&principal, sha256).await {
+        Ok(download) => {
+            let content_type = sanitize_content_type(download.mime_type.as_deref());
+            let mut resp = Response::new(Body::from_stream(blob_read_stream(download.stream)));
+            *resp.status_mut() = StatusCode::OK;
+            let headers = resp.headers_mut();
+            headers.insert(header::CONTENT_TYPE, content_type);
+            if let Ok(len_value) = HeaderValue::from_str(&download.size_bytes.to_string()) {
+                headers.insert(header::CONTENT_LENGTH, len_value);
+            }
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            );
+            resp
+        }
+        Err(err) => hub_error_response(&err, false),
+    }
+}
+
+fn blob_read_stream(stream: BlobStream) -> impl Stream<Item = io::Result<Bytes>> + Send {
+    stream::try_unfold(stream, |mut reader| async move {
+        let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(None);
+        }
+        buf.truncate(n);
+        Ok(Some((Bytes::from(buf), reader)))
+    })
+}
+
+fn sanitize_content_type(raw: Option<&str>) -> HeaderValue {
+    let fallback = || HeaderValue::from_static("application/octet-stream");
+    let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return fallback();
+    };
+    if value.bytes().any(|b| b.is_ascii_control()) {
+        return fallback();
+    }
+    HeaderValue::from_str(value).unwrap_or_else(|_| fallback())
 }
 
 /// Handles `PUT /v1/blobs/{sha256}` (streaming staged blob upload).
@@ -142,7 +209,7 @@ pub(crate) async fn handle_blob_put(
             )
                 .into_response()
         }
-        Err(err) => blob_error_response(&err, false),
+        Err(err) => hub_error_response(&err, false),
     }
 }
 
@@ -161,7 +228,7 @@ fn invalid_digest_response(message: String) -> Response {
         .into_response()
 }
 
-fn blob_error_response(err: &HubError, empty_body: bool) -> Response {
+pub(crate) fn hub_error_response(err: &HubError, empty_body: bool) -> Response {
     let status = match err {
         HubError::Denied(_) => StatusCode::FORBIDDEN,
         HubError::DigestMismatch | HubError::InvalidQuery(_) | HubError::InvalidCursor => {
