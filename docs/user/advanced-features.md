@@ -27,7 +27,7 @@ Lattice searches your library in two ways at once:
 
 On the Search page (⌘1) you can switch between **Hybrid** (the default), **Semantic** and **Keyword**.
 
-**Settings > General > Search** controls how passages are found for answers:
+**Settings → Search & Indexing → Retrieval** controls how passages are found for answers:
 
 | Setting | What it does |
 |---------|--------------|
@@ -63,8 +63,8 @@ Type `@` to pick a document from the current space. The turn then focuses on tha
 
 Other chat controls:
 
-- **Verify responses** (**Settings > AI > Prompts**) marks verified and unverified claims in assistant messages.
-- **Remember requirements in a conversation** (**Settings > AI > Chat**, on by default) records the constraints and decisions you state, each with its source quotation, and keeps them in later prompts. **Show conversation memory** in the command palette (⌘K) lists them. See the [FAQ](faq.md#does-a-chat-remember-what-i-told-it-earlier) for what it does and doesn't promise.
+- **Verify responses** (**Settings → Models & AI → Tuning**) marks verified and unverified claims in assistant messages.
+- **Remember requirements in a conversation** (**Settings → Models & AI → Tuning**, on by default) records the constraints and decisions you state, each with its source quotation, and keeps them in later prompts. **Show conversation memory** in the command palette (⌘K) lists them. See the [FAQ](faq.md#does-a-chat-remember-what-i-told-it-earlier) for what it does and doesn't promise.
 - **The conversation menu** offers **Copy as Markdown**, **Save to journal**, **Synthesize to journal**, **Create flashcards** and **Continue in new chat**. Continue in new chat starts a fresh conversation from a summary.
 - **Synthesis progress** shows the current stage and elapsed time. Choose **Keep working** to minimize it; it stays available when you switch screens. When saving finishes, choose **Open journal page**. If saving fails, **Retry saving** reuses the finished synthesis.
 - **Spaces** scope a conversation. A conversation in a space searches only the documents in that space.
@@ -73,7 +73,7 @@ Other chat controls:
 
 ## Where models run
 
-Lattice gives models five roles, which you assign in **Settings > AI > Downloaded**:
+Lattice gives models five roles, which you assign in **Settings → Models & AI → Models & Roles**:
 
 - **Chat** writes the answers.
 - **Utility** is a small, fast model used for query planning, follow-up routing and document summaries. If you don't set one, Lattice falls back to basic query planning.
@@ -83,23 +83,22 @@ Lattice gives models five roles, which you assign in **Settings > AI > Downloade
 
 Each row on that page shows the roles it holds. To change them, open the row's **Configure model** menu and switch a role on or off there. A downloaded model can take any role its type allows. The llama.cpp, Ollama and cloud connections all offer Chat, Utility, Learning and Verifier. Selecting Chat sets the default provider and model; choose another model to move that role. If a remote Utility model can't be reached, background tasks use the chat model instead.
 
-**Settings > AI > Chat > Provider** chooses where the chat model runs:
+**Settings → Models & AI → Connections** sets the **Default chat source**, where new conversations run their chat model unless you choose a model in the chat:
 
-| Provider | Where it runs |
-|----------|---------------|
-| **Auto** | The built-in engine, then a llama.cpp server, then Ollama, whichever is available first. |
-| **Local only** | Only the engine built into Lattice. |
-| **llama.cpp** | A `llama-server` you run, on this machine or another. Set its URL, model and an optional auth header (name and value), then use **Test llama.cpp connection**. |
-| **Ollama** | An Ollama server, by URL, with an optional auth header or basic auth. |
-| **OpenAI**, **Anthropic** | The provider's API, with your API key (stored in your system keychain). Your prompts and the retrieved passages are sent to the provider. |
+| Default chat source | Where it runs |
+|---------------------|---------------|
+| **Auto — local first, then self-hosted server** | The built-in engine, then your self-hosted server, whichever is available first. |
+| **On this computer only** | Only the engine built into Lattice. |
+| **Self-hosted server** | A server you run, on this machine or another. Its **API format** is **OpenAI-compatible** for a `llama-server`, vLLM, LM Studio, `mlx_lm` or any `/v1` server, or **Ollama** for Ollama's own API. Set its **Server URL**, **Model** and optional authentication (**None**, **API key**, **Basic auth**, or **Custom header**), then test the connection. |
+| **OpenAI**, **Anthropic**, **Google** | The provider's API, with your API key (stored in your system keychain). Your prompts and the retrieved passages are sent to the provider. |
 
-**Context window**, under the provider, is the window of every model Lattice doesn't load itself, whatever it does: a cloud or Ollama model that chats, prepares lessons or works in the background keeps its prompt and answer within it, and Ollama loads its model with it (or with less, if the model was trained for less). A `llama-server` reports the window it was started with, and Lattice uses that instead. Downloaded models don't use it: each loads with its own maximum, unless you set **Default context window** on **Settings > AI > Downloaded** or a window in that model's **Configure model** menu. Leave the default on **Model's max** unless the model doesn't fit: a window too large for your graphics memory fails to load.
+**Context window.** A cloud or Ollama model has a **Context window** in its **Configure model** menu on **Settings → Models & AI → Models & Roles**. Until you set one, it uses the app's default. Whatever the model does, chatting, preparing lessons or background work, it keeps its prompt and answer within that window, and Ollama loads its model with it. A `llama-server` reports the window it was started with, and Lattice uses that instead. A downloaded model loads with the largest window that fits your computer's memory, up to the window it was trained for. To change that, set **Default context window** on **Models & Roles** or a window in the model's own **Configure model** menu. A window too large for your graphics memory fails to load and says how much it needed.
 
-**The built-in engine** is a llama.cpp `llama-server` that ships inside Lattice and runs GGUF models on your computer. It's reachable only from your computer. It uses Metal on Apple Silicon. On Windows and Linux it uses Vulkan, and falls back to a CPU build if the GPU build can't run. If neither can run, Lattice says why, and what to do, in its error message.
+**The built-in engine** is a llama.cpp `lattice-llama-server` that ships inside Lattice and runs GGUF models on your computer. It's reachable only from your computer. It uses Metal on Apple Silicon. On Windows and Linux it uses Vulkan, and falls back to a CPU build if the GPU build can't run. If neither can run, Lattice says why, and what to do, in its error message.
 
 **Getting models:**
 
-- **Settings > AI > Models** has the model catalog.
+- **Settings → Models & AI → Catalog** has the model catalog.
 - Open **Versions** on a chat model to compare its published GGUF files, exact
   download sizes, and estimated memory use. Select a version before downloading.
   Q4, Q5, Q8, IQ, and floating-point labels describe weight precision; they are
@@ -117,7 +116,7 @@ Each row on that page shows the roles it holds. To change them, open the row's *
 
 ## Model tuning
 
-**Settings > AI > Tuning** groups the generation settings:
+**Settings → Models & AI → Tuning** groups the generation settings:
 
 - **Model runtime:**
   - temperature, top K, top P, repeat penalty, max tokens and streaming
@@ -129,7 +128,7 @@ Each row on that page shows the roles it holds. To change them, open the row's *
 
 ## Custom tools
 
-**Settings > AI > Tools** lists the built-in tools (`web_search`, `fetch_url_content`, `wiki_search`, `wiki_summary`) and lets you add your own.
+**Settings → Models & AI → Tools** lists the built-in tools (`web_search`, `fetch_url_content`, `wiki_search`, `wiki_summary`) and lets you add your own.
 
 A custom tool is an HTTP endpoint that Lattice calls with a GET request. Each tool has:
 
@@ -183,7 +182,7 @@ It stays inside the folder, and it skips anything the folder's `.gitignore` excl
 
 ## Notes as Markdown files
 
-**Settings > General > Vault** can mirror your notes to Markdown files on disk:
+**Settings → Storage & Backups → Vault** can mirror your notes to Markdown files on disk:
 
 - **Mirror notes to disk** writes every note as a `.md` file in the vault folder. The default is `~/Lattice`, and **Choose** picks another folder. The first time you turn it on, Lattice writes out your existing notes. Mirrored journal pages are also indexed, so chat can retrieve them.
 - **Watch for external edits** imports changes you make to those files in another editor. It takes effect after a restart.
@@ -221,7 +220,7 @@ Set these before starting Lattice, for example by launching it from a terminal.
 
 There are two logs:
 
-- **Settings > General > Logs** shows the newest 300 errors, warnings and events from the interface. You can filter them by severity, search them, export them as JSON, and clear them. Common secrets are redacted.
+- **Settings → System → Logs** shows the newest 300 errors, warnings and events from the interface. You can filter them by severity, search them, export them as JSON, and clear them. Common secrets are redacted.
 - **The engine log** is written by Lattice's backend to `lattice.log.<date>` files, one per day, with the last seven days kept. On macOS they're in `~/Library/Application Support/lattice/logs/`, on Windows in `%LOCALAPPDATA%\lattice\logs\`, and on Linux in `~/.local/share/lattice/logs/`. These files can contain file paths, URLs you opened and search queries.
 
 ---
@@ -240,4 +239,4 @@ The repository's disconnected sync-service scaffold is development code; the
 desktop application does not call it. See
 [API and IPC versioning](../API_VERSIONING.md).
 
-It doesn't scan or watch folders for new files either. The **Watched folders** list in **Settings > General > Indexing** has no effect on importing in this version. Use **Import** (⌘I) or **Add folder** in the command palette instead.
+It doesn't scan or watch folders for new files either. The **Watched folders** list in **Settings → Search & Indexing → Indexing** has no effect on importing in this version. Use **Import** (⌘I) or **Add folder** in the command palette instead.

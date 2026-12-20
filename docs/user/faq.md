@@ -73,13 +73,15 @@ Only these things, and only when you use them:
 
 - **Model downloads** from Hugging Face. If you save a Hugging Face token, it's sent to Hugging Face with your downloads.
 - **URL imports.** Lattice fetches the page you asked for.
-- **Web search and Wikipedia** in Chat. These run only when you turn them on for a turn (`/web`, `/wiki`, or their chips). Web search queries go to DuckDuckGo and the pages it finds. Wikipedia queries go to wikipedia.org.
-- **Cloud models.** If you set the chat provider to OpenAI or Anthropic, your prompts and the passages retrieved from your library are sent to that provider.
-- **Your own servers.** A llama.cpp or Ollama server you point Lattice at, and any custom tools you add in **Settings > AI > Tools**.
+- **Web search and Wikipedia** in Chat. These run only when you turn them on for a turn (`/web`, `/wiki`, or their chips). Web search sends its queries to the finders switched on in **Settings → Search & Indexing → Web Sources**, then reads the pages they find. Finders include web search engines such as DuckDuckGo, scholarly indexes, package registries, code hosts and other public sources. The ones that need no key are on by default. Brave, Tavily and Exa stay off until you add a key, SearXNG until you set your own instance, and Crossref and Unpaywall until you enter a contact email, which is sent to them. Wikipedia queries go to wikipedia.org.
+- **Studio research.** Preparing and checking Studio outlines and lessons can search the web the same way to find references, and reads the pages it picks.
+- **Internet Archive.** When a page won't load, Lattice asks archive.org for a saved copy, which sends it the page's address. This is on by default. Turn off **Read pages from the Internet Archive** in **Settings → Search & Indexing → Web Sources** to stop it.
+- **Cloud models.** If you choose OpenAI, Anthropic, or Google as a chat source, your prompts and the passages retrieved from your library are sent to that provider.
+- **Your own servers.** A llama.cpp, Ollama, or OpenAI-compatible server you point Lattice at, and any custom tools you add in **Settings → Models & AI → Tools**.
 - **Code hosts.** Only if you add a GitHub or GitLab host and a token in **Review**. Lattice then asks that host for the pull or merge requests you open, and sends what you choose to publish: comments, replies and reviews. The token stays in your keychain. Avatars are fetched by Lattice, and pictures in a description only when you press **Load images**. With a cloud model, a review chat sends that turn's prompt and what the chat reads to the provider, like any chat.
 - **Update checks**, only when you click **Check for updates**.
 
-**Settings > General > Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data.
+**Settings → System → Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data. OpenTelemetry trace export is a developer tool. It runs only if `OTEL_ENABLED=true` or `OTEL_TRACES_EXPORTER=otlp` is set when Lattice starts, and releases after 1.0.0-r18 don't include it at all.
 
 ### Where is my data stored?
 
@@ -128,7 +130,7 @@ Yes, when you ask it to:
 
 Partly, and it's worth knowing exactly how much.
 
-A long conversation eventually won't fit in the model's context window, so older messages stop being sent. To keep requirements from getting lost that way, Lattice reads the older part of the conversation and records the constraints, decisions, goals and preferences it finds. It stores each one with the exact quotation from your message that it came from, and adds the required items to every later prompt in that conversation. This is on by default. The switch is **Remember requirements in a conversation** in **Settings > AI > Chat**.
+A long conversation eventually won't fit in the model's context window, so older messages stop being sent. To keep requirements from getting lost that way, Lattice reads the older part of the conversation and records the constraints, decisions, goals and preferences it finds. It stores each one with the exact quotation from your message that it came from, and adds the required items to every later prompt in that conversation. This is on by default. The switch is **Remember requirements in a conversation** in **Settings → Models & AI → Tuning**.
 
 This doesn't remember everything you said. Finding those items is itself a model step, and it can miss things or misread them. What Lattice does promise:
 
@@ -143,7 +145,7 @@ Your original messages are never changed, deleted or rewritten. They stay in the
 
 ### Can I keep work and personal material apart?
 
-Yes, with spaces. Create them in **Settings > General > Spaces**. A conversation in a space searches only the documents in that space.
+Yes, with spaces. Create them from the **Spaces** panel in the sidebar. A conversation in a space searches only the documents in that space.
 
 ### Can I chat about a folder of code?
 
@@ -159,12 +161,12 @@ Open the result. A choice answer says which option you picked, which is right, a
 
 Yes:
 
-- Download models from the catalog in **Settings > AI > Models**.
+- Download models from the catalog in **Settings → Models & AI → Catalog**.
 - Point Lattice at folders of `.gguf` files under **External model folders** on the same page.
-- Set the chat provider to a llama.cpp server or Ollama you run yourself.
-- Use OpenAI or Anthropic with your own API key.
+- Connect a `llama-server`, Ollama, or OpenAI-compatible server in **Settings → Models & AI → Connections**.
+- Use OpenAI, Anthropic, or Google Gemini with your own API key.
 
-Each downloaded model can take one or more roles in **Settings > AI > Downloaded**: Chat, Utility (a small fast model for query planning and routing) or Embedding.
+Each local or connected model can take one or more roles in **Settings → Models & AI → Models & Roles**: Chat, Utility (a small fast model for query planning and routing), Embedding, Learning, or Verifier.
 
 ### Does it support OCR?
 
@@ -172,7 +174,7 @@ No. Pages of a scanned PDF that are only images are skipped, and the rest of the
 
 ### Can I get my notes as plain files?
 
-Yes. Turn on **Mirror notes to disk** in **Settings > General > Vault**, and Lattice writes your notes as Markdown files in `~/Lattice` (or a folder you choose). **Watch for external edits** brings changes you make in other editors back into Lattice.
+Yes. Turn on **Mirror notes to disk** in **Settings → Storage & Backups → Vault**, and Lattice writes your notes as Markdown files in `~/Lattice` (or a folder you choose). **Watch for external edits** brings changes you make in other editors back into Lattice.
 
 ### Does it support languages other than English?
 
@@ -189,11 +191,11 @@ Keyword search handles English word forms (for example "running" matches "run").
 
 ### Does it sync across devices?
 
-No. Don't put Lattice's data folder inside Dropbox, iCloud Drive, OneDrive or Google Drive. Sync apps copy the database while Lattice is writing to it, which can corrupt it. If the data folder is inside a synced folder, Lattice warns you in **Settings > General > Vault**. To keep a copy off your computer, use off-device backup.
+No. Don't put Lattice's data folder inside Dropbox, iCloud Drive, OneDrive or Google Drive. Sync apps copy the database while Lattice is writing to it, which can corrupt it. If the data folder is inside a synced folder, Lattice warns you in **Settings → Storage & Backups → Vault**. To keep a copy off your computer, use off-device backup.
 
 ### How do I protect my library if my drive fails?
 
-Turn on off-device backup in **Settings > General > Vault**:
+Turn on off-device backup in **Settings → Storage & Backups → Vault**:
 
 1. Click **Set up encrypted backup**.
 2. Write down the 24-word recovery code Lattice shows you, and confirm three of the words. The recovery code is the only way back in if you forget your passphrase. Lattice can't reset it.
@@ -217,7 +219,7 @@ The **Backups** list on the same page is different. **Back up now** there saves 
 
 ### Can I export my data?
 
-- **Conversations and journals:** Markdown or JSON, from **Export** in **Settings > General > Vault**. Files go to the `exports/` folder in Lattice's app data.
+- **Conversations and journals:** Markdown or JSON, from **Export** in **Settings → Storage & Backups → Vault**. Files go to the `exports/` folder in Lattice's app data.
 - **One conversation:** **Copy as Markdown** in its menu.
 - **Notes as files:** turn on **Mirror notes to disk** (see above).
 - **Settings:** **Export** and **Import** at the bottom of the Settings sidebar save and load a JSON file.
@@ -246,7 +248,7 @@ Local models are fastest on a GPU: Metal on Apple Silicon, Vulkan on Windows and
 
 ### Does Lattice watch folders for new files?
 
-Not in this version. The **Watched folders** list in **Settings > General > Indexing** doesn't scan folders or pick up new files. Import new files yourself. Explorer is different: while a folder is open there, its index is updated as its files change.
+Not in this version. The **Watched folders** list in **Settings → Search & Indexing → Indexing** doesn't scan folders or pick up new files. Import new files yourself. Explorer is different: while a folder is open there, its index is updated as its files change.
 
 ---
 
@@ -273,7 +275,7 @@ and it has no plugin system or browser extension. The repository contains a
 disconnected `/v1/sync` HTTP service scaffold for development, but the desktop
 application does not call it and it is not a supported third-party interface;
 see [API and IPC versioning](../API_VERSIONING.md). Chat can call HTTP endpoints
-you add as custom tools in **Settings > AI > Tools**. See
+you add as custom tools in **Settings → Models & AI → Tools**. See
 [Advanced Features](advanced-features.md#custom-tools).
 
 ---
@@ -284,4 +286,4 @@ you add as custom tools in **Settings > AI > Tools**. See
 - [Error Messages and Codes](error-codes.md): what an error code means
 - [User Manual](user-manual.md): how each part of Lattice works
 
-Lattice keeps a log of recent errors in **Settings > General > Logs**, and you can export it to attach to a bug report.
+Lattice keeps a log of recent errors in **Settings → System → Logs**, and you can export it to attach to a bug report.

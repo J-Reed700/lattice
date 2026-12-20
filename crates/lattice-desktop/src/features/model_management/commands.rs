@@ -65,13 +65,7 @@ impl SystemCapabilitiesResponse {
     }
 }
 
-/// Detect system hardware capabilities.
-///
-/// Returns comprehensive system information:
-/// - RAM (total, available)
-/// - CPU (cores, model)
-/// - GPU (type, acceleration, VRAM)
-/// - Disk (available space)
+/// Detects hardware capabilities (RAM, CPU, GPU/VRAM, and free disk space).
 #[tauri::command]
 #[specta::specta]
 pub async fn detect_system_capabilities(

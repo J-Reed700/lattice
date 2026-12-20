@@ -1,8 +1,4 @@
-/**
- * ErrorBoundary Components - Central Export
- *
- * Comprehensive error boundary system for graceful error handling
- */
+/** Error boundary exports for root and per-section fallbacks. */
 
 // Base error boundary
 export { ErrorBoundary, withErrorBoundary } from './ErrorBoundary';

@@ -1,37 +1,4 @@
-//! Search Cache Management Commands
-//!
-//! Thin command controllers for managing the in-memory search result cache.
-//! The cache stores recent search results to avoid redundant embedding generation and
-//! database queries, significantly improving search performance for repeated queries.
-//!
-//! # Commands
-//!
-//! - `clear_search_cache` - Manually clear all cached search results
-//! - `get_cache_stats` - Get detailed cache statistics (size, capacity, hit rate)
-//! - `get_cache_metrics` - Get cache performance metrics (hits, misses, time saved)
-//!
-//! # Cache Architecture
-//!
-//! - **Type**: In-memory LRU cache (Least Recently Used eviction)
-//! - **Capacity**: Configurable (default: 100 queries)
-//! - **Key**: Search query text (normalized)
-//! - **Value**: Search results with embeddings and scores
-//! - **Thread-Safe**: One cache per app, held by the container, with internal locking
-//!
-//! # Performance Benefits
-//!
-//! - **Embedding Reuse**: Avoid regenerating embeddings for repeated queries (~50-200ms saved)
-//! - **Query Reuse**: Skip database search for cached results (~10-50ms saved)
-//! - **Hit Rate**: Typically 30-60% for interactive search sessions
-//!
-//! # Cache Invalidation
-//!
-//! Cache is automatically cleared on:
-//! - Document indexing operations (new documents added)
-//! - Document deletion
-//! - Reindexing operations
-//!
-//! Manual clearing available via `clear_search_cache` command.
+//! Tauri commands for clearing and inspecting the in-memory search query cache.
 
 use crate::interfaces::di::Container;
 use lattice_core::shared::error::AppError;
@@ -58,22 +25,7 @@ pub struct CacheMetrics {
     pub hit_rate: f64,
 }
 
-/// Manually clears all cached search results
-///
-/// Removes all entries from the in-memory search cache, forcing subsequent searches
-/// to regenerate embeddings and query the database. Cache is automatically cleared
-/// after indexing operations, but manual clearing may be useful for testing or
-/// troubleshooting.
-///
-/// # Side Effects
-///
-/// - All cached search results removed
-/// - Next searches will be slower (no cache hits)
-/// - Cache metrics reset to 0
-///
-/// # Architecture
-///
-/// Clears the app's query cache, which the container holds
+/// Clears all entries from the in-memory search query cache.
 #[tauri::command]
 #[specta::specta]
 pub fn clear_search_cache(container: State<'_, Container>) -> Result<(), AppError> {
@@ -82,24 +34,7 @@ pub fn clear_search_cache(container: State<'_, Container>) -> Result<(), AppErro
     Ok(())
 }
 
-/// Returns detailed cache statistics including size and performance metrics
-///
-/// Provides comprehensive statistics about the search cache including current size,
-/// capacity, hit/miss counts, time saved, and calculated hit rate. Useful for
-/// monitoring cache effectiveness and tuning cache size.
-///
-/// # Statistics Breakdown
-///
-/// - **size**: Current number of cached entries
-/// - **capacity**: Maximum entries before LRU eviction
-/// - **hits**: Number of cache hits since startup
-/// - **misses**: Number of cache misses since startup
-/// - **total_time_saved_ms**: Estimated time saved by cache hits
-/// - **hit_rate**: hits / (hits + misses), 0.0 to 1.0
-///
-/// # Architecture
-///
-/// Reads the statistics of the app's query cache, which the container holds
+/// Returns current size, capacity, hit/miss counts, and hit rate for the search cache.
 #[tauri::command]
 #[specta::specta]
 pub fn get_cache_stats(container: State<'_, Container>) -> Result<SearchCacheStats, AppError> {

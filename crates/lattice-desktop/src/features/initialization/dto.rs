@@ -1,16 +1,4 @@
-//! # Initialization DTOs
-//!
-//! Data Transfer Objects for system initialization use cases.
-//!
-//! These DTOs handle first-run setup operations including:
-//! - Database schema creation
-//!
-//! ## Design Philosophy (Bricks and Studs)
-//!
-//! - **Minimal**: Only essential fields
-//! - **Clear**: Descriptive names and comprehensive documentation
-//! - **Stable**: Versioned schemas for breaking changes
-//! - **Validated**: Strong typing with serde
+//! DTOs for first-run database initialization.
 
 use serde::{Deserialize, Serialize};
 

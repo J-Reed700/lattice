@@ -15,24 +15,12 @@ pub struct FileAccessConfig {
 }
 
 impl FileAccessConfig {
-    /// Create configuration with allowed root directories
+    /// Creates a policy covering `allowed_roots`, canonicalizing existing paths so
+    /// symlinks (such as `/var` -> `/private/var` on macOS) match consistently.
     pub fn new(allowed_roots: Vec<PathBuf>) -> Self {
-        // CRITICAL FIX: Handle both real paths (canonicalize) and test paths (keep as-is)
-        // - Real paths that exist: canonicalize to resolve symlinks (e.g., /var -> /private/var)
-        // - Test paths that don't exist: keep normalized form for testing
-        // This allows both production use and comprehensive testing
         let canonical_roots = allowed_roots
             .into_iter()
-            .map(|p| {
-                if let Ok(canonical) = p.canonicalize() {
-                    // Path exists - use canonical form
-                    canonical
-                } else {
-                    // Path doesn't exist (test path) - use as-is
-                    // This allows tests to use fake paths like /lattice
-                    p
-                }
-            })
+            .map(|p| p.canonicalize().unwrap_or(p))
             .collect();
 
         Self {
@@ -108,13 +96,11 @@ impl FileAccessConfig {
         // This allows validation of non-existent paths while maintaining symlink consistency.
 
         let resolved_path = if let Ok(canonical) = path.canonicalize() {
-            // Path exists - use canonical form (matches allowed_roots which are canonical)
             canonical
         } else {
-            // Path doesn't exist - CRITICAL FIX: canonicalize parent directory,
-            // then append filename to maintain symlink consistency with allowed_roots.
-            // This prevents false denials on macOS where /var -> /private/var.
-
+            // For non-existent paths, normalize lexically and canonicalize the parent
+            // directory when present so macOS symlinks (`/var` -> `/private/var`) match
+            // `allowed_roots`.
             let absolute = if path.is_absolute() {
                 path.to_path_buf()
             } else {
@@ -125,38 +111,28 @@ impl FileAccessConfig {
                     .join(path)
             };
 
-            // Normalize path components (resolve .. and . without I/O)
             let mut normalized_components = Vec::new();
             for component in absolute.components() {
                 match component {
                     Component::ParentDir => {
-                        // Go up one directory level
                         normalized_components.pop();
                     }
-                    Component::CurDir => {
-                        // Skip "." (current directory)
-                    }
+                    Component::CurDir => {}
                     _ => {
-                        // Keep normal components (RootDir, Prefix, Normal)
                         normalized_components.push(component);
                     }
                 }
             }
             let normalized: PathBuf = normalized_components.iter().collect();
 
-            // CRITICAL FIX: Canonicalize parent directory if it exists, then append filename
-            // This ensures symlink consistency with allowed_roots
             if let Some(parent) = normalized.parent() {
                 if let Ok(canonical_parent) = parent.canonicalize() {
-                    // Parent exists and can be canonicalized
                     if let Some(filename) = normalized.file_name() {
                         canonical_parent.join(filename)
                     } else {
-                        // No filename (path is a directory), use normalized
                         normalized
                     }
                 } else {
-                    // Parent doesn't exist either, use normalized
                     normalized
                 }
             } else {

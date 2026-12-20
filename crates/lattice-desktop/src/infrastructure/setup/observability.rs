@@ -22,9 +22,7 @@ pub fn setup_tracing() {
                 // OTEL subscriber is active — nothing more to do.
             }
             Ok(false) => {
-                eprintln!(
-                    "[lattice] OTEL check returned disabled, falling back to regular tracing"
-                );
+                eprintln!("[lattice] OpenTelemetry inactive, falling back to regular tracing");
                 otel::init_regular_tracing();
             }
             Err(e) => {

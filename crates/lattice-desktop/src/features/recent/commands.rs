@@ -1,40 +1,6 @@
-//! Recent Documents Tracking Commands
+//! Tauri commands for tracking and listing recently accessed documents.
 //!
-//! Thin command controllers for tracking document access patterns and querying
-//! recently accessed documents ordered by last access time.
-//!
-//! # Commands (4 total)
-//!
-//! - `recent_document_operation` - Unified dispatcher (track/getRecent/clear)
-//! - `track_document_access` - Track document access with timestamp and count
-//! - `get_recent_documents` - Get recently accessed documents with metadata (served by the
-//!   file plugin over `RecentDocumentsRepositoryPort`)
-//! - `clear_recent_documents` - Clear all recent document history
-//!
-//! # Features
-//!
-//! - **Access Tracking**: Record document access with timestamps
-//! - **Access Analytics**: Maintain cumulative access count per document
-//! - **Full History**: Retains complete access history without arbitrary count eviction;
-//!   read queries bound result volume via caller-supplied `limit`
-//! - **Metadata Enrichment**: Recent documents include name, path, type
-//! - **Idempotent Tracking**: Safe to track same document multiple times
-//!
-//! # Database Schema
-//!
-//! ```sql
-//! CREATE TABLE recent_documents (
-//!     id TEXT PRIMARY KEY,
-//!     document_id TEXT NOT NULL REFERENCES documents(id),
-//!     last_accessed_at TEXT NOT NULL,
-//!     access_count INTEGER NOT NULL DEFAULT 1
-//! );
-//! ```
-//!
-//! # Architecture
-//!
-//! Pure delegation pattern with no rate limiting or audit logging. Commands delegate directly
-//! to database layer for simple CRUD operations on recent documents tracking table.
+//! Retains full access history without count eviction; queries bound volume via `limit`.
 
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::recent_documents::RecentDocument;
