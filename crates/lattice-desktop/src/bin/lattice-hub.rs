@@ -10,7 +10,7 @@
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
-use lattice::features::hub::repository::grant_store;
+use lattice::features::hub::repository::{grant_store, proposal_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
@@ -32,7 +32,19 @@ enum Command {
     Serve(ServeArgs),
     ClientCreate(ClientCreateArgs),
     ClientRevoke(ClientRevokeArgs),
-    ClientList { data_dir: Option<PathBuf> },
+    ClientList {
+        data_dir: Option<PathBuf>,
+    },
+    ProposalsList {
+        data_dir: Option<PathBuf>,
+        state: Option<String>,
+        limit: Option<u32>,
+    },
+    ProposalsDecide {
+        data_dir: Option<PathBuf>,
+        id: String,
+        accept: bool,
+    },
     Uplink(UplinkArgs),
     Help,
 }
@@ -120,6 +132,16 @@ async fn async_main() -> Result<(), String> {
         Command::ClientCreate(args) => run_client_create(args).await,
         Command::ClientRevoke(args) => run_client_revoke(args).await,
         Command::ClientList { data_dir } => run_client_list(data_dir).await,
+        Command::ProposalsList {
+            data_dir,
+            state,
+            limit,
+        } => run_proposals_list(data_dir, state, limit).await,
+        Command::ProposalsDecide {
+            data_dir,
+            id,
+            accept,
+        } => run_proposals_decide(data_dir, id, accept).await,
         Command::Uplink(args) => run_uplink(args).await,
     }
 }
@@ -340,6 +362,83 @@ async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+async fn run_proposals_list(
+    data_dir: Option<PathBuf>,
+    state: Option<String>,
+    limit: Option<u32>,
+) -> Result<(), String> {
+    let data_dir = resolve_data_dir(data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let proposals = proposal_store::list_proposals(conn.database(), state.as_deref(), limit)
+        .await
+        .map_err(|err| err.to_string())?;
+    if proposals.is_empty() {
+        println!("No matching hub proposals.");
+        return Ok(());
+    }
+    for p in proposals {
+        let action = match p.revise_action.as_deref() {
+            Some(rev) => format!("revise:{rev}"),
+            None => p.proposal_kind,
+        };
+        let scope = match (&p.scope, &p.vault_name, &p.vault_id) {
+            (Some(s), Some(name), _) if s == "space" => format!("space:{name}"),
+            (Some(s), None, Some(id)) if s == "space" => format!("space:{id}"),
+            (Some(s), _, _) => s.clone(),
+            (None, _, _) => "unknown".to_owned(),
+        };
+        let summary = p
+            .statement
+            .as_deref()
+            .or(p.reason.as_deref())
+            .or(p.target_memory_id.as_deref())
+            .unwrap_or("");
+        println!(
+            "{}  [{}]  {}  {}  trust={}  client={}  {}",
+            p.id, p.state, action, scope, p.evidence_trust, p.client_name, summary
+        );
+    }
+    Ok(())
+}
+
+async fn run_proposals_decide(
+    data_dir: Option<PathBuf>,
+    id: String,
+    accept: bool,
+) -> Result<(), String> {
+    let data_dir = resolve_data_dir(data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let decision = if accept {
+        proposal_store::accept_proposal(conn.database(), &id).await
+    } else {
+        proposal_store::reject_proposal(conn.database(), &id).await
+    }
+    .map_err(|err| err.to_string())?;
+
+    if decision.already_decided {
+        println!(
+            "Proposal {} was already {} (no change).",
+            decision.proposal_id, decision.state
+        );
+    } else if let Some(mem_id) = decision.memory_id {
+        println!(
+            "Proposal {} {} (memory_id={}).",
+            decision.proposal_id, decision.state, mem_id
+        );
+    } else {
+        println!("Proposal {} {}.", decision.proposal_id, decision.state);
+    }
+    Ok(())
+}
+
 fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -415,6 +514,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         Some("client") => {
             let _ = iter.next();
             parse_client_args(iter)
+        }
+        Some("proposals") => {
+            let _ = iter.next();
+            parse_proposals_args(iter)
         }
         Some("uplink") => {
             let _ = iter.next();
@@ -555,6 +658,64 @@ fn parse_client_args(mut iter: impl Iterator<Item = String>) -> Result<Command, 
     }
 }
 
+fn parse_proposals_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let sub = iter
+        .next()
+        .ok_or_else(|| "expected proposals subcommand: list, accept, or reject".to_owned())?;
+    match sub.as_str() {
+        "list" => {
+            let mut data_dir = None;
+            let mut state = None;
+            let mut limit = None;
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?));
+                    }
+                    "--state" => {
+                        state = Some(next_value(&mut iter, "--state")?);
+                    }
+                    "--limit" => {
+                        let raw = next_value(&mut iter, "--limit")?;
+                        limit = Some(
+                            raw.parse::<u32>()
+                                .map_err(|err| format!("invalid --limit '{raw}': {err}"))?,
+                        );
+                    }
+                    other => return Err(format!("unknown proposals list flag '{other}'")),
+                }
+            }
+            Ok(Command::ProposalsList {
+                data_dir,
+                state,
+                limit,
+            })
+        }
+        "accept" | "reject" => {
+            let accept = sub == "accept";
+            let mut data_dir = None;
+            let mut id = None;
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?));
+                    }
+                    "--id" => id = Some(next_value(&mut iter, "--id")?),
+                    other => return Err(format!("unknown proposals {sub} flag '{other}'")),
+                }
+            }
+            Ok(Command::ProposalsDecide {
+                data_dir,
+                id: id.ok_or_else(|| "--id is required".to_owned())?,
+                accept,
+            })
+        }
+        other => Err(format!(
+            "unknown proposals subcommand '{other}' (expected list, accept, or reject)"
+        )),
+    }
+}
+
 fn print_usage() {
     println!(
         "Usage:
@@ -565,6 +726,9 @@ fn print_usage() {
                             [--data-dir <path>] [--token-file <path>]
   lattice-hub client revoke --id <id> [--data-dir <path>]
   lattice-hub client list [--data-dir <path>]
+  lattice-hub proposals list [--state <pending|accepted|rejected>] [--limit <n>] [--data-dir <path>]
+  lattice-hub proposals accept --id <id> [--data-dir <path>]
+  lattice-hub proposals reject --id <id> [--data-dir <path>]
   lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]"
     );
 }

@@ -5,16 +5,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::domain::{
-    AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest, Cursor, HubError,
-    HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact, Passage, PassageQuery,
-    Principal, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
+    AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest,
+    Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    MemoryFact, Passage, PassageQuery, Principal, ProposalReceipt, ProposeRequest, RecallQuery,
+    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
     DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
-use crate::policy::{Action, Import, Permit, Policy, Read, Recall, Search};
+use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search};
 use crate::ports::{
-    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue, SourceReader,
 };
-use crate::use_cases::{ImportDocument, ReadSource, RecallMemory, SearchKnowledge, StageBlob};
+use crate::use_cases::{
+    ImportDocument, ProposeMemory, ReadSource, RecallMemory, ReviseMemory, SearchKnowledge,
+    StageBlob,
+};
 
 /// Runtime settings for [`Hub`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +41,11 @@ impl Default for HubSettings {
     }
 }
 
+struct MemoryQueueWiring {
+    queue: Arc<dyn ReviewQueue>,
+    provenance: Arc<dyn ProvenanceLookup>,
+}
+
 /// Cheaply cloneable façade exposing memory hub operations.
 ///
 /// Holds no lock across `.await`. Every public method funnels through
@@ -47,8 +57,12 @@ pub struct Hub {
     search: Arc<SearchKnowledge>,
     read: Arc<ReadSource>,
     recall: Arc<RecallMemory>,
+    recall_port: Arc<dyn MemoryRecall>,
     import: Option<Arc<ImportDocument>>,
     staging: Option<Arc<StageBlob>>,
+    review_queue: Option<Arc<MemoryQueueWiring>>,
+    memory_writer: Option<Arc<dyn MemoryWriter>>,
+    hub_instance: InstanceId,
     audit: Arc<dyn AuditLog>,
     settings: HubSettings,
 }
@@ -66,9 +80,13 @@ impl Hub {
             policy: Policy::new(),
             search: Arc::new(SearchKnowledge::new(search)),
             read: Arc::new(ReadSource::new(reader)),
-            recall: Arc::new(RecallMemory::new(recall)),
+            recall: Arc::new(RecallMemory::new(Arc::clone(&recall))),
+            recall_port: recall,
             import: None,
             staging: None,
+            review_queue: None,
+            memory_writer: None,
+            hub_instance: default_hub_instance(),
             audit,
             settings,
         }
@@ -96,6 +114,36 @@ impl Hub {
         self
     }
 
+    /// Wires a [`ReviewQueue`] and [`ProvenanceLookup`], enabling
+    /// [`Hub::propose`] and [`Hub::revise`] (queue-only unless
+    /// [`Hub::with_memory_writer`] is also called).
+    pub fn with_review_queue(
+        mut self,
+        queue: Arc<dyn ReviewQueue>,
+        provenance: Arc<dyn ProvenanceLookup>,
+    ) -> Self {
+        self.review_queue = Some(Arc::new(MemoryQueueWiring { queue, provenance }));
+        self
+    }
+
+    /// Wires an optional [`MemoryWriter`] allowing eligible space-scoped
+    /// proposals to auto-apply when `auto_accept_pool_memory` is enabled.
+    ///
+    /// Order-independent with [`Hub::with_review_queue`].
+    pub fn with_memory_writer(mut self, writer: Arc<dyn MemoryWriter>) -> Self {
+        self.memory_writer = Some(writer);
+        self
+    }
+
+    /// Sets the stable hub [`InstanceId`] stamped into provenance when a
+    /// request does not specify `origin_instance`.
+    ///
+    /// Order-independent with [`Hub::with_review_queue`].
+    pub fn with_instance_id(mut self, instance_id: InstanceId) -> Self {
+        self.hub_instance = instance_id;
+        self
+    }
+
     /// Returns `true` if document import is configured on this hub.
     pub fn supports_import(&self) -> bool {
         self.import.is_some()
@@ -104,6 +152,16 @@ impl Hub {
     /// Returns `true` if staged blob upload/check routes are configured on this hub.
     pub fn supports_blob_staging(&self) -> bool {
         self.staging.is_some()
+    }
+
+    /// Returns `true` if memory proposals (`remember`) are configured on this hub.
+    pub fn supports_remember(&self) -> bool {
+        self.review_queue.is_some()
+    }
+
+    /// Returns `true` if memory revisions (`revise`) are configured on this hub.
+    pub fn supports_revise(&self) -> bool {
+        self.review_queue.is_some()
     }
 
     /// Searches passages across `q.vaults` under `who`'s grant.
@@ -201,6 +259,64 @@ impl Hub {
             move |permit| async move {
                 let use_case = staging.ok_or(HubError::FeatureDisabled)?;
                 use_case.stage(permit, &sha256, stream).await
+            },
+        )
+        .await
+    }
+
+    /// Proposes a new memory fact (`remember`) under `who`'s grant.
+    pub async fn propose(
+        &self,
+        who: &Principal,
+        req: ProposeRequest,
+    ) -> HubResult<ProposalReceipt> {
+        let wanted = match &req.scope {
+            FactScope::Personal => VaultSelector::all(),
+            FactScope::Space(vault_id) => VaultSelector::only([vault_id.clone()]),
+        };
+        let wiring = self.review_queue.clone();
+        let writer = self.memory_writer.clone();
+        let hub_instance = self.hub_instance.clone();
+        self.guarded_with_timeout::<Propose, _, _>(
+            who,
+            &wanted,
+            "remember",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
+                let use_case = ProposeMemory::new(
+                    Arc::clone(&wiring.queue),
+                    writer,
+                    Arc::clone(&wiring.provenance),
+                    AcceptanceRules::new(),
+                    hub_instance,
+                );
+                use_case.run(permit, req).await
+            },
+        )
+        .await
+    }
+
+    /// Queues a revision (`revise`) to an existing memory fact under `who`'s grant.
+    pub async fn revise(&self, who: &Principal, req: ReviseRequest) -> HubResult<ProposalReceipt> {
+        let wanted = VaultSelector::all();
+        let wiring = self.review_queue.clone();
+        let recall = Arc::clone(&self.recall_port);
+        let hub_instance = self.hub_instance.clone();
+        self.guarded_with_timeout::<Revise, _, _>(
+            who,
+            &wanted,
+            "revise",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
+                let use_case = ReviseMemory::new(
+                    recall,
+                    Arc::clone(&wiring.queue),
+                    Arc::clone(&wiring.provenance),
+                    hub_instance,
+                );
+                use_case.run(permit, req).await
             },
         )
         .await
@@ -386,4 +502,8 @@ impl Drop for CancelAuditGuard {
 
 fn elapsed_ms(started_at: Instant) -> u64 {
     u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn default_hub_instance() -> InstanceId {
+    InstanceId::new("hub").unwrap_or_else(|_| InstanceId::generate())
 }

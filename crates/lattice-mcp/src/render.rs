@@ -7,8 +7,8 @@
 use std::fmt::Write as _;
 
 use lattice_hub::domain::{
-    Degradation, HubError, ImportReceipt, ListPage, Locator, MemoryFact, Passage, SearchPage,
-    SourceText,
+    Degradation, HubError, ImportReceipt, ListPage, Locator, MemoryFact, Passage,
+    ProposalDisposition, ProposalReceipt, SearchPage, SourceText,
 };
 use serde_json::{json, Map, Value};
 
@@ -206,6 +206,54 @@ pub fn import_receipt(version: ProtocolVersion, receipt: &ImportReceipt) -> Valu
     });
 
     tool_success(version, text, structured)
+}
+
+/// Renders a [`ProposalReceipt`] for both text-only and structured MCP clients.
+pub fn proposal_receipt(version: ProtocolVersion, receipt: &ProposalReceipt) -> Value {
+    match &receipt.disposition {
+        ProposalDisposition::Queued {
+            proposal_id,
+            state,
+            already_existed,
+        } => {
+            let verb = if *already_existed {
+                "Already queued"
+            } else {
+                "Queued"
+            };
+            let mut text = format!("{verb} proposal {proposal_id} (state={state})");
+            if let Some(reason) = receipt.queue_reason {
+                let _ = write!(text, ", reason={reason}");
+            }
+            text.push('.');
+
+            let structured = json!({
+                "disposition": "queued",
+                "proposalId": proposal_id.as_str(),
+                "state": state.as_str(),
+                "alreadyExisted": already_existed,
+                "queueReason": receipt.queue_reason.map(|r| r.as_str()),
+            });
+
+            tool_success(version, text, structured)
+        }
+        ProposalDisposition::Applied { fact } => {
+            let text = format!(
+                "Applied memory [{}] {} (id={})",
+                fact.kind,
+                fact.statement.trim(),
+                fact.id
+            );
+
+            let structured = json!({
+                "disposition": "applied",
+                "fact": fact,
+                "queueReason": Value::Null,
+            });
+
+            tool_success(version, text, structured)
+        }
+    }
 }
 
 const fn degradation_code(degradation: Degradation) -> &'static str {

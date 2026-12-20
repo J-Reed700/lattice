@@ -14,16 +14,19 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use lattice_hub::domain::{
-    AuditEntry, AuditOutcome, BlobPresence, Capability, CapabilitySet, ClientId, ContentDigest,
-    Cursor, Degradation, Denied, DeniedReason, DocumentRef, FactKind, FactScope, Grant,
-    GrantableSensitivity, HubError, HubResult, ImportFilename, ImportMeta, ImportReceipt,
-    ImportRequest, InstanceId, ListPage, Locator, MemoryFact, MemoryId, Passage, PassageId,
-    PassageQuery, Principal, Provenance, RecallQuery, SearchPage, SourceRef, SourceText,
-    StagedBlob, Trust, Validity, VaultId, VaultSelector, DEFAULT_UPLOAD_TIMEOUT,
+    AcceptedChange, AuditEntry, AuditOutcome, BlobPresence, Capability, CapabilitySet, ClientId,
+    ContentDigest, Cursor, Degradation, Denied, DeniedReason, DocumentRef, EvidenceRef, FactKind,
+    FactScope, Grant, GrantableSensitivity, HubError, HubResult, ImportFilename, ImportMeta,
+    ImportReceipt, ImportRequest, InstanceId, ListPage, Locator, MemoryFact, MemoryId, OperationId,
+    Passage, PassageId, PassageQuery, Principal, Proposal, ProposalDisposition, ProposalId,
+    ProposalState, ProposeRequest, Provenance, QueueReason, QueueReceipt, RecallQuery,
+    ReviseRequest, RevisionAction, SearchPage, SourceRef, SourceText, StagedBlob, Trust, Validity,
+    VaultId, VaultSelector, DEFAULT_UPLOAD_TIMEOUT,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
-    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue, SourceReader,
 };
 use lattice_hub::{Hub, HubSettings};
 use tokio::sync::Notify;
@@ -236,6 +239,17 @@ impl MemoryRecall for FakeRecall {
         _scope: &EffectiveScope,
     ) -> HubResult<ListPage<MemoryFact>> {
         self.result.clone()
+    }
+
+    async fn get_by_id(
+        &self,
+        id: &MemoryId,
+        _scope: &EffectiveScope,
+    ) -> HubResult<Option<MemoryFact>> {
+        match &self.result {
+            Ok(page) => Ok(page.items.iter().find(|f| &f.id == id).cloned()),
+            Err(err) => Err(err.clone()),
+        }
     }
 }
 
@@ -886,4 +900,423 @@ async fn hub_stage_blob_uses_upload_timeout_not_request_timeout() {
         .unwrap();
     assert_eq!(staged.size_bytes, 3);
     assert_eq!(audit.entries()[0].outcome, AuditOutcome::Ok);
+}
+
+struct FakeReviewQueue {
+    proposals: Mutex<Vec<Proposal>>,
+    by_op: Mutex<std::collections::HashMap<(ClientId, OperationId), ProposalId>>,
+}
+
+impl FakeReviewQueue {
+    fn new() -> Self {
+        Self {
+            proposals: Mutex::new(Vec::new()),
+            by_op: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn proposals(&self) -> Vec<Proposal> {
+        self.proposals.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl ReviewQueue for FakeReviewQueue {
+    async fn enqueue(&self, proposal: Proposal) -> HubResult<QueueReceipt> {
+        let key = (proposal.client_id.clone(), proposal.operation_id.clone());
+        let mut by_op = self.by_op.lock().unwrap();
+        if let Some(existing_id) = by_op.get(&key) {
+            return Ok(QueueReceipt {
+                proposal_id: existing_id.clone(),
+                state: ProposalState::Pending,
+                already_existed: true,
+            });
+        }
+        let id = proposal.id.clone();
+        by_op.insert(key, id.clone());
+        self.proposals.lock().unwrap().push(proposal);
+        Ok(QueueReceipt {
+            proposal_id: id,
+            state: ProposalState::Pending,
+            already_existed: false,
+        })
+    }
+}
+
+struct FakeProvenance {
+    trust: Trust,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl ProvenanceLookup for FakeProvenance {
+    async fn trust_of(
+        &self,
+        _evidence: &[EvidenceRef],
+        _scope: &EffectiveScope,
+    ) -> HubResult<Trust> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.trust)
+    }
+}
+
+struct FakeMemoryWriter {
+    applied: Mutex<Vec<AcceptedChange>>,
+}
+
+#[async_trait]
+impl MemoryWriter for FakeMemoryWriter {
+    async fn apply(&self, change: AcceptedChange) -> HubResult<MemoryFact> {
+        self.applied.lock().unwrap().push(change.clone());
+        Ok(MemoryFact {
+            id: MemoryId::new("applied-1").unwrap(),
+            statement: change.statement,
+            kind: change.kind,
+            scope: change.scope,
+            validity: change.validity,
+            evidence: change.evidence,
+            provenance: change.provenance,
+        })
+    }
+}
+
+struct ScopedMemoryStore {
+    facts: Vec<(MemoryFact, lattice_hub::domain::Sensitivity)>,
+}
+
+#[async_trait]
+impl MemoryRecall for ScopedMemoryStore {
+    async fn recall(
+        &self,
+        _q: &RecallQuery,
+        _scope: &EffectiveScope,
+    ) -> HubResult<ListPage<MemoryFact>> {
+        Ok(ListPage::new(Vec::new(), None))
+    }
+
+    async fn get_by_id(
+        &self,
+        id: &MemoryId,
+        scope: &EffectiveScope,
+    ) -> HubResult<Option<MemoryFact>> {
+        Ok(self
+            .facts
+            .iter()
+            .find(|(fact, sens)| {
+                if &fact.id != id {
+                    return false;
+                }
+                match &fact.scope {
+                    FactScope::Personal => scope.allows_personal_memory(Some(*sens)),
+                    FactScope::Space(v) => scope.allows_space_memory(v, *sens),
+                }
+            })
+            .map(|(fact, _)| fact.clone()))
+    }
+}
+
+fn sample_evidence() -> EvidenceRef {
+    EvidenceRef {
+        document_id: "doc-1".to_owned(),
+        passage_id: None,
+        quote: None,
+    }
+}
+
+#[tokio::test]
+async fn hub_read_only_returns_feature_disabled_for_remember_and_revise() {
+    let search = Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+        Vec::new(),
+    ))));
+    let reader = Arc::new(FakeReader {
+        result: Err(HubError::NotFound),
+    });
+    let recall = Arc::new(FakeRecall {
+        result: Ok(ListPage::new(Vec::new(), None)),
+    });
+    let audit = Arc::new(FakeAudit::default());
+    let hub = build_hub(
+        search,
+        reader,
+        recall,
+        audit.clone(),
+        Duration::from_secs(5),
+    );
+
+    assert!(!hub.supports_remember());
+    assert!(!hub.supports_revise());
+
+    let who = owner();
+    let prop_req = ProposeRequest::new(
+        OperationId::new("op-1").unwrap(),
+        "A fact",
+        FactKind::Decision,
+        FactScope::Personal,
+        Validity::default(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    let rev_req = ReviseRequest::new(
+        OperationId::new("op-2").unwrap(),
+        MemoryId::new("m-1").unwrap(),
+        RevisionAction::Forget,
+        None,
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(
+        hub.propose(&who, prop_req).await.unwrap_err(),
+        HubError::FeatureDisabled
+    );
+    assert_eq!(
+        hub.revise(&who, rev_req).await.unwrap_err(),
+        HubError::FeatureDisabled
+    );
+}
+
+#[tokio::test]
+async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
+    let v_ok = VaultId::new("space-ok").unwrap();
+    let v_bad = VaultId::new("space-bad").unwrap();
+    let search = Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+        Vec::new(),
+    ))));
+    let reader = Arc::new(FakeReader {
+        result: Err(HubError::NotFound),
+    });
+    let recall = Arc::new(FakeRecall {
+        result: Ok(ListPage::new(Vec::new(), None)),
+    });
+    let queue = Arc::new(FakeReviewQueue::new());
+    let provenance = Arc::new(FakeProvenance {
+        trust: Trust::Owner,
+        calls: AtomicUsize::new(0),
+    });
+    let writer = Arc::new(FakeMemoryWriter {
+        applied: Mutex::new(Vec::new()),
+    });
+    let audit = Arc::new(FakeAudit::default());
+
+    // Wire writer BEFORE queue to verify builder order independence.
+    let hub = Hub::new(
+        search,
+        reader,
+        recall,
+        audit.clone(),
+        HubSettings {
+            request_timeout: Duration::from_secs(5),
+            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+        },
+    )
+    .with_memory_writer(writer.clone())
+    .with_instance_id(InstanceId::new("hub-prod").unwrap())
+    .with_review_queue(queue.clone(), provenance.clone());
+
+    assert!(hub.supports_remember());
+    assert!(hub.supports_revise());
+
+    // 1. Space-restricted spoke cannot propose Personal scope.
+    let spoke_scoped = spoke(VaultSelector::only([v_ok.clone()]));
+    let personal_req = ProposeRequest::new(
+        OperationId::new("op-pers").unwrap(),
+        "Global personal fact",
+        FactKind::EstablishedFact,
+        FactScope::Personal,
+        Validity::default(),
+        vec![sample_evidence()],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.propose(&spoke_scoped, personal_req).await.unwrap_err(),
+        HubError::Denied(Denied::NoWriteAccess)
+    );
+
+    // 2. Space-restricted spoke cannot propose into forbidden vault.
+    let bad_space_req = ProposeRequest::new(
+        OperationId::new("op-bad").unwrap(),
+        "Wrong space fact",
+        FactKind::Decision,
+        FactScope::Space(v_bad.clone()),
+        Validity::default(),
+        vec![sample_evidence()],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.propose(&spoke_scoped, bad_space_req).await.unwrap_err(),
+        HubError::Denied(Denied::ForbiddenVault(v_bad))
+    );
+
+    // 3. Write-only spoke proposing into granted space fails closed on provenance and queues.
+    let spoke_ok_req = ProposeRequest::new(
+        OperationId::new("op-spoke-1").unwrap(),
+        "Spoke decision",
+        FactKind::Decision,
+        FactScope::Space(v_ok.clone()),
+        Validity::default(),
+        vec![sample_evidence()],
+        None,
+    )
+    .unwrap();
+    let receipt = hub
+        .propose(&spoke_scoped, spoke_ok_req.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.queue_reason, Some(QueueReason::UntrustedEvidence));
+    assert_eq!(provenance.calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        receipt.disposition,
+        ProposalDisposition::Queued {
+            already_existed: false,
+            ..
+        }
+    ));
+
+    // 4. Retrying with identical (client_id, operation_id) returns already_existed: true.
+    let retry = hub.propose(&spoke_scoped, spoke_ok_req).await.unwrap();
+    assert!(matches!(
+        retry.disposition,
+        ProposalDisposition::Queued {
+            already_existed: true,
+            ..
+        }
+    ));
+    assert_eq!(queue.proposals().len(), 1);
+    assert_eq!(
+        queue.proposals()[0].provenance.instance.as_str(),
+        "hub-prod"
+    );
+
+    // 5. Auto-accept agent with read scope + trusted evidence auto-applies to space ledger.
+    let auto_agent = Principal::from_authenticated(
+        ClientId::new("trusted-agent").unwrap(),
+        Grant::builder()
+            .read_vaults(VaultSelector::only([v_ok.clone()]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::only([v_ok.clone()]))
+            .capabilities(CapabilitySet::single(Capability::Propose))
+            .auto_accept_pool_memory(true)
+            .build()
+            .unwrap(),
+    );
+    let auto_req = ProposeRequest::new(
+        OperationId::new("op-auto-1").unwrap(),
+        "Auto-accepted decision",
+        FactKind::Decision,
+        FactScope::Space(v_ok),
+        Validity::default(),
+        vec![sample_evidence()],
+        None,
+    )
+    .unwrap();
+    assert_send(hub.propose(&auto_agent, auto_req.clone()));
+    let applied = hub.propose(&auto_agent, auto_req).await.unwrap();
+    assert_eq!(applied.queue_reason, None);
+    assert!(matches!(
+        applied.disposition,
+        ProposalDisposition::Applied { .. }
+    ));
+    assert_eq!(provenance.calls.load(Ordering::SeqCst), 1);
+    let applied_changes = writer.applied.lock().unwrap();
+    assert_eq!(applied_changes.len(), 1);
+    assert_eq!(
+        applied_changes[0].operation_id,
+        OperationId::new("op-auto-1").unwrap()
+    );
+}
+
+#[tokio::test]
+async fn hub_revise_prevents_id_oracles_and_always_queues() {
+    let v_ok = VaultId::new("space-ok").unwrap();
+    let v_secret = VaultId::new("space-secret").unwrap();
+    let visible_fact = MemoryFact {
+        id: MemoryId::new("m-visible").unwrap(),
+        statement: "Old statement".to_owned(),
+        kind: FactKind::Decision,
+        scope: FactScope::Space(v_ok.clone()),
+        validity: Validity::default(),
+        evidence: Vec::new(),
+        provenance: sample_provenance(),
+    };
+    let secret_fact = MemoryFact {
+        id: MemoryId::new("m-secret").unwrap(),
+        statement: "Restricted statement".to_owned(),
+        kind: FactKind::Decision,
+        scope: FactScope::Space(v_secret),
+        validity: Validity::default(),
+        evidence: Vec::new(),
+        provenance: sample_provenance(),
+    };
+    let recall = Arc::new(ScopedMemoryStore {
+        facts: vec![
+            (visible_fact, lattice_hub::domain::Sensitivity::Personal),
+            (secret_fact, lattice_hub::domain::Sensitivity::Restricted),
+        ],
+    });
+    let queue = Arc::new(FakeReviewQueue::new());
+    let provenance = Arc::new(FakeProvenance {
+        trust: Trust::Owner,
+        calls: AtomicUsize::new(0),
+    });
+    let hub = Hub::with_defaults(
+        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+            Vec::new(),
+        )))),
+        Arc::new(FakeReader {
+            result: Err(HubError::NotFound),
+        }),
+        recall,
+        Arc::new(FakeAudit::default()),
+    )
+    .with_review_queue(queue.clone(), provenance);
+
+    let agent = Principal::from_authenticated(
+        ClientId::new("revise-agent").unwrap(),
+        Grant::builder()
+            .read_vaults(VaultSelector::only([v_ok.clone()]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::only([v_ok]))
+            .capabilities(CapabilitySet::single(Capability::Revise))
+            .auto_accept_pool_memory(true)
+            .build()
+            .unwrap(),
+    );
+
+    // Out-of-scope secret ID returns NotFound and never calls ReviewQueue.
+    let secret_req = ReviseRequest::new(
+        OperationId::new("rev-secret").unwrap(),
+        MemoryId::new("m-secret").unwrap(),
+        RevisionAction::Forget,
+        None,
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.revise(&agent, secret_req).await.unwrap_err(),
+        HubError::NotFound
+    );
+    assert!(queue.proposals().is_empty());
+
+    // In-scope visible ID always queues even with auto_accept_pool_memory = true.
+    let visible_req = ReviseRequest::new(
+        OperationId::new("rev-visible").unwrap(),
+        MemoryId::new("m-visible").unwrap(),
+        RevisionAction::correct("New statement").unwrap(),
+        Some("Updated after review".to_owned()),
+        vec![sample_evidence()],
+        None,
+    )
+    .unwrap();
+    assert_send(hub.revise(&agent, visible_req.clone()));
+    let receipt = hub.revise(&agent, visible_req).await.unwrap();
+    assert_eq!(
+        receipt.queue_reason,
+        Some(QueueReason::RevisionRequiresReview)
+    );
+    assert_eq!(queue.proposals().len(), 1);
 }

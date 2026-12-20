@@ -7,7 +7,10 @@ use crate::features::hub::audit_log::BatchedAuditLog;
 use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
 use crate::features::hub::ingestor::{AdoptedDocumentIndexer, CasHubIngestor};
 use crate::features::hub::memory_recall::HubMemoryRecall;
+use crate::features::hub::memory_writer::SqlMemoryWriter;
+use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
 use crate::features::hub::repository::grant_store::SqlGrantStore;
+use crate::features::hub::review_queue::SqlReviewQueue;
 use crate::features::hub::search_adapter::HubPassageSearch;
 use crate::features::hub::source_reader::HubSourceReader;
 use crate::interfaces::di::Container;
@@ -17,7 +20,8 @@ use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::shared::error::Result;
 use lattice_hub::domain::{InstanceId, Sensitivity};
 use lattice_hub::ports::{
-    AuditLog, BlobStaging, GrantStore, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+    AuditLog, BlobStaging, GrantStore, Ingestor, MemoryRecall, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue, SourceReader,
 };
 use lattice_hub::{Hub, HubSettings};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
@@ -138,15 +142,28 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         database.clone(),
         content_storage,
         staging_store.clone(),
-        config.instance_id,
+        config.instance_id.clone(),
     )
     .with_indexer(indexer);
+
+    let review_queue: Arc<dyn ReviewQueue> = Arc::new(SqlReviewQueue::new(database.clone()));
+    let provenance_lookup: Arc<dyn ProvenanceLookup> = Arc::new(SqlProvenanceLookup::new(
+        database.clone(),
+        config.default_vault_sensitivity,
+    ));
+    let memory_writer: Arc<dyn MemoryWriter> = Arc::new(SqlMemoryWriter::new(
+        database.clone(),
+        config.instance_id.clone(),
+    ));
 
     let audit_writer = BatchedAuditLog::start(database.clone());
     let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());
     let hub = Hub::new(search, reader, recall, audit, config.settings)
+        .with_instance_id(config.instance_id)
         .with_blob_staging(Arc::new(staging_store.clone()) as Arc<dyn BlobStaging>)
-        .with_ingestor(Arc::new(ingestor_impl) as Arc<dyn Ingestor>);
+        .with_ingestor(Arc::new(ingestor_impl) as Arc<dyn Ingestor>)
+        .with_review_queue(review_queue, provenance_lookup)
+        .with_memory_writer(memory_writer);
 
     let sweep_task = staging_store.spawn_sweep_loop(shutdown_token.clone());
 

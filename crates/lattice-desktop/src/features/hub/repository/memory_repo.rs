@@ -20,8 +20,23 @@ use lattice_hub::domain::{
     MemoryFact, MemoryId, Provenance, RecallQuery, Trust, Validity, VaultId, VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::str::FromStr;
+
+const MEMORY_SELECT_BASE: &str =
+    "SELECT i.id, i.kind, i.label, i.created_at, \
+            a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
+            c.space_id AS conv_space_id \
+     FROM conversation_memory_items i \
+     JOIN conversations c ON c.id = i.conversation_id \
+     LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+     LEFT JOIN conversation_spaces cs ON cs.id = c.space_id \
+     LEFT JOIN conversation_spaces cs_scope ON a.scope_kind = 'space' AND cs_scope.id = a.scope_key \
+     WHERE i.state = 'active' \
+       AND COALESCE(a.forgotten, 0) = 0 \
+       AND (a.valid_from IS NULL OR julianday(a.valid_from) <= julianday('now')) \
+       AND (a.valid_until IS NULL OR julianday(a.valid_until) > julianday('now'))";
 
 /// Recalls permitted memory facts ordered deterministically by `(created_at, id)`.
 pub async fn recall_memories(
@@ -33,54 +48,9 @@ pub async fn recall_memories(
     let Some(ceiling) = scope.read_ceiling() else {
         return Ok(ListPage::new(Vec::new(), None));
     };
-    let ceiling_rank = sensitivity_rank(ceiling.as_sensitivity());
-    let include_personal =
-        scope.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
 
-    let mut qb = QueryBuilder::<Sqlite>::new(
-        "SELECT i.id, i.kind, i.label, i.created_at, \
-                a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
-                c.space_id AS conv_space_id \
-         FROM conversation_memory_items i \
-         JOIN conversations c ON c.id = i.conversation_id \
-         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-         LEFT JOIN conversation_spaces cs ON cs.id = c.space_id \
-         LEFT JOIN conversation_spaces cs_scope ON a.scope_kind = 'space' AND cs_scope.id = a.scope_key \
-         WHERE i.state = 'active' \
-           AND COALESCE(a.forgotten, 0) = 0 \
-           AND (a.valid_from IS NULL OR julianday(a.valid_from) <= julianday('now')) \
-           AND (a.valid_until IS NULL OR julianday(a.valid_until) > julianday('now')) \
-           AND (",
-    );
-
-    // Branch 1: explicit 'space' scope
-    qb.push("(a.scope_kind = 'space' AND cs_scope.id IS NOT NULL AND (");
-    qb.push(sensitivity_rank_sql(SensitivityAlias::ScopedSpace));
-    qb.push(") <= ");
-    qb.push_bind(ceiling_rank);
-    push_vault_membership(&mut qb, "a.scope_key", scope.vaults())?;
-    qb.push(")");
-
-    // Branch 2: NULL scope inherits the source conversation's space
-    qb.push(" OR (a.scope_kind IS NULL AND cs.id IS NOT NULL AND (");
-    qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
-    qb.push(") <= ");
-    qb.push_bind(ceiling_rank);
-    push_vault_membership(&mut qb, "c.space_id", scope.vaults())?;
-    qb.push(")");
-
-    // Branch 3: 'personal' scope requires include_personal_memory + existing permitted source space
-    if include_personal {
-        qb.push(" OR (a.scope_kind = 'personal' AND cs.id IS NOT NULL AND (");
-        qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
-        qb.push(") <= ");
-        qb.push_bind(ceiling_rank);
-        qb.push(")");
-    }
-
-    // Close the scope_kind disjunction. 'conversation', 'folder', and 'course'
-    // match none of the branches above and are excluded.
-    qb.push(")");
+    let mut qb = QueryBuilder::<Sqlite>::new(MEMORY_SELECT_BASE);
+    push_memory_scope(&mut qb, scope, ceiling)?;
 
     if !q.kinds.is_empty() {
         let kind_names: Vec<&str> = q.kinds.iter().copied().map(FactKind::as_str).collect();
@@ -136,20 +106,114 @@ pub async fn recall_memories(
     let mut last_key: Option<(String, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        let id_raw: String = row.get("id");
-        let kind_raw: String = row.get("kind");
-        let label: String = row.get("label");
         let created_at: String = row.get("created_at");
-        let scope_kind: Option<String> = row.get("scope_kind");
-        let scope_key: Option<String> = row.get("scope_key");
-        let valid_from: Option<String> = row.get("valid_from");
-        let valid_until: Option<String> = row.get("valid_until");
-        let verified_at: Option<String> = row.get("verified_at");
-        let conv_space_id: String = row.get("conv_space_id");
+        let id_raw: String = row.get("id");
+        last_key = Some((created_at, id_raw));
+        items.push(row_to_memory_fact(row, instance_id)?);
+    }
 
-        let kind = FactKind::from_str(&kind_raw)
-            .map_err(|err| HubError::Internal(format!("invalid memory kind in database: {err}")))?;
-        let fact_scope = match scope_kind.as_deref() {
+    let next = match (has_more, last_key) {
+        (true, Some((created_at, id))) => Some(encode_recall_cursor(&created_at, &id)?),
+        _ => None,
+    };
+
+    Ok(ListPage::new(items, next))
+}
+
+/// Fetches a single active, non-forgotten memory fact strictly under `scope`.
+///
+/// Returns `Ok(None)` when the item does not exist, is forgotten, is restricted,
+/// or lies outside `scope`, preventing ID-existence oracles.
+pub async fn get_memory_by_id(
+    db: &Database,
+    id: &MemoryId,
+    scope: &EffectiveScope,
+    instance_id: &InstanceId,
+) -> HubResult<Option<MemoryFact>> {
+    let Some(ceiling) = scope.read_ceiling() else {
+        return Ok(None);
+    };
+
+    let mut qb = QueryBuilder::<Sqlite>::new(MEMORY_SELECT_BASE);
+    qb.push(" AND i.id = ");
+    qb.push_bind(id.as_str().to_owned());
+    push_memory_scope(&mut qb, scope, ceiling)?;
+    qb.push(" LIMIT 1");
+
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    let row = qb
+        .build()
+        .fetch_optional(&mut *read)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to read memory by id: {err}")))?;
+    read.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
+
+    row.map(|row| row_to_memory_fact(row, instance_id))
+        .transpose()
+}
+
+fn push_memory_scope(
+    qb: &mut QueryBuilder<Sqlite>,
+    scope: &EffectiveScope,
+    ceiling: GrantableSensitivity,
+) -> HubResult<()> {
+    let ceiling_rank = sensitivity_rank(ceiling.as_sensitivity());
+    let include_personal =
+        scope.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
+
+    qb.push(" AND (");
+    // Branch 1: explicit 'space' scope
+    qb.push("(a.scope_kind = 'space' AND cs_scope.id IS NOT NULL AND (");
+    qb.push(sensitivity_rank_sql(SensitivityAlias::ScopedSpace));
+    qb.push(") <= ");
+    qb.push_bind(ceiling_rank);
+    push_vault_membership(qb, "a.scope_key", scope.vaults())?;
+    qb.push(")");
+
+    // Branch 2: NULL scope inherits the source conversation's space
+    qb.push(" OR (a.scope_kind IS NULL AND cs.id IS NOT NULL AND (");
+    qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
+    qb.push(") <= ");
+    qb.push_bind(ceiling_rank);
+    push_vault_membership(qb, "c.space_id", scope.vaults())?;
+    qb.push(")");
+
+    // Branch 3: 'personal' scope requires include_personal_memory + existing permitted source space
+    if include_personal {
+        qb.push(" OR (a.scope_kind = 'personal' AND cs.id IS NOT NULL AND (");
+        qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
+        qb.push(") <= ");
+        qb.push_bind(ceiling_rank);
+        qb.push(")");
+    }
+
+    // Close the scope_kind disjunction. 'conversation', 'folder', and 'course'
+    // match none of the branches above and are excluded.
+    qb.push(")");
+    Ok(())
+}
+
+fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<MemoryFact> {
+    let id_raw: String = row.get("id");
+    let kind_raw: String = row.get("kind");
+    let label: String = row.get("label");
+    let created_at: String = row.get("created_at");
+    let scope_kind: Option<String> = row.get("scope_kind");
+    let scope_key: Option<String> = row.get("scope_key");
+    let valid_from: Option<String> = row.get("valid_from");
+    let valid_until: Option<String> = row.get("valid_until");
+    let verified_at: Option<String> = row.get("verified_at");
+    let conv_space_id: String = row.get("conv_space_id");
+
+    let kind = FactKind::from_str(&kind_raw)
+        .map_err(|err| HubError::Internal(format!("invalid memory kind in database: {err}")))?;
+    let fact_scope =
+        match scope_kind.as_deref() {
             Some("personal") => FactScope::Personal,
             Some("space") => {
                 let vault = scope_key.ok_or_else(|| {
@@ -169,36 +233,27 @@ pub async fn recall_memories(
             }
         };
 
-        last_key = Some((created_at.clone(), id_raw.clone()));
-        let observed_at = parse_timestamp(&created_at).unwrap_or_else(Utc::now);
+    let observed_at = parse_timestamp(&created_at).unwrap_or_else(Utc::now);
 
-        items.push(MemoryFact {
-            id: MemoryId::new(id_raw)
-                .map_err(|err| HubError::Internal(format!("invalid memory id: {err}")))?,
-            statement: label,
-            kind,
-            scope: fact_scope,
-            validity: Validity {
-                valid_from: valid_from.as_deref().and_then(parse_timestamp),
-                valid_until: valid_until.as_deref().and_then(parse_timestamp),
-                verified_at: verified_at.as_deref().and_then(parse_timestamp),
-            },
-            evidence: Vec::new(),
-            provenance: Provenance {
-                instance: instance_id.clone(),
-                client: None,
-                trust: Trust::Owner,
-                observed_at,
-            },
-        });
-    }
-
-    let next = match (has_more, last_key) {
-        (true, Some((created_at, id))) => Some(encode_recall_cursor(&created_at, &id)?),
-        _ => None,
-    };
-
-    Ok(ListPage::new(items, next))
+    Ok(MemoryFact {
+        id: MemoryId::new(id_raw)
+            .map_err(|err| HubError::Internal(format!("invalid memory id: {err}")))?,
+        statement: label,
+        kind,
+        scope: fact_scope,
+        validity: Validity {
+            valid_from: valid_from.as_deref().and_then(parse_timestamp),
+            valid_until: valid_until.as_deref().and_then(parse_timestamp),
+            verified_at: verified_at.as_deref().and_then(parse_timestamp),
+        },
+        evidence: Vec::new(),
+        provenance: Provenance {
+            instance: instance_id.clone(),
+            client: None,
+            trust: Trust::Owner,
+            observed_at,
+        },
+    })
 }
 
 fn push_vault_membership(

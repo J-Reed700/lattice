@@ -16,8 +16,8 @@ use http_body_util::BodyExt;
 use lattice_hub::domain::{
     AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, DocumentRef, Grant,
     GrantableSensitivity, HubError, HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact,
-    Passage, PassageQuery, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, TokenDigest,
-    VaultId, VaultSelector,
+    MemoryId, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob,
+    TokenDigest, VaultId, VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
@@ -68,6 +68,14 @@ impl MemoryRecall for EmptyRecall {
         _scope: &EffectiveScope,
     ) -> HubResult<ListPage<MemoryFact>> {
         Ok(ListPage::new(Vec::new(), None))
+    }
+
+    async fn get_by_id(
+        &self,
+        _id: &MemoryId,
+        _scope: &EffectiveScope,
+    ) -> HubResult<Option<MemoryFact>> {
+        Ok(None)
     }
 }
 

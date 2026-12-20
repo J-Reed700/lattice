@@ -7,6 +7,7 @@ use super::access::Capability;
 use super::error::{Denied, HubError};
 use super::ids::{ClientId, VaultId};
 use super::ingest::{BlobPresence, ImportReceipt, StagedBlob};
+use super::proposal::{ProposalDisposition, ProposalReceipt};
 use super::records::{ListPage, MemoryFact, Passage, SearchPage, SourceText};
 
 /// Structured reason recorded when policy rejects a request.
@@ -185,5 +186,16 @@ impl Audited for BlobPresence {
 impl Audited for StagedBlob {
     fn audited_ids(&self) -> Vec<String> {
         vec![self.sha256.to_hex()]
+    }
+}
+
+impl Audited for ProposalReceipt {
+    fn audited_ids(&self) -> Vec<String> {
+        match &self.disposition {
+            ProposalDisposition::Queued { proposal_id, .. } => {
+                vec![proposal_id.as_str().to_owned()]
+            }
+            ProposalDisposition::Applied { fact } => vec![fact.id.as_str().to_owned()],
+        }
     }
 }

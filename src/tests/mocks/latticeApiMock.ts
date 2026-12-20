@@ -555,6 +555,25 @@ export function createVaultAPIMock() {
       },
     }),
     corpusRevealEntry: vi.fn().mockResolvedValue({ ok: true, data: null }),
+    hubListProposals: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    hubAcceptProposal: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        proposalId: 'mock-proposal',
+        state: 'accepted',
+        alreadyDecided: false,
+        memoryId: 'mock-memory',
+      },
+    }),
+    hubRejectProposal: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        proposalId: 'mock-proposal',
+        state: 'rejected',
+        alreadyDecided: false,
+        memoryId: null,
+      },
+    }),
 
     __reset: vi.fn(() => {
       Object.values(api).forEach((value) => {

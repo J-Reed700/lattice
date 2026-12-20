@@ -530,6 +530,7 @@ async fn durable_hub_uplink_job_runs_on_job_runtime() {
             role: spoke_store::SpokeRole::Spoke,
             hub_url: Some(format!("http://{addr}")),
             credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::Off,
         },
     )
     .await

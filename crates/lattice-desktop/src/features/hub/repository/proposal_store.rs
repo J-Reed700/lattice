@@ -1,0 +1,564 @@
+//! SQLite persistence for `hub_proposals` and atomic proposal -> ledger commit.
+//!
+//! Accepting a proposal runs strictly inside **one** SQLite write transaction:
+//! 1. Conditional state transition `UPDATE hub_proposals SET state = 'accepted',
+//!    decided_at = ? WHERE id = ? AND state = 'pending'`. If `0` rows are
+//!    affected, concurrent or repeated accept calls return idempotently without
+//!    touching `conversation_memory_items`.
+//! 2. Shared typed [`apply_knowledge_command_tx`] applies the remember/revise
+//!    operation inside the exact same transaction.
+
+use super::ledger_apply::apply_knowledge_command_tx;
+use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto};
+use crate::features::hub::scope::parse_trust;
+use chrono::Utc;
+use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
+use lattice_core::shared::persistence::Database;
+use lattice_hub::domain::{
+    AcceptedChange, EvidenceRef, FactKind, FactScope, HubError, HubResult, InstanceId, MemoryFact,
+    MemoryId, Proposal, ProposalId, ProposalPayload, ProposalState, Provenance, QueueReceipt,
+    RevisionAction, Trust,
+};
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
+use std::collections::HashMap;
+use std::str::FromStr;
+
+/// Default maximum proposals returned to UI/CLI listings when omitted.
+pub const DEFAULT_PROPOSAL_LIST_LIMIT: u32 = 100;
+
+const fn trust_as_str(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Owner => "owner",
+        Trust::Client => "client",
+        Trust::Untrusted => "untrusted",
+    }
+}
+
+fn fact_kind_to_knowledge_kind(kind: FactKind) -> HubResult<KnowledgeKind> {
+    KnowledgeKind::from_str(kind.as_str()).map_err(|_| {
+        HubError::InvalidQuery(format!(
+            "fact kind '{}' cannot be written via remember",
+            kind.as_str()
+        ))
+    })
+}
+
+fn fact_scope_to_knowledge_scope(scope: &FactScope) -> KnowledgeScope {
+    match scope {
+        FactScope::Personal => KnowledgeScope::Personal,
+        FactScope::Space(vault) => KnowledgeScope::Space(vault.as_str().to_owned()),
+    }
+}
+
+/// Inserts a proposal idempotently keyed on `UNIQUE(client_id, operation_id)`.
+pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<QueueReceipt> {
+    let payload_json = serde_json::to_string(&proposal.payload).map_err(|err| {
+        HubError::Internal(format!("failed to serialize proposal payload: {err}"))
+    })?;
+    let provenance_json = serde_json::to_string(&proposal.provenance).map_err(|err| {
+        HubError::Internal(format!("failed to serialize proposal provenance: {err}"))
+    })?;
+    let created_at = proposal.created_at.to_rfc3339();
+
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO hub_proposals \
+            (id, client_id, operation_id, payload_json, provenance_json, \
+             evidence_trust, state, created_at, decided_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(proposal.id.as_str())
+    .bind(proposal.client_id.as_str())
+    .bind(proposal.operation_id.as_str())
+    .bind(&payload_json)
+    .bind(&provenance_json)
+    .bind(trust_as_str(proposal.evidence_trust))
+    .bind(proposal.state.as_str())
+    .bind(&created_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to insert hub proposal: {err}")))?;
+
+    let receipt = if inserted.rows_affected() > 0 {
+        QueueReceipt {
+            proposal_id: proposal.id.clone(),
+            state: proposal.state,
+            already_existed: false,
+        }
+    } else {
+        let row = sqlx::query(
+            "SELECT id, state FROM hub_proposals WHERE client_id = ? AND operation_id = ?",
+        )
+        .bind(proposal.client_id.as_str())
+        .bind(proposal.operation_id.as_str())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to reload existing proposal: {err}")))?;
+        let id_raw: String = row.get("id");
+        let state_raw: String = row.get("state");
+        let proposal_id = ProposalId::new(id_raw)
+            .map_err(|err| HubError::Internal(format!("invalid proposal id in db: {err}")))?;
+        let state = ProposalState::from_str(&state_raw)
+            .map_err(|err| HubError::Internal(format!("invalid proposal state in db: {err}")))?;
+        QueueReceipt {
+            proposal_id,
+            state,
+            already_existed: true,
+        }
+    };
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit proposal tx: {err}")))?;
+
+    Ok(receipt)
+}
+
+/// Applies an auto-accepted space-scoped memory addition in one write tx.
+pub async fn apply_accepted_change(
+    db: &Database,
+    change: &AcceptedChange,
+    fallback_instance: &InstanceId,
+) -> HubResult<MemoryFact> {
+    let now = Utc::now();
+    let now_str = now.to_rfc3339();
+    let kind = fact_kind_to_knowledge_kind(change.kind)?;
+    let cmd = KnowledgeCommand::Remember {
+        text: change.statement.clone(),
+        kind,
+        scope: fact_scope_to_knowledge_scope(&change.scope),
+        valid_from: change.validity.valid_from.map(|d| d.to_rfc3339()),
+        valid_until: change.validity.valid_until.map(|d| d.to_rfc3339()),
+    };
+
+    // Length-prefix `client_id` so pairs like `("a", "b:c")` and `("a:b", "c")`
+    // can never collide on `conversation_memory_events(conversation_id, operation_id)`.
+    let client_str = change.client_id.as_str();
+    let event_op_id = format!(
+        "hub:{}:{client_str}:{}",
+        client_str.len(),
+        change.operation_id.as_str()
+    );
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now_str, Some(&event_op_id)).await?;
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit memory write tx: {err}")))?;
+
+    Ok(MemoryFact {
+        id: MemoryId::new(memory_id)
+            .map_err(|err| HubError::Internal(format!("invalid created memory id: {err}")))?,
+        statement: change.statement.trim().to_owned(),
+        kind: change.kind,
+        scope: change.scope.clone(),
+        validity: change.validity.clone(),
+        evidence: change.evidence.clone(),
+        provenance: Provenance {
+            instance: if change.provenance.instance.as_str().is_empty() {
+                fallback_instance.clone()
+            } else {
+                change.provenance.instance.clone()
+            },
+            client: Some(change.client_id.clone()),
+            trust: change.provenance.trust,
+            observed_at: now,
+        },
+    })
+}
+
+/// Atomically accepts a pending proposal and commits its ledger mutation in
+/// **one** SQLite write transaction (§7.1).
+pub async fn accept_proposal(
+    db: &Database,
+    proposal_id: &str,
+) -> HubResult<HubProposalDecisionDto> {
+    let trimmed = proposal_id.trim();
+    if trimmed.is_empty() {
+        return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
+    }
+    let now = Utc::now().to_rfc3339();
+
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let updated = sqlx::query(
+        "UPDATE hub_proposals SET state = 'accepted', decided_at = ? \
+         WHERE id = ? AND state = 'pending'",
+    )
+    .bind(&now)
+    .bind(trimmed)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to transition proposal state: {err}")))?;
+
+    if updated.rows_affected() == 0 {
+        let existing_state: Option<String> =
+            sqlx::query_scalar("SELECT state FROM hub_proposals WHERE id = ?")
+                .bind(trimmed)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to check proposal state: {err}"))
+                })?;
+        let Some(state) = existing_state else {
+            return Err(HubError::NotFound);
+        };
+        tx.commit()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to commit read check tx: {err}")))?;
+        return Ok(HubProposalDecisionDto {
+            proposal_id: trimmed.to_owned(),
+            state,
+            already_decided: true,
+            memory_id: None,
+        });
+    }
+
+    let payload_json: String =
+        sqlx::query_scalar("SELECT payload_json FROM hub_proposals WHERE id = ?")
+            .bind(trimmed)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to load proposal payload: {err}")))?;
+    let payload: ProposalPayload = serde_json::from_str(&payload_json).map_err(|err| {
+        HubError::Internal(format!("corrupt proposal payload in database: {err}"))
+    })?;
+
+    let cmd = payload_to_knowledge_command(payload)?;
+    let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now, None).await?;
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit accepted proposal: {err}")))?;
+
+    Ok(HubProposalDecisionDto {
+        proposal_id: trimmed.to_owned(),
+        state: ProposalState::Accepted.as_str().to_owned(),
+        already_decided: false,
+        memory_id: Some(memory_id),
+    })
+}
+
+/// Atomically rejects a pending proposal (idempotent if already decided).
+pub async fn reject_proposal(
+    db: &Database,
+    proposal_id: &str,
+) -> HubResult<HubProposalDecisionDto> {
+    let trimmed = proposal_id.trim();
+    if trimmed.is_empty() {
+        return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
+    }
+    let now = Utc::now().to_rfc3339();
+
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let updated = sqlx::query(
+        "UPDATE hub_proposals SET state = 'rejected', decided_at = ? \
+         WHERE id = ? AND state = 'pending'",
+    )
+    .bind(&now)
+    .bind(trimmed)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to reject proposal: {err}")))?;
+
+    let (state, already_decided) = if updated.rows_affected() > 0 {
+        (ProposalState::Rejected.as_str().to_owned(), false)
+    } else {
+        let existing_state: Option<String> =
+            sqlx::query_scalar("SELECT state FROM hub_proposals WHERE id = ?")
+                .bind(trimmed)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to check proposal state: {err}"))
+                })?;
+        let Some(state) = existing_state else {
+            return Err(HubError::NotFound);
+        };
+        (state, true)
+    };
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit reject tx: {err}")))?;
+
+    Ok(HubProposalDecisionDto {
+        proposal_id: trimmed.to_owned(),
+        state,
+        already_decided,
+        memory_id: None,
+    })
+}
+
+/// Lists proposals filtered by optional state (`"pending"` by default).
+pub async fn list_proposals(
+    db: &Database,
+    state_filter: Option<&str>,
+    limit: Option<u32>,
+) -> HubResult<Vec<HubProposalDto>> {
+    let filter = match state_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(
+            ProposalState::from_str(raw).map_err(|err| HubError::InvalidQuery(err.to_string()))?,
+        ),
+        None => Some(ProposalState::Pending),
+    };
+    let page_limit = i64::from(limit.unwrap_or(DEFAULT_PROPOSAL_LIST_LIMIT).max(1));
+
+    let mut qb = QueryBuilder::<Sqlite>::new(
+        "SELECT p.id, p.client_id, COALESCE(c.name, p.client_id) AS client_name, \
+                p.operation_id, p.payload_json, p.provenance_json, p.evidence_trust, \
+                p.state, p.created_at, p.decided_at \
+         FROM hub_proposals p \
+         LEFT JOIN hub_clients c ON c.id = p.client_id",
+    );
+    if let Some(state) = filter {
+        qb.push(" WHERE p.state = ");
+        qb.push_bind(state.as_str().to_owned());
+    }
+    qb.push(" ORDER BY p.created_at DESC, p.id ASC LIMIT ");
+    qb.push_bind(page_limit);
+
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    let rows = qb
+        .build()
+        .fetch_all(&mut *read)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to list hub proposals: {err}")))?;
+
+    let mut parsed = Vec::with_capacity(rows.len());
+    let mut vault_ids = Vec::new();
+    for row in rows {
+        let payload_json: String = row.get("payload_json");
+        let provenance_json: String = row.get("provenance_json");
+        let payload: ProposalPayload = serde_json::from_str(&payload_json).map_err(|err| {
+            HubError::Internal(format!("corrupt proposal payload in database: {err}"))
+        })?;
+        let provenance: Provenance = serde_json::from_str(&provenance_json).map_err(|err| {
+            HubError::Internal(format!("corrupt proposal provenance in database: {err}"))
+        })?;
+        let trust_raw: String = row.get("evidence_trust");
+        let _ = parse_trust(&trust_raw)?;
+
+        let vault_id = match &payload {
+            ProposalPayload::Remember {
+                scope: FactScope::Space(v),
+                ..
+            }
+            | ProposalPayload::Revise {
+                target_scope: FactScope::Space(v),
+                ..
+            } => {
+                vault_ids.push(v.as_str().to_owned());
+                Some(v.as_str().to_owned())
+            }
+            _ => None,
+        };
+        parsed.push((row, payload, provenance, trust_raw, vault_id));
+    }
+
+    let space_names = load_space_names_on(&mut read, &vault_ids).await?;
+    read.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
+
+    let mut out = Vec::with_capacity(parsed.len());
+    for (row, payload, provenance, evidence_trust, vault_id) in parsed {
+        let vault_name = vault_id
+            .as_deref()
+            .and_then(|id| space_names.get(id).cloned());
+        let origin_instance = Some(provenance.instance.as_str().to_owned());
+        out.push(build_proposal_dto(
+            row,
+            payload,
+            evidence_trust,
+            vault_id,
+            vault_name,
+            origin_instance,
+        ));
+    }
+    Ok(out)
+}
+
+fn build_proposal_dto(
+    row: sqlx::sqlite::SqliteRow,
+    payload: ProposalPayload,
+    evidence_trust: String,
+    vault_id: Option<String>,
+    vault_name: Option<String>,
+    origin_instance: Option<String>,
+) -> HubProposalDto {
+    let format_evidence = |refs: &[EvidenceRef]| -> Vec<String> {
+        refs.iter()
+            .map(|r| match &r.passage_id {
+                Some(pid) => format!("passage:{} (doc:{})", pid.as_str(), r.document_id),
+                None => format!("doc:{}", r.document_id),
+            })
+            .collect()
+    };
+
+    let (
+        proposal_kind,
+        revise_action,
+        target_memory_id,
+        statement,
+        reason,
+        kind,
+        scope,
+        valid_from,
+        valid_until,
+        evidence_refs,
+    ) = match payload {
+        ProposalPayload::Remember {
+            statement,
+            kind,
+            scope,
+            validity,
+            evidence,
+        } => {
+            let scope_str = match scope {
+                FactScope::Personal => "personal",
+                FactScope::Space(_) => "space",
+            };
+            (
+                "remember".to_owned(),
+                None,
+                None,
+                Some(statement),
+                None,
+                Some(kind.as_str().to_owned()),
+                Some(scope_str.to_owned()),
+                validity.valid_from.map(|d| d.to_rfc3339()),
+                validity.valid_until.map(|d| d.to_rfc3339()),
+                format_evidence(&evidence),
+            )
+        }
+        ProposalPayload::Revise {
+            target_memory_id,
+            target_scope,
+            action,
+            reason,
+            evidence,
+        } => {
+            let (act, stmt) = match action {
+                RevisionAction::Correct { statement } => ("correct", Some(statement)),
+                RevisionAction::Forget => ("forget", None),
+                RevisionAction::Verify => ("verify", None),
+            };
+            let scope_str = match target_scope {
+                FactScope::Personal => "personal",
+                FactScope::Space(_) => "space",
+            };
+            (
+                "revise".to_owned(),
+                Some(act.to_owned()),
+                Some(target_memory_id.as_str().to_owned()),
+                stmt,
+                reason,
+                None,
+                Some(scope_str.to_owned()),
+                None,
+                None,
+                format_evidence(&evidence),
+            )
+        }
+    };
+
+    HubProposalDto {
+        id: row.get("id"),
+        client_id: row.get("client_id"),
+        client_name: row.get("client_name"),
+        operation_id: row.get("operation_id"),
+        proposal_kind,
+        revise_action,
+        target_memory_id,
+        statement,
+        reason,
+        kind,
+        scope,
+        vault_id,
+        vault_name,
+        valid_from,
+        valid_until,
+        evidence_refs,
+        evidence_trust,
+        state: row.get("state"),
+        origin_instance,
+        created_at: row.get("created_at"),
+        decided_at: row.get("decided_at"),
+    }
+}
+
+async fn load_space_names_on(
+    conn: &mut SqliteConnection,
+    space_ids: &[String],
+) -> HubResult<HashMap<String, String>> {
+    if space_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let json = serde_json::to_string(space_ids)
+        .map_err(|err| HubError::Internal(format!("failed to serialize space ids: {err}")))?;
+    let rows = sqlx::query(
+        "SELECT id, name FROM conversation_spaces \
+         WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to load space names: {err}")))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.get::<String, _>("id"), row.get::<String, _>("name")))
+        .collect())
+}
+
+fn payload_to_knowledge_command(payload: ProposalPayload) -> HubResult<KnowledgeCommand> {
+    match payload {
+        ProposalPayload::Remember {
+            statement,
+            kind,
+            scope,
+            validity,
+            ..
+        } => Ok(KnowledgeCommand::Remember {
+            text: statement,
+            kind: fact_kind_to_knowledge_kind(kind)?,
+            scope: fact_scope_to_knowledge_scope(&scope),
+            valid_from: validity.valid_from.map(|d| d.to_rfc3339()),
+            valid_until: validity.valid_until.map(|d| d.to_rfc3339()),
+        }),
+        ProposalPayload::Revise {
+            target_memory_id,
+            action,
+            ..
+        } => match action {
+            RevisionAction::Correct { statement } => Ok(KnowledgeCommand::Correct {
+                memory_id: target_memory_id.into_inner(),
+                text: statement,
+                valid_from: None,
+                valid_until: None,
+            }),
+            RevisionAction::Forget => Ok(KnowledgeCommand::Forget {
+                memory_id: target_memory_id.into_inner(),
+            }),
+            RevisionAction::Verify => Ok(KnowledgeCommand::Verify {
+                memory_id: target_memory_id.into_inner(),
+            }),
+        },
+    }
+}

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use crate::domain::{
-    Capability, ClientId, Denied, GrantableSensitivity, Principal, Sensitivity, VaultId,
+    Capability, ClientId, Denied, Grant, GrantableSensitivity, Principal, Sensitivity, VaultId,
     VaultSelector,
 };
 
@@ -11,12 +11,15 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// Distinguishes read actions (governed by `read_vaults` + `read_ceiling`)
-/// from write actions (governed by `write_vaults`).
+/// Distinguishes read actions (governed by `read_vaults` + `read_ceiling`),
+/// write actions (governed by `write_vaults`), and read-write actions such as
+/// `Revise` (which must resolve targets within read scope to prevent ID oracles
+/// before checking write authorization).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
     Read,
     Write,
+    ReadWrite,
 }
 
 /// Marker trait for hub operations gated by [`Policy::permit`].
@@ -75,11 +78,12 @@ action_marker!(
     ActionKind::Write
 );
 action_marker!(
-    /// Revising existing memory facts.
+    /// Revising existing memory facts (requires read scope to avoid ID oracles
+    /// and non-empty write scope).
     Revise,
     Capability::Revise,
     "revise",
-    ActionKind::Write
+    ActionKind::ReadWrite
 );
 action_marker!(
     /// Importing documents into granted write vaults.
@@ -101,6 +105,22 @@ pub struct EffectiveScope {
 }
 
 impl EffectiveScope {
+    /// Derives the caller's read scope directly from a [`Grant`], returning
+    /// `None` for write-only clients (`read_ceiling == None`).
+    ///
+    /// Crate-private so callers still cannot construct scopes outside
+    /// [`Policy`] and hub use cases.
+    pub(crate) fn from_grant_read(grant: &Grant) -> Option<Self> {
+        let ceiling = grant.read_ceiling()?;
+        let include_personal_memory =
+            grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
+        Some(Self {
+            vaults: grant.read_vaults().clone(),
+            read_ceiling: Some(ceiling),
+            include_personal_memory,
+        })
+    }
+
     /// Permitted vaults after intersecting the grant with the request.
     pub fn vaults(&self) -> &VaultSelector {
         &self.vaults
@@ -279,6 +299,20 @@ impl Policy {
                     vaults,
                     read_ceiling: None,
                     include_personal_memory: false,
+                }
+            }
+            ActionKind::ReadWrite => {
+                let ceiling = grant.read_ceiling().ok_or(Denied::NoReadAccess)?;
+                let vaults = intersect_no_narrow(grant.write_vaults(), wanted)?;
+                if vaults.is_empty() {
+                    return Err(Denied::NoWriteAccess);
+                }
+                let include_personal_memory =
+                    grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
+                EffectiveScope {
+                    vaults,
+                    read_ceiling: Some(ceiling),
+                    include_personal_memory,
                 }
             }
         };

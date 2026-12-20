@@ -127,6 +127,14 @@ impl MemoryRecall for FakeRecall {
             Some(Cursor::new("page-2").unwrap()),
         ))
     }
+
+    async fn get_by_id(
+        &self,
+        _id: &MemoryId,
+        _scope: &EffectiveScope,
+    ) -> HubResult<Option<MemoryFact>> {
+        Ok(None)
+    }
 }
 
 #[derive(Default)]
