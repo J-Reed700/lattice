@@ -1,12 +1,4 @@
-//! # Health Check Use Case
-//!
-//! Performs comprehensive system health checks.
-//!
-//! This use case orchestrates:
-//! 1. Database connectivity check
-//! 2. Embedding service availability check
-//! 3. LLM readiness, as the caller reports it
-//! 4. Overall system status determination
+//! Checks database connectivity, embedding availability, and LLM readiness.
 
 use chrono::Utc;
 use std::sync::Arc;

@@ -1,19 +1,4 @@
-//! Health Check and System Monitoring Commands
-//!
-//! Thin command controllers for health checks and system statistics following DDD pattern.
-//! Provides endpoints for monitoring application health, system resources, version info,
-//! and model status.
-//!
-//! # Commands (3 total)
-//!
-//! - `health_check` - Comprehensive system health check (database, models, services)
-//! - `get_system_stats` - System statistics (documents, chunks, memory usage)
-//! - `get_version` - Application version string
-//!
-//! # Gateway Pattern
-//!
-//! All commands are routed through the Gateway pattern which provides async dispatch.
-//! The `*_impl` functions are the async implementations called by the gateway.
+//! Tauri commands for health checks, system statistics, and application version.
 
 use crate::features::health::dto::HealthCheckResponseDto;
 pub use crate::features::health::plugin::types::HealthStatus;

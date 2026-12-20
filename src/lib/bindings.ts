@@ -2773,13 +2773,7 @@ async lastLearningWindowShortfall() : Promise<Result<LearningWindowShortfallDto 
 }
 },
 /**
- * Detect system hardware capabilities.
- *
- * Returns comprehensive system information:
- * - RAM (total, available)
- * - CPU (cores, model)
- * - GPU (type, acceleration, VRAM)
- * - Disk (available space)
+ * Detects hardware capabilities (RAM, CPU, GPU/VRAM, and free disk space).
  */
 async detectSystemCapabilities() : Promise<Result<SystemCapabilitiesResponse, AppError>> {
     try {
@@ -3793,24 +3787,7 @@ async clearCache() : Promise<Result<null, AppError>> {
 }
 },
 /**
- * Returns detailed cache statistics including size and performance metrics
- *
- * Provides comprehensive statistics about the search cache including current size,
- * capacity, hit/miss counts, time saved, and calculated hit rate. Useful for
- * monitoring cache effectiveness and tuning cache size.
- *
- * # Statistics Breakdown
- *
- * - **size**: Current number of cached entries
- * - **capacity**: Maximum entries before LRU eviction
- * - **hits**: Number of cache hits since startup
- * - **misses**: Number of cache misses since startup
- * - **total_time_saved_ms**: Estimated time saved by cache hits
- * - **hit_rate**: hits / (hits + misses), 0.0 to 1.0
- *
- * # Architecture
- *
- * Reads the statistics of the app's query cache, which the container holds
+ * Returns current size, capacity, hit/miss counts, and hit rate for the search cache.
  */
 async getCacheStats() : Promise<Result<SearchCacheStats, AppError>> {
     try {
@@ -3852,22 +3829,7 @@ async getCacheMetrics() : Promise<Result<CacheMetrics, AppError>> {
 }
 },
 /**
- * Manually clears all cached search results
- *
- * Removes all entries from the in-memory search cache, forcing subsequent searches
- * to regenerate embeddings and query the database. Cache is automatically cleared
- * after indexing operations, but manual clearing may be useful for testing or
- * troubleshooting.
- *
- * # Side Effects
- *
- * - All cached search results removed
- * - Next searches will be slower (no cache hits)
- * - Cache metrics reset to 0
- *
- * # Architecture
- *
- * Clears the app's query cache, which the container holds
+ * Clears all entries from the in-memory search query cache.
  */
 async clearSearchCache() : Promise<Result<null, AppError>> {
     try {
@@ -8395,15 +8357,7 @@ cacheStats: CacheStatsDto | null }
 export type EnsureLearningLessonNoteRequestDto = { programId: string; lessonId: string }
 export type EolDto = "exact" | "normalize"
 /**
- * Comprehensive error code enumeration for API responses.
- *
- * These codes allow the frontend to handle errors programmatically without
- * parsing error messages. Each code maps to a specific error category.
- *
- * # Serialization
- *
- * Error codes serialize to SCREAMING_SNAKE_CASE for consistency with typical
- * API conventions.
+ * Machine-readable error codes for IPC responses (serialized as `SCREAMING_SNAKE_CASE`).
  */
 export type ErrorCode =
 /**

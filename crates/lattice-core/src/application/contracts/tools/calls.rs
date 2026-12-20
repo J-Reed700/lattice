@@ -1,20 +1,8 @@
-//! Function calling domain models
+//! Function calling tool definitions, calls, and results.
 //!
-//! Rich domain models for LLM function calling with business logic and invariants.
-//!
-//! # Architecture (Bricks and Studs)
-//!
-//! - **ToolDefinition**: Self-contained function metadata with validation
-//! - **FunctionCall**: A request to execute a specific function
-//! - **FunctionResult**: Execution outcome with success/error handling
-//!
-//! These models enforce business rules (e.g., valid tool names, parameter schemas).
-//!
-//! This `ToolDefinition` is the registry's: the frontend lists it with an
-//! `input_schema` field. The model-facing one is
-//! [`llm_port::ToolDefinition`](crate::application::ports::llm_port::ToolDefinition),
-//! whose `parameters` field is persisted with each research job. The two JSON
-//! shapes differ, so they stay two types; `From` turns this one into that one.
+//! `ToolDefinition` here is the registry shape (using `input_schema` for the frontend);
+//! [`llm_port::ToolDefinition`](crate::application::ports::llm_port::ToolDefinition) uses
+//! `parameters` for model requests and persisted research jobs. `From` converts between them.
 
 use crate::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};

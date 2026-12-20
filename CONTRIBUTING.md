@@ -8,7 +8,7 @@ behavioral changes, and avoid committing local reports or work-session notes.
 On macOS or Linux, `./setup.sh --dev` installs the toolchains and
 dependencies and starts the app in development mode (`setup.cmd` or
 `setup.ps1 -Dev` on Windows). The README's
-[Quickstart](README.md#quickstart-zero-experience-required) and
+[Quickstart](README.md#quickstart) and
 [Developer setup](README.md#developer-setup) sections list what it installs.
 
 To do it by hand, install Node.js 20.19+ or 22.12+ (CI uses 24), rustup
@@ -70,6 +70,9 @@ The npm entry points remain the supported shortcuts: `npm run dev`,
 `npm run build`, and `npm run build:node`. For direct invocation, use paths such
 as `bash scripts/dev/dev.sh help` or `bash scripts/build/build.sh --help`.
 Run the base-schema smoke check with `bash crates/lattice-desktop/scripts/test-migrations.sh`.
+OpenTelemetry OTLP trace export is excluded from default and release builds; opt
+in locally with `--features otel` (see
+`crates/lattice-desktop/src/infrastructure/observability/README.md`).
 
 ## Architecture conventions
 

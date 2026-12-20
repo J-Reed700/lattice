@@ -2,12 +2,7 @@ import { apiCall } from '@/shared/ipc/transport';
 import type { ApiResult, UpdateInfo, VersionInfo } from '@/types';
 
 export const updatesApi = {
-  /**
-   * Gets detailed version information including build metadata.
-   * Returns comprehensive version info for troubleshooting and support.
-   *
-   * @returns Detailed version information object
-   */
+  /** Returns app version and build metadata. */
   getVersionInfo: async (): Promise<ApiResult<VersionInfo>> =>
     apiCall('get_version_info'),
 
