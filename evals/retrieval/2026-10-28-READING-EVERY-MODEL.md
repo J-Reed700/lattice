@@ -79,7 +79,7 @@ Records: `results/chat/<model>/2026-10-28-reading-*.jsonl.gz`.
 
 The replay opened the recorded logs with Python's default encoding. On this PC that is cp1252, so in the Haiku, Sonnet and 9B runs every non-ASCII character reached the model, and the scorer, garbled: "£4,680.83" as "Â£4,680.83", "—" as "â€”". A line that copied the garbled text was credited. A line that wrote the real character, as Claude often did, was scored a miss. The 27B runs read the logs as UTF-8, and none of their lines holds a garbled character, so their rows stand.
 
-Re-scored, a missed fact counts as noted when its line is an exact copy of the real passage (reported → re-scored):
+Re-scored, a missed fact counts as noted when its line is an exact copy of the real passage (reported → re-scored; `python scripts/rescore_reading_utf8.py` prints this table):
 
 | Model | Wording, thinking | 2 | 4 | 8 | 16 | All at once |
 |---|---|---|---|---|---|---|

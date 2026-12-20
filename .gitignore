@@ -5,7 +5,6 @@ __pycache__/
 *.so
 .Python
 build/
-!/scripts/build/
 develop-eggs/
 dist/
 /downloads/
@@ -91,7 +90,6 @@ models/
 /archive/crashes/
 /docs/*_20??-??-??.md
 /scratchpad/
-/build-logs/
 /e2e-results/
 /playwright-report/
 /blob-report/

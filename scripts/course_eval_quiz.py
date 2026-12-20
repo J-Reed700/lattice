@@ -94,12 +94,6 @@ def words(text):
     return normalise(text).split()
 
 
-def contains_words(haystack, needle):
-    """Whether `needle` occurs in `haystack` as whole words, both normalised."""
-    needle = normalise(needle)
-    return bool(needle) and f" {needle} " in f" {normalise(haystack)} "
-
-
 def ngrams(tokens, n):
     return {tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1)}
 
