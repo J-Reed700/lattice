@@ -239,7 +239,7 @@ impl SettingsDto {
             );
         }
         self.validate_external_model_directories(result);
-        self.validate_llm_templates(result);
+        self.validate_llm_templates_and_routing(result);
         self.validate_custom_tools(result);
     }
 
@@ -272,7 +272,7 @@ impl SettingsDto {
         }
     }
 
-    fn validate_llm_templates(&self, result: &mut ValidationResult) {
+    fn validate_llm_templates_and_routing(&self, result: &mut ValidationResult) {
         let prompts = &self.llm.prompts;
         let tool_templates = &self.llm.tool_output.templates;
 

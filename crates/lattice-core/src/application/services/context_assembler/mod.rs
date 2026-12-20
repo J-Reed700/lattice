@@ -210,8 +210,12 @@ impl ContextAssembler {
         accounting.tool_schemas = request.tool_schema_tokens;
 
         // --- 2. mandatory memory -------------------------------------------
-        let (memory_section, mut used_memory_ids, mandatory_count, memory_tokens) =
-            self.select_mandatory_memory(request, prepared, &mut accounting);
+        let MandatoryMemorySelection {
+            section: memory_section,
+            mut used_memory_ids,
+            mandatory_count,
+            tokens: memory_tokens,
+        } = self.select_mandatory_memory(request, prepared, &mut accounting);
 
         // --- 3. reserve the newest complete turn ---------------------------
         let newest_turn_tokens = request
@@ -381,7 +385,7 @@ impl ContextAssembler {
         request: &ContextRequest<'_>,
         prepared: Option<&crate::application::ports::conversation_memory::PreparedMemory>,
         accounting: &mut ContextAccounting,
-    ) -> (Option<String>, Vec<String>, usize, usize) {
+    ) -> MandatoryMemorySelection {
         let (mut mandatory_blocks, mandatory_items, unresolvable) = match request.snapshot {
             Some(snapshot) if snapshot.is_usable() => self.render_items(snapshot, request.recent),
             _ => (Vec::new(), Vec::new(), 0),
@@ -408,17 +412,17 @@ impl ContextAssembler {
                 })
                 .count();
 
-        let memory_section = render::render_memory_block(&mandatory_blocks);
-        let memory_tokens = memory_section
+        let section = render::render_memory_block(&mandatory_blocks);
+        let tokens = section
             .as_deref()
             .map(|section| self.section_cost(section))
             .unwrap_or(0);
-        (
-            memory_section,
+        MandatoryMemorySelection {
+            section,
             used_memory_ids,
             mandatory_count,
-            memory_tokens,
-        )
+            tokens,
+        }
     }
 
     /// Carried only once older turns have left the window. While the window
@@ -736,6 +740,14 @@ impl ContextAssembler {
         }
         evicted_sequences
     }
+}
+
+/// Mandatory memory selected for a turn, with its rendered section and token cost.
+struct MandatoryMemorySelection {
+    section: Option<String>,
+    used_memory_ids: Vec<String>,
+    mandatory_count: usize,
+    tokens: usize,
 }
 
 /// A plan's messages before they are flattened, kept in parts so overflow

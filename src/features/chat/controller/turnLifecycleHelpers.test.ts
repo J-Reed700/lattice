@@ -348,6 +348,116 @@ describe('applyTurnStreamPayload', () => {
     expect(streamState.awaitingVerification).toBe(false);
     expect(stopListening).toHaveBeenCalledTimes(1);
   });
+
+  it('patches captured and verification events addressed to a newly created conversation', () => {
+    const createdAnswer = { ...pendingAnswer, conversationId: CREATED };
+    queryClient.setQueryData(conversationKeys.messages(CREATED), [createdAnswer]);
+    queryClient.setQueryData(conversationKeys.messages(CHAT), [pendingAnswer]);
+    const streamState = freshStreamState({ settled: true, awaitingCapture: true, awaitingVerification: true });
+
+    const afterCapture = apply(
+      { ...captured, conversationId: CREATED },
+      { streamState, ownsTurn: false }
+    );
+    expect(afterCapture.stopListening).not.toHaveBeenCalled();
+    expect(streamState.awaitingCapture).toBe(false);
+    expect(streamState.readyCapture).toEqual({ messageId: 'answer-1', sources: [source] });
+
+    const afterVerify = apply(
+      { ...verified, conversationId: CREATED },
+      { streamState, ownsTurn: false }
+    );
+    expect(afterVerify.stopListening).toHaveBeenCalledTimes(1);
+    expect(streamState.awaitingVerification).toBe(false);
+    expect(streamState.readyVerification).toMatchObject({ messageId: 'answer-1' });
+
+    const createdMeta = JSON.parse(
+      queryClient.getQueryData<ConversationMessage[]>(conversationKeys.messages(CREATED))?.[0]?.metadata ?? '{}'
+    ) as Record<string, unknown>;
+    expect(createdMeta).toMatchObject({
+      sources: [source],
+      capture: { pending: false },
+      verification: { enabled: true, claimsEvaluated: 1 },
+    });
+    // The original request conversation's cache must remain untouched.
+    expect(metadataOf()).toEqual({
+      capture: { pending: true },
+      verification: { enabled: true, pending: true },
+    });
+  });
+
+  it('passes verification turn and reply through to streamState and the cached message', () => {
+    queryClient.setQueryData(conversationKeys.messages(CHAT), [pendingAnswer]);
+    const turn = {
+      model: turnModel,
+      steps: [{
+        id: 'v1', kind: 'verify' as const, label: 'Checking the answer', state: 'done' as const,
+        startedAtMs: 0, durationMs: 42, links: [],
+      }],
+      timing: { totalMs: 100, routerMs: 0, retrievalMs: 20, generationMs: 38, verificationMs: 42, toolMs: 0 },
+      tokens: { completion: 12, contextUsed: 256 },
+      router: null,
+    };
+    const reply = [{ type: 'text' as const, text: 'Verified full sun.' }];
+    const streamState = freshStreamState({ settled: true, awaitingVerification: true });
+
+    const { stopListening } = apply(
+      event({
+        status: 'verification',
+        verification: {
+          messageId: 'answer-1',
+          verification: { enabled: true, claimsEvaluated: 1 },
+          turn,
+          reply,
+        },
+      }),
+      { streamState, ownsTurn: false }
+    );
+
+    expect(stopListening).toHaveBeenCalledTimes(1);
+    expect(streamState.readyVerification).toEqual({
+      messageId: 'answer-1',
+      verification: { enabled: true, claimsEvaluated: 1 },
+      turn,
+      reply,
+    });
+    expect(metadataOf()).toMatchObject({
+      verification: { enabled: true, claimsEvaluated: 1 },
+      turn,
+    });
+    const patched = queryClient.getQueryData<ConversationMessage[]>(conversationKeys.messages(CHAT))?.[0];
+    expect(patched?.reply).toEqual(reply);
+  });
+
+  it('ignores schema-invalid model, step and retrieval payloads without corrupting live state', () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const invalidModel = apply(
+      event({ model: { id: 'model-1', name: 'Model One', origin: 'bogus' } } as unknown as Partial<ChatStreamEventDto>)
+    );
+    const invalidStep = apply(
+      event({
+        status: 'step',
+        step: { id: '', kind: 'unknown_kind', label: 'Bad', state: 'running', startedAtMs: -1 },
+        content: 'must not stream',
+      } as unknown as Partial<ChatStreamEventDto>)
+    );
+    const invalidRetrieval = apply(
+      event({
+        status: 'retrieval',
+        retrieval: { searchedDocuments: -1, passages: 0, files: 0, scope: 'invalid' },
+        content: 'must not stream',
+      } as unknown as Partial<ChatStreamEventDto>)
+    );
+
+    expect(ui().liveModel.has(CHAT)).toBe(false);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: LOADED_MODELS_QUERY_KEY });
+    expect(ui().liveSteps.has(CHAT)).toBe(false);
+    expect(ui().liveRetrieval.has(CHAT)).toBe(false);
+    expect(invalidModel.enqueuePart).not.toHaveBeenCalled();
+    expect(invalidStep.enqueuePart).not.toHaveBeenCalled();
+    expect(invalidRetrieval.enqueuePart).not.toHaveBeenCalled();
+  });
 });
 
 describe('reconcileCancelledTurn', () => {

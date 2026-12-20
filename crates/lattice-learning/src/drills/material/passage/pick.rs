@@ -70,14 +70,13 @@ pub(super) async fn pick(
     let query = context.query();
     let weights = collection.term_weights(&query).await?;
     let basis = teaches::basis(context)?;
-    let mut verdicts = teaches::stored(database, context, &basis).await?;
-    let mut turned_down = turned_down_spans(&verdicts);
+    let mut verdicts = VerdictTracker::new(teaches::stored(database, context, &basis).await?);
     let mut picker = PassagePicker::new(&sources, &weights, &drilled, wanted);
     let mut asked = 0;
     let mut depth = FIRST_PAGE;
     let mut hits = collection.retrieve(&query, depth).await?;
     loop {
-        let best = picker.best_on_page(&hits, &turned_down);
+        let best = picker.best_on_page(&hits, &verdicts);
         let unused = best.as_ref().is_some_and(|(key, _)| key.0.is_none());
         if !unused && hits.len() >= depth {
             depth = depth.saturating_mul(2);
@@ -95,7 +94,7 @@ pub(super) async fn pick(
             passage.start_byte,
             passage.end_byte,
         );
-        if verdicts.get(&place) == Some(&true) {
+        if verdicts.is_taught(&place) {
             return Ok(Picked {
                 passage: Some(passage),
                 asked,
@@ -119,42 +118,64 @@ pub(super) async fn pick(
                 asked,
             });
         }
-        turn_down(&mut verdicts, &mut turned_down, place);
+        verdicts.record(place, false);
     }
-}
-
-/// Records that the passage check turned `place` down: its verdict, and its span among the `turned_down` ones the
-/// picker skips, so the spans stay those [`turned_down_spans`] reads from the verdicts without reading them again.
-fn turn_down(
-    verdicts: &mut HashMap<(String, usize, usize), bool>,
-    turned_down: &mut HashMap<String, HashSet<(usize, usize)>>,
-    place: (String, usize, usize),
-) {
-    turned_down
-        .entry(place.0.clone())
-        .or_default()
-        .insert((place.1, place.2));
-    verdicts.insert(place, false);
 }
 
 fn owner_of<'a>(owners: &'a HashMap<String, String>, version: &'a str) -> &'a str {
     owners.get(version).map(String::as_str).unwrap_or(version)
 }
 
-/// The spans the passage check turned down, indexed by source version for O(1) exclusion.
-fn turned_down_spans(
-    verdicts: &HashMap<(String, usize, usize), bool>,
-) -> HashMap<String, HashSet<(usize, usize)>> {
-    let mut spans: HashMap<String, HashSet<(usize, usize)>> = HashMap::new();
-    for ((version, start, end), teaches) in verdicts {
-        if !teaches {
-            spans
-                .entry(version.clone())
-                .or_default()
-                .insert((*start, *end));
+/// Passage-check verdicts for a lesson, structurally coupled with the turned-down spans
+/// indexed by source version so both stay in sync on every update.
+struct VerdictTracker {
+    verdicts: HashMap<(String, usize, usize), bool>,
+    turned_down: HashMap<String, HashSet<(usize, usize)>>,
+}
+
+impl VerdictTracker {
+    fn new(verdicts: HashMap<(String, usize, usize), bool>) -> Self {
+        let mut turned_down: HashMap<String, HashSet<(usize, usize)>> = HashMap::new();
+        for ((version, start, end), teaches) in &verdicts {
+            if !teaches {
+                turned_down
+                    .entry(version.clone())
+                    .or_default()
+                    .insert((*start, *end));
+            }
+        }
+        Self {
+            verdicts,
+            turned_down,
         }
     }
-    spans
+
+    fn is_taught(&self, place: &(String, usize, usize)) -> bool {
+        self.verdicts.get(place) == Some(&true)
+    }
+
+    fn is_turned_down(&self, version_id: &str, start: usize, end: usize) -> bool {
+        self.turned_down
+            .get(version_id)
+            .is_some_and(|spans| spans.contains(&(start, end)))
+    }
+
+    fn record(&mut self, place: (String, usize, usize), teaches: bool) {
+        if teaches {
+            if let Some(spans) = self.turned_down.get_mut(&place.0) {
+                spans.remove(&(place.1, place.2));
+                if spans.is_empty() {
+                    self.turned_down.remove(&place.0);
+                }
+            }
+        } else {
+            self.turned_down
+                .entry(place.0.clone())
+                .or_default()
+                .insert((place.1, place.2));
+        }
+        self.verdicts.insert(place, teaches);
+    }
 }
 
 /// How many passages of the ranking the first page holds; each further page doubles it.
@@ -231,12 +252,12 @@ impl<'a> PassagePicker<'a> {
     /// The best candidate among the places the ranked `hits` overlap, every hit
     /// of the page weighed: of the places no drill used, the one carrying the
     /// most of the search's term weight, a tie going to the better-ranked hit
-    /// and then to the lower place. A candidate whose span is among the
-    /// `turned_down` ones, by version, is skipped.
+    /// and then to the lower place. A candidate whose span was turned down in
+    /// `verdicts` is skipped.
     fn best_on_page(
         &mut self,
         hits: &[ReferencePassage],
-        turned_down: &HashMap<String, HashSet<(usize, usize)>>,
+        verdicts: &VerdictTracker,
     ) -> Option<(Key, SourcePassage)> {
         let mut best: Option<(Key, SourcePassage)> = None;
         for (rank, hit) in hits.iter().enumerate() {
@@ -260,10 +281,7 @@ impl<'a> PassagePicker<'a> {
                 else {
                     continue;
                 };
-                if turned_down
-                    .get(source.id.as_str())
-                    .is_some_and(|spans| spans.contains(&(start, end)))
-                {
+                if verdicts.is_turned_down(source.id.as_str(), start, end) {
                     continue;
                 }
                 let latest_use = self
