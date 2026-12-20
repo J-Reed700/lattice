@@ -44,6 +44,7 @@ pub struct IndexingDi {
     // Shared state the composition root hands to other features
     pub chunk_repo: Arc<dyn ChunkRepositoryPort>,
     pub document_repo: Arc<dyn DocumentRepository>,
+    pub content_storage: Arc<dyn ContentAddressedStoragePort>,
     pub file_storage: Arc<dyn FileStoragePort>,
     pub file_system: Arc<dyn FileSystemPort>,
 
@@ -155,7 +156,7 @@ pub fn build(
         DeleteDocumentUseCase::new(
             vector_search,
             database,
-            content_storage,
+            Arc::clone(&content_storage),
             Arc::clone(&library_gc),
             web_archive,
         )
@@ -176,6 +177,7 @@ pub fn build(
         rename_document_use_case,
         chunk_repo,
         document_repo,
+        content_storage,
         file_storage,
         file_system,
         transcription,

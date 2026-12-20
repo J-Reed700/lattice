@@ -21,6 +21,16 @@ pub enum ErrorCode {
     InvalidCursor,
     /// Query arguments failed protocol validation.
     InvalidQuery,
+    /// Requested staged blob does not exist for this caller.
+    BlobNotFound,
+    /// Uploaded blob bytes did not match the requested SHA-256 digest.
+    DigestMismatch,
+    /// Uploaded blob exceeded the server's maximum single-blob size.
+    PayloadTooLarge,
+    /// Hub staging directory quota was exhausted.
+    QuotaExceeded,
+    /// Optional hub capability (e.g. import/staging) is not enabled.
+    FeatureDisabled,
     /// Operation exceeded the configured request deadline.
     TimedOut,
     /// Unexpected internal adapter error.
@@ -36,6 +46,11 @@ impl ErrorCode {
             Self::NotFound => "not_found",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidQuery => "invalid_query",
+            Self::BlobNotFound => "blob_not_found",
+            Self::DigestMismatch => "digest_mismatch",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::QuotaExceeded => "quota_exceeded",
+            Self::FeatureDisabled => "feature_disabled",
             Self::TimedOut => "timed_out",
             Self::InternalError => "internal_error",
         }
@@ -57,6 +72,9 @@ pub enum Denied {
     /// Caller is write-only (`read_ceiling` is `None`) and attempted a read action.
     #[error("read access is not granted for this client")]
     NoReadAccess,
+    /// Caller has no writable vaults (`write_vaults` is empty) and attempted a write action.
+    #[error("write access is not granted for this client")]
+    NoWriteAccess,
     /// Caller explicitly requested a vault outside its grant.
     #[error("vault is outside client grant: {0}")]
     ForbiddenVault(VaultId),
@@ -66,7 +84,9 @@ impl Denied {
     /// Maps this denial to its stable wire error code.
     pub const fn code(&self) -> ErrorCode {
         match self {
-            Self::MissingCapability(_) | Self::NoReadAccess => ErrorCode::ForbiddenCapability,
+            Self::MissingCapability(_) | Self::NoReadAccess | Self::NoWriteAccess => {
+                ErrorCode::ForbiddenCapability
+            }
             Self::ForbiddenVault(_) => ErrorCode::ForbiddenVault,
         }
     }
@@ -87,6 +107,21 @@ pub enum HubError {
     /// Query arguments violated protocol validation rules.
     #[error("invalid query: {0}")]
     InvalidQuery(String),
+    /// Requested staged blob is missing (or not owned/visible to this caller).
+    #[error("staged blob not found")]
+    BlobNotFound,
+    /// Uploaded blob content hash did not match the declared SHA-256 digest.
+    #[error("uploaded blob digest does not match requested sha256")]
+    DigestMismatch,
+    /// Uploaded blob exceeded the configured single-blob size ceiling.
+    #[error("payload exceeds maximum allowed size of {max_bytes} bytes")]
+    PayloadTooLarge { max_bytes: u64 },
+    /// Staging storage quota has been reached.
+    #[error("staging storage quota exceeded")]
+    QuotaExceeded,
+    /// Requested optional capability (import / blob staging) is not configured.
+    #[error("operation is not enabled on this hub")]
+    FeatureDisabled,
     /// Operation exceeded the hub's request timeout.
     #[error("request timed out")]
     TimedOut,
@@ -103,6 +138,11 @@ impl HubError {
             Self::NotFound => ErrorCode::NotFound,
             Self::InvalidCursor => ErrorCode::InvalidCursor,
             Self::InvalidQuery(_) => ErrorCode::InvalidQuery,
+            Self::BlobNotFound => ErrorCode::BlobNotFound,
+            Self::DigestMismatch => ErrorCode::DigestMismatch,
+            Self::PayloadTooLarge { .. } => ErrorCode::PayloadTooLarge,
+            Self::QuotaExceeded => ErrorCode::QuotaExceeded,
+            Self::FeatureDisabled => ErrorCode::FeatureDisabled,
             Self::TimedOut => ErrorCode::TimedOut,
             Self::Internal(_) => ErrorCode::InternalError,
         }

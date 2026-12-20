@@ -226,6 +226,29 @@ pub trait ContentAddressedStoragePort: Send + Sync {
     /// - `AppError::FileStorage` if cannot write to library
     async fn import_file(&self, source_path: &Path) -> Result<ImportedBlob>;
 
+    /// Adopt a file whose SHA-256 digest and safe single-segment filename are
+    /// already known and validated (e.g., Memory Hub staged blob adoption).
+    ///
+    /// Implementations must validate `expected_hash` with [`is_blob_hash`],
+    /// reject non-single-segment filenames, verify the content digest on copy
+    /// or trust the staging invariant, and hold a [`BlobLease`] until the
+    /// referencing document row commits.
+    ///
+    /// Defaults to an explicit error so implementations never silently drop
+    /// the caller-supplied filename or skip lease protection.
+    async fn import_file_named(
+        &self,
+        source_path: &Path,
+        expected_hash: &str,
+        filename: &str,
+    ) -> Result<ImportedBlob> {
+        let _ = (source_path, expected_hash, filename);
+        Err(crate::shared::error::AppError::InternalError(
+            "ContentAddressedStoragePort implementation does not support named blob adoption"
+                .into(),
+        ))
+    }
+
     /// Check if content with this hash is in the library.
     ///
     /// A hash that is not a well-formed blob hash is simply absent; no

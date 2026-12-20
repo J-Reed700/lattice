@@ -5,6 +5,7 @@
 //! Contains no business or authorization policy logic.
 
 pub mod auth;
+pub mod blobs;
 pub mod jsonrpc;
 pub mod protocol;
 pub mod render;

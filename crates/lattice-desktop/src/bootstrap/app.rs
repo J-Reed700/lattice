@@ -504,6 +504,13 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     // mid-transfer so the user can resume them, and the loop above promotes
     // whatever is queued from now on.
 
+    match super::load_or_create_instance_id(container.core.data_dir()) {
+        Ok(instance_id) => super::register_hub_uplink_job(&container, instance_id).await,
+        Err(error) => {
+            tracing::warn!(%error, "Could not load instance id; hub.uplink job handler not registered");
+        }
+    }
+
     let embedding_state = crate::features::embedding::commands::EmbeddingState::new(
         container.embedding_runtime.clone(),
     );

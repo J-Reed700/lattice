@@ -7,7 +7,8 @@
 use std::fmt::Write as _;
 
 use lattice_hub::domain::{
-    Degradation, HubError, ListPage, Locator, MemoryFact, Passage, SearchPage, SourceText,
+    Degradation, HubError, ImportReceipt, ListPage, Locator, MemoryFact, Passage, SearchPage,
+    SourceText,
 };
 use serde_json::{json, Map, Value};
 
@@ -176,6 +177,35 @@ pub fn recall_page(version: ProtocolVersion, page: &ListPage<MemoryFact>) -> Val
     });
 
     tool_success(version, text.trim_end().to_owned(), structured)
+}
+
+/// Renders an [`ImportReceipt`] for both text-only and structured MCP clients.
+pub fn import_receipt(version: ProtocolVersion, receipt: &ImportReceipt) -> Value {
+    let verb = if receipt.already_existed {
+        "Already imported"
+    } else {
+        "Imported"
+    };
+    let mut text = format!(
+        "{verb} \"{}\" (id={})",
+        receipt.document.title, receipt.document.id
+    );
+    if let Some(vault) = &receipt.vault {
+        let _ = write!(text, " into vault {vault}");
+    }
+    if receipt.indexing_queued {
+        text.push_str(" — indexing queued");
+    }
+    text.push('.');
+
+    let structured = json!({
+        "document": receipt.document,
+        "vault": receipt.vault,
+        "alreadyExisted": receipt.already_existed,
+        "indexingQueued": receipt.indexing_queued,
+    });
+
+    tool_success(version, text, structured)
 }
 
 const fn degradation_code(degradation: Degradation) -> &'static str {

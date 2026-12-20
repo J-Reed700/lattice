@@ -4,6 +4,8 @@
 //! and adds the single `Container::hub()` accessor (design §12).
 
 use crate::features::hub::audit_log::BatchedAuditLog;
+use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
+use crate::features::hub::ingestor::{AdoptedDocumentIndexer, CasHubIngestor};
 use crate::features::hub::memory_recall::HubMemoryRecall;
 use crate::features::hub::repository::grant_store::SqlGrantStore;
 use crate::features::hub::search_adapter::HubPassageSearch;
@@ -14,23 +16,43 @@ use axum::Router;
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::shared::error::Result;
 use lattice_hub::domain::{InstanceId, Sensitivity};
-use lattice_hub::ports::{AuditLog, GrantStore, MemoryRecall, PassageSearch, SourceReader};
+use lattice_hub::ports::{
+    AuditLog, BlobStaging, GrantStore, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+};
 use lattice_hub::{Hub, HubSettings};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// Configuration for mounting the Memory Hub HTTP router.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HubConfig {
     /// Stable identity of this Lattice instance stamped into fallback provenance.
     pub instance_id: InstanceId,
     /// Sensitivity applied to unfiled documents (zero space memberships).
     pub default_vault_sensitivity: Sensitivity,
-    /// `Host` and `Origin` allowlist policy guarding `/mcp`.
+    /// `Host` and `Origin` allowlist policy guarding `/mcp` and `/v1/blobs`.
     pub security: OriginHostPolicy,
     /// Timeout and runtime settings passed to [`Hub`].
     pub settings: HubSettings,
+    /// Optional override for staged-blob directory/limits/TTL (defaults to
+    /// `data_dir/hub_staging` with documented 256 MiB / 2 GiB / 24h bounds).
+    pub staging: Option<BlobStagingConfig>,
+    /// Optional callback notifying the host to index newly adopted documents.
+    pub indexer: Option<Arc<dyn AdoptedDocumentIndexer>>,
+}
+
+impl std::fmt::Debug for HubConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubConfig")
+            .field("instance_id", &self.instance_id)
+            .field("default_vault_sensitivity", &self.default_vault_sensitivity)
+            .field("security", &self.security)
+            .field("settings", &self.settings)
+            .field("staging", &self.staging)
+            .field("has_indexer", &self.indexer.is_some())
+            .finish()
+    }
 }
 
 impl Default for HubConfig {
@@ -40,35 +62,45 @@ impl Default for HubConfig {
             default_vault_sensitivity: Sensitivity::Personal,
             security: OriginHostPolicy::loopback(),
             settings: HubSettings::default(),
+            staging: None,
+            indexer: None,
         }
     }
 }
 
 /// Mounted hub HTTP router plus lifecycle handles for graceful shutdown.
 pub struct HubHandle {
-    /// `axum::Router` serving stateless Streamable HTTP `/mcp` and `/health`.
+    /// `axum::Router` serving stateless Streamable HTTP `/mcp`, `/v1/blobs`, and `/health`.
     pub router: Router,
     /// Core `Hub` façade (useful for in-process callers/tests).
     pub hub: Hub,
+    /// Staged blob store handle (for explicit sweeps/inspection).
+    pub staging: FsBlobStaging,
     /// Cancellation token callers can signal on shutdown.
     pub shutdown_token: CancellationToken,
+    sweep_task: tokio::task::JoinHandle<()>,
     audit: BatchedAuditLog,
 }
 
 impl HubHandle {
-    /// Triggers cancellation and drains all queued audit records to SQLite.
+    /// Triggers cancellation, stops the periodic staging sweep, and drains all
+    /// queued audit records to SQLite.
     pub async fn shutdown(self) {
         self.shutdown_token.cancel();
+        if let Err(err) = self.sweep_task.await {
+            tracing::warn!(error = %err, "Hub staging sweep task exited abnormally");
+        }
         self.audit.shutdown().await;
     }
 }
 
-/// Mounts the Memory Hub over `container`'s existing database, vector index,
-/// embedder, and `HybridSearchFactory`.
+/// Mounts the Memory Hub over `container`'s existing database, content-addressed
+/// storage, vector index, embedder, and `HybridSearchFactory`.
 pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
     let database = container.database().clone();
     let vector_search = Arc::clone(container.search.vector_search());
     let hybrid_factory = container.search.hybrid_search_factory();
+    let content_storage = Arc::clone(container.indexing.content_storage());
     let embedder: Arc<dyn EmbeddingPort> = Arc::new(LazyContainerEmbedder {
         container: container.clone(),
     });
@@ -86,12 +118,37 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         config.default_vault_sensitivity,
         config.instance_id.clone(),
     ));
-    let recall: Arc<dyn MemoryRecall> =
-        Arc::new(HubMemoryRecall::new(database.clone(), config.instance_id));
+    let recall: Arc<dyn MemoryRecall> = Arc::new(HubMemoryRecall::new(
+        database.clone(),
+        config.instance_id.clone(),
+    ));
+
+    let staging_config = config
+        .staging
+        .unwrap_or_else(|| BlobStagingConfig::for_data_dir(container.core.data_dir()));
+    let staging_store = FsBlobStaging::new(database.clone(), staging_config);
+    let shutdown_token = CancellationToken::new();
+    let indexer: Arc<dyn AdoptedDocumentIndexer> = config.indexer.unwrap_or_else(|| {
+        Arc::new(ContainerReindexAdapter {
+            container: container.clone(),
+            shutdown: shutdown_token.clone(),
+        })
+    });
+    let ingestor_impl = CasHubIngestor::new(
+        database.clone(),
+        content_storage,
+        staging_store.clone(),
+        config.instance_id,
+    )
+    .with_indexer(indexer);
 
     let audit_writer = BatchedAuditLog::start(database.clone());
     let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());
-    let hub = Hub::new(search, reader, recall, audit, config.settings);
+    let hub = Hub::new(search, reader, recall, audit, config.settings)
+        .with_blob_staging(Arc::new(staging_store.clone()) as Arc<dyn BlobStaging>)
+        .with_ingestor(Arc::new(ingestor_impl) as Arc<dyn Ingestor>);
+
+    let sweep_task = staging_store.spawn_sweep_loop(shutdown_token.clone());
 
     let grant_store: Arc<dyn GrantStore> = Arc::new(SqlGrantStore::new(database));
     let authenticator: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(grant_store));
@@ -100,7 +157,9 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
     HubHandle {
         router,
         hub,
-        shutdown_token: CancellationToken::new(),
+        staging: staging_store,
+        shutdown_token,
+        sweep_task,
         audit: audit_writer,
     }
 }
@@ -161,5 +220,47 @@ impl EmbeddingPort for LazyContainerEmbedder {
             Ok(model) => model.is_ready().await,
             Err(_) => Ok(false),
         }
+    }
+}
+
+/// Default [`AdoptedDocumentIndexer`] delegating newly adopted hub documents
+/// to Lattice's existing `ReindexDocumentUseCase` via `Container` (no direct
+/// `features::indexing` dependency).
+struct ContainerReindexAdapter {
+    container: Container,
+    shutdown: CancellationToken,
+}
+
+#[async_trait]
+impl AdoptedDocumentIndexer for ContainerReindexAdapter {
+    async fn queue_indexing(
+        &self,
+        document_id: &str,
+        _library_path: &std::path::Path,
+        _target_vault: Option<&str>,
+    ) -> bool {
+        if self.shutdown.is_cancelled() {
+            return false;
+        }
+        let reindex = self.container.reindex_document_use_case();
+        let shutdown = self.shutdown.clone();
+        let doc_id = document_id.to_owned();
+        // raw-spawn: index newly adopted hub document asynchronously so `import` returns immediately without blocking on extraction/embedding
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => {}
+                result = reindex.execute(doc_id.clone()) => {
+                    if let Err(err) = result {
+                        tracing::warn!(
+                            document_id = %doc_id,
+                            error = %err,
+                            "Failed to index adopted hub document"
+                        );
+                    }
+                }
+            }
+        });
+        true
     }
 }

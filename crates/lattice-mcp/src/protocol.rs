@@ -1,4 +1,4 @@
-//! Stateless Streamable HTTP MCP router (`POST /mcp` and `GET /health`).
+//! Stateless Streamable HTTP MCP router (`POST /mcp`, `HEAD|PUT /v1/blobs/{sha256}`, `GET /health`).
 
 use std::sync::Arc;
 
@@ -7,24 +7,26 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, head, post};
 use axum::{Json, Router};
 use lattice_hub::domain::{
-    Cursor, FactKind, PassageId, PassageQuery, Principal, RecallQuery, SourceRef, VaultId,
-    VaultSelector,
+    ContentDigest, Cursor, FactKind, ImportFilename, ImportMeta, ImportRequest, InstanceId,
+    PassageId, PassageQuery, Principal, RecallQuery, SourceRef, VaultId, VaultSelector,
 };
 use lattice_hub::Hub;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::Authenticator;
+use crate::blobs::{handle_blob_head, handle_blob_put};
 use crate::jsonrpc::{
     accepted_notification, error_response, ok_response, JsonRpcRequest, INVALID_PARAMS,
     INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR,
 };
 use crate::render;
 use crate::schema::{
-    tool_definitions, ReadParams, RecallParams, SearchParams, TOOL_READ, TOOL_RECALL, TOOL_SEARCH,
+    tool_definitions, ImportArgs, ReadParams, RecallParams, SearchParams, TOOL_IMPORT, TOOL_READ,
+    TOOL_RECALL, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
 use crate::version::{self, ProtocolVersion};
@@ -43,9 +45,9 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_JSONRPC_BODY_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
-struct AppState {
-    hub: Hub,
-    auth: Arc<dyn Authenticator>,
+pub(crate) struct AppState {
+    pub(crate) hub: Hub,
+    pub(crate) auth: Arc<dyn Authenticator>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,7 +68,11 @@ struct InitializeParams {
 ///
 /// Routes:
 /// - `POST /mcp`: authenticated JSON-RPC 2.0 endpoint supporting `2025-06-18`,
-///   `2025-03-26`, and `2024-11-05` with no `Mcp-Session-Id` requirement.
+///   `2025-03-26`, and `2024-11-05` with no `Mcp-Session-Id` requirement (1 MiB
+///   body limit applied specifically to this route).
+/// - `HEAD|PUT /v1/blobs/{sha256}`: authenticated streaming staged-blob endpoint
+///   with `DefaultBodyLimit::disable()` so `BlobStaging` enforces its own
+///   streaming byte ceiling without buffering uploads in RAM.
 /// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
 ///
 /// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
@@ -74,9 +80,17 @@ struct InitializeParams {
 pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy) -> Router {
     let state = AppState { hub, auth };
     Router::new()
-        .route("/mcp", post(handle_mcp_post))
+        .route(
+            "/mcp",
+            post(handle_mcp_post).layer(DefaultBodyLimit::max(MAX_JSONRPC_BODY_BYTES)),
+        )
+        .route(
+            "/v1/blobs/{sha256}",
+            head(handle_blob_head)
+                .put(handle_blob_put)
+                .layer(DefaultBodyLimit::disable()),
+        )
         .route("/health", get(handle_health))
-        .layer(DefaultBodyLimit::max(MAX_JSONRPC_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             security,
             enforce_origin_host,
@@ -161,7 +175,10 @@ async fn dispatch_request(
     match method.as_str() {
         "initialize" => handle_initialize(id, params),
         "ping" => ok_response(id, json!({})),
-        "tools/list" => ok_response(id, json!({ "tools": tool_definitions() })),
+        "tools/list" => ok_response(
+            id,
+            json!({ "tools": tool_definitions(hub.supports_import()) }),
+        ),
         "tools/call" => handle_tool_call(hub, principal, header_version, id, params).await,
         _ => error_response(id, METHOD_NOT_FOUND, format!("method not found: {method}")),
     }
@@ -218,6 +235,7 @@ async fn handle_tool_call(
         TOOL_SEARCH => call_search(hub, principal, version, arguments).await,
         TOOL_READ => call_read(hub, principal, version, arguments).await,
         TOOL_RECALL => call_recall(hub, principal, version, arguments).await,
+        TOOL_IMPORT => call_import(hub, principal, version, arguments).await,
         other => {
             return error_response(id, INVALID_PARAMS, format!("unknown tool: {other}"));
         }
@@ -351,6 +369,47 @@ async fn call_recall(
 
     match hub.recall(principal, query).await {
         Ok(page) => Ok(render::recall_page(version, &page)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+async fn call_import(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let args: ImportArgs = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid import arguments: {err}")))?;
+
+    let blob = ContentDigest::from_hex(&args.sha256)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid sha256: {err}")))?;
+    let filename = ImportFilename::new(args.filename)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid filename: {err}")))?;
+
+    let mut meta = ImportMeta::new(filename);
+    if let Some(mime_type) = args.mime_type.filter(|s| !s.trim().is_empty()) {
+        meta = meta.with_mime_type(mime_type);
+    }
+    if let Some(raw_vault) = args.vault {
+        let vault = VaultId::new(raw_vault).map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+        meta = meta.with_target_vault(vault);
+    }
+    if let Some(title) = args.title.filter(|s| !s.trim().is_empty()) {
+        meta = meta.with_title(title);
+    }
+    if let Some(source_url) = args.source_url.filter(|s| !s.trim().is_empty()) {
+        meta = meta.with_source_url(source_url);
+    }
+    if let Some(raw_instance) = args.origin_instance {
+        let instance =
+            InstanceId::new(raw_instance).map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+        meta = meta.with_origin_instance(instance);
+    }
+
+    let request = ImportRequest { blob, meta };
+    match hub.import(principal, request).await {
+        Ok(receipt) => Ok(render::import_receipt(version, &receipt)),
         Err(err) => Ok(render::hub_error(version, &err)),
     }
 }

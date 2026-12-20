@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::access::Capability;
 use super::error::{Denied, HubError};
 use super::ids::{ClientId, VaultId};
+use super::ingest::{BlobPresence, ImportReceipt, StagedBlob};
 use super::records::{ListPage, MemoryFact, Passage, SearchPage, SourceText};
 
 /// Structured reason recorded when policy rejects a request.
@@ -16,6 +17,8 @@ pub enum DeniedReason {
     MissingCapability { capability: Capability },
     /// Caller had no read ceiling (`None`).
     NoReadAccess,
+    /// Caller had no writable vaults.
+    NoWriteAccess,
     /// Caller named a vault outside its grant.
     ForbiddenVault { vault: VaultId },
 }
@@ -27,6 +30,7 @@ impl From<&Denied> for DeniedReason {
                 capability: *capability,
             },
             Denied::NoReadAccess => Self::NoReadAccess,
+            Denied::NoWriteAccess => Self::NoWriteAccess,
             Denied::ForbiddenVault(vault) => Self::ForbiddenVault {
                 vault: vault.clone(),
             },
@@ -48,6 +52,16 @@ pub enum AuditOutcome {
     InvalidCursor,
     /// Query arguments failed protocol validation.
     InvalidQuery,
+    /// Requested staged blob was absent.
+    BlobNotFound,
+    /// Uploaded blob digest did not match the requested SHA-256.
+    DigestMismatch,
+    /// Uploaded blob exceeded the server's max blob size.
+    PayloadTooLarge,
+    /// Staging storage quota was exhausted.
+    QuotaExceeded,
+    /// Optional hub capability was not enabled.
+    FeatureDisabled,
     /// Exceeded the configured request deadline.
     TimedOut,
     /// Caller dropped/cancelled the future before completion.
@@ -69,6 +83,11 @@ impl From<&HubError> for AuditOutcome {
             HubError::NotFound => Self::NotFound,
             HubError::InvalidCursor => Self::InvalidCursor,
             HubError::InvalidQuery(_) => Self::InvalidQuery,
+            HubError::BlobNotFound => Self::BlobNotFound,
+            HubError::DigestMismatch => Self::DigestMismatch,
+            HubError::PayloadTooLarge { .. } => Self::PayloadTooLarge,
+            HubError::QuotaExceeded => Self::QuotaExceeded,
+            HubError::FeatureDisabled => Self::FeatureDisabled,
             HubError::TimedOut => Self::TimedOut,
             HubError::Internal(_) => Self::InternalError,
         }
@@ -148,5 +167,23 @@ impl<T: Audited> Audited for SearchPage<T> {
 impl<T: Audited> Audited for ListPage<T> {
     fn audited_ids(&self) -> Vec<String> {
         self.items.iter().flat_map(Audited::audited_ids).collect()
+    }
+}
+
+impl Audited for ImportReceipt {
+    fn audited_ids(&self) -> Vec<String> {
+        vec![self.document.id.clone()]
+    }
+}
+
+impl Audited for BlobPresence {
+    fn audited_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+impl Audited for StagedBlob {
+    fn audited_ids(&self) -> Vec<String> {
+        vec![self.sha256.to_hex()]
     }
 }

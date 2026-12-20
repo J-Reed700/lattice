@@ -156,15 +156,19 @@ impl ContentAddressedStorage {
             })
     }
 
-    /// Place the source file's content under `{root}/{hash}`, or return the
-    /// copy that is already there, and whether this call copied it. The
-    /// caller holds the per-hash lock.
-    async fn place_in_library(&self, source_path: &Path, hash: &str) -> Result<(PathBuf, bool)> {
+    /// Place the source file's content under `{root}/{hash}/{filename}`, or
+    /// return the copy that is already there, and whether this call copied it.
+    /// The caller holds the per-hash lock.
+    async fn place_in_library_named(
+        &self,
+        source_path: &Path,
+        hash: &str,
+        filename: &str,
+    ) -> Result<(PathBuf, bool)> {
         let hash_dir = self.hash_directory(hash);
 
         if hash_dir.exists() {
-            let filename = Self::extract_filename(source_path)?;
-            let library_path = hash_dir.join(&filename);
+            let library_path = hash_dir.join(filename);
 
             if library_path.exists() {
                 tracing::info!(
@@ -200,8 +204,7 @@ impl ContentAddressedStorage {
             AppError::FileStorage(format!("Failed to create hash directory: {}", e))
         })?;
 
-        let filename = Self::extract_filename(source_path)?;
-        let library_path = hash_dir.join(&filename);
+        let library_path = hash_dir.join(filename);
 
         fs::copy(source_path, &library_path)
             .await
@@ -215,6 +218,22 @@ impl ContentAddressedStorage {
         );
 
         Ok((library_path, true))
+    }
+
+    async fn place_in_library(&self, source_path: &Path, hash: &str) -> Result<(PathBuf, bool)> {
+        let filename = Self::extract_filename(source_path)?;
+        self.place_in_library_named(source_path, hash, &filename)
+            .await
+    }
+
+    fn is_safe_single_segment_filename(filename: &str) -> bool {
+        !filename.is_empty()
+            && filename.trim() == filename
+            && filename != "."
+            && filename != ".."
+            && filename.len() <= 255
+            && !filename.contains(['/', '\\'])
+            && !filename.chars().any(char::is_control)
     }
 
     /// Total size of every file under `dir`.
@@ -284,6 +303,44 @@ impl ContentAddressedStoragePort for ContentAddressedStorage {
         Ok(ImportedBlob {
             path,
             hash,
+            lease,
+            created,
+        })
+    }
+
+    async fn import_file_named(
+        &self,
+        source_path: &Path,
+        expected_hash: &str,
+        filename: &str,
+    ) -> Result<ImportedBlob> {
+        if !is_blob_hash(expected_hash) {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid SHA-256 blob hash: {expected_hash}"
+            )));
+        }
+        if !Self::is_safe_single_segment_filename(filename) {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid single-segment filename for CAS adoption: {filename:?}"
+            )));
+        }
+        let actual_hash = self.compute_file_hash(source_path).await?;
+        if actual_hash != expected_hash {
+            return Err(AppError::InvalidInput(format!(
+                "Staged blob digest mismatch: expected {expected_hash}, got {actual_hash}"
+            )));
+        }
+
+        let lock = self.hash_lock(expected_hash);
+        let _guard = lock.lock().await;
+        let lease = self.leases.acquire(expected_hash);
+        let (path, created) = self
+            .place_in_library_named(source_path, expected_hash, filename)
+            .await?;
+
+        Ok(ImportedBlob {
+            path,
+            hash: expected_hash.to_owned(),
             lease,
             created,
         })

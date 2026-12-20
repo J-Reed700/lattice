@@ -5,26 +5,33 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::domain::{
-    AuditEntry, AuditOutcome, Audited, ClientId, Cursor, HubError, HubResult, ListPage, MemoryFact,
-    Passage, PassageQuery, Principal, RecallQuery, SearchPage, SourceRef, SourceText,
-    VaultSelector, DEFAULT_REQUEST_TIMEOUT,
+    AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest, Cursor, HubError,
+    HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact, Passage, PassageQuery,
+    Principal, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
+    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
-use crate::policy::{Action, Permit, Policy, Read, Recall, Search};
-use crate::ports::{AuditLog, MemoryRecall, PassageSearch, SourceReader};
-use crate::use_cases::{ReadSource, RecallMemory, SearchKnowledge};
+use crate::policy::{Action, Import, Permit, Policy, Read, Recall, Search};
+use crate::ports::{
+    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+};
+use crate::use_cases::{ImportDocument, ReadSource, RecallMemory, SearchKnowledge, StageBlob};
 
 /// Runtime settings for [`Hub`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HubSettings {
-    /// Deadline applied to each hub operation so stalled queries release
-    /// worker tasks promptly.
+    /// Deadline applied to query/read/recall/import operations so stalled
+    /// calls release worker tasks promptly.
     pub request_timeout: Duration,
+    /// Deadline applied to streaming blob uploads (separate from
+    /// `request_timeout` so large legitimate uploads are not aborted early).
+    pub upload_timeout: Duration,
 }
 
 impl Default for HubSettings {
     fn default() -> Self {
         Self {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
         }
     }
 }
@@ -32,20 +39,22 @@ impl Default for HubSettings {
 /// Cheaply cloneable façade exposing memory hub operations.
 ///
 /// Holds no lock across `.await`. Every public method funnels through
-/// [`Hub::guarded`], enforcing policy checks, deadlines, and audit logging
-/// (including cancellation auditing via a `Drop` guard).
+/// [`Hub::guarded_with_timeout`], enforcing policy checks, deadlines, and
+/// audit logging (including synchronous cancellation auditing via `Drop`).
 #[derive(Clone)]
 pub struct Hub {
     policy: Policy,
     search: Arc<SearchKnowledge>,
     read: Arc<ReadSource>,
     recall: Arc<RecallMemory>,
+    import: Option<Arc<ImportDocument>>,
+    staging: Option<Arc<StageBlob>>,
     audit: Arc<dyn AuditLog>,
     settings: HubSettings,
 }
 
 impl Hub {
-    /// Constructs a [`Hub`] from concrete read ports, audit sink, and settings.
+    /// Constructs a read-only [`Hub`] from concrete read ports, audit sink, and settings.
     pub fn new(
         search: Arc<dyn PassageSearch>,
         reader: Arc<dyn SourceReader>,
@@ -58,12 +67,14 @@ impl Hub {
             search: Arc::new(SearchKnowledge::new(search)),
             read: Arc::new(ReadSource::new(reader)),
             recall: Arc::new(RecallMemory::new(recall)),
+            import: None,
+            staging: None,
             audit,
             settings,
         }
     }
 
-    /// Constructs a [`Hub`] with [`HubSettings::default`].
+    /// Constructs a read-only [`Hub`] with [`HubSettings::default`].
     pub fn with_defaults(
         search: Arc<dyn PassageSearch>,
         reader: Arc<dyn SourceReader>,
@@ -71,6 +82,28 @@ impl Hub {
         audit: Arc<dyn AuditLog>,
     ) -> Self {
         Self::new(search, reader, recall, audit, HubSettings::default())
+    }
+
+    /// Wires an [`Ingestor`] enabling [`Hub::import`].
+    pub fn with_ingestor(mut self, ingestor: Arc<dyn Ingestor>) -> Self {
+        self.import = Some(Arc::new(ImportDocument::new(ingestor)));
+        self
+    }
+
+    /// Wires a [`BlobStaging`] backend enabling [`Hub::check_blob`] and [`Hub::stage_blob`].
+    pub fn with_blob_staging(mut self, staging: Arc<dyn BlobStaging>) -> Self {
+        self.staging = Some(Arc::new(StageBlob::new(staging)));
+        self
+    }
+
+    /// Returns `true` if document import is configured on this hub.
+    pub fn supports_import(&self) -> bool {
+        self.import.is_some()
+    }
+
+    /// Returns `true` if staged blob upload/check routes are configured on this hub.
+    pub fn supports_blob_staging(&self) -> bool {
+        self.staging.is_some()
     }
 
     /// Searches passages across `q.vaults` under `who`'s grant.
@@ -113,8 +146,67 @@ impl Hub {
         .await
     }
 
-    /// Single cross-cutting path: permit → deadline → audit (with `Drop`
-    /// guard recording [`AuditOutcome::Cancelled`] if dropped mid-flight).
+    /// Adopts a staged blob into the hub library under `who`'s grant.
+    pub async fn import(&self, who: &Principal, req: ImportRequest) -> HubResult<ImportReceipt> {
+        let wanted = req
+            .meta
+            .target_vault
+            .clone()
+            .map_or_else(VaultSelector::all, |vault| VaultSelector::only([vault]));
+        let import = self.import.clone();
+        self.guarded::<Import, _, _>(who, &wanted, move |permit| async move {
+            let use_case = import.ok_or(HubError::FeatureDisabled)?;
+            use_case.run(permit, req).await
+        })
+        .await
+    }
+
+    /// Checks whether `sha256` is visible to `who` (either staged by `who` or
+    /// already imported inside `who`'s writable vaults).
+    pub async fn check_blob(
+        &self,
+        who: &Principal,
+        sha256: ContentDigest,
+    ) -> HubResult<BlobPresence> {
+        let wanted = VaultSelector::all();
+        let staging = self.staging.clone();
+        self.guarded_with_timeout::<Import, _, _>(
+            who,
+            &wanted,
+            "blob_check",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let use_case = staging.ok_or(HubError::FeatureDisabled)?;
+                use_case.check(permit, &sha256).await
+            },
+        )
+        .await
+    }
+
+    /// Streams and verifies an uploaded blob into staging under `who`'s grant,
+    /// bounded by [`HubSettings::upload_timeout`].
+    pub async fn stage_blob(
+        &self,
+        who: &Principal,
+        sha256: ContentDigest,
+        stream: BlobStream,
+    ) -> HubResult<StagedBlob> {
+        let wanted = VaultSelector::all();
+        let staging = self.staging.clone();
+        self.guarded_with_timeout::<Import, _, _>(
+            who,
+            &wanted,
+            "blob_stage",
+            self.settings.upload_timeout,
+            move |permit| async move {
+                let use_case = staging.ok_or(HubError::FeatureDisabled)?;
+                use_case.stage(permit, &sha256, stream).await
+            },
+        )
+        .await
+    }
+
+    /// Single cross-cutting path using [`HubSettings::request_timeout`].
     async fn guarded<A, T, Fut>(
         &self,
         who: &Principal,
@@ -126,9 +218,33 @@ impl Hub {
         T: Audited,
         Fut: Future<Output = HubResult<T>> + Send,
     {
+        self.guarded_with_timeout(
+            who,
+            wanted,
+            A::OPERATION_NAME,
+            self.settings.request_timeout,
+            run,
+        )
+        .await
+    }
+
+    /// Single cross-cutting path: permit → deadline → audit (with `Drop`
+    /// guard attempting synchronous `try_record` on cancellation).
+    async fn guarded_with_timeout<A, T, Fut>(
+        &self,
+        who: &Principal,
+        wanted: &VaultSelector,
+        operation: &'static str,
+        timeout: Duration,
+        run: impl FnOnce(Permit<A>) -> Fut,
+    ) -> HubResult<T>
+    where
+        A: Action,
+        T: Audited,
+        Fut: Future<Output = HubResult<T>> + Send,
+    {
         let started_at = Instant::now();
         let client_id = who.client().clone();
-        let operation = A::OPERATION_NAME;
 
         let permit = match self.policy.permit::<A>(who, wanted) {
             Ok(permit) => permit,
@@ -153,7 +269,7 @@ impl Hub {
             started_at,
         );
 
-        let result = match tokio::time::timeout(self.settings.request_timeout, run(permit)).await {
+        let result = match tokio::time::timeout(timeout, run(permit)).await {
             Ok(res) => res,
             Err(_) => Err(HubError::TimedOut),
         };

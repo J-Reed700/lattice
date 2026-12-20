@@ -51,6 +51,11 @@ fn format_outcome(outcome: &AuditOutcome) -> String {
     match outcome {
         AuditOutcome::Ok => "ok".to_owned(),
         AuditOutcome::NotFound => "not_found".to_owned(),
+        AuditOutcome::BlobNotFound => "blob_not_found".to_owned(),
+        AuditOutcome::DigestMismatch => "digest_mismatch".to_owned(),
+        AuditOutcome::PayloadTooLarge => "payload_too_large".to_owned(),
+        AuditOutcome::QuotaExceeded => "quota_exceeded".to_owned(),
+        AuditOutcome::FeatureDisabled => "feature_disabled".to_owned(),
         AuditOutcome::InvalidCursor => "invalid_cursor".to_owned(),
         AuditOutcome::InvalidQuery => "invalid_query".to_owned(),
         AuditOutcome::TimedOut => "timed_out".to_owned(),
@@ -61,6 +66,7 @@ fn format_outcome(outcome: &AuditOutcome) -> String {
                 format!("denied:missing_capability:{capability}")
             }
             DeniedReason::NoReadAccess => "denied:no_read_access".to_owned(),
+            DeniedReason::NoWriteAccess => "denied:no_write_access".to_owned(),
             DeniedReason::ForbiddenVault { vault } => {
                 format!("denied:forbidden_vault:{vault}")
             }
