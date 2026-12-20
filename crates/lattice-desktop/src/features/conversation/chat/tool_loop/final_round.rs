@@ -25,7 +25,7 @@ pub(super) enum LastRound {
     /// Stop and its output limit: the turn's sources and results are kept
     /// rather than lost with an error.
     OutOfTime,
-    /// The model repeated identical tool calls without exploring anything new.
+    /// The model kept making a call that brought back the same result.
     RepeatedCalls,
 }
 
@@ -61,8 +61,9 @@ pub(super) const WINDOW_FULL_INSTRUCTION: &str = "Your context window has no roo
 /// Said instead when the turn's deadline passed.
 pub(super) const OUT_OF_TIME_INSTRUCTION: &str = "This turn has run out of time. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered. If you could not read enough to answer fully, say what you covered and what is left, so I can ask you to continue.";
 
-/// Said instead when the model repeated the same tool call without new progress.
-pub(super) const REPEATED_CALLS_INSTRUCTION: &str = "You have repeated the same tool call without making new progress. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered. If you could not find enough to answer fully, say what you covered and what is left.";
+/// Said instead when the model kept making a call that brought back the same
+/// result.
+pub(super) const REPEATED_CALLS_INSTRUCTION: &str = "You have repeated a tool call that keeps bringing back the same result. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered. If you could not find enough to answer fully, say what you covered and what is left.";
 
 /// The result of a call that never ran because the turn's deadline passed.
 pub(super) const OUT_OF_TIME_RESULT: &str =
