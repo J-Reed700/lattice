@@ -15,6 +15,7 @@ mod loop_tests;
 mod research_notes;
 mod room;
 mod scoped_document_tools;
+mod stagnation;
 mod tool_sources;
 mod written_calls;
 
@@ -274,6 +275,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     // Why the next round has to answer, when a limit cut the round before it
     // short: the deadline passed, or the prompt no longer fit.
     let mut forced: Option<LastRound> = None;
+    let mut stagnation = stagnation::StagnationGuard::default();
     let mut condensed = 0;
     let mut iteration = first_round;
     // A reply with nothing in it is asked for once more: Claude's classifiers
@@ -339,6 +341,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                         "Condensed earlier tool results to keep researching"
                     );
                     calls.results_condensed(&notes.result_ids);
+                    stagnation.reset();
                 }
                 Ok(None) => {}
                 Err(error) if limits::ran_out(&clock, &turn_cancel) => {
@@ -625,6 +628,9 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         }
 
         emitter.discard_round_partial();
+        // Where this round's results start, for telling a call that read on
+        // from one that brought back what it brought back before.
+        let results_from = native_request.input().len();
         if let Err(error) = calls
             .run_round(
                 &tool_calls,
@@ -645,6 +651,17 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 final_round::OUT_OF_TIME_RESULT,
             );
             forced = Some(LastRound::OutOfTime);
+        } else if forced.is_none() {
+            let appended = native_request.input().get(results_from..).unwrap_or_default();
+            if let Some(hit) = stagnation.record_round(&tool_calls, appended) {
+                warn!(
+                    conversation_id = conv_id,
+                    tool = %hit.tool,
+                    occurrences = hit.occurrences,
+                    "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
+                );
+                forced = Some(LastRound::RepeatedCalls);
+            }
         }
         names.save().await?;
         if let Some(journal) = journal {
@@ -730,6 +747,11 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 /// with a deadline of its own.
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
+
+/// The same, when the model kept making a call that brought back the same
+/// result.
+pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
+    "\n\n_(Stopped here: the model kept repeating a tool call that brought back the same result — rewording the question or saying \"continue\" may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.
