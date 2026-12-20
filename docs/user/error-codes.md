@@ -26,7 +26,7 @@ When something goes wrong, Lattice shows you a plain message. Behind most messag
 
 ## Finding the code for an error
 
-1. Open **Settings** (⌘, on macOS) and choose **Logs** under General.
+1. Open **Settings** (⌘, on macOS) and choose **Logs** under System.
 2. Click the **Errors** count to show only errors, or search for words from the message.
 3. Expand the entry. If the error came with a code, its details include a `"code"` field.
 

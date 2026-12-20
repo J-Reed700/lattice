@@ -125,8 +125,8 @@ Other ways in:
 - Quick capture can import a link from your clipboard.
 
 Importing needs an embedding model. If you see "embedding model is not ready",
-install one in **Settings → Models & AI → Catalog** and choose **Set as Embedding** on it
-under **Settings → Models & AI → Models & Roles**.
+install one in **Settings → Models & AI → Catalog**, then switch on its **Embedding**
+role in its **Configure model** menu under **Settings → Models & AI → Models & Roles**.
 
 ### Supported file types
 
@@ -870,44 +870,73 @@ table to your journal.
 
 ## Settings
 
-Open Settings with **⌘,**. The buttons at the bottom of the tab list
-**Export** your settings to a JSON file, **Import** them from one, or
-**Reset all** to defaults.
+Open Settings with **⌘,**. The buttons at the bottom of the tab list are
+**Export settings**, which saves them to a JSON file, **Import settings**,
+which loads them from one, and **Reset settings**, which puts them back to the
+defaults.
 
 ### General
 
-- **Search**: retrieval options, including reranking, a corrective retry when
-  the first search comes back thin, document summaries, how vectors are stored,
-  maximum results, the similarity threshold, and the keyword/meaning balance.
+- **General**: light, dark or system theme, the Iris indicator in the
+  sidebar, the app version and update checks.
+
+### Models & AI
+
+- **Models & Roles**: your downloaded models and your llama.cpp, Ollama and
+  cloud connections. Each row's **Configure model** menu switches its roles
+  (Chat, Utility, Embedding, Learning, Verifier) on or off and sets its context
+  window. From the row you can also delete a downloaded model. **Default
+  context window** sets the window for every downloaded model that has none.
+- **Catalog**: the model catalog, which shows how well each model fits your
+  computer and downloads it; external folders where you keep your own GGUF
+  models; and a Hugging Face token for gated downloads.
+- **Connections**: the **Default chat source** (**Auto**, **On this computer
+  only**, **Self-hosted server**, **OpenAI**, **Anthropic** or **Google**), a
+  self-hosted server's address, API format and authentication, and cloud API
+  keys.
+- **Tuning**: conversation memory, answer verification, sampling, thinking,
+  the system prompt and answer templates, follow-up routing, how much of a
+  tool's output a chat reads, stall timeout and related options.
+- **Tools**: your own tools that call a JSON HTTP endpoint, with starter
+  templates.
+- **Voice**: on-device voices and pace for reading aloud, and Whisper dictation
+  from the microphone.
+
+### Search & Indexing
+
+- **Retrieval**: retrieval options, including reranking, a corrective retry
+  when the first search comes back thin, document summaries, how vectors are
+  stored, maximum results, the similarity threshold, and the keyword/meaning
+  balance.
 - **Indexing**: indexing options and a list of folders and exclude patterns.
   Lattice doesn't watch these folders for new files; use Import or **Add
   folder** to bring files in.
+- **Web Sources**: the search engines and source finders web search uses, your
+  own SearXNG instance, a contact email for Crossref and Unpaywall, and
+  whether to read a page from the Internet Archive when it won't load.
+
+### Storage & Backups
+
 - **Vault**: the Markdown mirror of your notes (see [Journal](#journal)), plus
   [backups and export](#backup-restore-and-export).
-- **Spaces**: create spaces and see the ones you have.
-- **Display**: light, dark or system theme, and the app version.
+
+### Studio & Review
+
+- **Source trust**: how far Studio trusts each site, the bar a claim has to
+  clear, and how reliable each checker is.
+- **Code hosts**: optional GitHub and GitLab hosts for Review, their tokens
+  (kept in your keychain), and what Lattice may publish to pull and merge
+  requests.
+
+### System
+
 - **Privacy**: switches for anonymous usage statistics and crash reports. Both
   are off by default, and Lattice doesn't currently send either anywhere.
-- **Logs**: recent log messages; search them, filter by severity, or clear them.
+- **Logs**: recent log messages; search them, filter by severity, export them,
+  or clear them.
 
-### AI
-
-- **Chat**: the chat provider (**Auto**, **Local only**, **Ollama**,
-  **llama.cpp**, **OpenAI** or **Anthropic**) and its context window, connection details and API keys,
-  the active chat, embedding and utility models, and conversation memory.
-- **Models**: the model catalog, which shows how well each model fits your
-  computer and downloads it; external folders where you keep your own GGUF
-  models; and a Hugging Face token for gated downloads.
-- **Downloaded**: installed models and your llama.cpp, Ollama and cloud
-  connections. Each row's **Configure model** menu assigns its roles (Chat,
-  Utility, Embedding, Learning, Verifier) and a downloaded model's context
-  window; from the row you can also delete a downloaded model. **Default
-  context window** sets the window for every downloaded model that has none.
-- **Prompts**: prompt templates and answer verification.
-- **Tuning**: sampling, maximum tokens, stall timeout, repeat penalty,
-  follow-up routing and related options.
-- **Tools**: the built-in tools a chat can use, plus your own search tools that
-  call an HTTP endpoint.
+Spaces are made and managed from the sidebar (see
+[Conversations and spaces](#conversations-and-spaces)).
 
 ---
 

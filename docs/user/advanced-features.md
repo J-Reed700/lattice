@@ -83,17 +83,16 @@ Lattice gives models five roles, which you assign in **Settings → Models & AI 
 
 Each row on that page shows the roles it holds. To change them, open the row's **Configure model** menu and switch a role on or off there. A downloaded model can take any role its type allows. The llama.cpp, Ollama and cloud connections all offer Chat, Utility, Learning and Verifier. Selecting Chat sets the default provider and model; choose another model to move that role. If a remote Utility model can't be reached, background tasks use the chat model instead.
 
-**Settings → Models & AI → Connections** chooses where the chat model runs:
+**Settings → Models & AI → Connections** sets the **Default chat source**, where new conversations run their chat model unless you choose a model in the chat:
 
-| Provider | Where it runs |
-|----------|---------------|
-| **Auto** | The built-in engine, then a llama.cpp server, then Ollama, whichever is available first. |
-| **Local only** | Only the engine built into Lattice. |
-| **OpenAI-compatible / llama.cpp** | A `llama-server`, vLLM, LM Studio, or `mlx_lm` server you run, on this machine or another. Set its URL, model, and optional authentication (**None**, **API key**, **Basic auth**, or **Custom header**), then test the connection. |
-| **Ollama** | An Ollama server, by URL, with optional authentication (**None**, **API key**, **Basic auth**, or **Custom header**). |
-| **OpenAI**, **Anthropic**, **Google Gemini** | The provider's API, with your API key (stored in your system keychain). Your prompts and the retrieved passages are sent to the provider. |
+| Default chat source | Where it runs |
+|---------------------|---------------|
+| **Auto — local first, then self-hosted server** | The built-in engine, then your self-hosted server, whichever is available first. |
+| **On this computer only** | Only the engine built into Lattice. |
+| **Self-hosted server** | A server you run, on this machine or another. Its **API format** is **OpenAI-compatible** for a `llama-server`, vLLM, LM Studio, `mlx_lm` or any `/v1` server, or **Ollama** for Ollama's own API. Set its **Server URL**, **Model** and optional authentication (**None**, **API key**, **Basic auth**, or **Custom header**), then test the connection. |
+| **OpenAI**, **Anthropic**, **Google** | The provider's API, with your API key (stored in your system keychain). Your prompts and the retrieved passages are sent to the provider. |
 
-**Context window**, under the provider, is the window of every model Lattice doesn't load itself, whatever it does: a cloud or Ollama model that chats, prepares lessons or works in the background keeps its prompt and answer within it, and Ollama loads its model with it (or with less, if the model was trained for less). A `llama-server` reports the window it was started with, and Lattice uses that instead. Downloaded models don't use it: each loads with its own maximum, unless you set **Default context window** on **Settings → Models & AI → Models & Roles** or a window in that model's **Configure model** menu. Leave the default on **Model's max** unless the model doesn't fit: a window too large for your graphics memory fails to load.
+**Context window.** A cloud or Ollama model has a **Context window** in its **Configure model** menu on **Settings → Models & AI → Models & Roles**. Until you set one, it uses the app's default. Whatever the model does, chatting, preparing lessons or background work, it keeps its prompt and answer within that window, and Ollama loads its model with it. A `llama-server` reports the window it was started with, and Lattice uses that instead. A downloaded model loads with the largest window that fits your computer's memory, up to the window it was trained for. To change that, set **Default context window** on **Models & Roles** or a window in the model's own **Configure model** menu. A window too large for your graphics memory fails to load and says how much it needed.
 
 **The built-in engine** is a llama.cpp `lattice-llama-server` that ships inside Lattice and runs GGUF models on your computer. It's reachable only from your computer. It uses Metal on Apple Silicon. On Windows and Linux it uses Vulkan, and falls back to a CPU build if the GPU build can't run. If neither can run, Lattice says why, and what to do, in its error message.
 
