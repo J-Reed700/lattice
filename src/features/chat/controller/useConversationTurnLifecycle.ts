@@ -4,33 +4,32 @@ import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { migrateStagedFiles } from '@/features/chat/stores/stagedFilesStore';
-import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
 import type { ChatResponse, ChatStreamEventDto } from '@/lib/bindings';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { GenerationOutcome, RegenerateOptions } from '@/shared/conversations/conversationsStore.types';
-import { parseSources } from '@/shared/conversations/sourceMetadata';
-import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
+import { conversationDraftKey, setDraft } from '@/shared/drafts/drafts';
 import type { ApiResult } from '@/types';
 import { ErrorCode } from '@/types/api/errorCodes';
 import type {
-  ChatImage, Conversation, ConversationMessage, OptimisticMessage, SourceWithMetadata, ToolPreferences,
+  ChatImage, Conversation, ConversationMessage, OptimisticMessage, ToolPreferences,
 } from '@/types/conversation';
-import { RetrievalTraceSchema, TurnModelSchema, TurnStepSchema } from '@/types/conversation';
-import { ChatStreamStatus } from '@/types/events';
-import { createDefaultConversationTitle } from '@/utils/conversationTitles';
 import { createFrameBatcher } from '@/utils/frameBatcher';
-import { extendReply, textPiece, writtenOf, type ReplyPiece } from '@/utils/replyPieces';
+import { extendReply, writtenOf, type ReplyPiece } from '@/utils/replyPieces';
 
-import {
-  applyCapturedSources, applyVerificationPatch, type CapturedSourcesPatch, isCapturePending,
-  isVerificationPending, markVerificationInterrupted, mergeImages, mergeStep, parseImages,
-  type VerificationPatch, VERIFICATION_WAIT_MS,
-} from './messageMetadata';
-import { prepareOptimisticMessages, reconcilePersistedMessages } from './optimisticMessages';
+import { markVerificationInterrupted, VERIFICATION_WAIT_MS } from './messageMetadata';
+import { prepareOptimisticMessages } from './optimisticMessages';
 import { withSurfaceFocus } from './turnFocus';
-import { fetchMessages, toConversationMessage } from '../api/conversationQueryData';
+import {
+  adoptTurnResponse,
+  applyTurnStreamPayload,
+  beginOptimisticTurn,
+  clearInFlightTurnState,
+  findLastMessageByRole,
+  reconcileCancelledTurn,
+  reconcileFailedTurn,
+  type StreamEventState,
+} from './turnLifecycleHelpers';
 
 import type { ConversationLifecycleRegistry } from './lifecycleRegistry';
 import type { QueryClient } from '@tanstack/react-query';
@@ -123,19 +122,15 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       status: 'pending',
       createdAt: now,
     };
-    conversationUiStore.setState(current => {
-      const optimisticMessages = new Map(preparedMessages);
-      if (showUserBubble) optimisticMessages.set(userTempId, userMessage);
-      optimisticMessages.set(assistantTempId, assistantMessage);
-      const inFlightGenerations = new Map(current.inFlightGenerations);
-      inFlightGenerations.set(requestConversationId, requestId);
-      const liveRetrieval = new Map(current.liveRetrieval);
-      liveRetrieval.delete(requestConversationId);
-      const liveSteps = new Map(current.liveSteps);
-      liveSteps.delete(requestConversationId);
-      const liveModel = new Map(current.liveModel);
-      liveModel.delete(requestConversationId);
-      return { optimisticMessages, inFlightGenerations, liveRetrieval, liveSteps, liveModel, error: null };
+    beginOptimisticTurn({
+      preparedMessages,
+      requestConversationId,
+      requestId,
+      showUserBubble,
+      userTempId,
+      userMessage,
+      assistantTempId,
+      assistantMessage,
     });
 
     const settleOptimisticMessages = (error?: string, refreshed?: ConversationMessage[]) => {
@@ -181,13 +176,15 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     // The answer returns before its cited pages are captured and before its
     // grounding check finishes; both arrive on this same channel afterwards.
     // The listener stays up for them after the turn settles, and only for them.
-    let settled = false;
-    let awaitingCapture = false;
-    let awaitingVerification = false;
-    let verificationConversationId = requestConversationId;
+    const streamState: StreamEventState = {
+      settled: false,
+      awaitingCapture: false,
+      awaitingVerification: false,
+      readyCapture: null,
+      readyVerification: null,
+      verificationConversationId: requestConversationId,
+    };
     let verificationTimer: ReturnType<typeof setTimeout> | undefined;
-    let readyCapture: CapturedSourcesPatch | null = null;
-    let readyVerification: VerificationPatch | null = null;
     let disposed = false;
     let unregisterLifecycle: (() => void) | undefined;
     const disposeResources = () => {
@@ -210,112 +207,21 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     unregisterLifecycle = lifecycle.register(requestConversationId, cancelLifecycle);
     try {
       unlisten = await listen<ChatStreamEventDto>('llm-stream', event => {
-        const payload = event.payload;
         if (disposed) return;
-        // Matched on the request alone: a turn that created its conversation
-        // reports the conversation's real id, not the one it was asked for.
-        if (payload.requestId !== requestId) return;
-        if (!awaitingVerification && !awaitingCapture && !ownsTurn()) return;
-        if (payload.status === ChatStreamStatus.Captured && payload.captured) {
-          const patch: CapturedSourcesPatch = {
-            messageId: payload.captured.messageId,
-            sources: payload.captured.sources,
-          };
-          readyCapture = patch;
-          queryClient.setQueryData<ConversationMessage[]>(
-            conversationKeys.messages(payload.conversationId),
-            current => (current ? applyCapturedSources(current, patch) : current)
-          );
-          awaitingCapture = false;
-          if (settled && !awaitingVerification) stopListening();
-          return;
-        }
-        if (payload.status === ChatStreamStatus.Verification && payload.verification) {
-          const patch: VerificationPatch = {
-            messageId: payload.verification.messageId,
-            verification: payload.verification.verification,
-            turn: payload.verification.turn ?? undefined,
-            reply: payload.verification.reply ?? undefined,
-          };
-          readyVerification = patch;
-          queryClient.setQueryData<ConversationMessage[]>(
-            conversationKeys.messages(payload.conversationId),
-            current => (current ? applyVerificationPatch(current, patch) : current)
-          );
-          awaitingVerification = false;
-          if (settled && !awaitingCapture) stopListening();
-          return;
-        }
-        if (payload.conversationId !== requestConversationId) return;
-        if (payload.done) return;
-        // Pictures arrive with the step that found them, before the text that
-        // shows them; the answer resolves its `img-N` refs against this list.
-        const images = parseImages(payload.images);
-        if (images.length > 0) {
-          conversationUiStore.setState(current => {
-            const existing = current.optimisticMessages.get(assistantTempId);
-            if (!existing) return current;
-            const optimisticMessages = new Map(current.optimisticMessages);
-            optimisticMessages.set(assistantTempId, { ...existing, images: mergeImages(existing.images, images) });
-            return { optimisticMessages };
-          });
-        }
-        // The model the turn is pinned to arrives once, before the first
-        // token, so the reader knows what is answering from the start.
-        if (payload.model) {
-          const parsed = TurnModelSchema.safeParse(payload.model);
-          if (parsed.success) {
-            conversationUiStore.setState(current => {
-              const liveModel = new Map(current.liveModel);
-              liveModel.set(requestConversationId, parsed.data);
-              return { liveModel };
-            });
-          }
-          // The model may just have loaded, perhaps on the CPU; once the turn
-          // ends, the composer reads that from the loaded list.
-          void queryClient.invalidateQueries({ queryKey: LOADED_MODELS_QUERY_KEY });
-        }
-        // A round can run for minutes without a single character of text. The
-        // steps are the only thing distinguishing "still working" from "hung",
-        // and unlike the note they replace they are kept: the same list is
-        // persisted with the answer.
-        if (payload.status === 'step' && payload.step) {
-          const parsed = TurnStepSchema.safeParse(payload.step);
-          if (parsed.success) {
-            conversationUiStore.setState(current => {
-              const liveSteps = new Map(current.liveSteps);
-              liveSteps.set(
-                requestConversationId,
-                mergeStep(liveSteps.get(requestConversationId), parsed.data)
-              );
-              return { liveSteps };
-            });
-          }
-          return;
-        }
-        // Tool searches can update the initial retrieval trace during generation.
-        if (payload.status === 'retrieval' && payload.retrieval) {
-          const parsed = RetrievalTraceSchema.safeParse(payload.retrieval);
-          if (parsed.success) {
-            conversationUiStore.setState(current => {
-              const liveRetrieval = new Map(current.liveRetrieval);
-              liveRetrieval.set(requestConversationId, parsed.data);
-              return { liveRetrieval };
-            });
-          }
-          return;
-        }
-        // A retry is a step of its own now. It used to arrive as text and
-        // overwrite the bubble, so a turn that recovered showed the retry
-        // notice where its answer should have been.
-        if (payload.reference) {
-          pendingStreamParts.push({ type: 'reference', reference: payload.reference });
-          streamBatcher.schedule();
-          return;
-        }
-        if (!payload.content) return;
-        pendingStreamParts.push(textPiece(payload.content));
-        streamBatcher.schedule();
+        applyTurnStreamPayload({
+          payload: event.payload,
+          requestId,
+          requestConversationId,
+          assistantTempId,
+          streamState,
+          ownsTurn,
+          queryClient,
+          enqueuePart: part => {
+            pendingStreamParts.push(part);
+            streamBatcher.schedule();
+          },
+          stopListening,
+        });
       });
 
       if (disposed || !ownsTurn()) return 'cancelled';
@@ -325,130 +231,49 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       streamBatcher.flush();
       if (!result.ok) {
         if (isUserInitiatedCancellation(requestId, result.details?.code)) {
-          const refreshed = await fetchMessages(requestConversationId, api);
-          if (!ownsTurn()) return 'cancelled';
-          queryClient.setQueryData(conversationKeys.messages(requestConversationId), refreshed);
-          conversationUiStore.setState(current => {
-            const optimisticMessages = reconcilePersistedMessages(
-              current.optimisticMessages, requestConversationId, refreshed
-            );
-            return optimisticMessages === current.optimisticMessages ? current : { optimisticMessages };
+          await reconcileCancelledTurn({
+            requestConversationId,
+            content,
+            showUserBubble,
+            api,
+            queryClient,
+            ownsTurn,
+            ownsComposer,
+            settleOptimisticMessages,
           });
-          settleOptimisticMessages();
-          // A stop during retrieval ends the turn before the backend has
-          // persisted the question, so the bubble we just dropped was its only
-          // copy. Hand it back to the composer rather than lose it.
-          const lastUser = [...refreshed].reverse().find(message => message.role === 'user');
-          const questionLost = showUserBubble && lastUser?.content !== content;
-          if (questionLost) {
-            if (ownsComposer()) {
-              conversationUiStore.setState(current => (
-                current.composerDraft
-                  ? { error: null }
-                  : { error: null, composerDraft: content }
-              ));
-            } else {
-              const draftKey = conversationDraftKey(requestConversationId);
-              if (!readDraft(draftKey)) {
-                setDraft(draftKey, content);
-              }
-              conversationUiStore.setState({ error: null });
-            }
-          } else {
-            conversationUiStore.setState({ error: null });
-          }
           return 'cancelled';
         }
         const detail: unknown = result.details?.details;
         const errorMessage = typeof detail === 'string' && detail.trim() ? detail : result.error;
-        // A failed provider call can still have persisted the question. Replace
-        // only the optimistic copy carrying that exact request id, and read the
-        // refreshed transcript before deciding whether regenerate lost the prompt.
-        let refreshed: ConversationMessage[] | undefined;
-        try {
-          const fetched = await fetchMessages(requestConversationId, api);
-          if (ownsTurn()) {
-            refreshed = fetched;
-            queryClient.setQueryData(conversationKeys.messages(requestConversationId), fetched);
-          }
-        } catch { /* Keep the unsaved prompt when its persistence is unknown. */ }
-        settleOptimisticMessages(errorMessage, refreshed);
-        if (refreshed && ownsTurn()) {
-          conversationUiStore.setState(current => {
-            const optimisticMessages = reconcilePersistedMessages(
-              current.optimisticMessages, requestConversationId, refreshed
-            );
-            return optimisticMessages === current.optimisticMessages ? current : { optimisticMessages };
-          });
-        }
+        await reconcileFailedTurn({
+          requestConversationId,
+          errorMessage,
+          api,
+          queryClient,
+          ownsTurn,
+          settleOptimisticMessages,
+        });
         return 'failed';
       }
 
-      const raw = result.data as typeof result.data & {
-        conversation_id?: string;
-        sources?: SourceWithMetadata[];
-      };
-      const responseId = raw.conversationId ?? raw.conversation_id;
-      verificationConversationId = responseId ?? requestConversationId;
-      if (!responseId) {
-        settleOptimisticMessages('Chat response missing conversation ID. Please try again.');
-        return 'failed';
-      }
-      if (responseId !== requestConversationId) {
-        unregisterLifecycle?.();
-        unregisterLifecycle = lifecycle.register(responseId, cancelLifecycle);
-        migrateStagedFiles(requestConversationId, responseId);
-      }
-      // The capture and the check may have landed while the response was on
-      // its way; the response itself was read before they did.
-      const persistedMessages = raw.messages.map(toConversationMessage);
-      const answered = [...persistedMessages].reverse().find(message => message.role === 'assistant');
-      if (answered && raw.sources?.length && !answered.sources?.length) {
-        answered.sources = parseSources(raw.sources);
-      }
-      let responseMessages = readyCapture
-        ? applyCapturedSources(persistedMessages, readyCapture)
-        : persistedMessages;
-      if (readyVerification) responseMessages = applyVerificationPatch(responseMessages, readyVerification);
-      const lastAssistant = [...responseMessages].reverse().find(message => message.role === 'assistant');
-      settled = true;
-      awaitingCapture = isCapturePending(lastAssistant) && !readyCapture;
-      awaitingVerification = isVerificationPending(lastAssistant) && !readyVerification;
-      queryClient.setQueryData(conversationKeys.messages(responseId), responseMessages);
-      queryClient.setQueriesData<Conversation[]>({ queryKey: conversationKeys.lists }, current => {
-        if (!current) return current;
-        const existing = current.find(item => item.id === responseId);
-        if (existing) {
-          return current.map(item => item.id === responseId
-            ? { ...item, updatedAt: new Date().toISOString() }
-            : item);
-        }
-        // A known conversation can be absent because it is a tangent or the
-        // list is filtered. Only a newly created id belongs in this fallback.
-        if (responseId === requestConversationId) return current;
-        return [{
-          id: responseId,
-          title: createDefaultConversationTitle(),
-          updatedAt: new Date().toISOString(),
-        }, ...current];
+      const adopted = await adoptTurnResponse({
+        data: result.data,
+        requestConversationId,
+        userTempId,
+        assistantTempId,
+        streamState,
+        lifecycle,
+        cancelLifecycle,
+        replaceLifecycleRegistration: nextUnregister => {
+          unregisterLifecycle?.();
+          unregisterLifecycle = nextUnregister;
+        },
+        queryClient,
+        invalidateLists,
+        addRequestedId,
+        settleOptimisticMessages,
       });
-      conversationUiStore.setState(current => {
-        const optimisticMessages = new Map(current.optimisticMessages);
-        optimisticMessages.delete(userTempId);
-        optimisticMessages.delete(assistantTempId);
-        // Adopting the id is only right for a turn that created the
-        // conversation. Doing it unconditionally yanked the user back to a
-        // finished turn they had already navigated away from.
-        const created = responseId !== requestConversationId;
-        return created
-          ? { activeConversationId: responseId, optimisticMessages }
-          : { optimisticMessages };
-      });
-      addRequestedId('requestedLinkedConversationIds', responseId);
-      await Promise.all([
-        invalidateLists(),
-        queryClient.invalidateQueries({ queryKey: conversationKeys.linkedDocuments(responseId) }),
-      ]);
+      if (!adopted) return 'failed';
       return ownsTurn() ? 'answered' : 'cancelled';
     } catch (error) {
       streamBatcher.flush();
@@ -457,10 +282,10 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     } finally {
       streamBatcher.cancel();
       streamBatcher.flush();
-      if ((awaitingVerification || awaitingCapture) && unlisten) {
+      if ((streamState.awaitingVerification || streamState.awaitingCapture) && unlisten) {
         // A check that never reports must not leave the badge on "Checking…"
         // until the conversation is reopened: mark it interrupted and stop.
-        const pendingMessages = conversationKeys.messages(verificationConversationId);
+        const pendingMessages = conversationKeys.messages(streamState.verificationConversationId);
         verificationTimer = setTimeout(() => {
           queryClient.setQueryData<ConversationMessage[]>(pendingMessages, current =>
             current ? markVerificationInterrupted(current) : current
@@ -471,35 +296,13 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
         stopListening();
       }
       pendingCancellationRequests.delete(requestId);
-      conversationUiStore.setState(current => {
-        if (current.inFlightGenerations.get(requestConversationId) !== requestId) return current;
-        let optimisticMessages: Map<string, OptimisticMessage> | undefined;
-        if (lifecycleCancelled) {
-          optimisticMessages = new Map(current.optimisticMessages);
-          const interrupted = optimisticMessages.get(userTempId);
-          if (showUserBubble && interrupted) {
-            optimisticMessages.set(userTempId, {
-              ...interrupted,
-              status: 'failed',
-              error: 'The chat closed before this message finished. Try again to resend it.',
-            });
-          } else {
-            optimisticMessages.delete(userTempId);
-          }
-          optimisticMessages.delete(assistantTempId);
-        }
-        const inFlightGenerations = new Map(current.inFlightGenerations);
-        inFlightGenerations.delete(requestConversationId);
-        const liveRetrieval = new Map(current.liveRetrieval);
-        liveRetrieval.delete(requestConversationId);
-        const liveSteps = new Map(current.liveSteps);
-        liveSteps.delete(requestConversationId);
-        const liveModel = new Map(current.liveModel);
-        liveModel.delete(requestConversationId);
-        return {
-          inFlightGenerations, liveRetrieval, liveSteps, liveModel,
-          ...(optimisticMessages ? { optimisticMessages } : {}),
-        };
+      clearInFlightTurnState({
+        requestConversationId,
+        requestId,
+        lifecycleCancelled,
+        showUserBubble,
+        userTempId,
+        assistantTempId,
       });
       if (lifecycleCancelled) {
         void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(requestConversationId) });
@@ -594,7 +397,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     const messages = queryClient.getQueryData<ConversationMessage[]>(
       conversationKeys.messages(conversationId)
     ) ?? [];
-    const lastUser = [...messages].reverse().find(message => message.role === 'user');
+    const lastUser = findLastMessageByRole(messages, 'user');
     return runGeneration({
       conversationId,
       content: lastUser?.content ?? '',
@@ -617,10 +420,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     });
   }, [api, conversations, queryClient, runGeneration]);
 
-  /**
-   * Drop every message after `messageId` (and it too when `inclusive`).
-   * Replaces the message cache with what the server says survived.
-   */
+  /** Cancel the active generation for a conversation, if one is in flight. */
   const cancelGeneration = useCallback(async (conversationId?: string | null) => {
     const state = conversationUiStore.getState();
     const id = conversationId ?? state.activeConversationId;
@@ -634,7 +434,6 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       setUiError(result.error);
     }
   }, [api]);
-
 
   return { sendMessage, retryFailedMessage, regenerateResponse, cancelGeneration };
 }
