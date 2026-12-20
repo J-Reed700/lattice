@@ -1023,3 +1023,80 @@ fn sort_by_score_desc_ranks_non_finite_scores_below_all_finite_hits() {
     assert!(rows[3].1.is_nan() || rows[3].1.is_infinite());
     assert!(rows[4].1.is_nan() || rows[4].1.is_infinite());
 }
+
+#[test]
+fn search_excluded_skips_denied_documents_and_preserves_recall_for_allowed_docs() {
+    let index = USearchVectorIndex::new(3, None).unwrap();
+    index
+        .add_embedding_with_content(
+            "e_denied".into(),
+            vec![1.0, 0.0, 0.0],
+            "restricted".into(),
+            "c_denied".into(),
+            "doc_denied".into(),
+        )
+        .unwrap();
+    index
+        .add_embedding_with_content(
+            "e_ok_1".into(),
+            vec![0.99, 0.1, 0.0],
+            "allowed one".into(),
+            "c_ok_1".into(),
+            "doc_ok_1".into(),
+        )
+        .unwrap();
+    index
+        .add_embedding_with_content(
+            "e_ok_2".into(),
+            vec![0.9, 0.4, 0.0],
+            "allowed two".into(),
+            "c_ok_2".into(),
+            "doc_ok_2".into(),
+        )
+        .unwrap();
+
+    let denied = HashSet::from(["doc_denied".to_owned()]);
+    let hits =
+        VectorSearchPort::search_excluded(&index, &[1.0, 0.0, 0.0], 2, 0.0, &denied).unwrap();
+    let doc_ids: Vec<&str> = hits.iter().map(|h| h.doc_id.as_str()).collect();
+    assert_eq!(doc_ids, vec!["doc_ok_1", "doc_ok_2"]);
+    assert!(!doc_ids.contains(&"doc_denied"));
+
+    let deny_all = HashSet::from([
+        "doc_denied".to_owned(),
+        "doc_ok_1".to_owned(),
+        "doc_ok_2".to_owned(),
+    ]);
+    assert!(
+        VectorSearchPort::search_excluded(&index, &[1.0, 0.0, 0.0], 2, 0.0, &deny_all)
+            .unwrap()
+            .is_empty()
+    );
+
+    // An unattributed vector (absent from key_to_document) must fail closed
+    // for both empty and non-empty deny-sets.
+    index
+        .add_embedding("e_unattributed".into(), vec![1.0, 0.0, 0.0])
+        .unwrap();
+    {
+        let mut state = index.state.write();
+        let key = state.id_to_key["e_unattributed"];
+        state.key_to_document.remove(&key);
+    }
+    let empty_denied = HashSet::new();
+    let with_empty =
+        VectorSearchPort::search_excluded(&index, &[1.0, 0.0, 0.0], 10, 0.0, &empty_denied)
+            .unwrap();
+    assert!(
+        !with_empty.iter().any(|h| h.chunk_id == "e_unattributed"),
+        "empty deny-set leaked unattributed vector: {with_empty:?}"
+    );
+    let with_non_empty =
+        VectorSearchPort::search_excluded(&index, &[1.0, 0.0, 0.0], 10, 0.0, &denied).unwrap();
+    assert!(
+        !with_non_empty
+            .iter()
+            .any(|h| h.chunk_id == "e_unattributed"),
+        "non-empty deny-set leaked unattributed vector: {with_non_empty:?}"
+    );
+}

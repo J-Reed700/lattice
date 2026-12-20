@@ -28,6 +28,7 @@ pub mod file;
 pub mod function_calling;
 pub mod git_review;
 pub mod health;
+pub mod hub;
 pub mod huggingface;
 pub mod indexing;
 pub mod initialization;

@@ -1,0 +1,368 @@
+//! Stateless Streamable HTTP MCP router (`POST /mcp` and `GET /health`).
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use lattice_hub::domain::{
+    Cursor, FactKind, PassageId, PassageQuery, Principal, RecallQuery, SourceRef, VaultId,
+    VaultSelector,
+};
+use lattice_hub::Hub;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::Authenticator;
+use crate::jsonrpc::{
+    accepted_notification, error_response, ok_response, JsonRpcRequest, INVALID_PARAMS,
+    INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR,
+};
+use crate::render;
+use crate::schema::{
+    tool_definitions, ReadParams, RecallParams, SearchParams, TOOL_READ, TOOL_RECALL, TOOL_SEARCH,
+};
+use crate::security::{enforce_origin_host, OriginHostPolicy};
+use crate::version::{self, ProtocolVersion};
+
+/// Server identifier advertised in `initialize`.
+pub const SERVER_NAME: &str = "lattice-hub";
+
+/// Server version advertised in `initialize`.
+pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Maximum accepted JSON-RPC request body on `POST /mcp` (1 MiB).
+///
+/// Security/DoS bound: protects the server from excessive memory allocation on
+/// control-plane JSON-RPC requests; large binary uploads use the separate
+/// streaming blob route in P2 rather than JSON tool arguments.
+pub const MAX_JSONRPC_BODY_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone)]
+struct AppState {
+    hub: Hub,
+    auth: Arc<dyn Authenticator>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToolCallParams {
+    name: String,
+    #[serde(default)]
+    arguments: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InitializeParams {
+    #[serde(default)]
+    protocol_version: Option<String>,
+}
+
+/// Builds the stateless Streamable HTTP MCP [`Router`].
+///
+/// Routes:
+/// - `POST /mcp`: authenticated JSON-RPC 2.0 endpoint supporting `2025-06-18`,
+///   `2025-03-26`, and `2024-11-05` with no `Mcp-Session-Id` requirement.
+/// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
+///
+/// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
+/// browser CSRF guard).
+pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy) -> Router {
+    let state = AppState { hub, auth };
+    Router::new()
+        .route("/mcp", post(handle_mcp_post))
+        .route("/health", get(handle_health))
+        .layer(DefaultBodyLimit::max(MAX_JSONRPC_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            security,
+            enforce_origin_host,
+        ))
+        .with_state(state)
+}
+
+async fn handle_health() -> impl IntoResponse {
+    (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+async fn handle_mcp_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let principal = match state.auth.principal(&headers).await {
+        Ok(principal) => principal,
+        Err(err) => return err.into_response(),
+    };
+
+    let header_version = match version::from_headers(&headers) {
+        Ok(ver) => ver,
+        Err(reason) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_protocol_version", "reason": reason })),
+            )
+                .into_response();
+        }
+    };
+
+    let raw_value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => return error_response(Value::Null, PARSE_ERROR, "invalid JSON payload"),
+    };
+
+    let req: JsonRpcRequest = match serde_json::from_value(raw_value) {
+        Ok(req) => req,
+        Err(_) => {
+            return error_response(
+                Value::Null,
+                INVALID_REQUEST,
+                "invalid JSON-RPC 2.0 request envelope",
+            );
+        }
+    };
+
+    if let Err(msg) = req.validate() {
+        // Per JSON-RPC 2.0 §5, respond with `id: null` if the incoming id itself is invalid.
+        let safe_id = match req.id {
+            Some(ref id) if id.is_string() || id.is_number() || id.is_null() => id.clone(),
+            _ => Value::Null,
+        };
+        return error_response(safe_id, INVALID_REQUEST, msg);
+    }
+
+    if req.is_notification() {
+        return accepted_notification();
+    }
+
+    let id = req.id.unwrap_or(Value::Null);
+    dispatch_request(
+        &state.hub,
+        &principal,
+        header_version,
+        id,
+        req.method,
+        req.params,
+    )
+    .await
+}
+
+async fn dispatch_request(
+    hub: &Hub,
+    principal: &Principal,
+    header_version: ProtocolVersion,
+    id: Value,
+    method: String,
+    params: Option<Value>,
+) -> Response {
+    match method.as_str() {
+        "initialize" => handle_initialize(id, params),
+        "ping" => ok_response(id, json!({})),
+        "tools/list" => ok_response(id, json!({ "tools": tool_definitions() })),
+        "tools/call" => handle_tool_call(hub, principal, header_version, id, params).await,
+        _ => error_response(id, METHOD_NOT_FOUND, format!("method not found: {method}")),
+    }
+}
+
+fn handle_initialize(id: Value, params: Option<Value>) -> Response {
+    let requested = match params {
+        Some(value) => match serde_json::from_value::<InitializeParams>(value) {
+            Ok(parsed) => parsed.protocol_version,
+            Err(_) => {
+                return error_response(id, INVALID_PARAMS, "invalid initialize params");
+            }
+        },
+        None => None,
+    };
+
+    let negotiated = ProtocolVersion::negotiate(requested.as_deref());
+    ok_response(
+        id,
+        json!({
+            "protocolVersion": negotiated.as_str(),
+            "capabilities": {
+                "tools": {},
+            },
+            "serverInfo": {
+                "name": SERVER_NAME,
+                "version": SERVER_VERSION,
+            }
+        }),
+    )
+}
+
+async fn handle_tool_call(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    id: Value,
+    params: Option<Value>,
+) -> Response {
+    let Some(raw_params) = params else {
+        return error_response(id, INVALID_PARAMS, "missing tools/call params");
+    };
+    let call: ToolCallParams = match serde_json::from_value(raw_params) {
+        Ok(call) => call,
+        Err(_) => return error_response(id, INVALID_PARAMS, "invalid tools/call params"),
+    };
+
+    let arguments = call.arguments.unwrap_or_else(|| json!({}));
+    if !arguments.is_object() {
+        return error_response(id, INVALID_PARAMS, "tool arguments must be a JSON object");
+    }
+
+    let result = match call.name.as_str() {
+        TOOL_SEARCH => call_search(hub, principal, version, arguments).await,
+        TOOL_READ => call_read(hub, principal, version, arguments).await,
+        TOOL_RECALL => call_recall(hub, principal, version, arguments).await,
+        other => {
+            return error_response(id, INVALID_PARAMS, format!("unknown tool: {other}"));
+        }
+    };
+
+    match result {
+        Ok(tool_result) => ok_response(id, tool_result),
+        Err((code, message)) => error_response(id, code, message),
+    }
+}
+
+async fn call_search(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let params: SearchParams = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid search arguments: {err}")))?;
+
+    let vaults = parse_vault_selector(params.vaults).map_err(|msg| (INVALID_PARAMS, msg))?;
+    let mut query = PassageQuery::new(params.query, vaults);
+    if let Some(limit) = params.limit {
+        query = query.with_limit(limit);
+    }
+
+    match hub.search(principal, query).await {
+        Ok(page) => Ok(render::search_page(version, &page)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+async fn call_read(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let params: ReadParams = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid read arguments: {err}")))?;
+
+    let source_ref = match (params.passage_id, params.document_id) {
+        (Some(passage_id), None) => {
+            let pid =
+                PassageId::new(passage_id).map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+            SourceRef::Passage(pid)
+        }
+        (None, Some(document_id)) => {
+            if document_id.trim().is_empty() {
+                return Err((INVALID_PARAMS, "document id cannot be empty".to_owned()));
+            }
+            SourceRef::Document { id: document_id }
+        }
+        (Some(_), Some(_)) => {
+            return Err((
+                INVALID_PARAMS,
+                "provide exactly one of passageId or documentId, not both".to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Err((
+                INVALID_PARAMS,
+                "provide either passageId or documentId".to_owned(),
+            ));
+        }
+    };
+
+    let cursor = match params.cursor {
+        Some(raw) => match Cursor::new(raw) {
+            Ok(cursor) => Some(cursor),
+            Err(err) => {
+                return Ok(render::tool_error(
+                    version,
+                    "invalid_cursor",
+                    err.to_string(),
+                ));
+            }
+        },
+        None => None,
+    };
+
+    match hub.read(principal, source_ref, cursor).await {
+        Ok(page) => Ok(render::read_page(version, &page)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+async fn call_recall(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let params: RecallParams = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid recall arguments: {err}")))?;
+
+    let vaults = parse_vault_selector(params.vaults).map_err(|msg| (INVALID_PARAMS, msg))?;
+    let mut query = RecallQuery::new(vaults);
+
+    if let Some(text) = params.query {
+        query = query.with_text(text);
+    }
+
+    if let Some(raw_kinds) = params.kinds {
+        let mut kinds = Vec::with_capacity(raw_kinds.len());
+        for raw in raw_kinds {
+            let kind = raw
+                .parse::<FactKind>()
+                .map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+            kinds.push(kind);
+        }
+        query = query.with_kinds(kinds);
+    }
+
+    if let Some(raw_cursor) = params.cursor {
+        match Cursor::new(raw_cursor) {
+            Ok(cursor) => query = query.with_cursor(cursor),
+            Err(err) => {
+                return Ok(render::tool_error(
+                    version,
+                    "invalid_cursor",
+                    err.to_string(),
+                ));
+            }
+        }
+    }
+
+    if let Some(limit) = params.limit {
+        query = query.with_limit(limit);
+    }
+
+    match hub.recall(principal, query).await {
+        Ok(page) => Ok(render::recall_page(version, &page)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+fn parse_vault_selector(raw: Option<Vec<String>>) -> Result<VaultSelector, String> {
+    let Some(list) = raw else {
+        return Ok(VaultSelector::all());
+    };
+    let mut ids = Vec::with_capacity(list.len());
+    for entry in list {
+        let id = VaultId::new(entry).map_err(|err| err.to_string())?;
+        ids.push(id);
+    }
+    Ok(VaultSelector::only(ids))
+}

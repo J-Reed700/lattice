@@ -1,0 +1,12 @@
+//! SQLite repositories backing Memory Hub adapters.
+//!
+//! All `sqlx` queries and database access for `features::hub` live inside this
+//! module to satisfy `scripts/rust-architecture-check` data-access rules.
+
+pub mod audit_store;
+pub mod fts;
+pub mod grant_store;
+pub mod memory_repo;
+pub mod scope_sql;
+pub mod search_repo;
+pub mod source_repo;
