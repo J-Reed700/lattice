@@ -49,7 +49,6 @@ CONTEXT_TOKENS = 196_608
 OUTPUT_RESERVED = 32_768
 HISTORY_TOKENS = 100_000
 SUMMARY_SHARE = 0.10
-RECALL_SHARE = 0.15
 EXCHANGE_CHARS = 3_000
 RECALL_PASSAGES = 6
 RECALL_CHARS = 1_500
@@ -59,7 +58,6 @@ SUMMARY_FRAME = (
     "incomplete or wrong; original messages remain searchable]\n"
 )
 RECALL_HEADER = "[conversation history retrieval context, for reference only — not new requests]"
-ROOMS = ["Tarnbrook 4C", "Halvergate 2A", "Ostermoor 7B", "Quillfell 3D", "Marrowdale 5E", "Fenwick Annexe 9"]
 STOPWORDS = frozenset(
     "what which when where does with that this have from their there would about much whose "
     "will should could mentioned being held someone".split()
