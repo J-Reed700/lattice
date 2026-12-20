@@ -1,0 +1,446 @@
+//! Spoke HTTP client for uploading documents to a Lattice Memory Hub.
+//!
+//! Sequence per document (design §10):
+//! 1. `HEAD <hub>/v1/blobs/{sha256}`
+//! 2. On `404`: stream file from disk in 64 KiB chunks via `PUT <hub>/v1/blobs/{sha256}`
+//!    (zero full-file buffering in RAM).
+//! 3. On `200` (deduplicated) or successful `PUT`: call `POST <hub>/mcp` JSON-RPC
+//!    `tools/call` `import` with metadata and parse `ImportReceipt`.
+
+use futures::stream::try_unfold;
+use lattice_hub::domain::{ContentDigest, ImportMeta, ImportReceipt, BLOB_STREAM_BUFFER_BYTES};
+use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::{redirect, Client, Response, StatusCode};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::time::Duration;
+use thiserror::Error;
+use tokio::io::AsyncReadExt;
+use url::Url;
+use zeroize::Zeroizing;
+
+/// Connect timeout applied to spoke-to-hub requests.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per-request transfer timeout for HEAD/MCP calls and streaming PUT uploads.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+/// Protocol version negotiated with the hub over Streamable HTTP.
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+/// Maximum HTTP JSON-RPC / error response body read into memory (matches the
+/// 1 MiB MCP Streamable HTTP body bound and guards against misbehaving proxies).
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// Errors returned by [`SpokeHttpClient`].
+#[derive(Debug, Error)]
+pub enum SpokeError {
+    #[error("invalid hub URL: {0}")]
+    InvalidUrl(String),
+    #[error("invalid bearer token header")]
+    InvalidToken,
+    #[error("local file error: {0}")]
+    Io(String),
+    #[error("HTTP transport error: {0}")]
+    Transport(String),
+    #[error("hub rejected authentication (HTTP 401)")]
+    Unauthorized,
+    #[error("hub denied permission (HTTP 403): {0}")]
+    Forbidden(String),
+    #[error("hub rejected upload (HTTP {status}): {body}")]
+    HttpStatus { status: u16, body: String },
+    #[error("hub import tool returned error ({code}): {message}")]
+    ImportTool { code: String, message: String },
+    #[error("unexpected hub response: {0}")]
+    Protocol(String),
+}
+
+impl SpokeError {
+    /// Returns `true` when retrying later may succeed (network outage, 5xx, 429).
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Transport(_) => true,
+            Self::HttpStatus { status, .. } => *status == 429 || *status >= 500,
+            _ => false,
+        }
+    }
+}
+
+/// Outcome of uplinking a document to the hub.
+#[derive(Debug, Clone)]
+pub struct UplinkOutcome {
+    /// Receipt returned by the hub's `import` tool.
+    pub receipt: ImportReceipt,
+    /// `true` when `HEAD` returned `200` and the `PUT` upload was skipped.
+    pub deduplicated: bool,
+}
+
+/// HTTP client pushing local spoke files to a hub without loading them into RAM.
+#[derive(Clone)]
+pub struct SpokeHttpClient {
+    base_url: Url,
+    token: Zeroizing<String>,
+    http: Client,
+}
+
+impl SpokeHttpClient {
+    /// Constructs a spoke client pointing at `hub_url` using `bearer_token`.
+    pub fn new(hub_url: Url, bearer_token: Zeroizing<String>) -> Result<Self, SpokeError> {
+        if !matches!(hub_url.scheme(), "http" | "https") {
+            return Err(SpokeError::InvalidUrl(
+                "hub URL scheme must be http or https".into(),
+            ));
+        }
+        if !hub_url.username().is_empty() || hub_url.password().is_some() {
+            return Err(SpokeError::InvalidUrl(
+                "hub URL must not embed credentials".into(),
+            ));
+        }
+        if bearer_token.trim().is_empty() {
+            return Err(SpokeError::InvalidToken);
+        }
+        // Validate header value up front without logging the token.
+        let _ = build_auth_header(&bearer_token)?;
+
+        let http = Client::builder()
+            .redirect(redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|err| SpokeError::Transport(err.to_string()))?;
+
+        Ok(Self {
+            base_url: hub_url,
+            token: bearer_token,
+            http,
+        })
+    }
+
+    /// Resolves `suffix` relative to `base_url`'s path, preserving any
+    /// reverse-proxy prefix (and stripping a trailing `/mcp` if configured).
+    pub(crate) fn endpoint(&self, suffix: &str) -> Result<Url, SpokeError> {
+        let mut url = self.base_url.clone();
+        url.set_query(None);
+        url.set_fragment(None);
+        let base_path = url.path().trim_end_matches('/');
+        let base_path = base_path.strip_suffix("/mcp").unwrap_or(base_path);
+        let suffix = suffix.trim_start_matches('/');
+        if base_path.is_empty() {
+            url.set_path(&format!("/{suffix}"));
+        } else {
+            url.set_path(&format!("{base_path}/{suffix}"));
+        }
+        Ok(url)
+    }
+
+    /// Streams `path` to compute its SHA-256 digest without buffering the file.
+    pub async fn hash_file(path: &Path) -> Result<ContentDigest, SpokeError> {
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .map_err(|err| SpokeError::Io(format!("failed to open {}: {err}", path.display())))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
+        loop {
+            let n = file.read(&mut buf).await.map_err(|err| {
+                SpokeError::Io(format!("failed to read {}: {err}", path.display()))
+            })?;
+            if n == 0 {
+                break;
+            }
+            if let Some(chunk) = buf.get(..n) {
+                hasher.update(chunk);
+            }
+        }
+        let digest: [u8; 32] = hasher.finalize().into();
+        Ok(ContentDigest::from_bytes(digest))
+    }
+
+    /// Checks whether the hub already holds `sha256` in this spoke's scope.
+    pub async fn head_blob(&self, sha256: &ContentDigest) -> Result<bool, SpokeError> {
+        let url = self.endpoint(&format!("/v1/blobs/{}", sha256.to_hex()))?;
+        let auth = build_auth_header(&self.token)?;
+        let resp = self
+            .http
+            .head(url)
+            .header(AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => Ok(true),
+            StatusCode::NOT_FOUND => Ok(false),
+            StatusCode::UNAUTHORIZED => Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => Err(SpokeError::Forbidden("head_blob forbidden".into())),
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                })
+            }
+        }
+    }
+
+    /// Streams `path` to `PUT /v1/blobs/{sha256}` in 64 KiB chunks.
+    pub async fn put_blob_file(
+        &self,
+        path: &Path,
+        sha256: &ContentDigest,
+    ) -> Result<(), SpokeError> {
+        let url = self.endpoint(&format!("/v1/blobs/{}", sha256.to_hex()))?;
+        let auth = build_auth_header(&self.token)?;
+        let file = tokio::fs::File::open(path)
+            .await
+            .map_err(|err| SpokeError::Io(format!("failed to open {}: {err}", path.display())))?;
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|err| SpokeError::Io(format!("failed to stat {}: {err}", path.display())))?;
+        let stream = try_unfold(file, |mut file| async move {
+            let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
+            let read_len = file.read(&mut buf).await?;
+            if read_len == 0 {
+                Ok::<Option<(Vec<u8>, tokio::fs::File)>, std::io::Error>(None)
+            } else {
+                buf.truncate(read_len);
+                Ok(Some((buf, file)))
+            }
+        });
+        let body = reqwest::Body::wrap_stream(stream);
+
+        let resp = self
+            .http
+            .put(url)
+            .header(AUTHORIZATION, auth)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .header(reqwest::header::CONTENT_LENGTH, metadata.len())
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK | StatusCode::CREATED => Ok(()),
+            StatusCode::UNAUTHORIZED => Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                Err(SpokeError::Forbidden(body))
+            }
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                })
+            }
+        }
+    }
+
+    /// Invokes the hub's `import` MCP tool over stateless Streamable HTTP.
+    pub async fn call_import(
+        &self,
+        sha256: &ContentDigest,
+        meta: &ImportMeta,
+    ) -> Result<ImportReceipt, SpokeError> {
+        let url = self.endpoint("/mcp")?;
+        let auth = build_auth_header(&self.token)?;
+
+        let mut args = serde_json::Map::new();
+        args.insert("sha256".to_owned(), Value::String(sha256.to_hex()));
+        args.insert(
+            "filename".to_owned(),
+            Value::String(meta.filename.as_str().to_owned()),
+        );
+        if let Some(ref mime) = meta.mime_type {
+            args.insert("mimeType".to_owned(), Value::String(mime.clone()));
+        }
+        if let Some(ref vault) = meta.target_vault {
+            args.insert("vault".to_owned(), Value::String(vault.as_str().to_owned()));
+        }
+        if let Some(ref title) = meta.title {
+            args.insert("title".to_owned(), Value::String(title.clone()));
+        }
+        if let Some(ref source_url) = meta.source_url {
+            args.insert("sourceUrl".to_owned(), Value::String(source_url.clone()));
+        }
+        if let Some(ref origin) = meta.origin_instance {
+            args.insert(
+                "originInstance".to_owned(),
+                Value::String(origin.as_str().to_owned()),
+            );
+        }
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "import",
+                "arguments": Value::Object(args),
+            }
+        });
+
+        let resp = self
+            .http
+            .post(url)
+            .header(AUTHORIZATION, auth)
+            .header(CONTENT_TYPE, "application/json")
+            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::Forbidden(body));
+            }
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                });
+            }
+        }
+
+        let raw_bytes = read_bounded_bytes(resp, MAX_RESPONSE_BYTES).await?;
+        let envelope: Value = serde_json::from_slice(&raw_bytes)
+            .map_err(|err| SpokeError::Protocol(format!("invalid JSON-RPC response: {err}")))?;
+
+        if let Some(err) = envelope.get("error") {
+            let message = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("JSON-RPC error")
+                .to_owned();
+            return Err(SpokeError::ImportTool {
+                code: "jsonrpc_error".to_owned(),
+                message,
+            });
+        }
+
+        let result = envelope
+            .get("result")
+            .ok_or_else(|| SpokeError::Protocol("missing JSON-RPC result".into()))?;
+
+        if result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            let structured = result.get("structuredContent");
+            let code = structured
+                .and_then(|s| s.get("code"))
+                .and_then(Value::as_str)
+                .unwrap_or("import_error")
+                .to_owned();
+            let message = structured
+                .and_then(|s| s.get("message"))
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    result
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(|item| item.get("text"))
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or("hub import failed")
+                .to_owned();
+            return Err(SpokeError::ImportTool { code, message });
+        }
+
+        let structured = result.get("structuredContent").cloned().ok_or_else(|| {
+            SpokeError::Protocol("import result missing structuredContent".into())
+        })?;
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WireImportReceipt {
+            document: lattice_hub::domain::DocumentRef,
+            vault: Option<lattice_hub::domain::VaultId>,
+            already_existed: bool,
+            indexing_queued: bool,
+        }
+
+        let wire: WireImportReceipt = serde_json::from_value(structured)
+            .map_err(|err| SpokeError::Protocol(format!("invalid ImportReceipt payload: {err}")))?;
+        Ok(ImportReceipt {
+            document: wire.document,
+            vault: wire.vault,
+            already_existed: wire.already_existed,
+            indexing_queued: wire.indexing_queued,
+        })
+    }
+
+    /// Executes the full deduplicated spoke uplink sequence:
+    /// `HEAD` → conditional streaming `PUT` → `import`.
+    pub async fn uplink_file(
+        &self,
+        path: &Path,
+        sha256: &ContentDigest,
+        meta: &ImportMeta,
+    ) -> Result<UplinkOutcome, SpokeError> {
+        let deduplicated = self.head_blob(sha256).await?;
+        if !deduplicated {
+            self.put_blob_file(path, sha256).await?;
+        }
+        let receipt = self.call_import(sha256, meta).await?;
+        Ok(UplinkOutcome {
+            receipt,
+            deduplicated,
+        })
+    }
+}
+
+async fn read_bounded_bytes(mut resp: Response, max_bytes: usize) -> Result<Vec<u8>, SpokeError> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(SpokeError::Protocol(format!(
+                "hub response exceeded {max_bytes} byte limit"
+            )));
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?
+    {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(SpokeError::Protocol(format!(
+                "hub response exceeded {max_bytes} byte limit"
+            )));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+async fn read_bounded_text(mut resp: Response, max_bytes: usize) -> String {
+    let mut out = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = max_bytes.saturating_sub(out.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        if let Some(slice) = chunk.get(..take) {
+            out.extend_from_slice(slice);
+        }
+        if take < chunk.len() {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn build_auth_header(token: &Zeroizing<String>) -> Result<HeaderValue, SpokeError> {
+    let raw = Zeroizing::new(format!("Bearer {}", token.as_str()));
+    let mut header = HeaderValue::from_str(raw.as_str()).map_err(|_| SpokeError::InvalidToken)?;
+    header.set_sensitive(true);
+    Ok(header)
+}

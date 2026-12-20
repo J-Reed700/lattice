@@ -272,6 +272,9 @@ impl Policy {
             }
             ActionKind::Write => {
                 let vaults = intersect_no_narrow(grant.write_vaults(), wanted)?;
+                if vaults.is_empty() {
+                    return Err(Denied::NoWriteAccess);
+                }
                 EffectiveScope {
                     vaults,
                     read_ceiling: None,

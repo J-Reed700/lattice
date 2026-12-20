@@ -14,14 +14,17 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use lattice_hub::domain::{
-    AuditEntry, AuditOutcome, Capability, CapabilitySet, ClientId, Cursor, Degradation, Denied,
-    DeniedReason, DocumentRef, FactKind, FactScope, Grant, GrantableSensitivity, HubError,
-    HubResult, InstanceId, ListPage, Locator, MemoryFact, MemoryId, Passage, PassageId,
-    PassageQuery, Principal, Provenance, RecallQuery, SearchPage, SourceRef, SourceText, Trust,
-    Validity, VaultId, VaultSelector,
+    AuditEntry, AuditOutcome, BlobPresence, Capability, CapabilitySet, ClientId, ContentDigest,
+    Cursor, Degradation, Denied, DeniedReason, DocumentRef, FactKind, FactScope, Grant,
+    GrantableSensitivity, HubError, HubResult, ImportFilename, ImportMeta, ImportReceipt,
+    ImportRequest, InstanceId, ListPage, Locator, MemoryFact, MemoryId, Passage, PassageId,
+    PassageQuery, Principal, Provenance, RecallQuery, SearchPage, SourceRef, SourceText,
+    StagedBlob, Trust, Validity, VaultId, VaultSelector, DEFAULT_UPLOAD_TIMEOUT,
 };
 use lattice_hub::policy::EffectiveScope;
-use lattice_hub::ports::{AuditLog, MemoryRecall, PassageSearch, SourceReader};
+use lattice_hub::ports::{
+    AuditLog, BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader,
+};
 use lattice_hub::{Hub, HubSettings};
 use tokio::sync::Notify;
 
@@ -250,6 +253,7 @@ fn build_hub(
         audit,
         HubSettings {
             request_timeout: timeout,
+            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
         },
     )
 }
@@ -547,6 +551,7 @@ async fn hub_preserves_completed_and_denied_audit_entries_if_cancelled_during_re
         audit.clone(),
         HubSettings {
             request_timeout: Duration::from_secs(5),
+            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
         },
     );
 
@@ -593,4 +598,292 @@ async fn hub_preserves_completed_and_denied_audit_entries_if_cancelled_during_re
             capability: Capability::Search
         })
     );
+}
+
+struct FakeBlobStaging {
+    presence: HubResult<BlobPresence>,
+    stage_result: HubResult<StagedBlob>,
+    stage_delay: Option<Duration>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl BlobStaging for FakeBlobStaging {
+    async fn exists_for_scope(
+        &self,
+        _sha256: &ContentDigest,
+        _client: &ClientId,
+        _scope: &EffectiveScope,
+    ) -> HubResult<BlobPresence> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.presence.clone()
+    }
+
+    async fn stage(
+        &self,
+        _sha256: &ContentDigest,
+        _client: &ClientId,
+        mut stream: BlobStream,
+    ) -> HubResult<StagedBlob> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(delay) = self.stage_delay {
+            tokio::time::sleep(delay).await;
+        }
+        let mut sink = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut sink)
+            .await
+            .unwrap();
+        self.stage_result.clone()
+    }
+}
+
+struct FakeIngestor {
+    result: HubResult<ImportReceipt>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Ingestor for FakeIngestor {
+    async fn import(
+        &self,
+        _client: &ClientId,
+        _scope: &EffectiveScope,
+        _req: ImportRequest,
+    ) -> HubResult<ImportReceipt> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.result.clone()
+    }
+}
+
+fn sample_digest() -> ContentDigest {
+    ContentDigest::from_bytes([0x11u8; ContentDigest::LEN])
+}
+
+fn sample_import_req(vault: Option<VaultId>) -> ImportRequest {
+    let mut meta = ImportMeta::new(ImportFilename::new("paper.pdf").unwrap());
+    if let Some(v) = vault {
+        meta = meta.with_target_vault(v);
+    }
+    ImportRequest {
+        blob: sample_digest(),
+        meta,
+    }
+}
+
+fn spoke(vaults: VaultSelector) -> Principal {
+    Principal::from_authenticated(
+        ClientId::new("mac-spoke").unwrap(),
+        Grant::spoke_write_only(vaults),
+    )
+}
+
+#[tokio::test]
+async fn hub_read_only_returns_feature_disabled_for_import_and_staging() {
+    let search = Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+        Vec::new(),
+    ))));
+    let reader = Arc::new(FakeReader {
+        result: Err(HubError::NotFound),
+    });
+    let recall = Arc::new(FakeRecall {
+        result: Ok(ListPage::new(Vec::new(), None)),
+    });
+    let audit = Arc::new(FakeAudit::default());
+    let hub = build_hub(
+        search,
+        reader,
+        recall,
+        audit.clone(),
+        Duration::from_secs(5),
+    );
+
+    assert!(!hub.supports_import());
+    assert!(!hub.supports_blob_staging());
+
+    let caller = spoke(VaultSelector::all());
+    assert_eq!(
+        hub.import(&caller, sample_import_req(None))
+            .await
+            .unwrap_err(),
+        HubError::FeatureDisabled
+    );
+    assert_eq!(
+        hub.check_blob(&caller, sample_digest()).await.unwrap_err(),
+        HubError::FeatureDisabled
+    );
+    let stream: BlobStream = Box::new(std::io::Cursor::new(b"hello".to_vec()));
+    assert_eq!(
+        hub.stage_blob(&caller, sample_digest(), stream)
+            .await
+            .unwrap_err(),
+        HubError::FeatureDisabled
+    );
+
+    let ops: Vec<(String, AuditOutcome)> = audit
+        .entries()
+        .into_iter()
+        .map(|e| (e.operation, e.outcome))
+        .collect();
+    assert_eq!(
+        ops,
+        vec![
+            ("import".to_owned(), AuditOutcome::FeatureDisabled),
+            ("blob_check".to_owned(), AuditOutcome::FeatureDisabled),
+            ("blob_stage".to_owned(), AuditOutcome::FeatureDisabled),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn hub_import_check_and_stage_enforce_policy_audit_and_send() {
+    let digest = sample_digest();
+    let v_ok = VaultId::new("allowed").unwrap();
+    let v_bad = VaultId::new("denied").unwrap();
+
+    let search = Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+        Vec::new(),
+    ))));
+    let reader = Arc::new(FakeReader {
+        result: Err(HubError::NotFound),
+    });
+    let recall = Arc::new(FakeRecall {
+        result: Ok(ListPage::new(Vec::new(), None)),
+    });
+    let staging = Arc::new(FakeBlobStaging {
+        presence: Ok(BlobPresence::Present { size_bytes: 5 }),
+        stage_result: Ok(StagedBlob {
+            sha256: digest,
+            size_bytes: 5,
+            already_staged: false,
+        }),
+        stage_delay: None,
+        calls: AtomicUsize::new(0),
+    });
+    let ingestor = Arc::new(FakeIngestor {
+        result: Ok(ImportReceipt {
+            document: DocumentRef {
+                id: "doc-99".to_owned(),
+                title: "Paper".to_owned(),
+                path_or_url: None,
+            },
+            vault: Some(v_ok.clone()),
+            already_existed: false,
+            indexing_queued: true,
+        }),
+        calls: AtomicUsize::new(0),
+    });
+    let audit = Arc::new(FakeAudit::default());
+    let hub = Hub::new(
+        search,
+        reader,
+        recall,
+        audit.clone(),
+        HubSettings {
+            request_timeout: Duration::from_secs(5),
+            upload_timeout: Duration::from_secs(60),
+        },
+    )
+    .with_blob_staging(staging.clone())
+    .with_ingestor(ingestor.clone());
+
+    assert!(hub.supports_import());
+    assert!(hub.supports_blob_staging());
+
+    let caller = spoke(VaultSelector::only([v_ok.clone()]));
+    assert_send(hub.import(&caller, sample_import_req(Some(v_ok.clone()))));
+    assert_send(hub.check_blob(&caller, digest));
+    assert_send(hub.stage_blob(
+        &caller,
+        digest,
+        Box::new(std::io::Cursor::new(Vec::<u8>::new())),
+    ));
+
+    // Forbidden target vault fails loudly before calling ingestor.
+    assert_eq!(
+        hub.import(&caller, sample_import_req(Some(v_bad.clone())))
+            .await
+            .unwrap_err(),
+        HubError::Denied(Denied::ForbiddenVault(v_bad))
+    );
+    assert_eq!(ingestor.calls.load(Ordering::SeqCst), 0);
+
+    // Allowed check, stage, and import succeed and audit IDs cleanly.
+    assert_eq!(
+        hub.check_blob(&caller, digest).await.unwrap(),
+        BlobPresence::Present { size_bytes: 5 }
+    );
+    let staged = hub
+        .stage_blob(
+            &caller,
+            digest,
+            Box::new(std::io::Cursor::new(b"hello".to_vec())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(staged.size_bytes, 5);
+    let receipt = hub
+        .import(&caller, sample_import_req(Some(v_ok)))
+        .await
+        .unwrap();
+    assert_eq!(receipt.document.id, "doc-99");
+    assert_eq!(ingestor.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(staging.calls.load(Ordering::SeqCst), 2);
+
+    let entries = audit.entries();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[1].operation, "blob_check");
+    assert!(entries[1].result_ids.is_empty());
+    assert_eq!(entries[2].operation, "blob_stage");
+    assert_eq!(entries[2].result_ids, vec![digest.to_hex()]);
+    assert_eq!(entries[3].operation, "import");
+    assert_eq!(entries[3].result_ids, vec!["doc-99"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hub_stage_blob_uses_upload_timeout_not_request_timeout() {
+    let digest = sample_digest();
+    let search = Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+        Vec::new(),
+    ))));
+    let reader = Arc::new(FakeReader {
+        result: Err(HubError::NotFound),
+    });
+    let recall = Arc::new(FakeRecall {
+        result: Ok(ListPage::new(Vec::new(), None)),
+    });
+    let staging = Arc::new(FakeBlobStaging {
+        presence: Ok(BlobPresence::Missing),
+        stage_result: Ok(StagedBlob {
+            sha256: digest,
+            size_bytes: 3,
+            already_staged: false,
+        }),
+        // Longer than request_timeout (200ms), shorter than upload_timeout (5s).
+        stage_delay: Some(Duration::from_secs(2)),
+        calls: AtomicUsize::new(0),
+    });
+    let audit = Arc::new(FakeAudit::default());
+    let hub = Hub::new(
+        search,
+        reader,
+        recall,
+        audit.clone(),
+        HubSettings {
+            request_timeout: Duration::from_millis(200),
+            upload_timeout: Duration::from_secs(5),
+        },
+    )
+    .with_blob_staging(staging);
+
+    let caller = spoke(VaultSelector::all());
+    let staged = hub
+        .stage_blob(
+            &caller,
+            digest,
+            Box::new(std::io::Cursor::new(b"abc".to_vec())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(staged.size_bytes, 3);
+    assert_eq!(audit.entries()[0].outcome, AuditOutcome::Ok);
 }

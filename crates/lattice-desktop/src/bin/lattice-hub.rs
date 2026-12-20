@@ -7,30 +7,41 @@
 //! - `client create --name <name> --preset <owner|builder|spoke> [--data-dir <dir>] [--token-file <path>]`
 //! - `client revoke --id <id> [--data-dir <dir>]`
 //! - `client list [--data-dir <dir>]`
+//! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
-use lattice::bootstrap::{acquire_instance_lock, mount_headless_hub};
+use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::repository::grant_store;
+use lattice::features::hub::spoke_client::SpokeHttpClient;
+use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
 use lattice::features::settings::repository::SettingsRepository;
 use lattice::infrastructure::setup::database::setup_database;
 use lattice_core::application::ports::SettingsRepositoryPort;
-use lattice_hub::domain::{Grant, InstanceId, Sensitivity, VaultSelector};
+use lattice_hub::domain::{Grant, ImportFilename, ImportMeta, Sensitivity, VaultId, VaultSelector};
 use lattice_mcp::OriginHostPolicy;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use url::Url;
 
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:7420";
 const APP_DATA_DIR_NAME: &str = "tech.lattice.app";
-const INSTANCE_ID_FILE_NAME: &str = ".lattice-instance-id";
 
 enum Command {
     Serve(ServeArgs),
     ClientCreate(ClientCreateArgs),
     ClientRevoke(ClientRevokeArgs),
     ClientList { data_dir: Option<PathBuf> },
+    Uplink(UplinkArgs),
     Help,
+}
+
+struct UplinkArgs {
+    hub_url: String,
+    file: PathBuf,
+    vault: Option<String>,
+    token_file: Option<PathBuf>,
 }
 
 struct ServeArgs {
@@ -109,7 +120,53 @@ async fn async_main() -> Result<(), String> {
         Command::ClientCreate(args) => run_client_create(args).await,
         Command::ClientRevoke(args) => run_client_revoke(args).await,
         Command::ClientList { data_dir } => run_client_list(data_dir).await,
+        Command::Uplink(args) => run_uplink(args).await,
     }
+}
+
+async fn run_uplink(args: UplinkArgs) -> Result<(), String> {
+    let hub_url = Url::parse(&args.hub_url)
+        .map_err(|err| format!("invalid --hub URL '{}': {err}", args.hub_url))?;
+    let token_ref = args.token_file.as_deref().and_then(Path::to_str);
+    let token = EnvOrFileTokenProvider
+        .resolve(token_ref)
+        .await
+        .map_err(|err| err.to_string())?;
+    let client = SpokeHttpClient::new(hub_url, token).map_err(|err| err.to_string())?;
+
+    let filename_str = args
+        .file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            format!(
+                "file path {} has no valid UTF-8 filename",
+                args.file.display()
+            )
+        })?;
+    let filename = ImportFilename::new(filename_str).map_err(|err| err.to_string())?;
+    let mut meta = ImportMeta::new(filename);
+    if let Some(vault_raw) = args.vault {
+        let vault = VaultId::new(vault_raw).map_err(|err| err.to_string())?;
+        meta = meta.with_target_vault(vault);
+    }
+
+    let digest = SpokeHttpClient::hash_file(&args.file)
+        .await
+        .map_err(|err| err.to_string())?;
+    let outcome = client
+        .uplink_file(&args.file, &digest, &meta)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    println!(
+        "document_id: {} (deduplicated={}, already_existed={}, indexing_queued={})",
+        outcome.receipt.document.id,
+        outcome.deduplicated,
+        outcome.receipt.already_existed,
+        outcome.receipt.indexing_queued
+    );
+    Ok(())
 }
 
 async fn run_serve(args: ServeArgs) -> Result<(), String> {
@@ -154,6 +211,8 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
         default_vault_sensitivity: args.default_vault_sensitivity,
         security,
         settings: Default::default(),
+        staging: None,
+        indexer: None,
     };
     let handle = mount_headless_hub(
         conn.database().clone(),
@@ -281,26 +340,6 @@ async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String> {
-    let path = data_dir.join(INSTANCE_ID_FILE_NAME);
-    if path.exists() {
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|err| format!("failed to read instance id {}: {err}", path.display()))?;
-        return InstanceId::new(raw.trim().to_owned())
-            .map_err(|err| format!("invalid instance id in {}: {err}", path.display()));
-    }
-    let id = InstanceId::generate();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    let mut file = options
-        .open(&path)
-        .map_err(|err| format!("failed to create instance id {}: {err}", path.display()))?;
-    writeln!(file, "{}", id.as_str())
-        .and_then(|()| file.flush())
-        .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
-    Ok(id)
-}
-
 fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -377,8 +416,38 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             let _ = iter.next();
             parse_client_args(iter)
         }
+        Some("uplink") => {
+            let _ = iter.next();
+            parse_uplink_args(iter)
+        }
         _ => parse_serve_args(iter),
     }
+}
+
+fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut hub_url = None;
+    let mut file = None;
+    let mut vault = None;
+    let mut token_file = None;
+
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--hub" => hub_url = Some(next_value(&mut iter, "--hub")?),
+            "--file" => file = Some(PathBuf::from(next_value(&mut iter, "--file")?)),
+            "--vault" => vault = Some(next_value(&mut iter, "--vault")?),
+            "--token-file" => {
+                token_file = Some(PathBuf::from(next_value(&mut iter, "--token-file")?))
+            }
+            other => return Err(format!("unknown uplink flag '{other}'")),
+        }
+    }
+
+    Ok(Command::Uplink(UplinkArgs {
+        hub_url: hub_url.ok_or_else(|| "--hub is required".to_owned())?,
+        file: file.ok_or_else(|| "--file is required".to_owned())?,
+        vault,
+        token_file,
+    }))
 }
 
 fn next_value(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -495,6 +564,7 @@ fn print_usage() {
   lattice-hub client create --name <name> --preset <owner|builder|spoke>
                             [--data-dir <path>] [--token-file <path>]
   lattice-hub client revoke --id <id> [--data-dir <path>]
-  lattice-hub client list [--data-dir <path>]"
+  lattice-hub client list [--data-dir <path>]
+  lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]"
     );
 }

@@ -17,7 +17,7 @@ pub mod shutdown;
 mod startup_reconciliation;
 
 pub use app::initialize_app;
-pub use headless_hub::mount_headless_hub;
+pub use headless_hub::{load_or_create_instance_id, mount_headless_hub, register_hub_uplink_job};
 pub use instance_lock::{acquire_instance_lock, InstanceLockGuard};
 pub use shutdown::{graceful_shutdown, SidecarSweep};
 

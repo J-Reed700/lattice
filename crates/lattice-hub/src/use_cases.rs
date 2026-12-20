@@ -6,11 +6,12 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    Cursor, HubError, HubResult, ListPage, MemoryFact, Passage, PassageQuery, QueryValidationError,
-    RecallQuery, SearchPage, SourceRef, SourceText,
+    BlobPresence, ContentDigest, Cursor, HubError, HubResult, ImportReceipt, ImportRequest,
+    ListPage, MemoryFact, Passage, PassageQuery, QueryValidationError, RecallQuery, SearchPage,
+    SourceRef, SourceText, StagedBlob,
 };
-use crate::policy::{Permit, Read, Recall, Search};
-use crate::ports::{MemoryRecall, PassageSearch, SourceReader};
+use crate::policy::{Import, Permit, Read, Recall, Search};
+use crate::ports::{BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader};
 
 /// Executes scoped hybrid passage search.
 pub struct SearchKnowledge {
@@ -84,5 +85,61 @@ impl RecallMemory {
         q.validate()
             .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
         self.recall.recall(q, permit.scope()).await
+    }
+}
+
+/// Checks visibility and stages binary blobs prior to document import.
+pub struct StageBlob {
+    staging: Arc<dyn BlobStaging>,
+}
+
+impl StageBlob {
+    /// Wires blob staging to a [`BlobStaging`] port.
+    pub fn new(staging: Arc<dyn BlobStaging>) -> Self {
+        Self { staging }
+    }
+
+    /// Checks scoped blob presence under `permit`.
+    pub async fn check(
+        &self,
+        permit: Permit<Import>,
+        sha256: &ContentDigest,
+    ) -> HubResult<BlobPresence> {
+        self.staging
+            .exists_for_scope(sha256, permit.client(), permit.scope())
+            .await
+    }
+
+    /// Streams and verifies an uploaded blob under `permit`.
+    pub async fn stage(
+        &self,
+        permit: Permit<Import>,
+        sha256: &ContentDigest,
+        stream: BlobStream,
+    ) -> HubResult<StagedBlob> {
+        self.staging.stage(sha256, permit.client(), stream).await
+    }
+}
+
+/// Adopts staged blobs into the hub's library.
+pub struct ImportDocument {
+    ingestor: Arc<dyn Ingestor>,
+}
+
+impl ImportDocument {
+    /// Wires document import to an [`Ingestor`] port.
+    pub fn new(ingestor: Arc<dyn Ingestor>) -> Self {
+        Self { ingestor }
+    }
+
+    /// Delegates adoption of `req` to the ingestor port under `permit`.
+    pub async fn run(
+        &self,
+        permit: Permit<Import>,
+        req: ImportRequest,
+    ) -> HubResult<ImportReceipt> {
+        self.ingestor
+            .import(permit.client(), permit.scope(), req)
+            .await
     }
 }

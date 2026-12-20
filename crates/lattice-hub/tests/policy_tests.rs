@@ -9,10 +9,10 @@
 use std::str::FromStr;
 
 use lattice_hub::domain::{
-    Capability, CapabilitySet, ClientId, Cursor, Denied, ErrorCode, Grant, GrantError,
-    GrantableSensitivity, PassageQuery, Principal, QueryValidationError, RecallQuery, Sensitivity,
-    TokenDigest, VaultId, VaultSelector, MAX_CURSOR_BYTES, MAX_QUERY_CHARS, MAX_RECALL_LIMIT,
-    MAX_SEARCH_LIMIT,
+    Capability, CapabilitySet, ClientId, ContentDigest, Cursor, Denied, ErrorCode, Grant,
+    GrantError, GrantableSensitivity, ImportFilename, PassageQuery, Principal,
+    QueryValidationError, RecallQuery, Sensitivity, TokenDigest, VaultId, VaultSelector,
+    MAX_CURSOR_BYTES, MAX_FILENAME_BYTES, MAX_QUERY_CHARS, MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
 };
 use lattice_hub::policy::{Import, Policy, Propose, Read, Recall, Revise, Search};
 
@@ -417,15 +417,44 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
         "no-write-vaults",
         Grant::builder()
             .write_vaults(VaultSelector::none())
-            .capabilities(CapabilitySet::single(Capability::Propose))
+            .capabilities(CapabilitySet::single(Capability::Propose).with(Capability::Import))
             .build()
             .unwrap(),
     );
-    let nw_permit = policy
-        .permit::<Propose>(&no_write_vaults, &VaultSelector::all())
+    assert_eq!(
+        policy
+            .permit::<Propose>(&no_write_vaults, &VaultSelector::all())
+            .err(),
+        Some(Denied::NoWriteAccess)
+    );
+    assert_eq!(
+        policy
+            .permit::<Import>(&no_write_vaults, &VaultSelector::all())
+            .err(),
+        Some(Denied::NoWriteAccess)
+    );
+    assert_eq!(Denied::NoWriteAccess.code(), ErrorCode::ForbiddenCapability);
+
+    // 10. Import on write-only spoke with read_ceiling = None.
+    let spoke_import = principal(
+        "spoke-import",
+        Grant::spoke_write_only(VaultSelector::only([vid("w1")])),
+    );
+    let import_all = policy
+        .permit::<Import>(&spoke_import, &VaultSelector::all())
         .unwrap();
-    assert_eq!(nw_permit.scope().vaults(), &VaultSelector::none());
-    assert_eq!(nw_permit.scope().read_ceiling(), None);
+    assert_eq!(
+        import_all.scope().vaults(),
+        &VaultSelector::only([vid("w1")])
+    );
+    assert_eq!(import_all.scope().read_ceiling(), None);
+    assert!(!import_all.scope().include_personal_memory());
+    assert_eq!(
+        policy
+            .permit::<Import>(&spoke_import, &VaultSelector::only([vid("w2")]))
+            .err(),
+        Some(Denied::ForbiddenVault(vid("w2")))
+    );
 }
 
 #[test]
@@ -612,4 +641,74 @@ fn error_codes_are_stable() {
     );
     assert_eq!(ErrorCode::NotFound.as_str(), "not_found");
     assert_eq!(ErrorCode::InvalidCursor.as_str(), "invalid_cursor");
+    assert_eq!(ErrorCode::BlobNotFound.as_str(), "blob_not_found");
+    assert_eq!(ErrorCode::DigestMismatch.as_str(), "digest_mismatch");
+    assert_eq!(ErrorCode::PayloadTooLarge.as_str(), "payload_too_large");
+    assert_eq!(ErrorCode::QuotaExceeded.as_str(), "quota_exceeded");
+    assert_eq!(ErrorCode::FeatureDisabled.as_str(), "feature_disabled");
+}
+
+#[test]
+fn content_digest_enforces_canonical_lowercase_hex_and_debug_shows_hex() {
+    let raw = [0x0au8; ContentDigest::LEN];
+    let digest = ContentDigest::from_bytes(raw);
+    let hex = "0a".repeat(ContentDigest::LEN);
+    assert_eq!(digest.to_hex(), hex);
+    assert_eq!(ContentDigest::from_hex(&hex).unwrap(), digest);
+    assert_eq!(ContentDigest::from_str(&hex).unwrap(), digest);
+    assert_eq!(digest.to_string(), hex);
+    assert!(format!("{digest:?}").contains(&hex));
+
+    let json = serde_json::to_string(&digest).unwrap();
+    assert_eq!(json, format!("\"{hex}\""));
+    assert_eq!(
+        serde_json::from_str::<ContentDigest>(&json).unwrap(),
+        digest
+    );
+
+    // Reject uppercase, whitespace, wrong length, and non-hex characters.
+    assert!(ContentDigest::from_hex(&hex.to_uppercase()).is_err());
+    assert!(ContentDigest::from_hex(&format!(" {hex}")).is_err());
+    assert!(ContentDigest::from_hex(&format!("{hex} ")).is_err());
+    assert!(ContentDigest::from_hex("0a").is_err());
+    assert!(ContentDigest::from_hex(&"g".repeat(64)).is_err());
+    assert!(serde_json::from_str::<ContentDigest>(&format!("\"{}\"", hex.to_uppercase())).is_err());
+}
+
+#[test]
+fn import_filename_rejects_traversal_separators_control_blank_and_oversize() {
+    assert_eq!(
+        ImportFilename::new("report-2026.pdf").unwrap().as_str(),
+        "report-2026.pdf"
+    );
+    assert_eq!(
+        ImportFilename::new("a".repeat(MAX_FILENAME_BYTES))
+            .unwrap()
+            .as_str()
+            .len(),
+        MAX_FILENAME_BYTES
+    );
+
+    for bad in [
+        "",
+        "   ",
+        " lead.pdf",
+        "trail.pdf ",
+        ".",
+        "..",
+        "../secret.pdf",
+        "dir/file.pdf",
+        "dir\\file.pdf",
+        "a\0b.pdf",
+        "line\nbreak.pdf",
+        "tab\there.pdf",
+    ] {
+        assert!(
+            ImportFilename::new(bad).is_err(),
+            "expected ImportFilename to reject {bad:?}"
+        );
+    }
+
+    assert!(ImportFilename::new("a".repeat(MAX_FILENAME_BYTES + 1)).is_err());
+    assert!(serde_json::from_str::<ImportFilename>("\"../escape\"").is_err());
 }

@@ -19,6 +19,7 @@ lattice-hub = { path = "../lattice-hub" }
 async-trait = { workspace = true }
 # Subset of axum 0.8.9 default features already locked in Cargo.lock.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+futures = { workspace = true }
 hex = { workspace = true }
 http = "1"
 rand = { workspace = true }

@@ -4,6 +4,7 @@ pub mod access;
 pub mod audit;
 pub mod error;
 pub mod ids;
+pub mod ingest;
 pub mod records;
 
 pub use access::{
@@ -15,7 +16,13 @@ pub use access::{
 pub use audit::{AuditEntry, AuditOutcome, Audited, DeniedReason};
 pub use error::{Denied, ErrorCode, HubError, HubResult};
 pub use ids::{
-    ClientId, InstanceId, InvalidId, InvalidTokenDigest, MemoryId, PassageId, TokenDigest, VaultId,
+    ClientId, ContentDigest, InstanceId, InvalidContentDigest, InvalidId, InvalidTokenDigest,
+    MemoryId, PassageId, TokenDigest, VaultId,
+};
+pub use ingest::{
+    BlobPresence, ImportFilename, ImportMeta, ImportReceipt, ImportRequest, InvalidFilenameError,
+    StagedBlob, BLOB_STREAM_BUFFER_BYTES, DEFAULT_MAX_BLOB_BYTES, DEFAULT_STAGING_QUOTA_BYTES,
+    DEFAULT_STAGING_TTL_SECS, DEFAULT_UPLOAD_TIMEOUT, MAX_FILENAME_BYTES,
 };
 pub use records::{
     Cursor, Degradation, DocumentRef, EvidenceRef, FactKind, FactScope, InvalidCursorError,

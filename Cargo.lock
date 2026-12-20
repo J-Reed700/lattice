@@ -5615,6 +5615,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures",
  "hex",
  "http",
  "http-body-util",

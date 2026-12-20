@@ -170,3 +170,98 @@ impl fmt::Debug for TokenDigest {
         f.write_str("TokenDigest([REDACTED])")
     }
 }
+
+/// Error returned when decoding a [`ContentDigest`] from lowercase hex fails.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidContentDigest {
+    /// Input contained uppercase or non-hexadecimal characters.
+    #[error("content digest must be lowercase hexadecimal")]
+    InvalidHex,
+    /// Input was not 64 hex characters (32-byte SHA-256).
+    #[error("content digest must be 32 bytes (64 lowercase hex characters)")]
+    WrongLength,
+}
+
+/// SHA-256 digest of a document/blob payload.
+///
+/// Unlike [`TokenDigest`], content digests are not secrets and may appear in
+/// `Debug`, `Display`, logs, and JSON envelopes as canonical 64-character
+/// lowercase hexadecimal.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ContentDigest([u8; Self::LEN]);
+
+impl ContentDigest {
+    /// Byte length of a SHA-256 digest.
+    pub const LEN: usize = 32;
+
+    /// Wraps a raw 32-byte SHA-256 digest.
+    pub const fn from_bytes(bytes: [u8; Self::LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Returns the raw digest bytes.
+    pub const fn as_bytes(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+
+    /// Encodes the digest as canonical 64-character lowercase hexadecimal.
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.0)
+    }
+
+    /// Parses a strict 64-character lowercase hexadecimal SHA-256 digest.
+    pub fn from_hex(encoded: &str) -> Result<Self, InvalidContentDigest> {
+        if encoded.len() != Self::LEN * 2 {
+            return Err(InvalidContentDigest::WrongLength);
+        }
+        if !encoded
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(InvalidContentDigest::InvalidHex);
+        }
+        let mut bytes = [0u8; Self::LEN];
+        hex::decode_to_slice(encoded, &mut bytes).map_err(|err| match err {
+            hex::FromHexError::InvalidStringLength | hex::FromHexError::OddLength => {
+                InvalidContentDigest::WrongLength
+            }
+            hex::FromHexError::InvalidHexCharacter { .. } => InvalidContentDigest::InvalidHex,
+        })?;
+        Ok(Self(bytes))
+    }
+}
+
+impl fmt::Debug for ContentDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ContentDigest({})", self.to_hex())
+    }
+}
+
+impl fmt::Display for ContentDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl FromStr for ContentDigest {
+    type Err = InvalidContentDigest;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_hex(s)
+    }
+}
+
+impl TryFrom<String> for ContentDigest {
+    type Error = InvalidContentDigest;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::from_hex(&value)
+    }
+}
+
+impl From<ContentDigest> for String {
+    fn from(value: ContentDigest) -> Self {
+        value.to_hex()
+    }
+}

@@ -6,7 +6,10 @@
 pub mod audit_store;
 pub mod fts;
 pub mod grant_store;
+pub mod ingest_repo;
 pub mod memory_repo;
 pub mod scope_sql;
 pub mod search_repo;
 pub mod source_repo;
+pub mod spoke_store;
+pub mod staging_store;

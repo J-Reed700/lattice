@@ -7,10 +7,14 @@
 use async_trait::async_trait;
 
 use crate::domain::{
-    AuditEntry, ClientId, Cursor, Grant, HubResult, ListPage, MemoryFact, Passage, PassageQuery,
-    RecallQuery, SearchPage, SourceRef, SourceText, TokenDigest,
+    AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, Grant, HubResult, ImportReceipt,
+    ImportRequest, ListPage, MemoryFact, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef,
+    SourceText, StagedBlob, TokenDigest,
 };
 use crate::policy::EffectiveScope;
+
+/// Incrementally readable, `Send` byte stream for staged blob uploads.
+pub type BlobStream = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
 
 /// Hybrid passage search constrained strictly by `scope` before ranking.
 #[async_trait]
@@ -61,6 +65,44 @@ pub trait GrantStore: Send + Sync {
     ///
     /// Returns `Ok(None)` identically for unknown and revoked tokens.
     async fn by_token(&self, digest: &TokenDigest) -> HubResult<Option<(ClientId, Grant)>>;
+}
+
+/// Backing store for staged binary blob uploads prior to library adoption.
+///
+/// Separate from [`Ingestor`] and read ports (ISP): read-only deployments wire
+/// neither. Implementations must stream bytes incrementally, enforce size/quota
+/// bounds, verify SHA-256 digests, and prevent cross-vault existence oracles
+/// in [`BlobStaging::exists_for_scope`].
+#[async_trait]
+pub trait BlobStaging: Send + Sync {
+    /// Checks whether `sha256` is staged by `client` or already imported
+    /// inside `scope`'s writable vaults.
+    async fn exists_for_scope(
+        &self,
+        sha256: &ContentDigest,
+        client: &ClientId,
+        scope: &EffectiveScope,
+    ) -> HubResult<BlobPresence>;
+
+    /// Streams `stream` into staging storage, verifying its SHA-256 equals `sha256`.
+    async fn stage(
+        &self,
+        sha256: &ContentDigest,
+        client: &ClientId,
+        stream: BlobStream,
+    ) -> HubResult<StagedBlob>;
+}
+
+/// Adopts staged blobs into Content-Addressed Storage and the hub library.
+#[async_trait]
+pub trait Ingestor: Send + Sync {
+    /// Idempotently adopts the staged blob described by `req` under `scope`.
+    async fn import(
+        &self,
+        client: &ClientId,
+        scope: &EffectiveScope,
+        req: ImportRequest,
+    ) -> HubResult<ImportReceipt>;
 }
 
 /// Sink for metadata-only audit entries (IDs and outcomes, never content).
