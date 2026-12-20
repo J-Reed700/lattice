@@ -55,7 +55,6 @@ HARNESS_FILES = (*(LESSONS_DIR + name for name in ("live_course_eval.rs", "live_
 COPIED = ("request.json", "outline.json", "web-trace-report.json", "phases.jsonl")
 CALL_FILE = re.compile(r"call-(\d+)\.json")
 LESSON_FILE = re.compile(r"lesson-(.+)\.json")
-QUIZ_FILE = re.compile(r"quiz-(.+)\.json")
 QUIZ_ITEM_PASS_SHARE = Fraction(9, 10)  # design 2026-10-23 section 7.1: a bank, unlike a lesson, tolerates a few drops
 
 # --- rubric texts, Appendix A (`lattice-course-judge/1`) and C (`/2`), verbatim ----------
