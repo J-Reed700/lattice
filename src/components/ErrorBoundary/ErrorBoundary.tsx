@@ -1,11 +1,6 @@
 /**
- * Enhanced ErrorBoundary Component
- *
- * A robust error boundary with:
- * - Reset keys for automatic error recovery
- * - Custom fallback support
- * - Error logging integration
- * - Lifecycle callbacks
+ * React error boundary supporting reset keys, custom fallbacks,
+ * diagnostics recording, and reset callbacks.
  */
 
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';

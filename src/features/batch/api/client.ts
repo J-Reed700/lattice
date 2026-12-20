@@ -116,13 +116,7 @@ export const batchApi = {
     return { ok: true, data: result.data.newJobId };
   },
 
-  /**
-   * Gets detailed status of a batch job including all items.
-   * Returns comprehensive information about job progress and item statuses.
-   *
-   * @param jobId - ID of batch job to query
-   * @returns Detailed batch job status with all items
-   */
+  /** Returns the current status and per-item progress of a batch job. */
   getBatchJobStatus: async (
     jobId: string,
   ): Promise<ApiResult<BatchJobStatus>> => {

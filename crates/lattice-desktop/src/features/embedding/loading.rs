@@ -159,8 +159,7 @@ impl EmbeddingLoader {
                 embedding
             }
             Ok(None) => {
-                tracing::info!("No active embedding model; embedding is unavailable");
-                tracing::info!("💡 Download an embedding model to enable semantic search features");
+                tracing::info!("No active embedding model; semantic search is unavailable until one is downloaded");
                 Arc::new(UnavailableEmbedding::not_installed())
             }
             Err(e) => {

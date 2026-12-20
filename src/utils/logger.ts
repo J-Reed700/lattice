@@ -15,6 +15,12 @@ export interface LogContext {
   [key: string]: unknown;
 }
 
+export const STRUCTURED_LOG_PREFIX = /^\[\d{4}-\d{2}-\d{2}T[^\]]+\] (?:DEBUG|INFO|WARN|ERROR)\b/;
+
+export function isStructuredLogLine(value: unknown): boolean {
+  return typeof value === 'string' && STRUCTURED_LOG_PREFIX.test(value);
+}
+
 class Logger {
   private enabled: boolean;
   private logLevel: LogLevel;
@@ -36,14 +42,7 @@ class Logger {
 
   private formatMessage(level: LogLevel, message: string, context?: LogContext): string {
     const timestamp = new Date().toISOString();
-    const emoji = {
-      debug: '🔍',
-      info: 'ℹ️',
-      warn: '⚠️',
-      error: '❌',
-    };
-
-    let formatted = `${emoji[level]} [${timestamp}] ${level.toUpperCase()}`;
+    let formatted = `[${timestamp}] ${level.toUpperCase()}`;
 
     if (context?.component) {
       formatted += ` [${context.component}]`;

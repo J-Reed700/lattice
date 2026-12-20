@@ -1,26 +1,4 @@
-//! Application Update Management Commands
-//!
-//! Thin command controllers for checking application updates and retrieving version
-//! information following DDD pattern. Enables automatic update detection and user
-//! notification of available updates.
-//!
-//! # Commands (2 total)
-//!
-//! - `check_for_updates` - Check for newer application versions
-//! - `get_version_info` - Get detailed current version information
-//!
-//! # Update Strategy
-//!
-//! - **Update Source**: GitHub releases (via API)
-//! - **Check Frequency**: User-initiated or periodic background checks
-//! - **Update Mechanism**: User downloads and installs manually
-//!
-//! # Architecture
-//!
-//! Commands delegate to update use cases which:
-//! - Query GitHub API for latest release
-//! - Compare versions (semantic versioning)
-//! - Provide update URLs and release notes
+//! Tauri commands for checking GitHub Releases for updates and reading current version info.
 
 use crate::features::updates::dto::{UpdateInfoDto, VersionInfoDto};
 use crate::interfaces::di::Container;

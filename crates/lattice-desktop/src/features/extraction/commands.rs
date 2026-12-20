@@ -1,7 +1,4 @@
-//! Extraction commands for wikilink parsing.
-//!
-//! Thin command controllers that delegate to extraction use cases.
-//! Commands validate inputs and delegate business logic to the application layer.
+//! Tauri commands for parsing and resolving Markdown `[[wikilinks]]`.
 
 use crate::features::extraction::dto::{
     DocumentRefDto, ExtractAndResolveRequestDto, ExtractTitleRequestDto, ParseWikilinksRequestDto,

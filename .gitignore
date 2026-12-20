@@ -84,6 +84,7 @@ models/
 # Local working notes and generated reports
 /.audit/
 /.claude/
+/AGENTS.md
 /lattice/
 /artifacts/
 /crashes/

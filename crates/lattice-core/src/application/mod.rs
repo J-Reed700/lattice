@@ -1,31 +1,4 @@
-//! # Application Layer
-//!
-//! The application layer orchestrates use cases and coordinates domain operations.
-//!
-//! ## Responsibilities
-//!
-//! - **Use Case Orchestration**: Coordinate domain operations for specific workflows
-//! - **DTO Management**: Define data structures for crossing boundaries
-//! - **Mapping**: Convert between domain models and DTOs
-//! - **Transaction Boundaries**: Define transactional operations
-//!
-//! ## Architecture
-//!
-//! ```text
-//! Commands (Tauri IPC)
-//!     ↓
-//! Application Layer (DTOs + Mappers)
-//!     ↓
-//! Domain Layer (Aggregates + Services)
-//!     ↓
-//! Infrastructure Layer (Repositories + External Services)
-//! ```
-//!
-//! ## Organization
-//!
-//! - `mappers/` - Domain ↔ DTO conversion logic
-//! - `ports/` - Interface definitions for infrastructure (Hexagonal Architecture)
-//! - `services/` - Application services (ContextWindowBuilder, …)
+//! Application layer: cross-feature contracts, ports, factories, mappers, and services.
 
 pub mod contracts;
 pub mod error;

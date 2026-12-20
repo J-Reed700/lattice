@@ -132,12 +132,7 @@ export const downloadApi = {
         : result,
     ),
 
-  /**
-   * Lists all downloads (active, paused, completed, failed).
-   * Returns comprehensive list for download management UI.
-   *
-   * @returns Array of all download statuses
-   */
+  /** Lists all active, paused, completed, and failed downloads. */
   listDownloads: async (): Promise<ApiResult<DownloadStatus[]>> =>
     apiCall('list_downloads').then((result) =>
       result.ok
