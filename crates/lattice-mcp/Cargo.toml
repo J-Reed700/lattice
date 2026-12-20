@@ -1,0 +1,39 @@
+[package]
+name = "lattice-mcp"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Stateless Streamable HTTP MCP transport, bearer authentication, and origin/host security guard for the Lattice memory hub."
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+lattice-hub = { path = "../lattice-hub" }
+async-trait = { workspace = true }
+# Subset of axum 0.8.9 default features already locked in Cargo.lock.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+hex = { workspace = true }
+http = "1"
+rand = { workspace = true }
+# 0.8.22 is the only version in Cargo.lock with schemars_derive enabled.
+schemars = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }
+http-body-util = "0.1"
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }

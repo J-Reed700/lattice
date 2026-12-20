@@ -1,0 +1,500 @@
+//! Headless Memory Hub server and client management CLI.
+//!
+//! Subcommands:
+//! - `serve` (default): acquire `data_dir/.lattice.lock`, open `lattice.db` and
+//!   run migrations, build a headless `Container`, mount the hub router, and
+//!   serve stateless Streamable HTTP `/mcp` with graceful SIGINT/SIGTERM drain.
+//! - `client create --name <name> --preset <owner|builder|spoke> [--data-dir <dir>] [--token-file <path>]`
+//! - `client revoke --id <id> [--data-dir <dir>]`
+//! - `client list [--data-dir <dir>]`
+
+use lattice::bootstrap::{acquire_instance_lock, mount_headless_hub};
+use lattice::features::hub::repository::grant_store;
+use lattice::features::hub::HubConfig;
+use lattice::features::settings::repository::SettingsRepository;
+use lattice::infrastructure::setup::database::setup_database;
+use lattice_core::application::ports::SettingsRepositoryPort;
+use lattice_hub::domain::{Grant, InstanceId, Sensitivity, VaultSelector};
+use lattice_mcp::OriginHostPolicy;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+const DEFAULT_BIND_ADDR: &str = "127.0.0.1:7420";
+const APP_DATA_DIR_NAME: &str = "tech.lattice.app";
+const INSTANCE_ID_FILE_NAME: &str = ".lattice-instance-id";
+
+enum Command {
+    Serve(ServeArgs),
+    ClientCreate(ClientCreateArgs),
+    ClientRevoke(ClientRevokeArgs),
+    ClientList { data_dir: Option<PathBuf> },
+    Help,
+}
+
+struct ServeArgs {
+    data_dir: Option<PathBuf>,
+    bind: String,
+    allow_hosts: Vec<String>,
+    allow_origins: Vec<String>,
+    default_vault_sensitivity: Sensitivity,
+}
+
+enum ClientPreset {
+    Owner,
+    Builder,
+    Spoke,
+}
+
+impl ClientPreset {
+    fn from_str_name(raw: &str) -> Result<Self, String> {
+        match raw {
+            "owner" => Ok(Self::Owner),
+            "builder" => Ok(Self::Builder),
+            "spoke" => Ok(Self::Spoke),
+            other => Err(format!(
+                "unknown preset '{other}' (expected owner, builder, or spoke)"
+            )),
+        }
+    }
+
+    fn into_grant(self) -> Grant {
+        match self {
+            Self::Owner => Grant::owner_default(),
+            Self::Builder => Grant::builder_default(),
+            Self::Spoke => Grant::spoke_write_only(VaultSelector::all()),
+        }
+    }
+}
+
+struct ClientCreateArgs {
+    data_dir: Option<PathBuf>,
+    name: String,
+    preset: ClientPreset,
+    token_file: Option<PathBuf>,
+}
+
+struct ClientRevokeArgs {
+    data_dir: Option<PathBuf>,
+    id: String,
+}
+
+fn main() {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("Fatal: failed to build Tokio runtime: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    if let Err(err) = runtime.block_on(async_main()) {
+        eprintln!("Error: {err}");
+        std::process::exit(1);
+    }
+}
+
+async fn async_main() -> Result<(), String> {
+    let command = parse_args(std::env::args().skip(1))?;
+    match command {
+        Command::Help => {
+            print_usage();
+            Ok(())
+        }
+        Command::Serve(args) => run_serve(args).await,
+        Command::ClientCreate(args) => run_client_create(args).await,
+        Command::ClientRevoke(args) => run_client_revoke(args).await,
+        Command::ClientList { data_dir } => run_client_list(data_dir).await,
+    }
+}
+
+async fn run_serve(args: ServeArgs) -> Result<(), String> {
+    init_tracing();
+
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+
+    let mut security = OriginHostPolicy::loopback();
+    for host in &args.allow_hosts {
+        security = security
+            .with_host(host)
+            .map_err(|err| format!("invalid --allow-host '{host}': {err}"))?;
+    }
+    for origin in &args.allow_origins {
+        security = security
+            .with_origin(origin)
+            .map_err(|err| format!("invalid --allow-origin '{origin}': {err}"))?;
+    }
+
+    let bind_addr: SocketAddr = args
+        .bind
+        .parse()
+        .map_err(|err| format!("invalid --bind address '{}': {err}", args.bind))?;
+
+    let db_path = data_dir.join("lattice.db");
+    let conn = setup_database(db_path)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let settings = match SettingsRepository::new(data_dir.clone()).await {
+        Ok(repo) => repo.get_all().await.unwrap_or_default(),
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to open settings repository; using defaults");
+            Default::default()
+        }
+    };
+
+    let instance_id = load_or_create_instance_id(&data_dir)?;
+    let config = HubConfig {
+        instance_id,
+        default_vault_sensitivity: args.default_vault_sensitivity,
+        security,
+        settings: Default::default(),
+    };
+    let handle = mount_headless_hub(
+        conn.database().clone(),
+        &settings.llm.ollama_url,
+        &settings.llm.model,
+        data_dir.clone(),
+        config,
+    )
+    .await?;
+    let listener = tokio::net::TcpListener::bind(bind_addr)
+        .await
+        .map_err(|err| format!("failed to bind {bind_addr}: {err}"))?;
+
+    tracing::info!(
+        bind = %bind_addr,
+        data_dir = %data_dir.display(),
+        default_vault_sensitivity = %args.default_vault_sensitivity,
+        "lattice-hub listening"
+    );
+
+    let router = handle.router.clone();
+    let serve_result = axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+
+    // Drain any queued audit rows after in-flight HTTP requests finish.
+    handle.shutdown().await;
+
+    serve_result.map_err(|err| format!("HTTP server error: {err}"))
+}
+
+async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    if let Some(ref token_file) = args.token_file {
+        if token_file.exists() {
+            return Err(format!(
+                "token file {} already exists; refusing to overwrite",
+                token_file.display()
+            ));
+        }
+    }
+
+    let grant = args.preset.into_grant();
+    let created = grant_store::create_client(conn.database(), &args.name, &grant)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    if let Some(token_file) = args.token_file {
+        if let Err(err) = write_token_file(&token_file, &created.token) {
+            if let Err(revoke_err) =
+                grant_store::revoke_client(conn.database(), created.id.as_str()).await
+            {
+                return Err(format!(
+                    "{err} (also failed to revoke orphaned client {}: {revoke_err})",
+                    created.id
+                ));
+            }
+            return Err(format!(
+                "{err} (revoked newly created client {} so no unusable token remains active)",
+                created.id
+            ));
+        }
+        println!(
+            "Created hub client {} ({}); token written to {}",
+            created.id,
+            created.name,
+            token_file.display()
+        );
+    } else {
+        println!("id: {}", created.id);
+        println!("name: {}", created.name);
+        println!("token: {}", created.token);
+    }
+    Ok(())
+}
+
+async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let revoked = grant_store::revoke_client(conn.database(), &args.id)
+        .await
+        .map_err(|err| err.to_string())?;
+    if revoked {
+        println!("Revoked hub client {}", args.id);
+    } else {
+        println!("No active hub client found with id {}", args.id);
+    }
+    Ok(())
+}
+
+async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
+    let data_dir = resolve_data_dir(data_dir)?;
+    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
+    let conn = setup_database(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let clients = grant_store::list_clients(conn.database())
+        .await
+        .map_err(|err| err.to_string())?;
+    if clients.is_empty() {
+        println!("No hub clients registered.");
+        return Ok(());
+    }
+    for client in clients {
+        let status = match client.revoked_at {
+            Some(at) => format!("revoked ({at})"),
+            None => "active".to_owned(),
+        };
+        let ceiling = client.read_ceiling.as_deref().unwrap_or("none");
+        println!(
+            "{}  {}  [{}]  ceiling={}  caps={}  created={}",
+            client.id, client.name, status, ceiling, client.capabilities, client.created_at
+        );
+    }
+    Ok(())
+}
+
+fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String> {
+    let path = data_dir.join(INSTANCE_ID_FILE_NAME);
+    if path.exists() {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|err| format!("failed to read instance id {}: {err}", path.display()))?;
+        return InstanceId::new(raw.trim().to_owned())
+            .map_err(|err| format!("invalid instance id in {}: {err}", path.display()));
+    }
+    let id = InstanceId::generate();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file = options
+        .open(&path)
+        .map_err(|err| format!("failed to create instance id {}: {err}", path.display()))?;
+    writeln!(file, "{}", id.as_str())
+        .and_then(|()| file.flush())
+        .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
+    Ok(id)
+}
+
+fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+        }
+    }
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|err| format!("failed to create token file {}: {err}", path.display()))?;
+    writeln!(file, "{token}")
+        .and_then(|()| file.flush())
+        .map_err(|err| format!("failed to write token file {}: {err}", path.display()))?;
+    Ok(())
+}
+
+fn resolve_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return Ok(path);
+    }
+    dirs::data_local_dir()
+        .map(|base| base.join(APP_DATA_DIR_NAME))
+        .ok_or_else(|| "could not determine default data directory; pass --data-dir".to_owned())
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+}
+
+fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut iter = args.into_iter().peekable();
+    match iter.peek().map(String::as_str) {
+        Some("-h" | "--help" | "help") => Ok(Command::Help),
+        Some("serve") => {
+            let _ = iter.next();
+            parse_serve_args(iter)
+        }
+        Some("client") => {
+            let _ = iter.next();
+            parse_client_args(iter)
+        }
+        _ => parse_serve_args(iter),
+    }
+}
+
+fn next_value(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
+    iter.next()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_serve_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut data_dir = None;
+    let mut bind = DEFAULT_BIND_ADDR.to_owned();
+    let mut allow_hosts = Vec::new();
+    let mut allow_origins = Vec::new();
+    let mut default_vault_sensitivity = Sensitivity::Personal;
+
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--data-dir" => data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?)),
+            "--bind" => bind = next_value(&mut iter, "--bind")?,
+            "--allow-host" => allow_hosts.push(next_value(&mut iter, "--allow-host")?),
+            "--allow-origin" => allow_origins.push(next_value(&mut iter, "--allow-origin")?),
+            "--default-vault-sensitivity" => {
+                let raw = next_value(&mut iter, "--default-vault-sensitivity")?;
+                default_vault_sensitivity = Sensitivity::from_str(&raw)
+                    .map_err(|err| format!("invalid --default-vault-sensitivity '{raw}': {err}"))?;
+            }
+            other => return Err(format!("unknown flag '{other}' (run with --help)")),
+        }
+    }
+
+    Ok(Command::Serve(ServeArgs {
+        data_dir,
+        bind,
+        allow_hosts,
+        allow_origins,
+        default_vault_sensitivity,
+    }))
+}
+
+fn parse_client_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let sub = iter
+        .next()
+        .ok_or_else(|| "expected client subcommand: create, revoke, or list".to_owned())?;
+    match sub.as_str() {
+        "create" => {
+            let mut data_dir = None;
+            let mut name = None;
+            let mut preset = None;
+            let mut token_file = None;
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?));
+                    }
+                    "--name" => name = Some(next_value(&mut iter, "--name")?),
+                    "--preset" => {
+                        let raw = next_value(&mut iter, "--preset")?;
+                        preset = Some(ClientPreset::from_str_name(&raw)?);
+                    }
+                    "--token-file" => {
+                        token_file = Some(PathBuf::from(next_value(&mut iter, "--token-file")?));
+                    }
+                    other => return Err(format!("unknown client create flag '{other}'")),
+                }
+            }
+            Ok(Command::ClientCreate(ClientCreateArgs {
+                data_dir,
+                name: name.ok_or_else(|| "--name is required".to_owned())?,
+                preset: preset.ok_or_else(|| "--preset is required".to_owned())?,
+                token_file,
+            }))
+        }
+        "revoke" => {
+            let mut data_dir = None;
+            let mut id = None;
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?));
+                    }
+                    "--id" => id = Some(next_value(&mut iter, "--id")?),
+                    other => return Err(format!("unknown client revoke flag '{other}'")),
+                }
+            }
+            Ok(Command::ClientRevoke(ClientRevokeArgs {
+                data_dir,
+                id: id.ok_or_else(|| "--id is required".to_owned())?,
+            }))
+        }
+        "list" => {
+            let mut data_dir = None;
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?));
+                    }
+                    other => return Err(format!("unknown client list flag '{other}'")),
+                }
+            }
+            Ok(Command::ClientList { data_dir })
+        }
+        other => Err(format!(
+            "unknown client subcommand '{other}' (expected create, revoke, or list)"
+        )),
+    }
+}
+
+fn print_usage() {
+    println!(
+        "Usage:
+  lattice-hub [serve] [--data-dir <path>] [--bind <addr>] [--allow-host <host>]...
+                      [--allow-origin <origin>]...
+                      [--default-vault-sensitivity <public|personal|sensitive|restricted>]
+  lattice-hub client create --name <name> --preset <owner|builder|spoke>
+                            [--data-dir <path>] [--token-file <path>]
+  lattice-hub client revoke --id <id> [--data-dir <path>]
+  lattice-hub client list [--data-dir <path>]"
+    );
+}

@@ -65,6 +65,29 @@ pub trait VectorSearchPort: Send + Sync {
         allowed_document_ids: Option<&HashSet<String>>,
     ) -> Result<Vec<SearchResultPortDto>>;
 
+    /// Search excluding an explicit set of documents.
+    ///
+    /// Intended for large-library policies (e.g., Memory Hub `read_vaults == All`)
+    /// where only a small fraction of documents are excluded (chat attachments,
+    /// spaces above `read_ceiling`, or unfiled documents when default sensitivity
+    /// exceeds `read_ceiling`). Passing a deny-set avoids allocating or cloning
+    /// an allow-set proportional to the entire library.
+    ///
+    /// Defaults to a fail-closed error so implementations never silently
+    /// post-filter (losing recall) or ignore the exclusion set.
+    fn search_excluded(
+        &self,
+        query_embedding: &[f32],
+        top_k: usize,
+        threshold: f32,
+        excluded_document_ids: &HashSet<String>,
+    ) -> Result<Vec<SearchResultPortDto>> {
+        let _ = (query_embedding, top_k, threshold, excluded_document_ids);
+        Err(crate::shared::error::AppError::InternalError(
+            "VectorSearchPort implementation does not support deny-set filtering".into(),
+        ))
+    }
+
     /// Add a new embedding to the search index.
     ///
     /// This operation may trigger index rebuilding or updates depending

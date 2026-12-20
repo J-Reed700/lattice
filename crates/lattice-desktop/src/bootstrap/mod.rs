@@ -11,10 +11,14 @@
 pub mod app;
 pub mod async_runtime;
 mod background_workers;
+pub mod headless_hub;
+pub mod instance_lock;
 pub mod shutdown;
 mod startup_reconciliation;
 
 pub use app::initialize_app;
+pub use headless_hub::mount_headless_hub;
+pub use instance_lock::{acquire_instance_lock, InstanceLockGuard};
 pub use shutdown::{graceful_shutdown, SidecarSweep};
 
 pub fn show_error_dialog(app: &tauri::AppHandle, title: &str, message: &str) {
