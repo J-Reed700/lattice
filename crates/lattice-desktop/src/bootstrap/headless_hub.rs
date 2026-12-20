@@ -3,7 +3,10 @@
 //! Keeps `interfaces::di::Container` inside the composition root (`bootstrap/`)
 //! so `bin/lattice-hub` satisfies the `container-import` architecture rule.
 
-use crate::features::hub::uplink::{EnvOrFileTokenProvider, HubUplinkJobHandler};
+use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
+use crate::features::hub::uplink::{
+    EnvOrFileTokenProvider, HubUplinkJobHandler, SpokeTokenProvider,
+};
 use crate::features::hub::{mount_hub, HubConfig, HubHandle};
 use crate::interfaces::di::Container;
 use lattice_core::shared::persistence::Database;
@@ -42,22 +45,31 @@ pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String>
     Ok(id)
 }
 
-/// Registers the durable `hub.uplink` job handler on `container.jobs()`.
+/// Registers the durable `hub.uplink` and `hub.memory_forward` job handlers on `container.jobs()`.
 pub async fn register_hub_uplink_job(container: &Container, instance_id: InstanceId) {
-    let handler = Arc::new(HubUplinkJobHandler::new(
+    let tokens: Arc<dyn SpokeTokenProvider> = Arc::new(EnvOrFileTokenProvider);
+    let uplink_handler = Arc::new(HubUplinkJobHandler::new(
+        container.database().clone(),
+        instance_id.clone(),
+        Arc::clone(&tokens),
+    ));
+    let memory_handler = Arc::new(HubMemoryForwardJobHandler::new(
         container.database().clone(),
         instance_id,
-        Arc::new(EnvOrFileTokenProvider),
+        tokens,
     ));
     let failures = container
         .jobs()
-        .register_all(vec![handler.registration()])
+        .register_all(vec![
+            uplink_handler.registration(),
+            memory_handler.registration(),
+        ])
         .await;
     for failure in failures {
         tracing::warn!(
             kind = %failure.kind,
             error = %failure.error,
-            "Failed to register hub.uplink job handler"
+            "Failed to register Memory Hub job handler"
         );
     }
 }

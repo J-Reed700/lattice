@@ -5,13 +5,20 @@
 
 use std::sync::Arc;
 
+use chrono::Utc;
+
 use crate::domain::{
-    BlobPresence, ContentDigest, Cursor, HubError, HubResult, ImportReceipt, ImportRequest,
-    ListPage, MemoryFact, Passage, PassageQuery, QueryValidationError, RecallQuery, SearchPage,
-    SourceRef, SourceText, StagedBlob,
+    AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobPresence, ContentDigest, Cursor,
+    Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    MemoryFact, Passage, PassageQuery, Proposal, ProposalId, ProposalPayload, ProposalReceipt,
+    ProposalState, ProposeRequest, Provenance, QueryValidationError, QueueReason, RecallQuery,
+    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, Trust,
 };
-use crate::policy::{Import, Permit, Read, Recall, Search};
-use crate::ports::{BlobStaging, BlobStream, Ingestor, MemoryRecall, PassageSearch, SourceReader};
+use crate::policy::{EffectiveScope, Import, Permit, Propose, Read, Recall, Revise, Search};
+use crate::ports::{
+    BlobStaging, BlobStream, Ingestor, MemoryRecall, MemoryWriter, PassageSearch, ProvenanceLookup,
+    ReviewQueue, SourceReader,
+};
 
 /// Executes scoped hybrid passage search.
 pub struct SearchKnowledge {
@@ -141,5 +148,225 @@ impl ImportDocument {
         self.ingestor
             .import(permit.client(), permit.scope(), req)
             .await
+    }
+}
+
+/// Proposes a new memory fact, resolving evidence trust server-side and
+/// applying [`AcceptanceRules`] (§7.1).
+pub struct ProposeMemory {
+    queue: Arc<dyn ReviewQueue>,
+    writer: Option<Arc<dyn MemoryWriter>>,
+    provenance: Arc<dyn ProvenanceLookup>,
+    rules: AcceptanceRules,
+    hub_instance: InstanceId,
+}
+
+impl ProposeMemory {
+    /// Wires proposal handling to the review queue, optional writer, and provenance lookup.
+    pub fn new(
+        queue: Arc<dyn ReviewQueue>,
+        writer: Option<Arc<dyn MemoryWriter>>,
+        provenance: Arc<dyn ProvenanceLookup>,
+        rules: AcceptanceRules,
+        hub_instance: InstanceId,
+    ) -> Self {
+        Self {
+            queue,
+            writer,
+            provenance,
+            rules,
+            hub_instance,
+        }
+    }
+
+    /// Validates, checks write scope for `Personal`, resolves evidence trust
+    /// server-side, and either auto-applies or queues the proposal.
+    pub async fn run(
+        &self,
+        permit: Permit<Propose>,
+        req: ProposeRequest,
+    ) -> HubResult<ProposalReceipt> {
+        req.validate()
+            .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+
+        // Space-restricted clients cannot write global personal memories.
+        if matches!(req.scope, FactScope::Personal) && !permit.scope().vaults().is_all() {
+            return Err(HubError::Denied(Denied::NoWriteAccess));
+        }
+
+        let evidence_trust = if req.evidence.is_empty() {
+            Trust::Untrusted
+        } else {
+            match EffectiveScope::from_grant_read(permit.principal().grant()) {
+                Some(read_scope) => self.provenance.trust_of(&req.evidence, &read_scope).await?,
+                // Write-only clients cannot inspect library provenance; fail closed.
+                None => Trust::Untrusted,
+            }
+        };
+
+        let provenance = Provenance {
+            instance: req
+                .origin_instance
+                .clone()
+                .unwrap_or_else(|| self.hub_instance.clone()),
+            client: Some(permit.client().clone()),
+            trust: Trust::Client,
+            observed_at: Utc::now(),
+        };
+
+        let decision = self.rules.decide(
+            permit.principal().grant(),
+            &req,
+            evidence_trust,
+            self.writer.is_some(),
+        );
+
+        let queue_reason = match (decision, self.writer.as_ref()) {
+            (AcceptanceDecision::AutoApply, Some(writer)) => {
+                let change = AcceptedChange {
+                    client_id: permit.client().clone(),
+                    operation_id: req.operation_id,
+                    statement: req.statement,
+                    kind: req.kind,
+                    scope: req.scope,
+                    validity: req.validity,
+                    evidence: req.evidence,
+                    provenance,
+                };
+                let fact = writer.apply(change).await?;
+                return Ok(ProposalReceipt::applied(fact));
+            }
+            (AcceptanceDecision::AutoApply, None) => QueueReason::WriterUnavailable,
+            (AcceptanceDecision::Queue(reason), _) => reason,
+        };
+
+        let receipt = self
+            .queue
+            .enqueue(Proposal {
+                id: ProposalId::generate(),
+                client_id: permit.client().clone(),
+                operation_id: req.operation_id,
+                payload: ProposalPayload::Remember {
+                    statement: req.statement,
+                    kind: req.kind,
+                    scope: req.scope,
+                    validity: req.validity,
+                    evidence: req.evidence,
+                },
+                provenance,
+                evidence_trust,
+                state: ProposalState::Pending,
+                created_at: Utc::now(),
+                decided_at: None,
+            })
+            .await?;
+        Ok(ProposalReceipt::queued(receipt, queue_reason))
+    }
+}
+
+/// Queues a revision (`correct` / `forget` / `verify`) to an existing memory
+/// fact after verifying read visibility (no ID existence oracle) and write
+/// scope authorization.
+pub struct ReviseMemory {
+    recall: Arc<dyn MemoryRecall>,
+    queue: Arc<dyn ReviewQueue>,
+    provenance: Arc<dyn ProvenanceLookup>,
+    hub_instance: InstanceId,
+}
+
+impl ReviseMemory {
+    /// Wires revision handling to recall, review queue, and provenance lookup.
+    pub fn new(
+        recall: Arc<dyn MemoryRecall>,
+        queue: Arc<dyn ReviewQueue>,
+        provenance: Arc<dyn ProvenanceLookup>,
+        hub_instance: InstanceId,
+    ) -> Self {
+        Self {
+            recall,
+            queue,
+            provenance,
+            hub_instance,
+        }
+    }
+
+    /// Resolves `target_memory_id` strictly within the caller's read scope,
+    /// checks write permission for the target's scope, resolves evidence trust
+    /// server-side, and queues the revision for owner review.
+    pub async fn run(
+        &self,
+        permit: Permit<Revise>,
+        req: ReviseRequest,
+    ) -> HubResult<ProposalReceipt> {
+        req.validate()
+            .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+
+        let read_scope = EffectiveScope::from_grant_read(permit.principal().grant())
+            .ok_or(HubError::Denied(Denied::NoReadAccess))?;
+
+        let Some(target) = self
+            .recall
+            .get_by_id(&req.target_memory_id, &read_scope)
+            .await?
+        else {
+            return Err(HubError::NotFound);
+        };
+
+        // Target is already visible in read scope, so checking write scope here
+        // leaks no hidden existence information.
+        match &target.scope {
+            FactScope::Personal => {
+                if !permit.scope().vaults().is_all() {
+                    return Err(HubError::Denied(Denied::NoWriteAccess));
+                }
+            }
+            FactScope::Space(vault_id) => {
+                if !permit.scope().vaults().contains(vault_id) {
+                    return Err(HubError::Denied(Denied::ForbiddenVault(vault_id.clone())));
+                }
+            }
+        }
+
+        let evidence_trust = if req.evidence.is_empty() {
+            Trust::Untrusted
+        } else {
+            self.provenance.trust_of(&req.evidence, &read_scope).await?
+        };
+
+        let provenance = Provenance {
+            instance: req
+                .origin_instance
+                .clone()
+                .unwrap_or_else(|| self.hub_instance.clone()),
+            client: Some(permit.client().clone()),
+            trust: Trust::Client,
+            observed_at: Utc::now(),
+        };
+
+        let receipt = self
+            .queue
+            .enqueue(Proposal {
+                id: ProposalId::generate(),
+                client_id: permit.client().clone(),
+                operation_id: req.operation_id,
+                payload: ProposalPayload::Revise {
+                    target_memory_id: req.target_memory_id,
+                    target_scope: target.scope,
+                    action: req.action,
+                    reason: req.reason,
+                    evidence: req.evidence,
+                },
+                provenance,
+                evidence_trust,
+                state: ProposalState::Pending,
+                created_at: Utc::now(),
+                decided_at: None,
+            })
+            .await?;
+
+        Ok(ProposalReceipt::queued(
+            receipt,
+            QueueReason::RevisionRequiresReview,
+        ))
     }
 }

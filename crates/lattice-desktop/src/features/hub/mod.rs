@@ -3,16 +3,25 @@
 
 pub mod audit_log;
 pub mod blob_staging;
+pub mod commands;
 pub mod di;
+pub mod dto;
 pub mod ingestor;
+pub mod memory_forwarding;
 pub mod memory_recall;
+pub mod memory_writer;
+pub mod plugin;
+pub mod provenance_lookup;
 pub mod repository;
+pub mod review_queue;
 pub mod scope;
 pub mod search_adapter;
 pub mod source_reader;
 pub mod spoke_client;
 pub mod uplink;
 
+#[cfg(test)]
+mod proposal_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

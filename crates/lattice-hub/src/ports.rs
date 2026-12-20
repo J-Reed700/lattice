@@ -7,9 +7,10 @@
 use async_trait::async_trait;
 
 use crate::domain::{
-    AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, Grant, HubResult, ImportReceipt,
-    ImportRequest, ListPage, MemoryFact, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef,
-    SourceText, StagedBlob, TokenDigest,
+    AcceptedChange, AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, EvidenceRef, Grant,
+    HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact, MemoryId, Passage, PassageQuery,
+    Proposal, QueueReceipt, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob,
+    TokenDigest, Trust,
 };
 use crate::policy::EffectiveScope;
 
@@ -53,6 +54,45 @@ pub trait MemoryRecall: Send + Sync {
         q: &RecallQuery,
         scope: &EffectiveScope,
     ) -> HubResult<ListPage<MemoryFact>>;
+
+    /// Resolves a single fact by ID strictly under `scope`.
+    ///
+    /// Returns `Ok(None)` identically for missing and out-of-scope IDs so
+    /// `revise` never exposes an ID existence oracle.
+    async fn get_by_id(
+        &self,
+        id: &MemoryId,
+        scope: &EffectiveScope,
+    ) -> HubResult<Option<MemoryFact>>;
+}
+
+/// Server-side provenance trust resolver for cited evidence.
+///
+/// Implementations must fail closed to [`Trust::Untrusted`] whenever any
+/// evidence reference is missing, out of `scope`, or lacks verified owner/client
+/// provenance (memory-poisoning guard, §7.1).
+#[async_trait]
+pub trait ProvenanceLookup: Send + Sync {
+    /// Returns the lowest (most conservative) trust level across `evidence`
+    /// visible within `scope`.
+    async fn trust_of(&self, evidence: &[EvidenceRef], scope: &EffectiveScope) -> HubResult<Trust>;
+}
+
+/// Idempotent review queue storing proposals awaiting owner decision.
+#[async_trait]
+pub trait ReviewQueue: Send + Sync {
+    /// Persists `proposal` idempotently on `(client_id, operation_id)`.
+    async fn enqueue(&self, proposal: Proposal) -> HubResult<QueueReceipt>;
+}
+
+/// Applies auto-accepted space-scoped memory additions directly to the ledger.
+///
+/// Separate from [`ReviewQueue`] (ISP): deployments that queue every proposal
+/// wire no [`MemoryWriter`].
+#[async_trait]
+pub trait MemoryWriter: Send + Sync {
+    /// Atomically writes `change` into the memory ledger and returns the stored fact.
+    async fn apply(&self, change: AcceptedChange) -> HubResult<MemoryFact>;
 }
 
 /// Backing store for per-request bearer-token authentication and grant lookup.

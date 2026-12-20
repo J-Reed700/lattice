@@ -8,7 +8,9 @@
 //!    `tools/call` `import` with metadata and parse `ImportReceipt`.
 
 use futures::stream::try_unfold;
-use lattice_hub::domain::{ContentDigest, ImportMeta, ImportReceipt, BLOB_STREAM_BUFFER_BYTES};
+use lattice_hub::domain::{
+    ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, BLOB_STREAM_BUFFER_BYTES,
+};
 use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{redirect, Client, Response, StatusCode};
 use serde_json::{json, Value};
@@ -47,8 +49,12 @@ pub enum SpokeError {
     Forbidden(String),
     #[error("hub rejected upload (HTTP {status}): {body}")]
     HttpStatus { status: u16, body: String },
-    #[error("hub import tool returned error ({code}): {message}")]
-    ImportTool { code: String, message: String },
+    #[error("hub {tool} tool returned error ({code}): {message}")]
+    Tool {
+        tool: String,
+        code: String,
+        message: String,
+    },
     #[error("unexpected hub response: {0}")]
     Protocol(String),
 }
@@ -71,6 +77,21 @@ pub struct UplinkOutcome {
     pub receipt: ImportReceipt,
     /// `true` when `HEAD` returned `200` and the `PUT` upload was skipped.
     pub deduplicated: bool,
+}
+
+/// Outcome of forwarding a spoke memory fact via `tools/call` `remember`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokeRememberOutcome {
+    /// `"queued"` or `"applied"`.
+    pub disposition: String,
+    /// Proposal ID when queued.
+    pub proposal_id: Option<String>,
+    /// Applied memory fact ID when auto-accepted.
+    pub memory_id: Option<String>,
+    /// `true` when the hub recognized this `operation_id` as an idempotent retry.
+    pub already_existed: bool,
+    /// Optional queue reason returned by the hub.
+    pub queue_reason: Option<String>,
 }
 
 /// HTTP client pushing local spoke files to a hub without loading them into RAM.
@@ -235,46 +256,21 @@ impl SpokeHttpClient {
         }
     }
 
-    /// Invokes the hub's `import` MCP tool over stateless Streamable HTTP.
-    pub async fn call_import(
+    /// Invokes a named MCP tool over stateless Streamable HTTP and returns its
+    /// `structuredContent` payload (bounded to [`MAX_RESPONSE_BYTES`]).
+    async fn call_mcp_tool(
         &self,
-        sha256: &ContentDigest,
-        meta: &ImportMeta,
-    ) -> Result<ImportReceipt, SpokeError> {
+        tool_name: &str,
+        args: serde_json::Map<String, Value>,
+    ) -> Result<Value, SpokeError> {
         let url = self.endpoint("/mcp")?;
         let auth = build_auth_header(&self.token)?;
-
-        let mut args = serde_json::Map::new();
-        args.insert("sha256".to_owned(), Value::String(sha256.to_hex()));
-        args.insert(
-            "filename".to_owned(),
-            Value::String(meta.filename.as_str().to_owned()),
-        );
-        if let Some(ref mime) = meta.mime_type {
-            args.insert("mimeType".to_owned(), Value::String(mime.clone()));
-        }
-        if let Some(ref vault) = meta.target_vault {
-            args.insert("vault".to_owned(), Value::String(vault.as_str().to_owned()));
-        }
-        if let Some(ref title) = meta.title {
-            args.insert("title".to_owned(), Value::String(title.clone()));
-        }
-        if let Some(ref source_url) = meta.source_url {
-            args.insert("sourceUrl".to_owned(), Value::String(source_url.clone()));
-        }
-        if let Some(ref origin) = meta.origin_instance {
-            args.insert(
-                "originInstance".to_owned(),
-                Value::String(origin.as_str().to_owned()),
-            );
-        }
-
         let payload = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
             "params": {
-                "name": "import",
+                "name": tool_name,
                 "arguments": Value::Object(args),
             }
         });
@@ -316,7 +312,8 @@ impl SpokeHttpClient {
                 .and_then(Value::as_str)
                 .unwrap_or("JSON-RPC error")
                 .to_owned();
-            return Err(SpokeError::ImportTool {
+            return Err(SpokeError::Tool {
+                tool: tool_name.to_owned(),
                 code: "jsonrpc_error".to_owned(),
                 message,
             });
@@ -335,7 +332,7 @@ impl SpokeHttpClient {
             let code = structured
                 .and_then(|s| s.get("code"))
                 .and_then(Value::as_str)
-                .unwrap_or("import_error")
+                .unwrap_or("tool_error")
                 .to_owned();
             let message = structured
                 .and_then(|s| s.get("message"))
@@ -348,14 +345,52 @@ impl SpokeHttpClient {
                         .and_then(|item| item.get("text"))
                         .and_then(Value::as_str)
                 })
-                .unwrap_or("hub import failed")
+                .unwrap_or("hub tool failed")
                 .to_owned();
-            return Err(SpokeError::ImportTool { code, message });
+            return Err(SpokeError::Tool {
+                tool: tool_name.to_owned(),
+                code,
+                message,
+            });
         }
 
-        let structured = result.get("structuredContent").cloned().ok_or_else(|| {
-            SpokeError::Protocol("import result missing structuredContent".into())
-        })?;
+        result.get("structuredContent").cloned().ok_or_else(|| {
+            SpokeError::Protocol(format!("{tool_name} result missing structuredContent"))
+        })
+    }
+
+    /// Invokes the hub's `import` MCP tool over stateless Streamable HTTP.
+    pub async fn call_import(
+        &self,
+        sha256: &ContentDigest,
+        meta: &ImportMeta,
+    ) -> Result<ImportReceipt, SpokeError> {
+        let mut args = serde_json::Map::new();
+        args.insert("sha256".to_owned(), Value::String(sha256.to_hex()));
+        args.insert(
+            "filename".to_owned(),
+            Value::String(meta.filename.as_str().to_owned()),
+        );
+        if let Some(ref mime) = meta.mime_type {
+            args.insert("mimeType".to_owned(), Value::String(mime.clone()));
+        }
+        if let Some(ref vault) = meta.target_vault {
+            args.insert("vault".to_owned(), Value::String(vault.as_str().to_owned()));
+        }
+        if let Some(ref title) = meta.title {
+            args.insert("title".to_owned(), Value::String(title.clone()));
+        }
+        if let Some(ref source_url) = meta.source_url {
+            args.insert("sourceUrl".to_owned(), Value::String(source_url.clone()));
+        }
+        if let Some(ref origin) = meta.origin_instance {
+            args.insert(
+                "originInstance".to_owned(),
+                Value::String(origin.as_str().to_owned()),
+            );
+        }
+
+        let structured = self.call_mcp_tool("import", args).await?;
 
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -373,6 +408,103 @@ impl SpokeHttpClient {
             vault: wire.vault,
             already_existed: wire.already_existed,
             indexing_queued: wire.indexing_queued,
+        })
+    }
+
+    /// Invokes the hub's `remember` MCP tool with a deterministic `operation_id`.
+    pub async fn remember(&self, req: &ProposeRequest) -> Result<SpokeRememberOutcome, SpokeError> {
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "operationId".to_owned(),
+            Value::String(req.operation_id.as_str().to_owned()),
+        );
+        args.insert("statement".to_owned(), Value::String(req.statement.clone()));
+        args.insert(
+            "kind".to_owned(),
+            Value::String(req.kind.as_str().to_owned()),
+        );
+        match &req.scope {
+            FactScope::Personal => {
+                args.insert("scope".to_owned(), Value::String("personal".to_owned()));
+            }
+            FactScope::Space(vault) => {
+                args.insert("scope".to_owned(), Value::String("space".to_owned()));
+                args.insert("vault".to_owned(), Value::String(vault.as_str().to_owned()));
+            }
+        }
+        if let Some(valid_from) = req.validity.valid_from {
+            args.insert(
+                "validFrom".to_owned(),
+                Value::String(valid_from.to_rfc3339()),
+            );
+        }
+        if let Some(valid_until) = req.validity.valid_until {
+            args.insert(
+                "validUntil".to_owned(),
+                Value::String(valid_until.to_rfc3339()),
+            );
+        }
+        if !req.evidence.is_empty() {
+            let evidence: Vec<Value> = req
+                .evidence
+                .iter()
+                .map(|item| {
+                    let mut entry = serde_json::Map::new();
+                    entry.insert(
+                        "documentId".to_owned(),
+                        Value::String(item.document_id.clone()),
+                    );
+                    if let Some(ref pid) = item.passage_id {
+                        entry.insert(
+                            "passageId".to_owned(),
+                            Value::String(pid.as_str().to_owned()),
+                        );
+                    }
+                    if let Some(ref quote) = item.quote {
+                        entry.insert("quote".to_owned(), Value::String(quote.clone()));
+                    }
+                    Value::Object(entry)
+                })
+                .collect();
+            args.insert("evidence".to_owned(), Value::Array(evidence));
+        }
+        if let Some(ref origin) = req.origin_instance {
+            args.insert(
+                "originInstance".to_owned(),
+                Value::String(origin.as_str().to_owned()),
+            );
+        }
+
+        let structured = self.call_mcp_tool("remember", args).await?;
+        let disposition = structured
+            .get("disposition")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SpokeError::Protocol("remember response missing disposition".into()))?
+            .to_owned();
+        let proposal_id = structured
+            .get("proposalId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let memory_id = structured
+            .get("fact")
+            .and_then(|fact| fact.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let already_existed = structured
+            .get("alreadyExisted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let queue_reason = structured
+            .get("queueReason")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        Ok(SpokeRememberOutcome {
+            disposition,
+            proposal_id,
+            memory_id,
+            already_existed,
+            queue_reason,
         })
     }
 

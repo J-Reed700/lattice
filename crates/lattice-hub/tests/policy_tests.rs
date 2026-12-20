@@ -8,11 +8,16 @@
 
 use std::str::FromStr;
 
+use chrono::{Duration, Utc};
 use lattice_hub::domain::{
-    Capability, CapabilitySet, ClientId, ContentDigest, Cursor, Denied, ErrorCode, Grant,
-    GrantError, GrantableSensitivity, ImportFilename, PassageQuery, Principal,
-    QueryValidationError, RecallQuery, Sensitivity, TokenDigest, VaultId, VaultSelector,
-    MAX_CURSOR_BYTES, MAX_FILENAME_BYTES, MAX_QUERY_CHARS, MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
+    AcceptanceDecision, AcceptanceRules, Capability, CapabilitySet, ClientId, ContentDigest,
+    Cursor, Denied, ErrorCode, EvidenceRef, FactKind, FactScope, Grant, GrantError,
+    GrantableSensitivity, ImportFilename, MemoryId, OperationId, PassageQuery, Principal,
+    ProposalId, ProposalValidationError, ProposeRequest, QueryValidationError, QueueReason,
+    RecallQuery, ReviseRequest, RevisionAction, Sensitivity, TokenDigest, Trust, Validity, VaultId,
+    VaultSelector, MAX_CURSOR_BYTES, MAX_EVIDENCE_REFS, MAX_FILENAME_BYTES,
+    MAX_MEMORY_STATEMENT_BYTES, MAX_OPERATION_ID_BYTES, MAX_QUERY_CHARS, MAX_RECALL_LIMIT,
+    MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
 };
 use lattice_hub::policy::{Import, Policy, Propose, Read, Recall, Revise, Search};
 
@@ -392,10 +397,12 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
         .unwrap();
     assert!(!ep_only.scope().include_personal_memory());
 
-    // 9. Write actions (Propose / Revise): ungranted vault denied, write_vaults=none() narrows All to none().
+    // 9. Write actions (Propose / Revise): ungranted vault denied, write_vaults=none() fails with NoWriteAccess.
     let writer = principal(
         "writer",
         Grant::builder()
+            .read_vaults(VaultSelector::only([v_a.clone()]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
             .write_vaults(VaultSelector::only([v_a.clone()]))
             .capabilities(CapabilitySet::single(Capability::Propose).with(Capability::Revise))
             .build()
@@ -711,4 +718,298 @@ fn import_filename_rejects_traversal_separators_control_blank_and_oversize() {
 
     assert!(ImportFilename::new("a".repeat(MAX_FILENAME_BYTES + 1)).is_err());
     assert!(serde_json::from_str::<ImportFilename>("\"../escape\"").is_err());
+}
+
+fn sample_evidence() -> EvidenceRef {
+    EvidenceRef {
+        document_id: "doc-1".to_owned(),
+        passage_id: None,
+        quote: Some("verbatim quote".to_owned()),
+    }
+}
+
+#[test]
+fn acceptance_rules_truth_table_matches_design_7_1() {
+    let rules = AcceptanceRules::new();
+    let v_space = vid("engineering");
+    let op = || OperationId::new("op-1").unwrap();
+
+    let grant_auto = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .write_vaults(VaultSelector::only([v_space.clone()]))
+        .capabilities(CapabilitySet::single(Capability::Propose))
+        .auto_accept_pool_memory(true)
+        .build()
+        .unwrap();
+    let grant_manual = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .write_vaults(VaultSelector::only([v_space.clone()]))
+        .capabilities(CapabilitySet::single(Capability::Propose))
+        .auto_accept_pool_memory(false)
+        .build()
+        .unwrap();
+
+    let make_req = |kind, scope, evidence| {
+        ProposeRequest::new(
+            op(),
+            "Fact statement",
+            kind,
+            scope,
+            Validity::default(),
+            evidence,
+            None,
+        )
+        .unwrap()
+    };
+
+    // 1. Personal scope always queues even with auto-accept + trusted evidence.
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Personal,
+                vec![sample_evidence()]
+            ),
+            Trust::Owner,
+            true,
+        ),
+        AcceptanceDecision::Queue(QueueReason::PersonalScope)
+    );
+
+    // 2. UserFact and Preference always queue even in a space with trusted evidence.
+    for kind in [FactKind::UserFact, FactKind::Preference] {
+        assert_eq!(
+            rules.decide(
+                &grant_auto,
+                &make_req(
+                    kind,
+                    FactScope::Space(v_space.clone()),
+                    vec![sample_evidence()]
+                ),
+                Trust::Owner,
+                true,
+            ),
+            AcceptanceDecision::Queue(QueueReason::SensitiveFactKind)
+        );
+    }
+
+    // 3. Empty evidence always queues (prevents empty-evidence bypass).
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Space(v_space.clone()),
+                Vec::new()
+            ),
+            Trust::Owner,
+            true,
+        ),
+        AcceptanceDecision::Queue(QueueReason::EmptyEvidence)
+    );
+
+    // 4. Untrusted evidence always queues (memory-poisoning guard).
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Space(v_space.clone()),
+                vec![sample_evidence()]
+            ),
+            Trust::Untrusted,
+            true,
+        ),
+        AcceptanceDecision::Queue(QueueReason::UntrustedEvidence)
+    );
+
+    // 5. Disabled auto_accept_pool_memory always queues.
+    assert_eq!(
+        rules.decide(
+            &grant_manual,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Space(v_space.clone()),
+                vec![sample_evidence()]
+            ),
+            Trust::Owner,
+            true,
+        ),
+        AcceptanceDecision::Queue(QueueReason::AutoAcceptDisabled)
+    );
+
+    // 6. Missing writer queues with WriterUnavailable.
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Space(v_space.clone()),
+                vec![sample_evidence()]
+            ),
+            Trust::Client,
+            false,
+        ),
+        AcceptanceDecision::Queue(QueueReason::WriterUnavailable)
+    );
+
+    // 7. Space scope + non-sensitive kind + non-empty trusted evidence + auto-accept + writer => AutoApply.
+    for trust in [Trust::Owner, Trust::Client] {
+        assert_eq!(
+            rules.decide(
+                &grant_auto,
+                &make_req(
+                    FactKind::Decision,
+                    FactScope::Space(v_space.clone()),
+                    vec![sample_evidence()]
+                ),
+                trust,
+                true,
+            ),
+            AcceptanceDecision::AutoApply
+        );
+    }
+}
+
+#[test]
+fn proposal_ids_and_request_validation_enforce_documented_bounds() {
+    assert!(ProposalId::new("").is_err());
+    assert!(ProposalId::new(" p-1 ").is_err());
+    assert!(OperationId::new("").is_err());
+    assert!(OperationId::new(" op ").is_err());
+    assert!(OperationId::new("k".repeat(MAX_OPERATION_ID_BYTES)).is_ok());
+    assert!(OperationId::new("k".repeat(MAX_OPERATION_ID_BYTES + 1)).is_err());
+
+    let op = OperationId::new("op-val").unwrap();
+    assert_eq!(
+        ProposeRequest::new(
+            op.clone(),
+            "   ",
+            FactKind::Decision,
+            FactScope::Personal,
+            Validity::default(),
+            Vec::new(),
+            None,
+        )
+        .unwrap_err(),
+        ProposalValidationError::EmptyStatement
+    );
+    assert_eq!(
+        ProposeRequest::new(
+            op.clone(),
+            "s".repeat(MAX_MEMORY_STATEMENT_BYTES + 1),
+            FactKind::Decision,
+            FactScope::Personal,
+            Validity::default(),
+            Vec::new(),
+            None,
+        )
+        .unwrap_err(),
+        ProposalValidationError::StatementTooLong
+    );
+
+    let now = Utc::now();
+    for bad_until in [now - Duration::seconds(1), now] {
+        let bad_validity = Validity {
+            valid_from: Some(now),
+            valid_until: Some(bad_until),
+            verified_at: None,
+        };
+        assert_eq!(
+            ProposeRequest::new(
+                op.clone(),
+                "valid text",
+                FactKind::Decision,
+                FactScope::Personal,
+                bad_validity,
+                Vec::new(),
+                None,
+            )
+            .unwrap_err(),
+            ProposalValidationError::InvalidValidityRange
+        );
+    }
+
+    let too_many = (0..=MAX_EVIDENCE_REFS).map(|_| sample_evidence()).collect();
+    assert_eq!(
+        ProposeRequest::new(
+            op.clone(),
+            "valid text",
+            FactKind::Decision,
+            FactScope::Personal,
+            Validity::default(),
+            too_many,
+            None,
+        )
+        .unwrap_err(),
+        ProposalValidationError::TooManyEvidenceRefs
+    );
+
+    assert_eq!(
+        RevisionAction::correct("  ").unwrap_err(),
+        ProposalValidationError::EmptyStatement
+    );
+    assert_eq!(
+        ReviseRequest::new(
+            op,
+            MemoryId::new("m-1").unwrap(),
+            RevisionAction::Forget,
+            Some("r".repeat(MAX_REVISION_REASON_BYTES + 1)),
+            Vec::new(),
+            None,
+        )
+        .unwrap_err(),
+        ProposalValidationError::ReasonTooLong
+    );
+}
+
+#[test]
+fn revise_policy_requires_read_ceiling_and_non_empty_write_vaults() {
+    let policy = Policy::new();
+    let write_only_revise = principal(
+        "write-only-revise",
+        Grant::builder()
+            .read_ceiling(None)
+            .write_vaults(VaultSelector::all())
+            .capabilities(CapabilitySet::single(Capability::Revise))
+            .build()
+            .unwrap(),
+    );
+    assert_eq!(
+        policy
+            .permit::<Revise>(&write_only_revise, &VaultSelector::all())
+            .err(),
+        Some(Denied::NoReadAccess)
+    );
+
+    let read_only_revise = principal(
+        "read-only-revise",
+        Grant::builder()
+            .read_vaults(VaultSelector::all())
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::none())
+            .capabilities(CapabilitySet::single(Capability::Revise))
+            .build()
+            .unwrap(),
+    );
+    assert_eq!(
+        policy
+            .permit::<Revise>(&read_only_revise, &VaultSelector::all())
+            .err(),
+        Some(Denied::NoWriteAccess)
+    );
+
+    let valid = principal("owner", Grant::owner_default());
+    let permit = policy
+        .permit::<Revise>(&valid, &VaultSelector::all())
+        .unwrap();
+    assert_eq!(
+        permit.scope().read_ceiling(),
+        Some(GrantableSensitivity::SENSITIVE)
+    );
+    assert!(permit.scope().include_personal_memory());
+    assert_eq!(permit.scope().vaults(), &VaultSelector::all());
 }

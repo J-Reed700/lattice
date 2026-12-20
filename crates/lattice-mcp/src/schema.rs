@@ -1,4 +1,5 @@
-//! MCP tool parameter schemas (`search`, `read`, `recall`, `import`) and `tools/list` metadata.
+//! MCP tool parameter schemas (`search`, `read`, `recall`, `import`, `remember`, `revise`)
+//! and `tools/list` metadata.
 
 use schemars::{schema_for, JsonSchema};
 use serde::Deserialize;
@@ -8,6 +9,16 @@ pub const TOOL_SEARCH: &str = "search";
 pub const TOOL_READ: &str = "read";
 pub const TOOL_RECALL: &str = "recall";
 pub const TOOL_IMPORT: &str = "import";
+pub const TOOL_REMEMBER: &str = "remember";
+pub const TOOL_REVISE: &str = "revise";
+
+/// Controls which optional write/ingest tools are advertised in `tools/list`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolAvailability {
+    pub import: bool,
+    pub remember: bool,
+    pub revise: bool,
+}
 
 /// Input schema for the `search` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -86,6 +97,75 @@ pub struct ImportArgs {
     pub origin_instance: Option<String>,
 }
 
+/// Evidence citation attached to a `remember` or `revise` proposal.
+///
+/// Trust is always resolved server-side from source provenance, never from caller input.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvidenceArg {
+    /// Source document ID supporting this memory proposal.
+    pub document_id: String,
+    /// Optional stable passage (chunk) ID within the document.
+    #[serde(default)]
+    pub passage_id: Option<String>,
+    /// Optional short verbatim quote excerpt.
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+/// Input schema for the `remember` tool (proposes a new memory fact).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RememberArgs {
+    /// Client-scoped idempotency key (max 128 UTF-8 bytes) for safe retries.
+    pub operation_id: String,
+    /// Natural-language statement of the proposed fact.
+    pub statement: String,
+    /// Fact kind (`constraint`, `goal`, `decision`, `user_fact`, `preference`, `open_question`, `established_fact`, `unresolved_change`).
+    pub kind: String,
+    /// Target scope (`personal` or `space`).
+    pub scope: String,
+    /// Destination vault (space) ID. Required when `scope` is `space`; rejected when `scope` is `personal`.
+    #[serde(default)]
+    pub vault: Option<String>,
+    /// Optional RFC 3339 timestamp when the fact became valid.
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    /// Optional RFC 3339 timestamp when the fact ceased to apply.
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    /// Optional supporting source citations (empty evidence is always queued for owner review).
+    #[serde(default)]
+    pub evidence: Option<Vec<EvidenceArg>>,
+    /// Optional originating spoke instance ID recorded in provenance.
+    #[serde(default)]
+    pub origin_instance: Option<String>,
+}
+
+/// Input schema for the `revise` tool (proposes correcting, forgetting, or verifying a memory fact).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviseArgs {
+    /// Client-scoped idempotency key (max 128 UTF-8 bytes) for safe retries.
+    pub operation_id: String,
+    /// Identifier of the target memory fact (resolved under caller's read scope).
+    pub memory_id: String,
+    /// Revision action (`correct`, `forget`, or `verify`).
+    pub action: String,
+    /// Replacement statement. Required when `action` is `correct`; rejected for `forget` and `verify`.
+    #[serde(default)]
+    pub statement: Option<String>,
+    /// Optional explanation shown in the owner's review queue.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Optional supporting source citations.
+    #[serde(default)]
+    pub evidence: Option<Vec<EvidenceArg>>,
+    /// Optional originating spoke instance ID recorded in provenance.
+    #[serde(default)]
+    pub origin_instance: Option<String>,
+}
+
 /// Builds the JSON Schema object for a tool input parameter struct.
 fn input_schema<T: JsonSchema>() -> Value {
     let schema = schema_for!(T);
@@ -105,7 +185,7 @@ fn read_only_annotations() -> Value {
     })
 }
 
-fn import_annotations() -> Value {
+fn non_destructive_write_annotations() -> Value {
     json!({
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -114,10 +194,20 @@ fn import_annotations() -> Value {
     })
 }
 
+fn destructive_write_annotations() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+    })
+}
+
 /// Returns the `tools` array for the MCP `tools/list` response.
 ///
-/// Omits `import` on read-only hubs where no `Ingestor` is wired.
-pub fn tool_definitions(include_import: bool) -> Value {
+/// Optional write/ingest tools are omitted on deployments where the
+/// corresponding ports are not wired.
+pub fn tool_definitions(available: ToolAvailability) -> Value {
     let mut tools = vec![
         json!({
             "name": TOOL_SEARCH,
@@ -139,12 +229,30 @@ pub fn tool_definitions(include_import: bool) -> Value {
         }),
     ];
 
-    if include_import {
+    if available.import {
         tools.push(json!({
             "name": TOOL_IMPORT,
             "description": "Adopt a previously staged blob (uploaded via PUT /v1/blobs/{sha256}) into the hub library.",
             "inputSchema": input_schema::<ImportArgs>(),
-            "annotations": import_annotations(),
+            "annotations": non_destructive_write_annotations(),
+        }));
+    }
+
+    if available.remember {
+        tools.push(json!({
+            "name": TOOL_REMEMBER,
+            "description": "Propose a new memory fact for owner review (or auto-accept for trusted, evidenced space facts when enabled).",
+            "inputSchema": input_schema::<RememberArgs>(),
+            "annotations": non_destructive_write_annotations(),
+        }));
+    }
+
+    if available.revise {
+        tools.push(json!({
+            "name": TOOL_REVISE,
+            "description": "Propose correcting, forgetting, or verifying an existing remembered fact for owner review.",
+            "inputSchema": input_schema::<ReviseArgs>(),
+            "annotations": destructive_write_annotations(),
         }));
     }
 

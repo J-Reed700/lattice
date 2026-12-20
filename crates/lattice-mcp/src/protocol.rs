@@ -9,9 +9,12 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, head, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use lattice_hub::domain::{
-    ContentDigest, Cursor, FactKind, ImportFilename, ImportMeta, ImportRequest, InstanceId,
-    PassageId, PassageQuery, Principal, RecallQuery, SourceRef, VaultId, VaultSelector,
+    ContentDigest, Cursor, EvidenceRef, FactKind, FactScope, ImportFilename, ImportMeta,
+    ImportRequest, InstanceId, MemoryId, OperationId, PassageId, PassageQuery, Principal,
+    ProposeRequest, RecallQuery, ReviseRequest, RevisionAction, SourceRef, Validity, VaultId,
+    VaultSelector,
 };
 use lattice_hub::Hub;
 use serde::Deserialize;
@@ -25,8 +28,9 @@ use crate::jsonrpc::{
 };
 use crate::render;
 use crate::schema::{
-    tool_definitions, ImportArgs, ReadParams, RecallParams, SearchParams, TOOL_IMPORT, TOOL_READ,
-    TOOL_RECALL, TOOL_SEARCH,
+    tool_definitions, EvidenceArg, ImportArgs, ReadParams, RecallParams, RememberArgs, ReviseArgs,
+    SearchParams, ToolAvailability, TOOL_IMPORT, TOOL_READ, TOOL_RECALL, TOOL_REMEMBER,
+    TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
 use crate::version::{self, ProtocolVersion};
@@ -177,7 +181,13 @@ async fn dispatch_request(
         "ping" => ok_response(id, json!({})),
         "tools/list" => ok_response(
             id,
-            json!({ "tools": tool_definitions(hub.supports_import()) }),
+            json!({
+                "tools": tool_definitions(ToolAvailability {
+                    import: hub.supports_import(),
+                    remember: hub.supports_remember(),
+                    revise: hub.supports_revise(),
+                })
+            }),
         ),
         "tools/call" => handle_tool_call(hub, principal, header_version, id, params).await,
         _ => error_response(id, METHOD_NOT_FOUND, format!("method not found: {method}")),
@@ -236,6 +246,8 @@ async fn handle_tool_call(
         TOOL_READ => call_read(hub, principal, version, arguments).await,
         TOOL_RECALL => call_recall(hub, principal, version, arguments).await,
         TOOL_IMPORT => call_import(hub, principal, version, arguments).await,
+        TOOL_REMEMBER => call_remember(hub, principal, version, arguments).await,
+        TOOL_REVISE => call_revise(hub, principal, version, arguments).await,
         other => {
             return error_response(id, INVALID_PARAMS, format!("unknown tool: {other}"));
         }
@@ -412,6 +424,190 @@ async fn call_import(
         Ok(receipt) => Ok(render::import_receipt(version, &receipt)),
         Err(err) => Ok(render::hub_error(version, &err)),
     }
+}
+
+async fn call_remember(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let args: RememberArgs = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid remember arguments: {err}")))?;
+
+    let operation_id = OperationId::new(args.operation_id)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid operationId: {err}")))?;
+    let kind = args
+        .kind
+        .parse::<FactKind>()
+        .map_err(|err| (INVALID_PARAMS, format!("invalid kind: {err}")))?;
+
+    let scope = match (args.scope.as_str(), args.vault) {
+        ("personal", None) => FactScope::Personal,
+        ("personal", Some(_)) => {
+            return Err((
+                INVALID_PARAMS,
+                "vault must not be provided when scope is \"personal\"".to_owned(),
+            ));
+        }
+        ("space", Some(raw_vault)) => {
+            let vault = VaultId::new(raw_vault).map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+            FactScope::Space(vault)
+        }
+        ("space", None) => {
+            return Err((
+                INVALID_PARAMS,
+                "vault is required when scope is \"space\"".to_owned(),
+            ));
+        }
+        (other, _) => {
+            return Err((
+                INVALID_PARAMS,
+                format!("invalid scope \"{other}\": expected \"personal\" or \"space\""),
+            ));
+        }
+    };
+
+    let valid_from = parse_optional_rfc3339(args.valid_from, "validFrom")?;
+    let valid_until = parse_optional_rfc3339(args.valid_until, "validUntil")?;
+    let validity = Validity {
+        valid_from,
+        valid_until,
+        verified_at: None,
+    };
+
+    let evidence = parse_evidence(args.evidence)?;
+    let origin_instance = match args.origin_instance {
+        Some(raw) => Some(
+            InstanceId::new(raw)
+                .map_err(|err| (INVALID_PARAMS, format!("invalid originInstance: {err}")))?,
+        ),
+        None => None,
+    };
+
+    let request = ProposeRequest::new(
+        operation_id,
+        args.statement,
+        kind,
+        scope,
+        validity,
+        evidence,
+        origin_instance,
+    )
+    .map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+
+    match hub.propose(principal, request).await {
+        Ok(receipt) => Ok(render::proposal_receipt(version, &receipt)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+async fn call_revise(
+    hub: &Hub,
+    principal: &Principal,
+    version: ProtocolVersion,
+    arguments: Value,
+) -> Result<Value, (i64, String)> {
+    let args: ReviseArgs = serde_json::from_value(arguments)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid revise arguments: {err}")))?;
+
+    let operation_id = OperationId::new(args.operation_id)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid operationId: {err}")))?;
+    let target_memory_id = MemoryId::new(args.memory_id)
+        .map_err(|err| (INVALID_PARAMS, format!("invalid memoryId: {err}")))?;
+
+    let action = match (args.action.as_str(), args.statement) {
+        ("correct", Some(statement)) => {
+            RevisionAction::correct(statement).map_err(|err| (INVALID_PARAMS, err.to_string()))?
+        }
+        ("correct", None) => {
+            return Err((
+                INVALID_PARAMS,
+                "statement is required when action is \"correct\"".to_owned(),
+            ));
+        }
+        ("forget", None) => RevisionAction::Forget,
+        ("verify", None) => RevisionAction::Verify,
+        ("forget" | "verify", Some(_)) => {
+            return Err((
+                INVALID_PARAMS,
+                "statement must not be provided when action is \"forget\" or \"verify\"".to_owned(),
+            ));
+        }
+        (other, _) => {
+            return Err((
+                INVALID_PARAMS,
+                format!(
+                    "invalid action \"{other}\": expected \"correct\", \"forget\", or \"verify\""
+                ),
+            ));
+        }
+    };
+
+    let evidence = parse_evidence(args.evidence)?;
+    let origin_instance = match args.origin_instance {
+        Some(raw) => Some(
+            InstanceId::new(raw)
+                .map_err(|err| (INVALID_PARAMS, format!("invalid originInstance: {err}")))?,
+        ),
+        None => None,
+    };
+
+    let request = ReviseRequest::new(
+        operation_id,
+        target_memory_id,
+        action,
+        args.reason,
+        evidence,
+        origin_instance,
+    )
+    .map_err(|err| (INVALID_PARAMS, err.to_string()))?;
+
+    match hub.revise(principal, request).await {
+        Ok(receipt) => Ok(render::proposal_receipt(version, &receipt)),
+        Err(err) => Ok(render::hub_error(version, &err)),
+    }
+}
+
+fn parse_optional_rfc3339(
+    raw: Option<String>,
+    field: &'static str,
+) -> Result<Option<DateTime<Utc>>, (i64, String)> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    let parsed = DateTime::parse_from_rfc3339(value.trim())
+        .map_err(|err| (INVALID_PARAMS, format!("invalid {field}: {err}")))?;
+    Ok(Some(parsed.with_timezone(&Utc)))
+}
+
+fn parse_evidence(raw: Option<Vec<EvidenceArg>>) -> Result<Vec<EvidenceRef>, (i64, String)> {
+    let Some(list) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(list.len());
+    for item in list {
+        if item.document_id.trim().is_empty() || item.document_id.trim() != item.document_id {
+            return Err((
+                INVALID_PARAMS,
+                "evidence documentId cannot be empty or have leading/trailing whitespace"
+                    .to_owned(),
+            ));
+        }
+        let passage_id =
+            match item.passage_id {
+                Some(pid) => Some(PassageId::new(pid).map_err(|err| {
+                    (INVALID_PARAMS, format!("invalid evidence passageId: {err}"))
+                })?),
+                None => None,
+            };
+        out.push(EvidenceRef {
+            document_id: item.document_id,
+            passage_id,
+            quote: item.quote,
+        });
+    }
+    Ok(out)
 }
 
 fn parse_vault_selector(raw: Option<Vec<String>>) -> Result<VaultSelector, String> {

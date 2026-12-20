@@ -1,4 +1,5 @@
-//! SQLite persistence for spoke uplink settings and auto-push space toggles.
+//! SQLite persistence for spoke uplink settings, memory forwarding, and
+//! auto-push space toggles.
 
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
@@ -21,12 +22,38 @@ impl SpokeRole {
     }
 }
 
-/// Persisted spoke uplink settings stored in `hub_spoke_settings`.
+/// Whether a spoke forwards newly extracted/saved memory items to the hub
+/// as `remember` proposals for review (design §10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemoryForwarding {
+    #[default]
+    Off,
+    ProposeToHub,
+}
+
+impl MemoryForwarding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::ProposeToHub => "propose_to_hub",
+        }
+    }
+
+    pub fn from_db_str(raw: &str) -> Self {
+        match raw {
+            "propose_to_hub" => Self::ProposeToHub,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Persisted spoke uplink & memory-forwarding settings stored in `hub_spoke_settings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokeSettings {
     pub role: SpokeRole,
     pub hub_url: Option<String>,
     pub credential_ref: Option<String>,
+    pub memory_forwarding: MemoryForwarding,
 }
 
 /// Document metadata required to uplink a local library document to the hub.
@@ -42,16 +69,31 @@ pub struct DocumentUplinkRow {
     pub is_chat_attachment: bool,
 }
 
+/// Local memory item metadata loaded for spoke -> hub `remember` forwarding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryForwardRow {
+    pub id: String,
+    pub kind: String,
+    pub statement: String,
+    pub scope_kind: Option<String>,
+    pub scope_key: Option<String>,
+    pub conv_space_id: String,
+    pub valid_from: Option<String>,
+    pub valid_until: Option<String>,
+    pub forgotten: bool,
+    pub state: String,
+}
+
 /// Reads the singleton spoke configuration row.
 pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
     let mut read = db.begin_read().await?;
-    let row =
-        sqlx::query("SELECT role, hub_url, credential_ref FROM hub_spoke_settings WHERE id = 1")
-            .fetch_optional(&mut *read)
-            .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to load hub spoke settings: {err}"))
-            })?;
+    let row = sqlx::query(
+        "SELECT role, hub_url, credential_ref, memory_forwarding \
+         FROM hub_spoke_settings WHERE id = 1",
+    )
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to load hub spoke settings: {err}")))?;
     read.commit().await?;
 
     let Some(row) = row else {
@@ -59,6 +101,7 @@ pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
             role: SpokeRole::Hub,
             hub_url: None,
             credential_ref: None,
+            memory_forwarding: MemoryForwarding::Off,
         });
     };
     let role_raw: String = row.get("role");
@@ -66,10 +109,12 @@ pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
         "spoke" => SpokeRole::Spoke,
         _ => SpokeRole::Hub,
     };
+    let forwarding_raw: String = row.get("memory_forwarding");
     Ok(SpokeSettings {
         role,
         hub_url: row.get("hub_url"),
         credential_ref: row.get("credential_ref"),
+        memory_forwarding: MemoryForwarding::from_db_str(&forwarding_raw),
     })
 }
 
@@ -78,17 +123,19 @@ pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Res
     let now = Utc::now().to_rfc3339();
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        "INSERT INTO hub_spoke_settings (id, role, hub_url, credential_ref, updated_at) \
-         VALUES (1, ?, ?, ?, ?) \
+        "INSERT INTO hub_spoke_settings (id, role, hub_url, credential_ref, memory_forwarding, updated_at) \
+         VALUES (1, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
             role = excluded.role, \
             hub_url = excluded.hub_url, \
             credential_ref = excluded.credential_ref, \
+            memory_forwarding = excluded.memory_forwarding, \
             updated_at = excluded.updated_at",
     )
     .bind(settings.role.as_str())
     .bind(settings.hub_url.as_deref())
     .bind(settings.credential_ref.as_deref())
+    .bind(settings.memory_forwarding.as_str())
     .bind(&now)
     .execute(&mut *tx)
     .await
@@ -171,5 +218,40 @@ pub async fn load_document_for_uplink(
             canonical_url: row.get("canonical_url"),
             is_chat_attachment: owner.is_some(),
         }
+    }))
+}
+
+/// Loads a local memory item for `hub.memory_forward` forwarding.
+pub async fn load_memory_item_for_forwarding(
+    db: &Database,
+    memory_item_id: &str,
+) -> Result<Option<MemoryForwardRow>> {
+    let mut read = db.begin_read().await?;
+    let row = sqlx::query(
+        "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
+                a.scope_kind, a.scope_key, a.valid_from, a.valid_until, \
+                COALESCE(a.forgotten, 0) AS forgotten \
+         FROM conversation_memory_items i \
+         JOIN conversations c ON c.id = i.conversation_id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.id = ?",
+    )
+    .bind(memory_item_id)
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to load memory for forwarding: {err}")))?;
+    read.commit().await?;
+
+    Ok(row.map(|row| MemoryForwardRow {
+        id: row.get("id"),
+        kind: row.get("kind"),
+        statement: row.get("label"),
+        scope_kind: row.get("scope_kind"),
+        scope_key: row.get("scope_key"),
+        conv_space_id: row.get("conv_space_id"),
+        valid_from: row.get("valid_from"),
+        valid_until: row.get("valid_until"),
+        forgotten: row.get::<i64, _>("forgotten") != 0,
+        state: row.get("state"),
     }))
 }

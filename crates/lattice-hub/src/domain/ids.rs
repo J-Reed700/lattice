@@ -113,6 +113,98 @@ string_id!(
     MemoryId,
     "memory id"
 );
+string_id!(
+    /// Stable identifier of a queued memory proposal awaiting owner review.
+    ProposalId,
+    "proposal id"
+);
+
+/// Maximum UTF-8 byte length of a client idempotency [`OperationId`].
+///
+/// Bound dictated by the `UNIQUE(client_id, operation_id)` SQLite index key
+/// size and HTTP/JSON-RPC protocol hygiene.
+pub const MAX_OPERATION_ID_BYTES: usize = 128;
+
+/// Error returned when validating an [`OperationId`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidOperationId {
+    /// Identifier was blank or had leading/trailing whitespace.
+    #[error("operation id cannot be empty or have leading/trailing whitespace")]
+    EmptyOrWhitespace,
+    /// Identifier exceeded [`MAX_OPERATION_ID_BYTES`].
+    #[error("operation id exceeds maximum length of {MAX_OPERATION_ID_BYTES} bytes")]
+    TooLong,
+}
+
+/// Client-supplied idempotency key scoping a proposal retry on
+/// `(client_id, operation_id)`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct OperationId(String);
+
+impl OperationId {
+    /// Wraps a non-blank idempotency key up to [`MAX_OPERATION_ID_BYTES`].
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidOperationId> {
+        let value = value.into();
+        if value.trim().is_empty() || value.trim() != value {
+            return Err(InvalidOperationId::EmptyOrWhitespace);
+        }
+        if value.len() > MAX_OPERATION_ID_BYTES {
+            return Err(InvalidOperationId::TooLong);
+        }
+        Ok(Self(value))
+    }
+
+    /// Borrows the underlying idempotency key string.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Consumes the wrapper and returns the inner string.
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for OperationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("OperationId").field(&self.0).finish()
+    }
+}
+
+impl fmt::Display for OperationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for OperationId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for OperationId {
+    type Error = InvalidOperationId;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<OperationId> for String {
+    fn from(value: OperationId) -> Self {
+        value.0
+    }
+}
+
+impl FromStr for OperationId {
+    type Err = InvalidOperationId;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
 
 /// Error returned when decoding a [`TokenDigest`] from hex fails.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

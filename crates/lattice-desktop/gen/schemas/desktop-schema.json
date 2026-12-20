@@ -5655,6 +5655,42 @@
           "markdownDescription": "Denies the initialize_database command without any pre-configured scope."
         },
         {
+          "description": "Enables the hub_accept_proposal command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-accept-proposal",
+          "markdownDescription": "Enables the hub_accept_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_list_proposals command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-list-proposals",
+          "markdownDescription": "Enables the hub_list_proposals command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_reject_proposal command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-reject-proposal",
+          "markdownDescription": "Enables the hub_reject_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_accept_proposal command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-accept-proposal",
+          "markdownDescription": "Denies the hub_accept_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_list_proposals command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-list-proposals",
+          "markdownDescription": "Denies the hub_list_proposals command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_reject_proposal command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-reject-proposal",
+          "markdownDescription": "Denies the hub_reject_proposal command without any pre-configured scope."
+        },
+        {
           "description": "Enables the delete_huggingface_token command without any pre-configured scope.",
           "type": "string",
           "const": "huggingface:allow-delete-huggingface-token",

@@ -919,6 +919,30 @@ async gitReviewPostTimelineComment(reviewId: string, body: string) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
+async hubListProposals(state: string | null, limit: number | null) : Promise<Result<HubProposalDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_proposals", { state, limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubAcceptProposal(proposalId: string) : Promise<Result<HubProposalDecisionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_accept_proposal", { proposalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubRejectProposal(proposalId: string) : Promise<Result<HubProposalDecisionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_reject_proposal", { proposalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -9489,6 +9513,74 @@ export type HiddenCountDto = {
  * `whitespaceOnly`, `viewed`, `noDiscussions` or `noUnresolved`.
  */
 reason: string; count: number }
+/**
+ * Outcome returned by `hub_accept_proposal` and `hub_reject_proposal`.
+ */
+export type HubProposalDecisionDto = { proposalId: string;
+/**
+ * Final state: `"accepted"` or `"rejected"`.
+ */
+state: string;
+/**
+ * `true` when the proposal had already been decided before this call.
+ */
+alreadyDecided: boolean;
+/**
+ * Created or updated memory item ID when accepted.
+ */
+memoryId: string | null }
+/**
+ * A memory proposal queued for owner review (returned by `hub_list_proposals`).
+ */
+export type HubProposalDto = { id: string; clientId: string; clientName: string; operationId: string;
+/**
+ * `"remember"` or `"revise"`.
+ */
+proposalKind: string;
+/**
+ * For `"revise"`: `"correct"`, `"forget"`, or `"verify"`.
+ */
+reviseAction: string | null;
+/**
+ * For `"revise"`: target memory item ID.
+ */
+targetMemoryId: string | null;
+/**
+ * Statement text for `"remember"` or `"correct"`.
+ */
+statement: string | null;
+/**
+ * Optional reason provided for `"revise"`.
+ */
+reason: string | null;
+/**
+ * Fact kind (e.g. `"user_fact"`, `"preference"`, `"constraint"`, `"goal"`, `"decision"`, `"open_question"`).
+ */
+kind: string | null;
+/**
+ * `"personal"` or `"space"`.
+ */
+scope: string | null;
+/**
+ * Space/vault ID when `scope == "space"`.
+ */
+vaultId: string | null;
+/**
+ * Human-readable space name when `scope == "space"` and the space exists.
+ */
+vaultName: string | null; validFrom: string | null; validUntil: string | null;
+/**
+ * Compact evidence reference strings (`"doc:..."`, `"passage:..."`, `"memory:..."`).
+ */
+evidenceRefs: string[];
+/**
+ * Server-resolved evidence trust: `"owner"`, `"client"`, or `"untrusted"`.
+ */
+evidenceTrust: string;
+/**
+ * `"pending"`, `"accepted"`, or `"rejected"`.
+ */
+state: string; originInstance: string | null; createdAt: string; decidedAt: string | null }
 export type HumanVerdictDto = { at: number; note: string | null; boundSources: SourceRefDto[] }
 export type HybridSearchArgs = { query: string; limit: number; search_mode: string }
 /**
@@ -15374,6 +15466,9 @@ export type CommandArgs = {
 	git_review_unwatch: { reviewId: string };
 	git_review_watch: { reviewId: string };
 	health_check: void;
+	hub_accept_proposal: { proposalId: string };
+	hub_list_proposals: void | { state?: string | null; limit?: number | null };
+	hub_reject_proposal: { proposalId: string };
 	hybrid_search: { args: HybridSearchArgs };
 	import_settings: { request: ImportSettingsRequest };
 	index_directory: { path: string; recursive: boolean; spaceId?: string | null };
@@ -15934,6 +16029,9 @@ export type CommandResults = {
 	git_review_unwatch: null;
 	git_review_watch: null;
 	health_check: HealthStatus;
+	hub_accept_proposal: HubProposalDecisionDto;
+	hub_list_proposals: HubProposalDto[];
+	hub_reject_proposal: HubProposalDecisionDto;
 	hybrid_search: SearchResultDto[];
 	import_settings: SettingsDto;
 	index_directory: null;

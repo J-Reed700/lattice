@@ -1,0 +1,399 @@
+import { useState } from 'react';
+
+import { Check, ChevronRight, ShieldAlert, X } from 'lucide-react';
+
+import { Button } from '@/components/ui';
+import {
+  useAcceptHubProposalMutation,
+  useHubProposalsQuery,
+  useRejectHubProposalMutation,
+} from '@/features/chat/hooks/useHubProposals';
+import type { HubProposalDto } from '@/lib/bindings';
+
+interface HubProposalQueueSectionProps {
+  isOpen: boolean;
+}
+
+type PendingAction = 'accept' | 'reject';
+
+type ActionBadge = {
+  label: string;
+  className: string;
+};
+
+function readableLabel(value: string): string {
+  return value.replace(/_/g, ' ');
+}
+
+function describeAction(proposal: HubProposalDto): ActionBadge {
+  if (proposal.proposalKind === 'remember') {
+    return {
+      label: 'Remember',
+      className: 'bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))]',
+    };
+  }
+  switch (proposal.reviseAction) {
+    case 'correct':
+      return {
+        label: 'Correct',
+        className: 'bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))]',
+      };
+    case 'forget':
+      return {
+        label: 'Forget',
+        className: 'bg-[hsl(var(--danger)/0.14)] text-[hsl(var(--danger-fg))]',
+      };
+    case 'verify':
+      return {
+        label: 'Verify',
+        className: 'bg-[hsl(var(--text-primary)/0.07)] text-text-secondary',
+      };
+    default:
+      return {
+        label: proposal.reviseAction ? readableLabel(proposal.reviseAction) : 'Revise',
+        className: 'bg-[hsl(var(--text-primary)/0.07)] text-text-secondary',
+      };
+  }
+}
+
+function describeScope(proposal: HubProposalDto): string | null {
+  if (proposal.scope === 'personal') return 'Personal';
+  if (proposal.scope === 'space') return proposal.vaultName ?? proposal.vaultId ?? 'Space';
+  return null;
+}
+
+function describeSummary(proposal: HubProposalDto): string {
+  if (proposal.statement?.trim()) {
+    return proposal.statement;
+  }
+  if (proposal.proposalKind === 'revise') {
+    switch (proposal.reviseAction) {
+      case 'forget':
+        return 'Forget saved memory';
+      case 'verify':
+        return 'Verify saved memory';
+      case 'correct':
+        return 'Correct saved memory';
+      default:
+        return 'Revise saved memory';
+    }
+  }
+  return 'Proposed memory';
+}
+
+function TrustBadge({ trust }: { trust: string }) {
+  if (trust === 'untrusted') {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] px-1.5 py-0.5 text-xxs font-medium uppercase tracking-wide text-[hsl(var(--warning-fg))]"
+        data-testid="hub-proposal-trust-untrusted"
+      >
+        <ShieldAlert className="h-3 w-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+        Untrusted
+      </span>
+    );
+  }
+  if (trust === 'owner') {
+    return (
+      <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-secondary">
+        Owner source
+      </span>
+    );
+  }
+  if (trust === 'client') {
+    return (
+      <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
+        Client source
+      </span>
+    );
+  }
+  return (
+    <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
+      {readableLabel(trust)}
+    </span>
+  );
+}
+
+interface ProposalCardProps {
+  proposal: HubProposalDto;
+  pendingAction: PendingAction | undefined;
+  errorMessage: string | undefined;
+  onAccept: (proposalId: string) => void;
+  onReject: (proposalId: string) => void;
+}
+
+function HubProposalCard({
+  proposal,
+  pendingAction,
+  errorMessage,
+  onAccept,
+  onReject,
+}: ProposalCardProps) {
+  const action = describeAction(proposal);
+  const scopeLabel = describeScope(proposal);
+  const summary = describeSummary(proposal);
+  const isUntrusted = proposal.evidenceTrust === 'untrusted';
+  const isPending = pendingAction !== undefined;
+  const dateRange = [
+    proposal.validFrom ? `From ${proposal.validFrom.slice(0, 10)}` : null,
+    proposal.validUntil ? `Until ${proposal.validUntil.slice(0, 10)}` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(' · ');
+
+  return (
+    <li
+      className={`rounded-lg border p-3 ${
+        isUntrusted
+          ? 'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.06)]'
+          : 'border-[hsl(var(--border-subtle))] bg-surface'
+      }`}
+      data-testid="hub-proposal-item"
+      data-proposal-id={proposal.id}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className={`rounded px-1.5 py-0.5 text-xxs font-medium uppercase tracking-wide ${action.className}`}
+        >
+          {action.label}
+        </span>
+        {scopeLabel && (
+          <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-secondary">
+            {scopeLabel}
+          </span>
+        )}
+        {proposal.kind && (
+          <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
+            {readableLabel(proposal.kind)}
+          </span>
+        )}
+        <TrustBadge trust={proposal.evidenceTrust} />
+      </div>
+
+      <p
+        className="mt-2 text-ui font-medium text-text-primary"
+        data-testid="hub-proposal-summary"
+      >
+        {summary}
+      </p>
+
+      {proposal.proposalKind === 'revise' && proposal.targetMemoryId && (
+        <p className="mt-1 text-xxs text-text-tertiary">
+          Target memory: <code>{proposal.targetMemoryId}</code>
+        </p>
+      )}
+
+      {proposal.reason && (
+        <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+          Reason: {proposal.reason}
+        </p>
+      )}
+
+      {dateRange && (
+        <p className="mt-1 text-xxs tabular-nums text-text-muted">{dateRange}</p>
+      )}
+
+      {isUntrusted && (
+        <p
+          className="mt-2 text-xs leading-relaxed text-[hsl(var(--warning-fg))]"
+          data-testid="hub-proposal-untrusted-warning"
+        >
+          Check this carefully before accepting — one or more sources could not be confirmed as trusted.
+        </p>
+      )}
+
+      <p className="mt-2 text-xxs text-text-tertiary">
+        From {proposal.clientName}
+        {proposal.originInstance ? ` · via ${proposal.originInstance}` : ''}
+        {proposal.proposalKind === 'remember' && proposal.evidenceRefs.length === 0
+          ? ' · no evidence attached'
+          : ''}
+      </p>
+
+      {proposal.evidenceRefs.length > 0 && (
+        <details className="group mt-2 rounded-md border border-[hsl(var(--border-subtle))] bg-[hsl(var(--text-primary)/0.02)] px-2.5 py-1.5">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-xxs font-medium uppercase tracking-wide text-text-tertiary hover:text-text-secondary [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="h-3 w-3 shrink-0 transition-transform duration-fast group-open:rotate-90"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            {proposal.evidenceRefs.length === 1
+              ? '1 evidence source'
+              : `${proposal.evidenceRefs.length} evidence sources`}
+          </summary>
+          <ul className="mt-1.5 list-none space-y-1 border-t border-[hsl(var(--border-subtle))] pt-1.5">
+            {proposal.evidenceRefs.map((ref) => (
+              <li key={ref} className="break-all text-xxs text-text-secondary">
+                <code>{ref}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          disabled={isPending}
+          aria-label={`Accept proposal: ${summary}`}
+          onClick={() => onAccept(proposal.id)}
+        >
+          <Check className="mr-1 h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+          {pendingAction === 'accept' ? 'Accepting…' : 'Accept'}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isPending}
+          aria-label={`Reject proposal: ${summary}`}
+          onClick={() => onReject(proposal.id)}
+        >
+          <X className="mr-1 h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+          {pendingAction === 'reject' ? 'Rejecting…' : 'Reject'}
+        </Button>
+      </div>
+
+      {errorMessage && (
+        <p
+          className="mt-2 text-xs leading-relaxed text-[hsl(var(--danger-fg))]"
+          role="alert"
+          data-testid="hub-proposal-item-error"
+        >
+          {errorMessage}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Review queue for pending Memory Hub proposals (agent/spoke writes and revisions).
+ * Renders nothing when idle with zero pending proposals so the memory panel stays uncluttered.
+ */
+export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps) {
+  const proposalsQuery = useHubProposalsQuery(isOpen);
+  const acceptMutation = useAcceptHubProposalMutation();
+  const rejectMutation = useRejectHubProposalMutation();
+  const [pendingById, setPendingById] = useState<Record<string, PendingAction>>({});
+  const [errorById, setErrorById] = useState<Record<string, string>>({});
+
+  if (!isOpen) return null;
+
+  const proposals = proposalsQuery.data ?? [];
+  const listError = proposalsQuery.error?.message ?? null;
+
+  if (!listError && proposals.length === 0) return null;
+
+  const setPending = (proposalId: string, action: PendingAction | undefined) => {
+    setPendingById((prev) => {
+      const next = { ...prev };
+      if (action === undefined) {
+        delete next[proposalId];
+      } else {
+        next[proposalId] = action;
+      }
+      return next;
+    });
+  };
+
+  const setError = (proposalId: string, message: string | undefined) => {
+    setErrorById((prev) => {
+      const next = { ...prev };
+      if (message === undefined) {
+        delete next[proposalId];
+      } else {
+        next[proposalId] = message;
+      }
+      return next;
+    });
+  };
+
+  const handleAccept = (proposalId: string) => {
+    setError(proposalId, undefined);
+    setPending(proposalId, 'accept');
+    acceptMutation.mutate(proposalId, {
+      onError: (error) => {
+        setError(proposalId, error instanceof Error ? error.message : String(error));
+      },
+      onSettled: () => {
+        setPending(proposalId, undefined);
+      },
+    });
+  };
+
+  const handleReject = (proposalId: string) => {
+    setError(proposalId, undefined);
+    setPending(proposalId, 'reject');
+    rejectMutation.mutate(proposalId, {
+      onError: (error) => {
+        setError(proposalId, error instanceof Error ? error.message : String(error));
+      },
+      onSettled: () => {
+        setPending(proposalId, undefined);
+      },
+    });
+  };
+
+  return (
+    <section
+      aria-labelledby="hub-proposals-heading"
+      className="mb-5 border-b border-[hsl(var(--border-subtle))] pb-4"
+      data-testid="hub-proposal-queue"
+    >
+      <div className="flex items-center gap-2">
+        <h3
+          id="hub-proposals-heading"
+          className="text-xxs font-medium uppercase tracking-wide text-text-tertiary"
+        >
+          Pending proposals
+        </h3>
+        {proposals.length > 0 && (
+          <span
+            className="rounded-full bg-[hsl(var(--accent)/0.14)] px-1.5 py-0.5 text-xxs font-medium tabular-nums text-[hsl(var(--accent))]"
+            data-testid="hub-proposal-count"
+          >
+            {proposals.length}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-text-muted">
+        Proposed facts and edits from connected agents or devices wait here until you accept or reject them.
+      </p>
+
+      {listError && (
+        <div
+          className="mt-2 rounded-lg border border-[hsl(var(--danger)/0.4)] bg-[hsl(var(--danger)/0.08)] p-3"
+          role="alert"
+        >
+          <p className="text-ui font-medium text-text-primary">Couldn&apos;t load proposals</p>
+          <p className="mt-1 text-xs leading-relaxed text-text-secondary">{listError}</p>
+          <button
+            type="button"
+            onClick={() => void proposalsQuery.refetch()}
+            className="pressable mt-2 inline-flex h-7 items-center rounded-md bg-action px-2.5 text-xs font-medium text-action-fg"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {proposals.length > 0 && (
+        <ul className="mt-2.5 flex list-none flex-col gap-2">
+          {proposals.map((proposal) => (
+            <HubProposalCard
+              key={proposal.id}
+              proposal={proposal}
+              pendingAction={pendingById[proposal.id]}
+              errorMessage={errorById[proposal.id]}
+              onAccept={handleAccept}
+              onReject={handleReject}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
