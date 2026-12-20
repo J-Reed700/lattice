@@ -119,12 +119,22 @@ pub(super) async fn pick(
                 asked,
             });
         }
-        turned_down
-            .entry(place.0.clone())
-            .or_default()
-            .insert((place.1, place.2));
-        verdicts.insert(place, false);
+        turn_down(&mut verdicts, &mut turned_down, place);
     }
+}
+
+/// Records that the passage check turned `place` down: its verdict, and its span among the `turned_down` ones the
+/// picker skips, so the spans stay those [`turned_down_spans`] reads from the verdicts without reading them again.
+fn turn_down(
+    verdicts: &mut HashMap<(String, usize, usize), bool>,
+    turned_down: &mut HashMap<String, HashSet<(usize, usize)>>,
+    place: (String, usize, usize),
+) {
+    turned_down
+        .entry(place.0.clone())
+        .or_default()
+        .insert((place.1, place.2));
+    verdicts.insert(place, false);
 }
 
 fn owner_of<'a>(owners: &'a HashMap<String, String>, version: &'a str) -> &'a str {
@@ -418,3 +428,6 @@ fn sized(
     let lead = piece.len() - piece.trim_start().len();
     Some((from + lead, from + lead + trimmed.len()))
 }
+
+#[cfg(test)]
+mod tests;
