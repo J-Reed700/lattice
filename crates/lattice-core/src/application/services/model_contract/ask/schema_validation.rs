@@ -62,7 +62,7 @@ impl CompiledSchema {
 }
 
 /// Validates `text` against `schema`, returning path-qualified [`FieldError`]s.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn describe_schema_mismatches(text: &str, schema: &Value) -> Vec<FieldError> {
     CompiledSchema::compile(Schema::made(schema.clone())).describe(text)
 }

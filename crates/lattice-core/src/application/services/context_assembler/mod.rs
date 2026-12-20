@@ -210,40 +210,8 @@ impl ContextAssembler {
         accounting.tool_schemas = request.tool_schema_tokens;
 
         // --- 2. mandatory memory -------------------------------------------
-        // Loaded whole and validated against live source. An item whose evidence
-        // no longer resolves is not carried as fact: it is counted as a conflict
-        // and left out, because the alternative is quoting text the user does
-        // not have any more.
-        let (mut mandatory_blocks, mandatory_items, unresolvable) = match request.snapshot {
-            Some(snapshot) if snapshot.is_usable() => self.render_items(snapshot, request.recent),
-            _ => (Vec::new(), Vec::new(), 0),
-        };
-        let mut used_memory_ids: Vec<String> = mandatory_items
-            .iter()
-            .map(|item| item.id.as_str().to_owned())
-            .collect();
-        if let Some(prepared) = prepared {
-            mandatory_blocks = prepared.mandatory.clone();
-            used_memory_ids = prepared
-                .mandatory
-                .iter()
-                .filter_map(|text| prepared_memory_id(text))
-                .collect();
-        }
-        accounting.active_mandatory_count = mandatory_blocks.len();
-        accounting.active_conflict_count = if prepared.is_some() { 0 } else { unresolvable }
-            + mandatory_items
-                .iter()
-                .filter(|item| {
-                    item.review == crate::domain::conversation::memory::MemoryReview::Ambiguous
-                })
-                .count();
-
-        let memory_section = render::render_memory_block(&mandatory_blocks);
-        let memory_tokens = memory_section
-            .as_deref()
-            .map(|section| self.section_cost(section))
-            .unwrap_or(0);
+        let (memory_section, mut used_memory_ids, mandatory_count, memory_tokens) =
+            self.select_mandatory_memory(request, prepared, &mut accounting);
 
         // --- 3. reserve the newest complete turn ---------------------------
         let newest_turn_tokens = request
@@ -259,7 +227,7 @@ impl ContextAssembler {
                 // A real finite-context limit. Not resolved by dropping the
                 // oldest restriction or truncating a negation.
                 return Err(ActiveMemoryBudgetExceeded {
-                    count: mandatory_blocks.len(),
+                    count: mandatory_count,
                     required: memory_tokens,
                     available: ceiling,
                 }
@@ -325,163 +293,30 @@ impl ContextAssembler {
             });
 
         // --- 6. working summary --------------------------------------------
-        // Carried only once older turns have left the window. While the window
-        // still holds the whole transcript the summary would only repeat text
-        // the model has verbatim, and a request without it stays append-only
-        // from the first turn.
-        let window_reaches_start = request.recent_reaches_start
-            && request
-                .recent
-                .first()
-                .is_none_or(|first| oldest_kept_sequence == first.sequence);
-        let summary_message = summary.filter(|_| !window_reaches_start);
-        let summary_message = match summary_message {
-            Some((_, message, cost)) => {
-                // Dropped whole rather than sliced: cutting a summary mid-clause
-                // can invert a condition it was describing.
-                if cost <= allocation.summary.min(remaining) {
-                    accounting.summary = cost;
-                    remaining -= cost;
-                    Some(message)
-                } else {
-                    accounting.evicted.push("summary".into());
-                    None
-                }
-            }
-            None => None,
-        };
+        let summary_message = Self::select_working_summary(
+            request,
+            summary,
+            oldest_kept_sequence,
+            allocation.summary,
+            &mut remaining,
+            &mut accounting,
+        );
 
         // --- 7. recalled passages -----------------------------------------
-        // Recall was sized to its share when it was searched; here it may use
-        // whatever the pools above left, ahead of any document. A passage too
-        // long for what is left is passed over, not the end of recall: the
-        // shorter ones after it still go in, and the ones left out are named
-        // by message id so they can be read.
-        let status_cost = render::render_recalled(&[], request.recall_status, &[])
-            .map(|section| self.section_cost(&section))
-            .unwrap_or(0);
-        let passage_pool = remaining.saturating_sub(status_cost);
-        // Indexes into `request.recalled`, so both lists stay in rank order.
-        let mut kept: Vec<usize> = Vec::new();
-        let mut left_out: Vec<usize> = Vec::new();
-        let mut recall_tokens = 0usize;
-        for (index, passage) in request.recalled.iter().enumerate() {
-            let cost = self.count(&passage.text) + MESSAGE_FRAMING_TOKENS;
-            if recall_tokens + cost > passage_pool {
-                left_out.push(index);
-                continue;
-            }
-            recall_tokens += cost;
-            kept.push(index);
-        }
-        let render_recall = |kept: &[usize], left_out: &[usize]| {
-            let passages: Vec<SelectedPassage> = kept
-                .iter()
-                .filter_map(|&index| request.recalled.get(index).cloned())
-                .collect();
-            let ids: Vec<&str> = left_out
-                .iter()
-                .filter_map(|&index| request.recalled.get(index))
-                .map(|passage| passage.message_id.as_str())
-                .collect();
-            render::render_recalled(&passages, request.recall_status, &ids)
-        };
-        // The note naming what was left out costs room too: the lowest-ranked
-        // passages give way to it until the section fits.
-        let mut recalled_section = render_recall(&kept, &left_out);
-        while let Some(section) = &recalled_section {
-            let cost = self.section_cost(section);
-            if cost <= remaining {
-                accounting.recall = cost;
-                remaining -= cost;
-                break;
-            }
-            let Some(last) = kept.pop() else {
-                accounting.evicted.push("recall".into());
-                recalled_section = None;
-                break;
-            };
-            left_out.push(last);
-            left_out.sort_unstable();
-            recalled_section = render_recall(&kept, &left_out);
-        }
-        if !left_out.is_empty() {
-            accounting
-                .evicted
-                .push(format!("recall:{}", left_out.len()));
-        }
-        let recalled: Vec<SelectedPassage> = kept
-            .iter()
-            .filter_map(|&index| request.recalled.get(index).cloned())
-            .collect();
-        let mut retrieval = request.retrieval.clone();
-        retrieval.passages_selected = recalled.len();
-        retrieval.selected_message_ids = recalled
-            .iter()
-            .map(|passage| passage.message_id.clone())
-            .collect();
+        let (recalled_section, retrieval) =
+            self.select_recalled_passages(request, &mut remaining, &mut accounting);
 
         // --- 8. document and web evidence ----------------------------------
-        // Evidence the caller rendered into the current message is carried
-        // whole while the request fits, and has the first claim on what the
-        // history left: it is what this turn answers from, and the saved
-        // memory below is optional context. Being charged here rather than as
-        // part of the message is what lets it give way, lowest-ranked first,
-        // instead of refusing the turn.
         let inline = request.inline_evidence.filter(|inline| inline.items > 0);
-        let mut inline_tokens = 0usize;
-        if let Some(inline) = inline {
-            last.set_input((inline.render)(inline.items));
-            inline_tokens = self
-                .count_input(&last.tail_message())
-                .saturating_sub(current_tokens);
-        }
-        let optional: Vec<RankedEvidence> = prepared
-            .into_iter()
-            .flat_map(|p| &p.optional)
-            .enumerate()
-            .map(|(index, content)| RankedEvidence {
-                label: SAVED_MEMORY_LABEL.into(),
-                content: content.clone(),
-                rank: 1.0 / (index + 1) as f32,
-            })
-            .collect();
-        let mut optional_memory_ids = Vec::new();
-        let mut evidence: Vec<&RankedEvidence> =
-            request.document_evidence.iter().chain(&optional).collect();
-        evidence.sort_by(|a, b| {
-            b.rank
-                .partial_cmp(&a.rank)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut evidence_blocks = Vec::new();
-        let mut evidence_tokens = 0usize;
-        // Everything the history left, not only the evidence share: room a
-        // memory pool reserved and did not use goes to saved memories and ranked
-        // evidence. The pools are charged first and every recalled passage that
-        // fit was taken above, so a document only gets room no recalled passage
-        // could use.
-        let evidence_pool = remaining.saturating_sub(inline_tokens);
-        for item in evidence {
-            let block = format!("- {}\n{}", item.label, item.content);
-            let cost = self.count(&block) + MESSAGE_FRAMING_TOKENS;
-            if evidence_tokens + cost > evidence_pool {
-                accounting.evicted.push(format!("evidence:{}", item.label));
-                continue;
-            }
-            evidence_tokens += cost;
-            if item.label == SAVED_MEMORY_LABEL {
-                accounting.optional_selected_count += 1;
-                optional_memory_ids.extend(prepared_memory_id(&item.content));
-            }
-            evidence_blocks.push(block);
-        }
-        let evidence_section = render::render_evidence(&evidence_blocks);
-        if let Some(section) = &evidence_section {
-            accounting.document_evidence = self.section_cost(section);
-        }
-        accounting.document_evidence += inline_tokens;
-        accounting.inline_evidence_kept = inline.map_or(0, |inline| inline.items);
+        let (evidence_section, optional_memory_ids) = self.select_ranked_evidence(
+            request,
+            prepared,
+            inline,
+            current_tokens,
+            remaining,
+            &mut last,
+            &mut accounting,
+        );
 
         // --- 9. render, query-dependent material last ----------------------
         last.recalled = recalled_section;
@@ -535,6 +370,234 @@ impl ContextAssembler {
             max_output_tokens: allocation.output_reserved,
             used_memory_ids,
         })
+    }
+
+    /// Loaded whole and validated against live source. An item whose evidence
+    /// no longer resolves is not carried as fact: it is counted as a conflict
+    /// and left out, because the alternative is quoting text the user does
+    /// not have any more.
+    fn select_mandatory_memory(
+        &self,
+        request: &ContextRequest<'_>,
+        prepared: Option<&crate::application::ports::conversation_memory::PreparedMemory>,
+        accounting: &mut ContextAccounting,
+    ) -> (Option<String>, Vec<String>, usize, usize) {
+        let (mut mandatory_blocks, mandatory_items, unresolvable) = match request.snapshot {
+            Some(snapshot) if snapshot.is_usable() => self.render_items(snapshot, request.recent),
+            _ => (Vec::new(), Vec::new(), 0),
+        };
+        let mut used_memory_ids: Vec<String> = mandatory_items
+            .iter()
+            .map(|item| item.id.as_str().to_owned())
+            .collect();
+        if let Some(prepared) = prepared {
+            mandatory_blocks = prepared.mandatory.clone();
+            used_memory_ids = prepared
+                .mandatory
+                .iter()
+                .filter_map(|text| prepared_memory_id(text))
+                .collect();
+        }
+        let mandatory_count = mandatory_blocks.len();
+        accounting.active_mandatory_count = mandatory_count;
+        accounting.active_conflict_count = if prepared.is_some() { 0 } else { unresolvable }
+            + mandatory_items
+                .iter()
+                .filter(|item| {
+                    item.review == crate::domain::conversation::memory::MemoryReview::Ambiguous
+                })
+                .count();
+
+        let memory_section = render::render_memory_block(&mandatory_blocks);
+        let memory_tokens = memory_section
+            .as_deref()
+            .map(|section| self.section_cost(section))
+            .unwrap_or(0);
+        (
+            memory_section,
+            used_memory_ids,
+            mandatory_count,
+            memory_tokens,
+        )
+    }
+
+    /// Carried only once older turns have left the window. While the window
+    /// still holds the whole transcript the summary would only repeat text
+    /// the model has verbatim, and a request without it stays append-only
+    /// from the first turn.
+    fn select_working_summary(
+        request: &ContextRequest<'_>,
+        summary: Option<(Option<i64>, CompletionInput, usize)>,
+        oldest_kept_sequence: i64,
+        summary_budget: usize,
+        remaining: &mut usize,
+        accounting: &mut ContextAccounting,
+    ) -> Option<CompletionInput> {
+        let window_reaches_start = request.recent_reaches_start
+            && request
+                .recent
+                .first()
+                .is_none_or(|first| oldest_kept_sequence == first.sequence);
+        let (_, message, cost) = summary.filter(|_| !window_reaches_start)?;
+        // Dropped whole rather than sliced: cutting a summary mid-clause
+        // can invert a condition it was describing.
+        if cost <= summary_budget.min(*remaining) {
+            accounting.summary = cost;
+            *remaining -= cost;
+            Some(message)
+        } else {
+            accounting.evicted.push("summary".into());
+            None
+        }
+    }
+
+    /// Recall was sized to its share when it was searched; here it may use
+    /// whatever the pools above left, ahead of any document. A passage too
+    /// long for what is left is passed over, not the end of recall: the
+    /// shorter ones after it still go in, and the ones left out are named
+    /// by message id so they can be read.
+    fn select_recalled_passages(
+        &self,
+        request: &ContextRequest<'_>,
+        remaining: &mut usize,
+        accounting: &mut ContextAccounting,
+    ) -> (Option<String>, RecallDiagnostics) {
+        let status_cost = render::render_recalled(&[], request.recall_status, &[])
+            .map(|section| self.section_cost(&section))
+            .unwrap_or(0);
+        let passage_pool = remaining.saturating_sub(status_cost);
+        // Indexes into `request.recalled`, so both lists stay in rank order.
+        let mut kept: Vec<usize> = Vec::new();
+        let mut left_out: Vec<usize> = Vec::new();
+        let mut recall_tokens = 0usize;
+        for (index, passage) in request.recalled.iter().enumerate() {
+            let cost = self.count(&passage.text) + MESSAGE_FRAMING_TOKENS;
+            if recall_tokens + cost > passage_pool {
+                left_out.push(index);
+                continue;
+            }
+            recall_tokens += cost;
+            kept.push(index);
+        }
+        let render_recall = |kept: &[usize], left_out: &[usize]| {
+            let passages: Vec<SelectedPassage> = kept
+                .iter()
+                .filter_map(|&index| request.recalled.get(index).cloned())
+                .collect();
+            let ids: Vec<&str> = left_out
+                .iter()
+                .filter_map(|&index| request.recalled.get(index))
+                .map(|passage| passage.message_id.as_str())
+                .collect();
+            render::render_recalled(&passages, request.recall_status, &ids)
+        };
+        // The note naming what was left out costs room too: the lowest-ranked
+        // passages give way to it until the section fits.
+        let mut recalled_section = render_recall(&kept, &left_out);
+        while let Some(section) = &recalled_section {
+            let cost = self.section_cost(section);
+            if cost <= *remaining {
+                accounting.recall = cost;
+                *remaining -= cost;
+                break;
+            }
+            let Some(last) = kept.pop() else {
+                accounting.evicted.push("recall".into());
+                recalled_section = None;
+                break;
+            };
+            left_out.push(last);
+            left_out.sort_unstable();
+            recalled_section = render_recall(&kept, &left_out);
+        }
+        if !left_out.is_empty() {
+            accounting
+                .evicted
+                .push(format!("recall:{}", left_out.len()));
+        }
+        let recalled: Vec<SelectedPassage> = kept
+            .iter()
+            .filter_map(|&index| request.recalled.get(index).cloned())
+            .collect();
+        let mut retrieval = request.retrieval.clone();
+        retrieval.passages_selected = recalled.len();
+        retrieval.selected_message_ids = recalled
+            .iter()
+            .map(|passage| passage.message_id.clone())
+            .collect();
+        (recalled_section, retrieval)
+    }
+
+    /// Evidence the caller rendered into the current message is carried
+    /// whole while the request fits, and has the first claim on what the
+    /// history left: it is what this turn answers from, and the saved
+    /// memory below is optional context. Being charged here rather than as
+    /// part of the message is what lets it give way, lowest-ranked first,
+    /// instead of refusing the turn.
+    fn select_ranked_evidence(
+        &self,
+        request: &ContextRequest<'_>,
+        prepared: Option<&crate::application::ports::conversation_memory::PreparedMemory>,
+        inline: Option<InlineEvidence<'_>>,
+        current_tokens: usize,
+        remaining: usize,
+        last: &mut render::FinalUserMessage,
+        accounting: &mut ContextAccounting,
+    ) -> (Option<String>, Vec<String>) {
+        let mut inline_tokens = 0usize;
+        if let Some(inline) = inline {
+            last.set_input((inline.render)(inline.items));
+            inline_tokens = self
+                .count_input(&last.tail_message())
+                .saturating_sub(current_tokens);
+        }
+        let optional: Vec<RankedEvidence> = prepared
+            .into_iter()
+            .flat_map(|p| &p.optional)
+            .enumerate()
+            .map(|(index, content)| RankedEvidence {
+                label: SAVED_MEMORY_LABEL.into(),
+                content: content.clone(),
+                rank: 1.0 / (index + 1) as f32,
+            })
+            .collect();
+        let mut optional_memory_ids = Vec::new();
+        let mut evidence: Vec<&RankedEvidence> =
+            request.document_evidence.iter().chain(&optional).collect();
+        evidence.sort_by(|a, b| {
+            b.rank
+                .partial_cmp(&a.rank)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut evidence_blocks = Vec::new();
+        let mut evidence_tokens = 0usize;
+        // Everything the history left, not only the evidence share: room a
+        // memory pool reserved and did not use goes to saved memories and ranked
+        // evidence. The pools are charged first and every recalled passage that
+        // fit was taken above, so a document only gets room no recalled passage
+        // could use.
+        let evidence_pool = remaining.saturating_sub(inline_tokens);
+        for item in evidence {
+            let block = format!("- {}\n{}", item.label, item.content);
+            let cost = self.count(&block) + MESSAGE_FRAMING_TOKENS;
+            if evidence_tokens + cost > evidence_pool {
+                accounting.evicted.push(format!("evidence:{}", item.label));
+                continue;
+            }
+            evidence_tokens += cost;
+            if item.label == SAVED_MEMORY_LABEL {
+                accounting.optional_selected_count += 1;
+                optional_memory_ids.extend(prepared_memory_id(&item.content));
+            }
+            evidence_blocks.push(block);
+        }
+        let evidence_section = render::render_evidence(&evidence_blocks);
+        if let Some(section) = &evidence_section {
+            accounting.document_evidence = self.section_cost(section);
+        }
+        accounting.document_evidence += inline_tokens;
+        accounting.inline_evidence_kept = inline.map_or(0, |inline| inline.items);
+        (evidence_section, optional_memory_ids)
     }
 
     /// A section of the final message, priced as the message it would be on
