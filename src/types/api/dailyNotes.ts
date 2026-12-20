@@ -1,13 +1,7 @@
 /**
- * Daily Notes API Types
- *
- * Types for daily notes feature (work in progress).
+ * Daily Notes and Workspace Note API Types.
  */
 
-/**
- * Daily note representation
- * TODO: Define proper fields when backend is implemented
- */
 export type DailyNote = import('../../lib/bindings').DailyNoteCompatDto;
 
 export type NoteHighlight = import('../../lib/bindings').NoteHighlightDto;

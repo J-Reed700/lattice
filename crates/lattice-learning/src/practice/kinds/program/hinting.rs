@@ -1,6 +1,6 @@
 //! The hints of a program: today's ladder, asked through the kind's role.
 
-use crate::practice::coding::hints::write_hint_from;
+use crate::practice::coding::hints::{write_hint_from, CodeHintRequest};
 use crate::practice::kinds::program::parts::part_of;
 use crate::practice::kinds::program::shape::{files_of, problem_of};
 use crate::practice::kinds::program::toolchain::Toolchains;
@@ -24,12 +24,14 @@ impl Hinting for ProgramHinting {
             ask.llm,
             runner.as_ref(),
             harness.as_ref(),
-            &problem,
-            ask.observed,
-            ask.observation.setting,
-            &draft,
-            ask.rung,
-            ask.in_role,
+            CodeHintRequest {
+                problem: &problem,
+                observed: ask.observed,
+                setting: ask.observation.setting,
+                draft: &draft,
+                rung: ask.rung,
+                in_role: ask.in_role,
+            },
             ask.cancel,
         )
         .await?;

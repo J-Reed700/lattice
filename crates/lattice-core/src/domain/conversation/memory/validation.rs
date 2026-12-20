@@ -1,9 +1,9 @@
 //! Deterministic validation of an untrusted memory patch (§6.2).
 use super::{
     EvidencePurpose, EvidenceSpan, MemoryId, MemoryItem, MemoryKind, MemoryPatch, MemoryState,
-    MemoryValidationError, ProposedEvidence, SourceMessage, SourceRole, ValidatedAddition,
-    ValidatedPatch, ValidatedTransition, ValidatedTransitionTarget, MAX_EVIDENCE_PER_ITEM,
-    MAX_QUOTE_BYTES, MEMORY_SCHEMA_VERSION,
+    MemoryValidationError, ProposedEvidence, ProposedItem, ProposedTransition, SourceMessage,
+    SourceRole, ValidatedAddition, ValidatedPatch, ValidatedTransition, ValidatedTransitionTarget,
+    MAX_EVIDENCE_PER_ITEM, MAX_QUOTE_BYTES, MEMORY_SCHEMA_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -153,10 +153,25 @@ pub fn validate_patch(
         ));
     }
 
-    // --- additions -------------------------------------------------------
+    let additions = validate_additions(&patch.add, sources)?;
+    let transitions = validate_transitions(&patch.transitions, sources, active_items, &additions)?;
+    check_supersession_acyclic(&transitions, active_items)?;
+    validate_coverage(&patch.processed_segment_ids, submitted_segment_ids)?;
+
+    Ok(ValidatedPatch {
+        additions,
+        transitions,
+        processed_segment_ids: patch.processed_segment_ids.clone(),
+    })
+}
+
+fn validate_additions(
+    proposed_additions: &[ProposedItem],
+    sources: &SourceIndex<'_>,
+) -> std::result::Result<Vec<ValidatedAddition>, MemoryValidationError> {
     let mut seen_candidates: HashSet<&str> = HashSet::new();
-    let mut additions = Vec::with_capacity(patch.add.len());
-    for proposed in &patch.add {
+    let mut additions = Vec::with_capacity(proposed_additions.len());
+    for proposed in proposed_additions {
         if !seen_candidates.insert(proposed.candidate_id.as_str()) {
             return Err(MemoryValidationError::DuplicateCandidate(
                 proposed.candidate_id.clone(),
@@ -245,8 +260,15 @@ pub fn validate_patch(
         }
         additions.push(addition);
     }
+    Ok(additions)
+}
 
-    // --- transitions -----------------------------------------------------
+fn validate_transitions(
+    proposed_transitions: &[ProposedTransition],
+    sources: &SourceIndex<'_>,
+    active_items: &[MemoryItem],
+    additions: &[ValidatedAddition],
+) -> std::result::Result<Vec<ValidatedTransition>, MemoryValidationError> {
     let active_by_id: HashMap<&str, &MemoryItem> = active_items
         .iter()
         .filter(|item| item.state == MemoryState::Active)
@@ -258,8 +280,8 @@ pub fn validate_patch(
         .collect();
 
     let mut targeted: HashSet<&str> = HashSet::new();
-    let mut transitions = Vec::with_capacity(patch.transitions.len());
-    for proposed in &patch.transitions {
+    let mut transitions = Vec::with_capacity(proposed_transitions.len());
+    for proposed in proposed_transitions {
         let (target, target_changed_at, target_kind) =
             if let Some(item) = active_by_id.get(proposed.item_id.as_str()) {
                 (
@@ -360,35 +382,30 @@ pub fn validate_patch(
             evidence,
         });
     }
+    Ok(transitions)
+}
 
-    check_supersession_acyclic(&transitions, active_items)?;
-
-    // --- coverage --------------------------------------------------------
-    // Rule 12. This catches a truncated or skipped response. It cannot catch a
-    // model that read every segment and noticed nothing in them.
-    if !submitted_segment_ids.is_empty() {
-        let reported: HashSet<&str> = patch
-            .processed_segment_ids
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let missing = submitted_segment_ids
-            .iter()
-            .filter(|id| !reported.contains(id.as_str()))
-            .count();
-        if missing > 0 {
-            return Err(MemoryValidationError::IncompleteCoverage {
-                reported: submitted_segment_ids.len() - missing,
-                expected: submitted_segment_ids.len(),
-            });
-        }
+/// Rule 12: catches a truncated or skipped response. It cannot catch a
+/// model that read every segment and noticed nothing in them.
+fn validate_coverage(
+    processed_segment_ids: &[String],
+    submitted_segment_ids: &[String],
+) -> std::result::Result<(), MemoryValidationError> {
+    if submitted_segment_ids.is_empty() {
+        return Ok(());
     }
-
-    Ok(ValidatedPatch {
-        additions,
-        transitions,
-        processed_segment_ids: patch.processed_segment_ids.clone(),
-    })
+    let reported: HashSet<&str> = processed_segment_ids.iter().map(String::as_str).collect();
+    let missing = submitted_segment_ids
+        .iter()
+        .filter(|id| !reported.contains(id.as_str()))
+        .count();
+    if missing > 0 {
+        return Err(MemoryValidationError::IncompleteCoverage {
+            reported: submitted_segment_ids.len() - missing,
+            expected: submitted_segment_ids.len(),
+        });
+    }
+    Ok(())
 }
 
 /// Reject self-replacement and any cycle through the existing chain.

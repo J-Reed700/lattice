@@ -4,7 +4,7 @@
 use super::{
     assessment_operation, candidate_in, decode, dimension_for, drawn_candidate, grade_name,
     insert_followup, invalid, json, parse_format, parse_grade, parse_mode, parse_purpose,
-    stronger_grade, uuid, LearningAssessmentRepository, STALE_EVIDENCE_MS,
+    stronger_grade, uuid, FollowupSpec, LearningAssessmentRepository, STALE_EVIDENCE_MS,
 };
 use crate::assessment_engine as engine;
 use crate::dto::*;
@@ -51,48 +51,58 @@ async fn form_facts(connection: &mut SqliteConnection, form_id: &str) -> Result<
     })
 }
 
+/// Graded outcome for one assessment item, passed to [`record_evidence`].
+struct GradedItemEvidence<'a> {
+    form_id: &'a str,
+    ordinal: i64,
+    fraction: f64,
+    status: &'a LearningAssessmentGradeStatus,
+    observation: &'a str,
+    quote: Option<&'a str>,
+    overridden: bool,
+}
+
 /// Evidence for one graded item, and the follow-ups it suggests.
-#[allow(clippy::too_many_arguments)]
 async fn record_evidence(
     tx: &mut WriteTx,
     facts: &FormFacts,
-    form_id: &str,
-    ordinal: i64,
-    fraction: f64,
-    status: &LearningAssessmentGradeStatus,
-    observation: &str,
-    quote: Option<&str>,
-    overridden: bool,
+    graded: &GradedItemEvidence<'_>,
 ) -> Result<()> {
-    let item = sqlx::query("SELECT format,difficulty FROM learning_assessment_form_items WHERE form_id=? AND ordinal=?")
-        .bind(form_id)
-        .bind(ordinal)
-        .fetch_one(&mut **tx)
-        .await?;
+    let item = sqlx::query(
+        "SELECT format,difficulty FROM learning_assessment_form_items WHERE form_id=? AND ordinal=?",
+    )
+    .bind(graded.form_id)
+    .bind(graded.ordinal)
+    .fetch_one(&mut **tx)
+    .await?;
     let format = parse_format(item.get("format"))?;
     let difficulty = item.get::<i64, _>("difficulty").clamp(1, 5) as u8;
-    let assistance: Option<String> = sqlx::query_scalar("SELECT assistance_json FROM learning_assessment_response_revisions WHERE form_id=? AND item_ordinal=? ORDER BY revision DESC LIMIT 1")
-        .bind(form_id)
-        .bind(ordinal)
-        .fetch_optional(&mut **tx)
-        .await?;
+    let assistance: Option<String> = sqlx::query_scalar(
+        "SELECT assistance_json FROM learning_assessment_response_revisions WHERE form_id=? AND item_ordinal=? ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(graded.form_id)
+    .bind(graded.ordinal)
+    .fetch_optional(&mut **tx)
+    .await?;
     let used: Vec<String> = assistance
         .as_deref()
         .map(|a| decode(a).unwrap_or_default())
         .unwrap_or_default();
-    let outcomes = sqlx::query("SELECT fio.outcome_id,o.lesson_id FROM learning_assessment_form_item_outcomes fio LEFT JOIN learning_outcome_definitions o ON o.id=fio.outcome_id WHERE fio.form_id=? AND fio.item_ordinal=? ORDER BY fio.outcome_id")
-        .bind(form_id)
-        .bind(ordinal)
-        .fetch_all(&mut **tx)
-        .await?;
-    let uncertain = overridden
+    let outcomes = sqlx::query(
+        "SELECT fio.outcome_id,o.lesson_id FROM learning_assessment_form_item_outcomes fio LEFT JOIN learning_outcome_definitions o ON o.id=fio.outcome_id WHERE fio.form_id=? AND fio.item_ordinal=? ORDER BY fio.outcome_id",
+    )
+    .bind(graded.form_id)
+    .bind(graded.ordinal)
+    .fetch_all(&mut **tx)
+    .await?;
+    let uncertain = graded.overridden
         || matches!(
-            status,
+            graded.status,
             LearningAssessmentGradeStatus::Uncertain | LearningAssessmentGradeStatus::NeedsReview
         );
     let result = if uncertain {
         "uncertain"
-    } else if fraction >= 0.5 {
+    } else if graded.fraction >= 0.5 {
         "observed"
     } else {
         "not_observed"
@@ -113,12 +123,12 @@ async fn record_evidence(
             .bind(&facts.program_id)
             .bind(&outcome_id)
             .bind(source_kind)
-            .bind(form_id)
+            .bind(graded.form_id)
             .bind(dimension)
             .bind(result)
-            .bind((!uncertain).then_some(fraction))
-            .bind(observation)
-            .bind(quote)
+            .bind((!uncertain).then_some(graded.fraction))
+            .bind(graded.observation)
+            .bind(graded.quote)
             .bind(json(&assistance_json)?)
             .bind(now())
             .execute(&mut **tx)
@@ -128,40 +138,81 @@ async fn record_evidence(
             let latest: Option<i64> = sqlx::query_scalar("SELECT max(observed_at) FROM learning_evidence_events WHERE program_id=? AND outcome_id=? AND source_id<>?")
                 .bind(&facts.program_id)
                 .bind(&outcome_id)
-                .bind(form_id)
+                .bind(graded.form_id)
                 .fetch_one(&mut **tx)
                 .await?;
             if latest.is_some_and(|date| now() - date > STALE_EVIDENCE_MS) {
-                insert_followup(tx, &facts.program_id, Some(&outcome_id), "stale_evidence", "Earlier evidence for this outcome is old enough to benefit from a fresh check.", "assessment", Some(form_id), events).await?;
+                insert_followup(
+                    tx,
+                    &FollowupSpec {
+                        program_id: &facts.program_id,
+                        outcome_id: Some(&outcome_id),
+                        reason: "stale_evidence",
+                        explanation: "Earlier evidence for this outcome is old enough to benefit from a fresh check.",
+                        action: "assessment",
+                        action_ref: Some(graded.form_id),
+                        evidence_ids: events,
+                    },
+                )
+                .await?;
             }
         }
         if result == "observed" && !used.is_empty() {
             insert_followup(
                 tx,
-                &facts.program_id,
-                Some(&outcome_id),
-                "assisted_success",
-                "This answer used recorded help; consider a short check without it.",
-                "assessment",
-                Some(form_id),
-                events,
+                &FollowupSpec {
+                    program_id: &facts.program_id,
+                    outcome_id: Some(&outcome_id),
+                    reason: "assisted_success",
+                    explanation:
+                        "This answer used recorded help; consider a short check without it.",
+                    action: "assessment",
+                    action_ref: Some(graded.form_id),
+                    evidence_ids: events,
+                },
             )
             .await?;
         }
-        if uncertain && !overridden {
-            insert_followup(tx, &facts.program_id, Some(&outcome_id), "uncertain_grade", "This answer could not be graded with confidence; review it or answer another question on the same point.", "assessment", Some(form_id), events).await?;
+        if uncertain && !graded.overridden {
+            insert_followup(
+                tx,
+                &FollowupSpec {
+                    program_id: &facts.program_id,
+                    outcome_id: Some(&outcome_id),
+                    reason: "uncertain_grade",
+                    explanation: "This answer could not be graded with confidence; review it or answer another question on the same point.",
+                    action: "assessment",
+                    action_ref: Some(graded.form_id),
+                    evidence_ids: events,
+                },
+            )
+            .await?;
         } else if result == "not_observed" && dimension == "transfer" {
-            insert_followup(tx, &facts.program_id, Some(&outcome_id), "low_transfer", "The changed-context answer did not yet show this outcome; try a new transfer example.", "practice", Some(&outcome_id), events).await?;
+            insert_followup(
+                tx,
+                &FollowupSpec {
+                    program_id: &facts.program_id,
+                    outcome_id: Some(&outcome_id),
+                    reason: "low_transfer",
+                    explanation: "The changed-context answer did not yet show this outcome; try a new transfer example.",
+                    action: "practice",
+                    action_ref: Some(&outcome_id),
+                    evidence_ids: events,
+                },
+            )
+            .await?;
         } else if result == "not_observed" {
             insert_followup(
                 tx,
-                &facts.program_id,
-                Some(&outcome_id),
-                "missed_outcome",
-                "This answer did not yet show this outcome; revisit the lesson and try again.",
-                "lesson",
-                lesson_id.as_deref(),
-                events,
+                &FollowupSpec {
+                    program_id: &facts.program_id,
+                    outcome_id: Some(&outcome_id),
+                    reason: "missed_outcome",
+                    explanation: "This answer did not yet show this outcome; revisit the lesson and try again.",
+                    action: "lesson",
+                    action_ref: lesson_id.as_deref(),
+                    evidence_ids: events,
+                },
             )
             .await?;
         }
@@ -276,17 +327,19 @@ impl LearningAssessmentRepository {
                     record_evidence(
                         &mut tx,
                         &facts,
-                        &req.form_id,
-                        ordinal,
-                        grade.fraction,
-                        &LearningAssessmentGradeStatus::Deterministic,
-                        if grade.detail.is_empty() {
-                            "Answered correctly."
-                        } else {
-                            &grade.detail
+                        &GradedItemEvidence {
+                            form_id: &req.form_id,
+                            ordinal,
+                            fraction: grade.fraction,
+                            status: &LearningAssessmentGradeStatus::Deterministic,
+                            observation: if grade.detail.is_empty() {
+                                "Answered correctly."
+                            } else {
+                                &grade.detail
+                            },
+                            quote: None,
+                            overridden: false,
                         },
-                        None,
-                        false,
                     )
                     .await?;
                 }
@@ -376,13 +429,15 @@ impl LearningAssessmentRepository {
                         record_evidence(
                             &mut tx,
                             &facts,
-                            form_id,
-                            *ordinal,
-                            *fraction,
-                            status,
-                            &observation,
-                            quote.as_deref(),
-                            false,
+                            &GradedItemEvidence {
+                                form_id,
+                                ordinal: *ordinal,
+                                fraction: *fraction,
+                                status,
+                                observation: &observation,
+                                quote: quote.as_deref(),
+                                overridden: false,
+                            },
                         )
                         .await?;
                     }
@@ -552,13 +607,15 @@ impl LearningAssessmentRepository {
         record_evidence(
             tx,
             &facts,
-            form_id,
-            ordinal,
-            1.0,
-            &LearningAssessmentGradeStatus::Uncertain,
-            "Counted as right by the learner's override after an upheld regrade.",
-            None,
-            true,
+            &GradedItemEvidence {
+                form_id,
+                ordinal,
+                fraction: 1.0,
+                status: &LearningAssessmentGradeStatus::Uncertain,
+                observation: "Counted as right by the learner's override after an upheld regrade.",
+                quote: None,
+                overridden: true,
+            },
         )
         .await
     }

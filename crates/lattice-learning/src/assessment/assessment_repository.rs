@@ -523,23 +523,44 @@ impl LearningAssessmentRepository {
     }
 }
 
+/// Specification for a follow-up recommendation to record if none is pending.
+struct FollowupSpec<'a> {
+    program_id: &'a str,
+    outcome_id: Option<&'a str>,
+    reason: &'a str,
+    explanation: &'a str,
+    action: &'a str,
+    action_ref: Option<&'a str>,
+    evidence_ids: &'a [String],
+}
+
 /// A follow-up recommendation, unless one for the same outcome and reason is
 /// already waiting.
-#[allow(clippy::too_many_arguments)]
-async fn insert_followup(
-    tx: &mut WriteTx,
-    program_id: &str,
-    outcome_id: Option<&str>,
-    reason: &str,
-    explanation: &str,
-    action: &str,
-    action_ref: Option<&str>,
-    evidence_ids: &[String],
-) -> Result<()> {
-    let existing:Option<String>=sqlx::query_scalar("SELECT id FROM learning_follow_up_recommendations WHERE program_id=? AND outcome_id IS ? AND reason_code=? AND status='pending' ORDER BY created_at DESC LIMIT 1").bind(program_id).bind(outcome_id).bind(reason).fetch_optional(&mut **tx).await?;
+async fn insert_followup(tx: &mut WriteTx, spec: &FollowupSpec<'_>) -> Result<()> {
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM learning_follow_up_recommendations WHERE program_id=? AND outcome_id IS ? AND reason_code=? AND status='pending' ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(spec.program_id)
+    .bind(spec.outcome_id)
+    .bind(spec.reason)
+    .fetch_optional(&mut **tx)
+    .await?;
     if existing.is_some() {
         return Ok(());
     }
-    sqlx::query("INSERT INTO learning_follow_up_recommendations(id,program_id,outcome_id,reason_code,explanation,action_kind,action_ref,status,evidence_event_ids_json,created_at) VALUES(?,?,?,?,?,?,?,'pending',?,?)").bind(uuid::Uuid::new_v4().to_string()).bind(program_id).bind(outcome_id).bind(reason).bind(explanation).bind(action).bind(action_ref).bind(json(evidence_ids)?).bind(now()).execute(&mut **tx).await?;
+    sqlx::query(
+        "INSERT INTO learning_follow_up_recommendations(id,program_id,outcome_id,reason_code,explanation,action_kind,action_ref,status,evidence_event_ids_json,created_at) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(spec.program_id)
+    .bind(spec.outcome_id)
+    .bind(spec.reason)
+    .bind(spec.explanation)
+    .bind(spec.action)
+    .bind(spec.action_ref)
+    .bind(json(spec.evidence_ids)?)
+    .bind(now())
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }

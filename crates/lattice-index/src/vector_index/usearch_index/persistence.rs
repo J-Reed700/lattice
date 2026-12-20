@@ -123,12 +123,7 @@ impl USearchVectorIndex {
                     )));
                 }
             }
-            // Ensure parent directory exists
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    AppError::FileStorage(format!("Failed to create index directory: {}", e))
-                })?;
-            }
+            super::ensure_parent_dir(path)?;
 
             let temp = temp_path_for(path);
             let temp_str = temp.to_string_lossy().to_string();
@@ -146,19 +141,7 @@ impl USearchVectorIndex {
                     let _ = std::fs::remove_file(&temp);
                     AppError::FileStorage(format!("Failed to open USearch index for sync: {e}"))
                 })?;
-            if let Err(e) = file.sync_all() {
-                drop(file);
-                let _ = std::fs::remove_file(&temp);
-                return Err(AppError::FileStorage(format!(
-                    "Failed to sync USearch index: {e}"
-                )));
-            }
-            drop(file);
-            std::fs::rename(&temp, path).map_err(|e| {
-                let _ = std::fs::remove_file(&temp);
-                AppError::FileStorage(format!("Failed to replace USearch index: {}", e))
-            })?;
-            super::sync_parent_dir(path)?;
+            super::sync_and_commit_temp(file, &temp, path)?;
 
             tracing::debug!(path = %path.display(), "USearch index saved to disk");
         }
@@ -199,14 +182,7 @@ impl USearchVectorIndex {
 
     /// Save the key map to a JSON file (streamed through a buffered temp file + fsync + rename).
     fn save_keymap(&self, path: &Path, state: &KeyState) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                AppError::FileStorage(format!(
-                    "Failed to create directory for {}: {e}",
-                    path.display()
-                ))
-            })?;
-        }
+        super::ensure_parent_dir(path)?;
         let data = KeyMapBorrow {
             id_to_key: &state.id_to_key,
             next_key: self.next_key.load(Ordering::SeqCst),
@@ -233,20 +209,7 @@ impl USearchVectorIndex {
                 return Err(AppError::FileStorage(msg));
             }
         };
-        if let Err(e) = file.sync_all() {
-            drop(file);
-            let _ = std::fs::remove_file(&temp);
-            return Err(AppError::FileStorage(format!(
-                "Failed to sync {}: {e}",
-                temp.display()
-            )));
-        }
-        drop(file);
-        std::fs::rename(&temp, path).map_err(|e| {
-            let _ = std::fs::remove_file(&temp);
-            AppError::FileStorage(format!("Failed to replace {}: {e}", path.display()))
-        })?;
-        super::sync_parent_dir(path)
+        super::sync_and_commit_temp(file, &temp, path)
     }
 
     /// Check membership for a bounded page of authoritative chunk IDs. The
