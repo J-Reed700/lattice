@@ -78,3 +78,35 @@ fn the_page_fetch_timeout_is_only_checked_when_pages_are_read() {
         .flatten()
         .any(|message| message.contains("web_page_fetch_timeout_secs")));
 }
+
+#[test]
+fn nan_float_settings_are_rejected() {
+    let mut settings = SettingsDto::default();
+    settings.search.similarity_threshold = f32::NAN;
+    settings.search.hybrid_search_alpha = f32::NAN;
+    settings
+        .search
+        .retrieval_tuning
+        .doc_support_multi_hit_ratio_factor = f32::NAN;
+    settings.llm.temperature = f32::NAN;
+    settings.llm.top_p = f32::NAN;
+    settings.llm.repeat_penalty = f32::NAN;
+
+    let result = settings.validate();
+
+    assert!(!result.valid);
+    let search_errors = result.errors.get("search").expect("search errors");
+    assert!(search_errors
+        .iter()
+        .any(|m| m.contains("similarity_threshold")));
+    assert!(search_errors
+        .iter()
+        .any(|m| m.contains("hybrid_search_alpha")));
+    assert!(search_errors
+        .iter()
+        .any(|m| m.contains("doc support ratio factors")));
+    let llm_errors = result.errors.get("llm").expect("llm errors");
+    assert!(llm_errors.iter().any(|m| m.contains("temperature")));
+    assert!(llm_errors.iter().any(|m| m.contains("top_p")));
+    assert!(llm_errors.iter().any(|m| m.contains("repeat_penalty")));
+}

@@ -204,11 +204,8 @@ fn temp_path_for(path: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Write `bytes` so that readers see either the previous file or the whole new
-/// one, never a prefix of it.
-pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-
+/// Ensure `path`'s parent directory exists before staging a temporary file.
+pub(super) fn ensure_parent_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
             AppError::FileStorage(format!(
@@ -217,6 +214,35 @@ pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
             ))
         })?;
     }
+    Ok(())
+}
+
+/// Fsync `file` (which must be open on `temp`), drop its handle, atomically
+/// rename `temp` over `target`, and sync `target`'s parent directory. Cleans up
+/// `temp` if any step fails.
+pub(super) fn sync_and_commit_temp(file: std::fs::File, temp: &Path, target: &Path) -> Result<()> {
+    if let Err(e) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(temp);
+        return Err(AppError::FileStorage(format!(
+            "Failed to sync {}: {e}",
+            temp.display()
+        )));
+    }
+    drop(file);
+    std::fs::rename(temp, target).map_err(|e| {
+        let _ = std::fs::remove_file(temp);
+        AppError::FileStorage(format!("Failed to replace {}: {e}", target.display()))
+    })?;
+    sync_parent_dir(target)
+}
+
+/// Write `bytes` so that readers see either the previous file or the whole new
+/// one, never a prefix of it.
+pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    ensure_parent_dir(path)?;
     let temp = temp_path_for(path);
     let mut file = std::fs::File::create(&temp)
         .map_err(|e| AppError::FileStorage(format!("Failed to write {}: {e}", temp.display())))?;
@@ -228,20 +254,7 @@ pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
             temp.display()
         )));
     }
-    if let Err(e) = file.sync_all() {
-        drop(file);
-        let _ = std::fs::remove_file(&temp);
-        return Err(AppError::FileStorage(format!(
-            "Failed to sync {}: {e}",
-            temp.display()
-        )));
-    }
-    drop(file);
-    std::fs::rename(&temp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        AppError::FileStorage(format!("Failed to replace {}: {e}", path.display()))
-    })?;
-    sync_parent_dir(path)
+    sync_and_commit_temp(file, &temp, path)
 }
 
 /// Sync the directory containing `path` after an atomic rename so the updated
