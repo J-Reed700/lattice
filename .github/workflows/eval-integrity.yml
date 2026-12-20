@@ -15,5 +15,14 @@ jobs:
           python-version: '3.12'
       - name: Test graders, artifact integrity, and statistical comparisons
         run: python -m unittest discover -s scripts -p 'test_*rag_eval.py'
+      # These name their module rather than `rag_eval`, so the pattern above
+      # misses them. Discovering each from its folder puts that folder on the
+      # import path, as the tests expect.
+      - name: Test the claim, lesson, memory-floor and catalog helpers
+        run: |
+          for test in test_analyse_memory_floors test_claim_checker_bakeoff test_lesson_claim_pairs test_score_lesson_acceptance; do
+            python -m unittest discover -s scripts -p "$test.py"
+          done
+          python -m unittest discover -s scripts/catalog -p 'test_gguf_footprint.py'
       - name: Validate all retrieval datasets and answer labels
         run: python scripts/validate_rag_evals.py
