@@ -628,6 +628,9 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         }
 
         emitter.discard_round_partial();
+        // Where this round's results start, for telling a call that read on
+        // from one that brought back what it brought back before.
+        let results_from = native_request.input().len();
         if let Err(error) = calls
             .run_round(
                 &tool_calls,
@@ -649,12 +652,13 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             );
             forced = Some(LastRound::OutOfTime);
         } else if forced.is_none() {
-            if let Some(hit) = stagnation.record_round(&tool_calls) {
+            let appended = native_request.input().get(results_from..).unwrap_or_default();
+            if let Some(hit) = stagnation.record_round(&tool_calls, appended) {
                 warn!(
                     conversation_id = conv_id,
                     tool = %hit.tool,
                     occurrences = hit.occurrences,
-                    "Model repeated identical tool calls without new progress; transitioning to answering round"
+                    "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
                 );
                 forced = Some(LastRound::RepeatedCalls);
             }
@@ -744,9 +748,10 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
 
-/// The same, when the model repeated identical tool calls without new progress.
+/// The same, when the model kept making a call that brought back the same
+/// result.
 pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
-    "\n\n_(Stopped here: the model repeated the same tool call before it finished — rewording the question or saying \"continue\" may help.)_";
+    "\n\n_(Stopped here: the model kept repeating a tool call that brought back the same result — rewording the question or saying \"continue\" may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.
