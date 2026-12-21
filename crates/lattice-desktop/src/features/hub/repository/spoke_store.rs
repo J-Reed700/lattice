@@ -208,6 +208,10 @@ pub async fn set_uplink_space_mapping(
 
 /// Resolves the remote Memory Hub vault ID for `local_space_id`, falling back
 /// to `local_space_id` when no explicit mapping exists in `hub_uplink_spaces`.
+///
+/// By design, the built-in default space (`space_general`) shares its ID across
+/// installs so General-space documents and memories merge seamlessly unless the
+/// user configures an explicit per-spoke override via `hub_uplink_spaces`.
 pub async fn resolve_remote_vault_id(db: &Database, local_space_id: &str) -> Result<String> {
     let mut read = db.begin_read().await?;
     let mapped: Option<Option<String>> =
@@ -245,29 +249,45 @@ pub async fn resolve_local_space_id_tx(
     Ok(mapped.unwrap_or_else(|| remote_vault_id.to_owned()))
 }
 
+/// Remote target associated with a local memory item for forwarding revisions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardedTarget {
+    /// Already linked to a hub ledger memory ID (`tools/call` `revise`).
+    RemoteMemory(String),
+    /// Forwarded to the hub and awaiting review (`DELETE /v1/proposals/{id}`).
+    PendingProposal(String),
+}
+
 /// Records that a locally authored memory item was forwarded to the hub with
-/// `operation_id` (and optional `remote_memory_id` when auto-applied), enabling
-/// exact round-trip dedup and subsequent `revise` forwarding.
+/// `operation_id`, optional queued `proposal_id`, and optional
+/// `remote_memory_id` (when auto-applied), enabling exact round-trip dedup,
+/// pending-proposal withdrawal, and subsequent `revise` forwarding.
+///
+/// Never overwrites an existing `operation_id` on conflict so repeated jobs
+/// cannot break pull-sync correlation.
 pub async fn record_forwarded_memory(
     db: &Database,
     local_memory_id: &str,
     operation_id: &str,
+    proposal_id: Option<&str>,
     remote_memory_id: Option<&str>,
 ) -> Result<()> {
     let now = Utc::now().to_rfc3339();
+    let trimmed_proposal = proposal_id.map(str::trim).filter(|s| !s.is_empty());
     let trimmed_remote = remote_memory_id.map(str::trim).filter(|s| !s.is_empty());
     let mut tx = db.begin_write().await?;
     sqlx::query(
         "INSERT INTO hub_forwarded_memories \
-            (local_memory_id, operation_id, remote_memory_id, forwarded_at) \
-         VALUES (?, ?, ?, ?) \
+            (local_memory_id, operation_id, proposal_id, remote_memory_id, forwarded_at) \
+         VALUES (?, ?, ?, ?, ?) \
          ON CONFLICT(local_memory_id) DO UPDATE SET \
-            operation_id = excluded.operation_id, \
+            proposal_id = COALESCE(excluded.proposal_id, hub_forwarded_memories.proposal_id), \
             remote_memory_id = COALESCE(excluded.remote_memory_id, hub_forwarded_memories.remote_memory_id), \
             forwarded_at = excluded.forwarded_at",
     )
     .bind(local_memory_id)
     .bind(operation_id)
+    .bind(trimmed_proposal)
     .bind(trimmed_remote)
     .bind(&now)
     .execute(&mut *tx)
@@ -277,13 +297,37 @@ pub async fn record_forwarded_memory(
     Ok(())
 }
 
-/// Looks up the remote hub memory ID associated with `local_memory_id`,
-/// checking `hub_pulled_memories` first and falling back to
-/// `hub_forwarded_memories`.
-pub async fn lookup_remote_memory_id(
+/// Backfills `remote_memory_id` on an existing `hub_forwarded_memories` row
+/// once its pending proposal has been accepted on the hub.
+pub async fn link_forwarded_remote_memory_id(
     db: &Database,
     local_memory_id: &str,
-) -> Result<Option<String>> {
+    remote_memory_id: &str,
+) -> Result<()> {
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        "UPDATE hub_forwarded_memories \
+         SET remote_memory_id = COALESCE(remote_memory_id, ?) \
+         WHERE local_memory_id = ?",
+    )
+    .bind(remote_memory_id)
+    .bind(local_memory_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| {
+        AppError::Database(format!("Failed to link forwarded remote memory id: {err}"))
+    })?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Looks up the remote hub memory ID or pending hub proposal ID associated with
+/// `local_memory_id`, checking `hub_pulled_memories` first and falling back to
+/// `hub_forwarded_memories`.
+pub async fn lookup_forwarded_target(
+    db: &Database,
+    local_memory_id: &str,
+) -> Result<Option<ForwardedTarget>> {
     let mut read = db.begin_read().await?;
     let pulled: Option<String> = sqlx::query_scalar(
         "SELECT remote_memory_id FROM hub_pulled_memories \
@@ -294,22 +338,52 @@ pub async fn lookup_remote_memory_id(
     .fetch_optional(&mut *read)
     .await
     .map_err(|err| AppError::Database(format!("Failed to look up pulled memory id: {err}")))?;
-    if pulled.is_some() {
+    if let Some(remote_id) = pulled {
         read.commit().await?;
-        return Ok(pulled);
+        return Ok(Some(ForwardedTarget::RemoteMemory(remote_id)));
     }
-    let forwarded: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT remote_memory_id FROM hub_forwarded_memories WHERE local_memory_id = ?",
+    let forwarded = sqlx::query(
+        "SELECT remote_memory_id, proposal_id FROM hub_forwarded_memories \
+         WHERE local_memory_id = ?",
     )
     .bind(local_memory_id)
     .fetch_optional(&mut *read)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to look up forwarded memory id: {err}")))?;
+    .map_err(|err| {
+        AppError::Database(format!("Failed to look up forwarded memory target: {err}"))
+    })?;
     read.commit().await?;
-    Ok(forwarded
-        .flatten()
+    let Some(row) = forwarded else {
+        return Ok(None);
+    };
+    let remote_id: Option<String> = row.get("remote_memory_id");
+    if let Some(id) = remote_id
         .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty()))
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(ForwardedTarget::RemoteMemory(id)));
+    }
+    let proposal_id: Option<String> = row.get("proposal_id");
+    if let Some(pid) = proposal_id
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(ForwardedTarget::PendingProposal(pid)));
+    }
+    Ok(None)
+}
+
+/// Looks up the remote hub memory ID associated with `local_memory_id`,
+/// checking `hub_pulled_memories` first and falling back to
+/// `hub_forwarded_memories`.
+pub async fn lookup_remote_memory_id(
+    db: &Database,
+    local_memory_id: &str,
+) -> Result<Option<String>> {
+    match lookup_forwarded_target(db, local_memory_id).await? {
+        Some(ForwardedTarget::RemoteMemory(id)) => Ok(Some(id)),
+        _ => Ok(None),
+    }
 }
 
 /// Returns the local `space_id` for the first space in `space_ids` configured

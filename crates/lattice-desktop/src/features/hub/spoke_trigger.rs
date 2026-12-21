@@ -71,55 +71,95 @@ impl HubSpokeTriggerPort for JobRuntimeSpokeTrigger {
         replacement_memory_id: Option<&str>,
         replacement_text: Option<&str>,
     ) {
-        let remote_id =
-            match spoke_store::lookup_remote_memory_id(&self.database, target_memory_id).await {
-                Ok(id) => id,
+        let target =
+            match spoke_store::lookup_forwarded_target(&self.database, target_memory_id).await {
+                Ok(target) => target,
                 Err(err) => {
                     tracing::warn!(
                         target_memory_id = %target_memory_id,
                         error = %err,
-                        "Failed to look up remote hub memory id for revision forwarding"
+                        "Failed to look up remote hub target for revision forwarding"
                     );
                     return;
                 }
             };
 
-        if let Some(remote_id) = remote_id {
-            let (subject_id, revision) = match kind {
-                MemoryRevisionForwardKind::Correct => {
-                    let Some(text) = replacement_text.map(str::trim).filter(|s| !s.is_empty())
-                    else {
-                        return;
-                    };
-                    (
-                        replacement_memory_id.unwrap_or(target_memory_id),
-                        RevisionAction::Correct {
-                            statement: text.to_owned(),
-                        },
-                    )
+        match target {
+            Some(spoke_store::ForwardedTarget::RemoteMemory(remote_id)) => {
+                let (subject_id, revision) = match kind {
+                    MemoryRevisionForwardKind::Correct => {
+                        let Some(text) = replacement_text.map(str::trim).filter(|s| !s.is_empty())
+                        else {
+                            return;
+                        };
+                        (
+                            replacement_memory_id.unwrap_or(target_memory_id),
+                            RevisionAction::Correct {
+                                statement: text.to_owned(),
+                            },
+                        )
+                    }
+                    MemoryRevisionForwardKind::Forget => (target_memory_id, RevisionAction::Forget),
+                    MemoryRevisionForwardKind::Verify => (target_memory_id, RevisionAction::Verify),
+                };
+                if let Err(err) = self
+                    .memory_forwarding
+                    .enqueue_revise_if_configured(subject_id, &remote_id, revision)
+                    .await
+                {
+                    tracing::warn!(
+                        target_memory_id = %target_memory_id,
+                        remote_id = %remote_id,
+                        error = %err,
+                        "Failed to enqueue automatic hub.memory_forward revise job"
+                    );
                 }
-                MemoryRevisionForwardKind::Forget => (target_memory_id, RevisionAction::Forget),
-                MemoryRevisionForwardKind::Verify => (target_memory_id, RevisionAction::Verify),
-            };
-            if let Err(err) = self
-                .memory_forwarding
-                .enqueue_revise_if_configured(subject_id, &remote_id, revision)
-                .await
-            {
-                tracing::warn!(
-                    target_memory_id = %target_memory_id,
-                    remote_id = %remote_id,
-                    error = %err,
-                    "Failed to enqueue automatic hub.memory_forward revise job"
-                );
             }
-            return;
-        }
-
-        // Unlinked local correction falls back to forwarding the new item as `remember`.
-        if kind == MemoryRevisionForwardKind::Correct {
-            if let Some(new_id) = replacement_memory_id {
-                self.on_memory_committed(new_id).await;
+            Some(spoke_store::ForwardedTarget::PendingProposal(proposal_id)) => {
+                let (subject_id, revision) = match kind {
+                    MemoryRevisionForwardKind::Forget => (target_memory_id, RevisionAction::Forget),
+                    MemoryRevisionForwardKind::Correct => {
+                        let Some(text) = replacement_text.map(str::trim).filter(|s| !s.is_empty())
+                        else {
+                            return;
+                        };
+                        (
+                            replacement_memory_id.unwrap_or(target_memory_id),
+                            RevisionAction::Correct {
+                                statement: text.to_owned(),
+                            },
+                        )
+                    }
+                    MemoryRevisionForwardKind::Verify => {
+                        // Nothing accepted on the hub ledger to verify yet.
+                        return;
+                    }
+                };
+                if let Err(err) = self
+                    .memory_forwarding
+                    .enqueue_revise_pending_if_configured(
+                        subject_id,
+                        target_memory_id,
+                        &proposal_id,
+                        revision,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        target_memory_id = %target_memory_id,
+                        proposal_id = %proposal_id,
+                        error = %err,
+                        "Failed to enqueue automatic hub.memory_forward pending revision job"
+                    );
+                }
+            }
+            None => {
+                // Unlinked local correction falls back to forwarding the new item as `remember`.
+                if kind == MemoryRevisionForwardKind::Correct {
+                    if let Some(new_id) = replacement_memory_id {
+                        self.on_memory_committed(new_id).await;
+                    }
+                }
             }
         }
     }

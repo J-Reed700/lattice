@@ -7,9 +7,9 @@ use super::access::Capability;
 use super::error::{Denied, HubError};
 use super::ids::{ClientId, VaultId};
 use super::ingest::{BlobPresence, ImportReceipt, StagedBlob};
-use super::proposal::{ProposalDisposition, ProposalReceipt};
+use super::proposal::{ProposalDisposition, ProposalReceipt, WithdrawReceipt};
 use super::records::{ListPage, MemoryFact, Passage, SearchPage, SourceText};
-use super::sync::{BlobDescriptor, ManifestEntry, MemorySyncEntry, MemorySyncPage};
+use super::sync::{ManifestEntry, MemorySyncEntry, MemorySyncPage};
 
 /// Structured reason recorded when policy rejects a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,15 +203,15 @@ impl Audited for ProposalReceipt {
     }
 }
 
-impl Audited for ManifestEntry {
+impl Audited for WithdrawReceipt {
     fn audited_ids(&self) -> Vec<String> {
-        vec![self.document_id.clone()]
+        vec![self.proposal_id.as_str().to_owned()]
     }
 }
 
-impl Audited for BlobDescriptor {
+impl Audited for ManifestEntry {
     fn audited_ids(&self) -> Vec<String> {
-        vec![self.sha256.to_hex()]
+        vec![self.document_id.clone()]
     }
 }
 

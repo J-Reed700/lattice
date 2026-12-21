@@ -5,14 +5,14 @@
 
 use std::collections::BTreeSet;
 
-use axum::extract::{Extension, RawQuery, State};
+use axum::extract::{Extension, Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use lattice_hub::domain::{
     Cursor, FactScope, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery,
-    MemorySyncScopeSummary, Principal, Provenance, Validity, VaultId, VaultSelector, VaultSummary,
-    MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
+    MemorySyncScopeSummary, Principal, ProposalId, Provenance, Validity, VaultId, VaultSelector,
+    VaultSummary, WithdrawReceipt, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -267,6 +267,48 @@ pub(crate) async fn handle_sync_memories(
             };
             (StatusCode::OK, Json(wire)).into_response()
         }
+        Err(err) => hub_error_response(&err, false),
+    }
+}
+
+/// Wire response returned by `DELETE /v1/proposals/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireWithdrawReceipt {
+    pub proposal_id: String,
+    pub state: String,
+    pub withdrawn: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_id: Option<String>,
+}
+
+impl From<&WithdrawReceipt> for WireWithdrawReceipt {
+    fn from(receipt: &WithdrawReceipt) -> Self {
+        Self {
+            proposal_id: receipt.proposal_id.as_str().to_owned(),
+            state: receipt.state.as_str().to_owned(),
+            withdrawn: receipt.withdrawn,
+            memory_id: receipt.memory_id.as_ref().map(|id| id.as_str().to_owned()),
+        }
+    }
+}
+
+/// Handles `DELETE /v1/proposals/{id}` so a spoke can withdraw its own pending
+/// proposal when the user forgets or corrects a memory before hub review.
+///
+/// Requires `Capability::Propose` (enforced by `Hub::withdraw_proposal`) and
+/// isolates strictly to proposals owned by the authenticated principal.
+pub(crate) async fn handle_proposal_withdraw(
+    State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    Path(proposal_id_raw): Path<String>,
+) -> Response {
+    let proposal_id = match ProposalId::new(proposal_id_raw) {
+        Ok(id) => id,
+        Err(err) => return invalid_query_response(format!("invalid proposal id: {err}")),
+    };
+    match state.hub.withdraw_proposal(&principal, proposal_id).await {
+        Ok(receipt) => (StatusCode::OK, Json(WireWithdrawReceipt::from(&receipt))).into_response(),
         Err(err) => hub_error_response(&err, false),
     }
 }

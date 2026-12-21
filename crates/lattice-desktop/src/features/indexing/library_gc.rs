@@ -80,9 +80,7 @@ fn settles(hash: &str, outcome: &Result<BlobRemoval>) -> bool {
     }
 }
 
-/// Age threshold before orphaned `.tmp-*` CAS staging files are removed.
-/// Guards active in-flight copies without requiring a lock per temp file.
-const STALE_TMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+use crate::infrastructure::storage::content_addressed_storage::STALE_CAS_TMP_AGE;
 
 /// Removes library blobs that a record names and no document references.
 pub struct LibraryGc {
@@ -268,7 +266,7 @@ impl LibraryGc {
         }
 
         if let Some(storage) = &self.tmp_storage {
-            match storage.sweep_stale_tmp_files(STALE_TMP_MAX_AGE).await {
+            match storage.sweep_stale_tmp_files(STALE_CAS_TMP_AGE).await {
                 Ok(0) => {}
                 Ok(count) => tracing::info!(count, "Removed stale CAS staging temp files"),
                 Err(error) => {

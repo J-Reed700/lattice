@@ -145,10 +145,13 @@ pub async fn reconcile_scope_revocations(
         }
 
         let mut forgotten_by_revocation = false;
-        if let Some((conv_id, state_raw, forgotten, _, _)) =
+        if let Some((conv_id, _state_raw, forgotten, _, _)) =
             load_item_sync_snapshot_tx(&mut tx, &local_memory_id).await?
         {
-            if state_raw == "active" && forgotten == 0 {
+            // Forget any non-forgotten hub copy (including `resolved` and
+            // `superseded` copies) when its scope is revoked so revoked facts
+            // never remain readable on disk.
+            if forgotten == 0 {
                 memory_ledger::forget_memory_tx(
                     &mut tx,
                     &local_memory_id,
@@ -257,9 +260,12 @@ pub async fn reconcile_memory_page_tx(
             "personal" => "personal",
             "space" => "space",
             other => {
-                return Err(HubError::InvalidQuery(format!(
-                    "unsupported remote memory scope '{other}'"
-                )));
+                tracing::warn!(
+                    remote_memory_id = %entry.id,
+                    scope_kind = %other,
+                    "Skipping remote memory sync entry with unrecognized scope_kind"
+                );
+                continue;
             }
         };
         let remote_vault_id = entry.vault_id.as_deref();
@@ -291,10 +297,12 @@ pub async fn reconcile_memory_page_tx(
         }
 
         if entry.status != "active" {
-            return Err(HubError::InvalidQuery(format!(
-                "unsupported remote memory sync status '{}'",
-                entry.status
-            )));
+            tracing::warn!(
+                remote_memory_id = %entry.id,
+                status = %entry.status,
+                "Skipping remote memory sync entry with unrecognized status"
+            );
+            continue;
         }
         if trimmed.is_empty() {
             continue;
@@ -303,17 +311,24 @@ pub async fn reconcile_memory_page_tx(
         let scope = match remote_scope_kind {
             "personal" => KnowledgeScope::Personal,
             "space" => {
-                let raw_vault = remote_vault_id.ok_or_else(|| {
-                    HubError::InvalidQuery("remote space memory missing vault_id".into())
-                })?;
+                let Some(raw_vault) = remote_vault_id else {
+                    tracing::warn!(
+                        remote_memory_id = %entry.id,
+                        "Skipping remote space memory missing vault_id"
+                    );
+                    continue;
+                };
                 let local_space_id = spoke_store::resolve_local_space_id_tx(tx, raw_vault).await?;
                 ensure_memory_space_exists_tx(tx, &local_space_id, now).await?;
                 KnowledgeScope::Space(local_space_id)
             }
             other => {
-                return Err(HubError::InvalidQuery(format!(
-                    "unsupported remote memory scope '{other}'"
-                )));
+                tracing::warn!(
+                    remote_memory_id = %entry.id,
+                    scope_kind = %other,
+                    "Skipping remote memory sync entry with unrecognized scope_kind"
+                );
+                continue;
             }
         };
         let (scope_kind_str, scope_key_opt) = match &scope {
@@ -334,6 +349,52 @@ pub async fn reconcile_memory_page_tx(
                     "pulled memory mapping references missing local item".into(),
                 ));
             };
+
+            if origin == "spoke_forwarded" {
+                // Locally authored forwarded memory: spoke owns its statement,
+                // scope, and validity dates. Backfill `remote_memory_id` for
+                // future local revisions and only monotonically advance
+                // `verified_at` while the local item is still active.
+                backfill_forwarded_remote_id_tx(tx, &local_id, &entry.id).await?;
+                if state_raw == "active" && forgotten == 0 {
+                    let effective_verified = merge_monotonic_verified_at(
+                        existing_verified.as_deref(),
+                        norm_verified.as_deref(),
+                    );
+                    if effective_verified != existing_verified.as_deref() {
+                        sqlx::query(
+                            "UPDATE conversation_memory_attributes SET verified_at = ? \
+                             WHERE item_id = ?",
+                        )
+                        .bind(effective_verified)
+                        .bind(&local_id)
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(|err| {
+                            HubError::Internal(format!(
+                                "failed to advance verified_at on forwarded memory: {err}"
+                            ))
+                        })?;
+                    }
+                }
+                upsert_pulled_mapping_tx(
+                    tx,
+                    PulledMemoryMeta {
+                        hub_instance_id,
+                        remote_memory_id: &entry.id,
+                        local_memory_id: &local_id,
+                        last_remote_updated_at: &entry.updated_at,
+                        tombstoned_by_hub: false,
+                        origin: &origin,
+                        remote_scope_kind,
+                        remote_vault_id,
+                    },
+                    now,
+                )
+                .await?;
+                counts.deduped = counts.deduped.saturating_add(1);
+                continue;
+            }
 
             let locally_overridden =
                 state_raw == "superseded" || (forgotten != 0 && !prev_tombstoned_by_hub);
@@ -449,8 +510,14 @@ pub async fn reconcile_memory_page_tx(
             continue;
         }
 
-        let kind = KnowledgeKind::from_str(&entry.kind)
-            .map_err(|err| HubError::InvalidQuery(format!("invalid remote memory kind: {err}")))?;
+        let Ok(kind) = KnowledgeKind::from_str(&entry.kind) else {
+            tracing::warn!(
+                remote_memory_id = %entry.id,
+                kind = %entry.kind,
+                "Skipping remote memory sync entry with unrecognized kind"
+            );
+            continue;
+        };
         let cmd = KnowledgeCommand::Remember {
             text: trimmed.to_owned(),
             kind,
@@ -509,52 +576,60 @@ async fn apply_terminal_status_tx(
     mut meta: PulledMemoryMeta<'_>,
     now: &str,
 ) -> HubResult<()> {
+    // Never let hub tombstones or other clients' `revise forget` mutations
+    // forget, resolve, or supersede a locally authored `spoke_forwarded` item.
+    if meta.origin == "spoke_forwarded" {
+        backfill_forwarded_remote_id_tx(tx, meta.local_memory_id, meta.remote_memory_id).await?;
+        meta.tombstoned_by_hub = false;
+        return upsert_pulled_mapping_tx(tx, meta, now).await;
+    }
+
     if let Some((conv_id, state_raw, forgotten, _, _)) =
         load_item_sync_snapshot_tx(tx, meta.local_memory_id).await?
     {
-        if state_raw == "active" && forgotten == 0 {
-            match status {
-                "forgotten" => {
-                    memory_ledger::forget_memory_tx(
-                        tx,
-                        meta.local_memory_id,
-                        &[&conv_id],
-                        now,
-                        "hub_pull_forget",
-                        None,
-                    )
-                    .await
-                    .map_err(|err| HubError::Internal(err.to_string()))?;
-                    meta.tombstoned_by_hub = true;
-                }
-                "resolved" => {
-                    memory_ledger::resolve_memory_tx(
-                        tx,
-                        meta.local_memory_id,
-                        &[&conv_id],
-                        now,
-                        "hub_pull_resolve",
-                        None,
-                    )
-                    .await
-                    .map_err(|err| HubError::Internal(err.to_string()))?;
-                    meta.tombstoned_by_hub = false;
-                }
-                "superseded" => {
-                    memory_ledger::supersede_memory_tx(
-                        tx,
-                        meta.local_memory_id,
-                        &[&conv_id],
-                        now,
-                        "hub_pull_supersede",
-                        None,
-                    )
-                    .await
-                    .map_err(|err| HubError::Internal(err.to_string()))?;
-                    meta.tombstoned_by_hub = false;
-                }
-                _ => {}
+        match status {
+            "forgotten" if forgotten == 0 => {
+                // Apply hub forget to active, resolved, and superseded hub
+                // copies alike so retracted facts never remain readable.
+                memory_ledger::forget_memory_tx(
+                    tx,
+                    meta.local_memory_id,
+                    &[&conv_id],
+                    now,
+                    "hub_pull_forget",
+                    None,
+                )
+                .await
+                .map_err(|err| HubError::Internal(err.to_string()))?;
+                meta.tombstoned_by_hub = true;
             }
+            "resolved" if state_raw == "active" && forgotten == 0 => {
+                memory_ledger::resolve_memory_tx(
+                    tx,
+                    meta.local_memory_id,
+                    &[&conv_id],
+                    now,
+                    "hub_pull_resolve",
+                    None,
+                )
+                .await
+                .map_err(|err| HubError::Internal(err.to_string()))?;
+                meta.tombstoned_by_hub = false;
+            }
+            "superseded" if state_raw == "active" && forgotten == 0 => {
+                memory_ledger::supersede_memory_tx(
+                    tx,
+                    meta.local_memory_id,
+                    &[&conv_id],
+                    now,
+                    "hub_pull_supersede",
+                    None,
+                )
+                .await
+                .map_err(|err| HubError::Internal(err.to_string()))?;
+                meta.tombstoned_by_hub = false;
+            }
+            _ => {}
         }
     }
     // Note: if the local item was already forgotten locally (`forgotten != 0`
@@ -562,6 +637,24 @@ async fn apply_terminal_status_tx(
     // reactivation cannot resurrect a user's local forget decision.
 
     upsert_pulled_mapping_tx(tx, meta, now).await
+}
+
+async fn backfill_forwarded_remote_id_tx(
+    tx: &mut WriteTx,
+    local_memory_id: &str,
+    remote_memory_id: &str,
+) -> HubResult<()> {
+    sqlx::query(
+        "UPDATE hub_forwarded_memories \
+         SET remote_memory_id = COALESCE(remote_memory_id, ?) \
+         WHERE local_memory_id = ?",
+    )
+    .bind(remote_memory_id)
+    .bind(local_memory_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to backfill forwarded remote id: {err}")))?;
+    Ok(())
 }
 
 async fn upsert_pulled_mapping_tx(

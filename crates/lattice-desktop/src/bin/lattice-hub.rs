@@ -9,10 +9,7 @@
 //! - `client list [--data-dir <dir>]`
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
-use lattice::bootstrap::{
-    acquire_instance_lock, load_or_create_instance_id, mount_headless_hub,
-    try_acquire_instance_lock, InstanceLockAttempt, InstanceLockGuard,
-};
+use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::pull_sync::HubPullSyncService;
 use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
@@ -184,29 +181,29 @@ async fn async_main() -> Result<(), String> {
     }
 }
 
-async fn open_admin_database(
-    data_dir: &Path,
-) -> Result<(Option<InstanceLockGuard>, DatabaseConnection), String> {
+/// Opens an existing migrated `lattice.db` for admin CLI commands without ever
+/// creating a new database, running migrations, or repairing a corrupt file.
+///
+/// This guarantees a typo in `--data-dir` fails cleanly instead of creating an
+/// empty database, and allows live `client`/`proposals`/`uplink-space` commands
+/// while `lattice-hub serve` or the desktop app is running.
+async fn open_admin_database(data_dir: &Path) -> Result<DatabaseConnection, String> {
     let db_path = data_dir.join("lattice.db");
-    match try_acquire_instance_lock(data_dir).map_err(|err| err.to_string())? {
-        InstanceLockAttempt::Acquired(guard) => {
-            let conn = setup_database(db_path)
-                .await
-                .map_err(|err| err.to_string())?;
-            Ok((Some(guard), conn))
-        }
-        InstanceLockAttempt::Busy(_) => {
-            let conn = open_existing_database_no_migrate(db_path)
-                .await
-                .map_err(|err| err.to_string())?;
-            Ok((None, conn))
-        }
+    if !db_path.is_file() {
+        return Err(format!(
+            "database not found at {}; start Lattice or run `lattice-hub serve --data-dir {}` first",
+            db_path.display(),
+            data_dir.display()
+        ));
     }
+    open_existing_database_no_migrate(db_path)
+        .await
+        .map_err(|err| err.to_string())
 }
 
 async fn run_uplink_space(args: UplinkSpaceArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
     spoke_store::set_uplink_space_mapping(
         conn.database(),
         &args.space,
@@ -383,7 +380,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
 
 async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
 
     if let Some(ref token_file) = args.token_file {
         if token_file.exists() {
@@ -430,7 +427,7 @@ async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
 
 async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
 
     let revoked = grant_store::revoke_client(conn.database(), &args.id)
         .await
@@ -445,7 +442,7 @@ async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
 
 async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
 
     let clients = grant_store::list_clients(conn.database())
         .await
@@ -475,7 +472,7 @@ async fn run_proposals_list(
     cursor: Option<String>,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
 
     let page = proposal_store::list_proposals_page(
         conn.database(),
@@ -527,7 +524,7 @@ async fn run_proposals_decide(
     accept: bool,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let (_lock, conn) = open_admin_database(&data_dir).await?;
+    let conn = open_admin_database(&data_dir).await?;
 
     let decision = if accept {
         proposal_store::accept_proposal(conn.database(), &id).await

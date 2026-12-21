@@ -17,9 +17,9 @@ use chrono::{SecondsFormat, Utc};
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
-    AcceptedChange, EvidenceRef, FactKind, FactScope, HubError, HubResult, InstanceId, MemoryFact,
-    MemoryId, Proposal, ProposalId, ProposalPayload, ProposalState, Provenance, QueueReceipt,
-    RevisionAction, Trust,
+    AcceptedChange, ClientId, EvidenceRef, FactKind, FactScope, HubError, HubResult, InstanceId,
+    MemoryFact, MemoryId, Proposal, ProposalId, ProposalPayload, ProposalState, Provenance,
+    QueueReceipt, RevisionAction, Trust, WithdrawReceipt,
 };
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
@@ -136,8 +136,6 @@ pub async fn apply_accepted_change(
     change: &AcceptedChange,
     fallback_instance: &InstanceId,
 ) -> HubResult<MemoryFact> {
-    let now = Utc::now();
-    let now_str = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let kind = fact_kind_to_knowledge_kind(change.kind)?;
     let cmd = KnowledgeCommand::Remember {
         text: change.statement.clone(),
@@ -159,6 +157,10 @@ pub async fn apply_accepted_change(
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    // Capture timestamp AFTER acquiring SQLite's write lock so committed rows
+    // never carry an `updated_at` earlier than a concurrent spoke sync cursor.
+    let now = Utc::now();
+    let now_str = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now_str, Some(&event_op_id)).await?;
     record_memory_origin_tx(
         &mut tx,
@@ -203,12 +205,14 @@ pub async fn accept_proposal(
     if trimmed.is_empty() {
         return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
     }
-    let now = now_utc_millis();
 
     let mut tx = db
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    // Capture timestamp AFTER acquiring SQLite's write lock so committed rows
+    // never carry an `updated_at` earlier than a concurrent spoke sync cursor.
+    let now = now_utc_millis();
 
     let updated = sqlx::query(
         "UPDATE hub_proposals SET state = 'accepted', decided_at = ? \
@@ -291,12 +295,14 @@ pub async fn reject_proposal(
     if trimmed.is_empty() {
         return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
     }
-    let now = now_utc_millis();
 
     let mut tx = db
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    // Capture timestamp AFTER acquiring SQLite's write lock so committed rows
+    // never carry an `updated_at` earlier than a concurrent spoke sync cursor.
+    let now = now_utc_millis();
 
     let updated = sqlx::query(
         "UPDATE hub_proposals SET state = 'rejected', decided_at = ? \
@@ -334,6 +340,100 @@ pub async fn reject_proposal(
         state,
         already_decided,
         memory_id: None,
+    })
+}
+
+/// Atomically withdraws a caller-owned pending proposal (`WHERE id = ? AND
+/// client_id = ?`).
+///
+/// Returns `HubError::NotFound` identically for missing proposals and proposals
+/// owned by other clients. When the proposal was already accepted before the
+/// withdrawal arrived, returns `state = Accepted` along with the resulting
+/// `memory_id` (if still present in `hub_memory_origins`) so the spoke can
+/// immediately follow up with `revise`.
+pub async fn withdraw_proposal(
+    db: &Database,
+    client_id: &ClientId,
+    proposal_id: &ProposalId,
+) -> HubResult<WithdrawReceipt> {
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    let now = now_utc_millis();
+
+    let updated = sqlx::query(
+        "UPDATE hub_proposals SET state = 'rejected', decided_at = ? \
+         WHERE id = ? AND client_id = ? AND state = 'pending'",
+    )
+    .bind(&now)
+    .bind(proposal_id.as_str())
+    .bind(client_id.as_str())
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to withdraw proposal: {err}")))?;
+
+    if updated.rows_affected() > 0 {
+        tx.commit().await.map_err(|err| {
+            HubError::Internal(format!("failed to commit proposal withdraw tx: {err}"))
+        })?;
+        return Ok(WithdrawReceipt {
+            proposal_id: proposal_id.clone(),
+            state: ProposalState::Rejected,
+            withdrawn: true,
+            memory_id: None,
+        });
+    }
+
+    let existing =
+        sqlx::query("SELECT state, operation_id FROM hub_proposals WHERE id = ? AND client_id = ?")
+            .bind(proposal_id.as_str())
+            .bind(client_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to check proposal ownership: {err}"))
+            })?;
+
+    let Some(row) = existing else {
+        return Err(HubError::NotFound);
+    };
+    let state_raw: String = row.get("state");
+    let operation_id: String = row.get("operation_id");
+    let state = ProposalState::from_str(&state_raw)
+        .map_err(|err| HubError::Internal(format!("invalid proposal state in db: {err}")))?;
+
+    let memory_id = if state == ProposalState::Accepted {
+        let item_id: Option<String> = sqlx::query_scalar(
+            "SELECT item_id FROM hub_memory_origins \
+             WHERE client_id = ? AND operation_id = ? \
+             LIMIT 1",
+        )
+        .bind(client_id.as_str())
+        .bind(&operation_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!(
+                "failed to resolve accepted proposal memory id: {err}"
+            ))
+        })?;
+        item_id.and_then(|id| MemoryId::new(id).ok())
+    } else {
+        None
+    };
+
+    tx.commit().await.map_err(|err| {
+        HubError::Internal(format!(
+            "failed to commit proposal withdraw check tx: {err}"
+        ))
+    })?;
+
+    Ok(WithdrawReceipt {
+        proposal_id: proposal_id.clone(),
+        state,
+        withdrawn: false,
+        memory_id,
     })
 }
 
