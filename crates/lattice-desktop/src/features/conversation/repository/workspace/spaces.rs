@@ -282,7 +282,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_conversation_space_clears_explicitly_cleared_fields_and_preserves_coalesced_columns() {
+    async fn update_conversation_space_clears_explicitly_cleared_fields_and_preserves_coalesced_columns(
+    ) {
         let (_dir, db, repo) = setup_repo().await;
         let spaces = ConversationSpaceRepository::new(db);
         let created = spaces

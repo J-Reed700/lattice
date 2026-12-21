@@ -544,9 +544,7 @@ mod tests {
         // 1. Server ignoring Range with 200 OK is rejected instead of buffering whole file.
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path("/full-200"))
-            .respond_with(
-                wiremock::ResponseTemplate::new(200).set_body_bytes(vec![0xAAu8; 4096]),
-            )
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![0xAAu8; 4096]))
             .mount(&server)
             .await;
 
@@ -588,10 +586,14 @@ mod tests {
                 .await
                 .is_none()
         );
-        let (bytes, total) =
-            fetch_range(&src.client, &format!("{}/oversized-206", server.uri()), 0, 9)
-                .await
-                .unwrap();
+        let (bytes, total) = fetch_range(
+            &src.client,
+            &format!("{}/oversized-206", server.uri()),
+            0,
+            9,
+        )
+        .await
+        .unwrap();
         assert_eq!(total, 1000);
         assert_eq!(bytes.len(), 10);
     }

@@ -425,7 +425,11 @@ pub async fn prepare_container_preset(
         "preparing a runtime",
     )
     .await?;
-    if !capability.success || String::from_utf8_lossy(&capability.stdout).trim().is_empty() {
+    if !capability.success
+        || String::from_utf8_lossy(&capability.stdout)
+            .trim()
+            .is_empty()
+    {
         let reason = output_hint(&capability.stderr);
         return Err(AppError::ServiceNotAvailable(if reason.is_empty() {
             format!(

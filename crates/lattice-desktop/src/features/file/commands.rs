@@ -40,7 +40,9 @@ pub async fn open_file(
     path: String,
     container: State<'_, Container>,
 ) -> Result<OpenFileResponseDto, ApiError> {
-    open_file_impl(&container, path).await.map_err(ApiError::from)
+    open_file_impl(&container, path)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Core implementation - Opens a file by database ID in the system's default application or returns internal rendering info

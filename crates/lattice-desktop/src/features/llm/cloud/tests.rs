@@ -1569,9 +1569,12 @@ fn anthropic_and_google_coalesce_non_native_tool_calls_with_preceding_assistant_
         model: "claude-sonnet-4-6".into(),
         ..Default::default()
     };
-    let anthropic =
-        CloudLlm::new(&anthropic_settings, "test".into(), Some(anthropic_settings.max_tokens))
-            .unwrap();
+    let anthropic = CloudLlm::new(
+        &anthropic_settings,
+        "test".into(),
+        Some(anthropic_settings.max_tokens),
+    )
+    .unwrap();
     let anthropic_body = anthropic.uncut_body(&request, false).unwrap();
     let msgs = anthropic_body["messages"].as_array().unwrap();
     assert_eq!(msgs.len(), 3, "{anthropic_body}");
@@ -1592,8 +1595,12 @@ fn anthropic_and_google_coalesce_non_native_tool_calls_with_preceding_assistant_
         model: "gemini-2.5-flash".into(),
         ..Default::default()
     };
-    let google =
-        CloudLlm::new(&google_settings, "test".into(), Some(google_settings.max_tokens)).unwrap();
+    let google = CloudLlm::new(
+        &google_settings,
+        "test".into(),
+        Some(google_settings.max_tokens),
+    )
+    .unwrap();
     let google_body = google.uncut_body(&request, false).unwrap();
     let gmsgs = google_body["messages"].as_array().unwrap();
     assert_eq!(gmsgs.len(), 4, "{google_body}");

@@ -833,9 +833,13 @@ fn google_429_distinguishes_hard_quota_exhaustion_from_transient_rpm_tpm_limits(
             ]
         }}),
     ] {
-        let (verdict, error) = classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
+        let (verdict, error) =
+            classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
         assert_eq!(verdict, Verdict::Resend, "{body}: {error:?}");
-        assert!(matches!(error, AppError::RateLimitExceeded(_)), "{body}: {error:?}");
+        assert!(
+            matches!(error, AppError::RateLimitExceeded(_)),
+            "{body}: {error:?}"
+        );
         assert!(ErrorClass::of(&error).is_temporary(), "{body}");
     }
 
@@ -847,9 +851,13 @@ fn google_429_distinguishes_hard_quota_exhaustion_from_transient_rpm_tpm_limits(
         json!([{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Billing is not enabled for this project."}}]),
         json!([{"error": {"type": "insufficient_quota", "code": "insufficient_quota", "message": "You exceeded your current quota."}}]),
     ] {
-        let (verdict, error) = classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
+        let (verdict, error) =
+            classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
         assert_eq!(verdict, Verdict::Fail, "{body}: {error:?}");
-        assert!(matches!(error, AppError::InvalidConfig(_)), "{body}: {error:?}");
+        assert!(
+            matches!(error, AppError::InvalidConfig(_)),
+            "{body}: {error:?}"
+        );
         assert!(!ErrorClass::of(&error).is_temporary(), "{body}");
     }
 }

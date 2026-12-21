@@ -380,14 +380,22 @@ async fn architecture_description_nullable_columns_checksum_and_utility_guard() 
     assert_eq!(files[0].relative_path, "");
     assert_eq!(files[0].downloaded_bytes, 0);
     assert_eq!(files[0].download_url, "");
-    assert_eq!(files[0].checksum_sha256.as_deref(), Some("cd".repeat(32).as_str()));
+    assert_eq!(
+        files[0].checksum_sha256.as_deref(),
+        Some("cd".repeat(32).as_str())
+    );
 
     // Legacy checksum column still readable via COALESCE(checksum_sha256, checksum).
-    sqlx::query("UPDATE model_files SET checksum_sha256 = NULL, checksum = 'legacy-hash' WHERE id = ?")
-        .bind(&mf.id)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE model_files SET checksum_sha256 = NULL, checksum = 'legacy-hash' WHERE id = ?",
+    )
+    .bind(&mf.id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
     let legacy_files = ops::get_model_files(&mut conn, "gemma-3").await.unwrap();
-    assert_eq!(legacy_files[0].checksum_sha256.as_deref(), Some("legacy-hash"));
+    assert_eq!(
+        legacy_files[0].checksum_sha256.as_deref(),
+        Some("legacy-hash")
+    );
 }

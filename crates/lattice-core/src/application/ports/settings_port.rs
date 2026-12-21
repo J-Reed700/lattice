@@ -33,11 +33,8 @@ pub fn merge_json_update(target: &mut serde_json::Value, update: serde_json::Val
 /// (model IDs or `ModelRef` strings) rather than fixed struct fields.
 /// Updating one of these replaces the map wholesale so removed entries are
 /// actually deleted instead of lingering under recursive merge.
-const LLM_REPLACE_MAP_FIELDS: &[&str] = &[
-    "localModelConfigs",
-    "modelWindows",
-    "visionDeclarations",
-];
+const LLM_REPLACE_MAP_FIELDS: &[&str] =
+    &["localModelConfigs", "modelWindows", "visionDeclarations"];
 
 fn is_replace_only_field(category: SettingsCategory, key: &str) -> bool {
     matches!(category, SettingsCategory::Llm) && LLM_REPLACE_MAP_FIELDS.contains(&key)
@@ -499,14 +496,8 @@ mod tests {
                         "localModelConfigs".to_string(),
                         serde_json::json!({ "model-b": { "seed": 7 } }),
                     ),
-                    (
-                        "modelWindows".to_string(),
-                        serde_json::json!({}),
-                    ),
-                    (
-                        "visionDeclarations".to_string(),
-                        serde_json::json!({}),
-                    ),
+                    ("modelWindows".to_string(), serde_json::json!({})),
+                    ("visionDeclarations".to_string(), serde_json::json!({})),
                     (
                         "llamaCpp".to_string(),
                         serde_json::json!({ "model": "next.gguf" }),

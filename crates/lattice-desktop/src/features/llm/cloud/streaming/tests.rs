@@ -589,9 +589,7 @@ fn google_stream_fails_on_truncated_stream_without_finish_reason() {
     let mut text_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
     text_decoder
         .push(
-            &frames(&[
-                json!({"choices":[{"index":0,"delta":{"content":"Partial answer"}}]}),
-            ]),
+            &frames(&[json!({"choices":[{"index":0,"delta":{"content":"Partial answer"}}]})]),
             &|_| Ok(()),
             &|_| Ok(()),
         )
@@ -599,9 +597,7 @@ fn google_stream_fails_on_truncated_stream_without_finish_reason() {
     text_decoder
         .push(b"data: [DONE]\n\n", &|_| Ok(()), &|_| Ok(()))
         .unwrap();
-    let err = text_decoder
-        .finish(&|_| Ok(()), &|_| Ok(()))
-        .unwrap_err();
+    let err = text_decoder.finish(&|_| Ok(()), &|_| Ok(())).unwrap_err();
     assert!(matches!(err, AppError::Network(_)), "{err:?}");
 
     let mut tool_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
@@ -614,9 +610,7 @@ fn google_stream_fails_on_truncated_stream_without_finish_reason() {
             &|_| Ok(()),
         )
         .unwrap();
-    let err = tool_decoder
-        .finish(&|_| Ok(()), &|_| Ok(()))
-        .unwrap_err();
+    let err = tool_decoder.finish(&|_| Ok(()), &|_| Ok(())).unwrap_err();
     assert!(matches!(err, AppError::Network(_)), "{err:?}");
 }
 
@@ -638,9 +632,7 @@ fn google_stream_separates_unindexed_parallel_tool_calls_and_overwrites_repeated
         json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}),
     ]);
     let mut decoder = Decoder::new(protocols(CloudProvider::Google).completion);
-    decoder
-        .push(&same_chunk, &|_| Ok(()), &|_| Ok(()))
-        .unwrap();
+    decoder.push(&same_chunk, &|_| Ok(()), &|_| Ok(())).unwrap();
     let response = decoder.finish(&|_| Ok(()), &|_| Ok(())).unwrap();
     assert_eq!(response.tool_calls.len(), 2);
     assert!(

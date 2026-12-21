@@ -1030,7 +1030,10 @@ async fn stale_presigned_redirect_403_re_resolves_source_url_without_leaking_bea
         .and(header("authorization", "Bearer hf_secret"))
         .respond_with(
             ResponseTemplate::new(302)
-                .insert_header("location", format!("{}/blob?X-Amz-Signature=expired", cdn.uri()))
+                .insert_header(
+                    "location",
+                    format!("{}/blob?X-Amz-Signature=expired", cdn.uri()),
+                )
                 .insert_header("x-linked-size", "100"),
         )
         .up_to_n_times(1)
@@ -1042,7 +1045,10 @@ async fn stale_presigned_redirect_403_re_resolves_source_url_without_leaking_bea
         .and(header("authorization", "Bearer hf_secret"))
         .respond_with(
             ResponseTemplate::new(302)
-                .insert_header("location", format!("{}/blob?X-Amz-Signature=fresh", cdn.uri()))
+                .insert_header(
+                    "location",
+                    format!("{}/blob?X-Amz-Signature=fresh", cdn.uri()),
+                )
                 .insert_header("x-linked-size", "100"),
         )
         .expect(1)

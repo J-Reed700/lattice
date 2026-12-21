@@ -819,7 +819,10 @@ fn a_code_comment_lattice_sent_is_read_back_without_its_marker() {
         ],
     ));
     assert_eq!(found.comments[0].body, "Prefer this.");
-    assert_eq!(found.comments[0].suggestion.as_deref(), Some("let n = 2;\n"));
+    assert_eq!(
+        found.comments[0].suggestion.as_deref(),
+        Some("let n = 2;\n")
+    );
     assert_eq!(found.comments[1].body, "Reply text.");
 }
 

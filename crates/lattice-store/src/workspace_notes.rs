@@ -196,9 +196,7 @@ impl DailyNotesRepository {
         Self::capture_journal_id_on(&mut **tx).await
     }
 
-    async fn capture_journal_id_on(
-        conn: &mut sqlx::SqliteConnection,
-    ) -> Result<Option<String>> {
+    async fn capture_journal_id_on(conn: &mut sqlx::SqliteConnection) -> Result<Option<String>> {
         sqlx::query_scalar::<_, String>(
             "SELECT j.id FROM journals j \
              LEFT JOIN daily_notes_workspace n ON n.journal_id = j.id \
@@ -209,9 +207,7 @@ impl DailyNotesRepository {
         )
         .fetch_optional(conn)
         .await
-        .map_err(|error| {
-            AppError::Database(format!("Failed to choose a capture journal: {error}"))
-        })
+        .map_err(|error| AppError::Database(format!("Failed to choose a capture journal: {error}")))
     }
 
     pub async fn most_recent(&self) -> Result<Option<WorkspaceNoteRecord>> {

@@ -682,7 +682,11 @@ async fn fetch_threads_and_root_comment_fall_back_to_database_id_on_older_ghes()
         .respond_with(|req: &wiremock::Request| {
             let after = serde_json::from_slice::<Value>(&req.body)
                 .ok()
-                .and_then(|v| v.pointer("/variables/after").and_then(Value::as_str).map(str::to_owned));
+                .and_then(|v| {
+                    v.pointer("/variables/after")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                });
             if after.is_none() {
                 ResponseTemplate::new(200).set_body_json(threads_page(
                     vec![thread_json("T1", vec![comment(101, "Page 1")], 1)],
@@ -748,6 +752,9 @@ async fn fetch_threads_does_not_fall_back_on_unrelated_graphql_errors() {
 
     let (forge, _dir) = github_for(&server);
     let err = forge.fetch_threads(&cr()).await.unwrap_err();
-    assert!(matches!(err, lattice_core::shared::error::AppError::HttpStatus { status: 403, .. }));
+    assert!(matches!(
+        err,
+        lattice_core::shared::error::AppError::HttpStatus { status: 403, .. }
+    ));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

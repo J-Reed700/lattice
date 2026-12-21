@@ -414,7 +414,11 @@ async fn download_planned_forwards_planned_expected_size_to_download_requests() 
     let id = "expected-size-forwarding";
     let paths = ModelPaths::new(id).unwrap();
     let files = vec![
-        ModelFileMetadata::new("model.safetensors".into(), "https://example.com/w".into(), 1234),
+        ModelFileMetadata::new(
+            "model.safetensors".into(),
+            "https://example.com/w".into(),
+            1234,
+        ),
         ModelFileMetadata::new("tokenizer.json".into(), "https://example.com/t".into(), 0),
     ];
     let meta = curated(files);

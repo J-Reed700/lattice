@@ -93,9 +93,9 @@ impl EventDecoder for Events {
                         .filter(|name| !name.is_empty());
                     let index = if let Some(explicit) = field(call, "index").as_u64() {
                         explicit
-                    } else if let Some((&existing_idx, _)) = incoming_id.and_then(|id| {
-                        self.tool_calls.iter().find(|(_, draft)| draft.id == id)
-                    }) {
+                    } else if let Some((&existing_idx, _)) = incoming_id
+                        .and_then(|id| self.tool_calls.iter().find(|(_, draft)| draft.id == id))
+                    {
                         existing_idx
                     } else if let Some(active_idx) = self.last_tool_index {
                         let start_new = match self.tool_calls.get(&active_idx) {
