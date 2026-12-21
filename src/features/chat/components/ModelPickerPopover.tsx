@@ -193,7 +193,7 @@ export function ModelPickerPopover({
             )}
             {options.length === 0 ? (
               <p className="px-2 py-1.5 text-sm text-[hsl(var(--text-muted))]">
-                No models available. Connect a server or cloud API key in Settings → Connections, or download a local model.
+                No models yet. Add one in Settings → Connections.
               </p>
             ) : (
               groups.map((group) => {
@@ -259,7 +259,7 @@ function OptionRow({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm text-[hsl(var(--text-primary))]">{option.label}</span>
           {option.supportsTools === false && (
-            <span className={BADGE_CLASS} title="This model cannot call tools, so it answers without searching.">
+            <span className={BADGE_CLASS} title="Can't search documents or the web.">
               no tools
             </span>
           )}

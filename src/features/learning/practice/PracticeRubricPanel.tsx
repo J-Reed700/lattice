@@ -64,8 +64,8 @@ export function RubricPanel({
       {result && (
         <p className="rounded-lg bg-surface-sunken p-3 text-xs leading-5 text-text-secondary">
           {result.gradeStatus === 'uncertain'
-            ? 'Feedback is uncertain; the response may not support a reliable interpretation.'
-            : 'Feedback is provisional and criterion-specific; it is not a mastery claim.'}{' '}
+            ? 'Feedback is uncertain — your answer may need more detail.'
+            : 'Provisional feedback — not a final grade.'}{' '}
           Model: {result.graderModel}.
         </p>
       )}
@@ -109,7 +109,7 @@ export function ResultPanel({ result }: { result: NonNullable<LearningPracticeSe
         ))}
       </div>
       <p className="mt-3 text-xs leading-5 text-text-muted">
-        Evidence interpretation is {result.gradeStatus}; assistance and submission mode are part of the record. This is not a mastery score.
+        Status: {result.gradeStatus}. Provisional feedback, not a final grade.
       </p>
     </section>
   );

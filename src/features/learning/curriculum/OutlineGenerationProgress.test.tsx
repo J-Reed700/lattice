@@ -28,7 +28,7 @@ describe('outline progress', () => {
     expect(screen.queryByText(/4,321/)).not.toBeInTheDocument();
     expect(screen.getByText(/Waiting for the model/)).toBeVisible();
     view.rerender(<OutlineGenerationProgress progress={{ ...progress, stage: 'researching', responseCharacters: 0 }} deepDive onCancel={cancel} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Researching an unresolved finding');
+    expect(screen.getByRole('status')).toHaveTextContent('Researching gaps');
     expect(screen.queryByText(/Waiting for the model/)).not.toBeInTheDocument();
   });
 

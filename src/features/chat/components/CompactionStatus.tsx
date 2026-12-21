@@ -54,7 +54,7 @@ export function CompactionStatus({
               {run.cancelling ? 'Cancelling compaction…' : 'Compacting context…'}
             </p>
             <p className="text-xs text-[hsl(var(--text-muted))]">
-              Summarizing the older messages with the utility model. Sending waits until it’s done.
+              Sending waits until it’s done.
             </p>
           </div>
           <span className="shrink-0 text-xs tabular-nums text-[hsl(var(--text-muted))]">{formatElapsed(elapsed)}</span>
@@ -83,7 +83,7 @@ export function CompactionStatus({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-[hsl(var(--text-primary))]">Compaction cancelled</p>
             <p className="text-xs text-[hsl(var(--text-muted))]">
-              Stopped after {took}. Previously committed memory is unchanged.
+              Stopped after {took}. Nothing was changed.
             </p>
           </div>
           <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss" className={DISMISS}>
@@ -123,8 +123,8 @@ export function CompactionStatus({
             <p className="text-xs text-[hsl(var(--text-muted))]">
               {count} older {count === 1 ? 'message' : 'messages'} summarized in {took}.
               {run.partial
-                ? ' Completed pages were saved; run /compact again to summarize the remaining older messages.'
-                : ' Later turns read the summary; the messages stay here and stay searchable.'}
+                ? ' Saved progress so far. Run /compact again for the rest.'
+                : ' Original messages stay searchable above.'}
             </p>
             {record.summaryText.trim() && (
               <button

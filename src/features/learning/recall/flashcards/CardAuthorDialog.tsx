@@ -192,7 +192,7 @@ export function CardAuthorDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogTitle>Add card</DialogTitle>
         <DialogDescription>
-          Write a new card for this deck. It starts due right away on its own FSRS schedule.
+          Add a card to this deck. It will be due right away.
         </DialogDescription>
         {open && (
           <CardAuthorForm

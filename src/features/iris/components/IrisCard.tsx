@@ -146,7 +146,7 @@ export function IrisCard({ reading, onGo, onHide, onClose }: IrisCardProps) {
       )}
 
       <footer className="flex items-center justify-between gap-3 border-t border-border-subtle px-4 py-2.5">
-        <span className="text-xxs font-normal text-text-muted">Local only. Never calls a model.</span>
+        <span className="text-xxs font-normal text-text-muted">Status only</span>
         <button type="button" onClick={onHide} className={cn(LINK_BUTTON, 'text-text-muted hover:text-text-primary')}>
           Hide
         </button>

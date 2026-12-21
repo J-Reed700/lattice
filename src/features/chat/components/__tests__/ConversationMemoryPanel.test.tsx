@@ -124,7 +124,7 @@ describe('ConversationMemoryPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('memory-evidence-missing')).toBeInTheDocument();
     });
-    expect(screen.getByText(/source no longer available/i)).toBeInTheDocument();
+    expect(screen.getByText(/source message was edited or deleted/i)).toBeInTheDocument();
     expect(screen.getByTestId('memory-item-label')).toHaveTextContent(
       'Budget is capped at $2,000.'
     );
@@ -155,8 +155,8 @@ describe('ConversationMemoryPanel', () => {
     const status = await screen.findByTestId('memory-status');
     expect(status).toHaveAttribute('data-tone', 'waiting');
     expect(status).toHaveTextContent(/rebuilding/i);
-    expect(status).toHaveTextContent(/temporary/i);
-    expect(status).toHaveTextContent(/not being added to prompts/i);
+    expect(status).toHaveTextContent(/temporarily/i);
+    expect(status).toHaveTextContent(/not included in replies/i);
   });
 
   it('tells the user an unsupported schema needs the app updated, not that it will fix itself', async () => {
@@ -166,7 +166,7 @@ describe('ConversationMemoryPanel', () => {
     const status = await screen.findByTestId('memory-status');
     expect(status).toHaveAttribute('data-tone', 'blocked');
     expect(status).toHaveTextContent(/update the app/i);
-    expect(status).not.toHaveTextContent(/temporary/i);
+    expect(status).not.toHaveTextContent(/temporarily/i);
   });
 
   it('describes ready memory as in use and distinct from the other two modes', async () => {
@@ -175,7 +175,7 @@ describe('ConversationMemoryPanel', () => {
 
     const status = await screen.findByTestId('memory-status');
     expect(status).toHaveAttribute('data-tone', 'active');
-    expect(status).toHaveTextContent(/every prompt/i);
+    expect(status).toHaveTextContent(/every reply/i);
     expect(status).not.toHaveTextContent(/rebuilding/i);
     expect(status).not.toHaveTextContent(/update the app/i);
   });
@@ -187,15 +187,15 @@ describe('ConversationMemoryPanel', () => {
     const status = await screen.findByTestId('memory-status');
     expect(status).toHaveAttribute('data-tone', 'off');
     expect(status).toHaveTextContent(/off/i);
-    expect(status).toHaveTextContent(/nothing below is being sent to the model/i);
-    expect(status).not.toHaveTextContent(/in use/i);
+    expect(status).toHaveTextContent(/saved items aren’t used in replies/i);
+    expect(status).not.toHaveTextContent(/memory active/i);
   });
 
   it('labels the summary as generated so it is not read as a transcript', async () => {
     resolveWith(details());
     renderPanel();
 
-    expect(await screen.findByText(/generated, and can be wrong/i)).toBeInTheDocument();
+    expect(await screen.findByText(/working summary \(generated\)/i)).toBeInTheDocument();
     expect(screen.getByText('Planning a trip on a tight budget.')).toBeInTheDocument();
   });
 
@@ -203,9 +203,9 @@ describe('ConversationMemoryPanel', () => {
     resolveWith(details({ conflictCount: 2, lastErrorCode: 'extractor_timeout' }));
     renderPanel();
 
-    expect(await screen.findByText(/required \(every prompt\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/optional \(when relevant\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/needs your attention/i)).toBeInTheDocument();
+    expect(await screen.findAllByText(/always included/i)).not.toHaveLength(0);
+    expect(screen.getAllByText(/when relevant/i)).not.toHaveLength(0);
+    expect(screen.getByText(/needs attention/i)).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('extractor_timeout')).toBeInTheDocument();
   });
@@ -215,8 +215,8 @@ describe('ConversationMemoryPanel', () => {
     renderPanel();
 
     await waitFor(() => expect(screen.getAllByTestId('memory-item')).toHaveLength(2));
-    expect(screen.getByText('In every prompt')).toBeInTheDocument();
-    expect(screen.getByText('Only when relevant')).toBeInTheDocument();
+    expect(screen.getAllByText('Always included').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('When relevant').length).toBeGreaterThanOrEqual(1);
   });
 
   it('asks the backend for superseded items only once the user requests them', async () => {

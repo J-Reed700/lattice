@@ -261,21 +261,14 @@ export function ArchiveSetupWizard({ open, mode, status, onClose }: ArchiveSetup
         {step === 'intro' ? (
           <div className="space-y-3 text-sm text-text-secondary">
             <p>
-              Lattice writes one encrypted file each time it backs up, into a folder you pick. Put
-              that folder in iCloud Drive, Dropbox, OneDrive, Google Drive, on a NAS, or on a USB
-              stick and your library survives a dead drive.
+              Saves an encrypted backup file to any folder you pick (iCloud, Dropbox, NAS, or USB).
             </p>
             <p>
-              First you get a 24-word recovery code. It is the only way back into your backups if
-              you forget the passphrase. Lattice never stores it and cannot reset it, so a lost
-              recovery code with a forgotten passphrase means the backups cannot be read — by you or
-              by anyone else.
+              You&apos;ll get a 24-word recovery code next. Lattice never stores it and cannot reset
+              it — keep it safe.
             </p>
             {isRotate ? (
-              <p>
-                Archives written with the old code can still be opened with it. New archives use the
-                new code.
-              </p>
+              <p>Existing backups still open with the old code; new ones use the new code.</p>
             ) : null}
           </div>
         ) : null}
@@ -345,9 +338,8 @@ export function ArchiveSetupWizard({ open, mode, status, onClose }: ArchiveSetup
         {step === 'passphrase' ? (
           <div className="space-y-3">
             <p className="text-sm text-text-secondary">
-              A passphrase is a shorter thing to remember than 24 words. It is optional: without
-              one, the recovery code is the only way into your archives. Lattice cannot reset a
-              forgotten passphrase — the recovery code is what gets you back in.
+              Optional. Easier to type than 24 words; if forgotten, your recovery code still unlocks
+              backups.
             </p>
             <div className="space-y-3">
               <Input

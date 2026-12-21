@@ -6,19 +6,19 @@ import { WaitingNotice } from '@/components/WaitingNotice';
 import type { LearningOutlineProgressDto, OutlineStage } from '@/lib/bindings';
 
 export const OUTLINE_STAGES: Record<OutlineStage, { step: number; title: string; detail: string }> = {
-  reading_sources: { step: 0, title: 'Reading your references', detail: 'Capturing the selected pages and documents for this course.' },
-  loading_model: { step: 0, title: 'Getting the model ready', detail: 'Connecting to your selected model before writing starts.' },
-  gathering_references: { step: 0, title: 'Gathering references', detail: 'Planning the subtopics and saving reference pages before writing the outline.' },
-  drafting: { step: 1, title: 'Writing your course outline', detail: 'Planning the modules, lesson objectives, prerequisites, and project milestones.' },
-  checking_citations: { step: 2, title: 'Linking references', detail: 'Finding the saved passage that addresses each outline item. The model chooses among retrieved candidates or none; the quoted words are copied from the saved page.' },
-  reviewing: { step: 2, title: 'Reviewing the teaching plan', detail: 'Checking the draft for gaps, prerequisite order, and realistic lesson workloads.' },
-  researching: { step: 2, title: 'Researching an unresolved finding', detail: 'Searching for evidence on a specific finding and saving the pages before continuing review and repair.' },
-  repairing: { step: 2, title: 'Revising the course outline', detail: 'Correcting affected modules and saving each edit before checking it again.' },
-  checking_repair: { step: 2, title: 'Checking the revised outline', detail: 'Checking that the requested corrections were made. The outline is not ready yet.' },
-  saving: { step: 3, title: 'Saving your outline', detail: 'Saving the syllabus, references, and review findings.' },
-  completed: { step: 4, title: 'Your draft is saved', detail: 'Opening the outline and its review findings.' },
-  cancelled: { step: 0, title: 'Generation cancelled', detail: 'Your inputs are kept so you can adjust them and try again.' },
-  failed: { step: 0, title: 'Generation stopped', detail: 'Your inputs are kept. No unfinished outline will be presented as ready.' },
+  reading_sources: { step: 0, title: 'Reading your references', detail: 'Loading your selected documents and links.' },
+  loading_model: { step: 0, title: 'Getting the model ready', detail: 'Connecting to your model.' },
+  gathering_references: { step: 0, title: 'Gathering references', detail: 'Finding and saving supporting pages.' },
+  drafting: { step: 1, title: 'Writing your course outline', detail: 'Planning modules, lessons, and projects.' },
+  checking_citations: { step: 2, title: 'Linking references', detail: 'Matching outline items to saved passages.' },
+  reviewing: { step: 2, title: 'Reviewing the teaching plan', detail: 'Checking for gaps and lesson order.' },
+  researching: { step: 2, title: 'Researching gaps', detail: 'Finding sources for unresolved topics.' },
+  repairing: { step: 2, title: 'Revising the course outline', detail: 'Updating modules based on review.' },
+  checking_repair: { step: 2, title: 'Checking revisions', detail: 'Verifying the updated outline.' },
+  saving: { step: 3, title: 'Saving your outline', detail: 'Saving modules and references.' },
+  completed: { step: 4, title: 'Your draft is saved', detail: 'Opening your course outline.' },
+  cancelled: { step: 0, title: 'Generation cancelled', detail: 'Your inputs are kept so you can try again.' },
+  failed: { step: 0, title: 'Generation stopped', detail: 'Your inputs are kept.' },
 };
 
 export function describeOutlineStage(stage?: OutlineStage): { step: number; title: string; detail: string } {

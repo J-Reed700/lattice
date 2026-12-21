@@ -180,8 +180,7 @@ export function VerificationSection({
       ))}
 
       <p className="py-2.5 text-xs leading-relaxed text-text-muted">
-        A verdict is a classification, not creative writing. Temperature 0 keeps the judge
-        deterministic so the same claim against the same passage gets a consistent answer.
+        Keep temperature at 0 for consistent checks.
       </p>
     </SettingsSection>
   );

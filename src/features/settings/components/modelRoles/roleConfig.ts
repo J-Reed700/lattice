@@ -80,7 +80,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
     activeLabel: 'Active (Chat)',
     isActive: (model, settings, active) => sameModelRef(active?.chat[0], modelRefForRow(model, settings)),
     allowedTypes: ['language_model', 'chat', 'cloud'],
-    hint: 'The main model that answers the user.',
+    hint: 'Main model for chats and answers.',
   },
   {
     id: 'utility',
@@ -90,7 +90,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
     activeLabel: 'Active (Utility)',
     isActive: isUtilityModel,
     allowedTypes: ['language_model', 'chat', 'cloud'],
-    hint: 'Fast small model for query expansion and routing (HyDE).',
+    hint: 'Fast helper model for search and background tasks.',
   },
   {
     id: 'embedding',
@@ -100,7 +100,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
     activeLabel: 'Active (Embedding)',
     isActive: (model) => model.is_active_for_embedding,
     allowedTypes: ['text_embeddings', 'embedding'],
-    hint: 'Generates vectors for semantic search.',
+    hint: 'Powers search by meaning.',
   },
   {
     id: 'learning',
@@ -110,7 +110,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
     activeLabel: 'Active (Learning)',
     isActive: isLearningModel,
     allowedTypes: ['language_model', 'chat', 'cloud'],
-    hint: 'Prepares lessons, outlines, practice and study decks. Needs a large context window.',
+    hint: 'Builds courses, lessons, practice, and study decks.',
   },
   {
     id: 'verifier',
@@ -120,7 +120,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
     activeLabel: 'Active (Verifier)',
     isActive: isVerifierModel,
     allowedTypes: ['language_model', 'chat', 'cloud'],
-    hint: 'Audits every statement of a lesson against its cited passages before it publishes.',
+    hint: 'Checks lessons against their cited sources.',
   },
 ];
 

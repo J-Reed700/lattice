@@ -92,7 +92,7 @@ export function SourceCleanup({ programId, notSources, unusedResearch }: {
         <RemovableGroup
           programId={programId}
           heading="Pages that are not sources"
-          note="The course saved these pages on its own, and the admission check found nothing in them a statement could rest on. Lessons no longer compare statements with them. They stay here until you remove them."
+          note="Saved automatically, but unused by any lesson. Safe to remove."
           noun="page"
           items={notSources}
         />
@@ -101,7 +101,7 @@ export function SourceCleanup({ programId, notSources, unusedResearch }: {
         <RemovableGroup
           programId={programId}
           heading={RESEARCH_HEADING}
-          note="Research saved these for statements that have since been rewritten or removed, and no lesson cites them now. They stay here until you remove them."
+          note="No longer cited by any lesson. Safe to remove."
           noun="source"
           items={unusedResearch}
         />

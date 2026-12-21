@@ -142,7 +142,7 @@ export function PracticeWorkbenchPanel({
               Make your thinking visible
             </h3>
             <p className="mt-1.5 max-w-2xl text-xs leading-6 text-text-secondary">
-              Work on the lesson assignment, get specific feedback, and revise your response. Tutor assistance is recorded with the attempt; feedback is provisional evidence, not a mastery score.
+              Draft your answer, get feedback, and revise. Tutor help is noted on the attempt.
             </p>
           </div>
           {sessionList.length > 0 && (
@@ -179,7 +179,7 @@ export function PracticeWorkbenchPanel({
           <div className="mt-4 rounded-lg border border-warning/25 bg-warning-muted/35 p-3.5">
             <p className="text-xs font-medium text-text-primary">Prepare this lesson first</p>
             <p className="mt-1 text-xs leading-5 text-text-secondary">
-              The workbench uses the lesson’s prepared prompt and frozen source versions. Preparing a lesson does not create an attempt.
+              Uses this lesson&apos;s prompt and saved sources.
             </p>
           </div>
         ) : !sessionId ? (
@@ -355,7 +355,7 @@ export function PracticeWorkbenchPanel({
                     <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Worked solution</h4>
                   </div>
                   <p className="mt-1.5 text-xs leading-5 text-text-secondary">
-                    Revealing it records substantial assistance and adds it to your ledger. You can keep writing first.
+                    Revealing the solution is noted on this attempt.
                   </p>
                   <button
                     ref={solutionTriggerRef}
@@ -376,7 +376,7 @@ export function PracticeWorkbenchPanel({
       {solutionConfirm && (
         <ConfirmDialog
           title="Reveal the worked solution?"
-          description="This will add substantial assistance to the attempt ledger. Your current response is saved first, and the solution will remain attached to this attempt."
+          description="Your draft is saved first, and revealing the solution is noted on this attempt."
           confirmLabel="Reveal solution"
           pending={busy}
           onCancel={() => {

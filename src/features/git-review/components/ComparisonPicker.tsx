@@ -110,7 +110,7 @@ export function ComparisonPicker({ repository, value = null, submitLabel, pendin
             {offersWorktree(draft, repository) && (
               <Checkbox
                 label="Include my uncommitted changes"
-                description="Reads the files on disk, not just the last commit, so you can review the branch as it stands and fix what you find before you share it."
+                description="Reads working files on disk, not just the latest commit."
                 checked={draft.includeWorktree}
                 onCheckedChange={(includeWorktree) => change({ includeWorktree })}
               />
@@ -134,7 +134,7 @@ export function ComparisonPicker({ repository, value = null, submitLabel, pendin
             <RefSelect root={root} label="To" value={draft.head} onValueChange={(head) => change({ head })} />
             <Checkbox
               label="From where the two meet"
-              description="Compares To with the commit both share with From, so what landed on From since doesn't show."
+              description="Only show changes since To branched off From."
               checked={draft.threeDot}
               onCheckedChange={(threeDot) => change({ threeDot })}
             />

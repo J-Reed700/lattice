@@ -122,7 +122,7 @@ describe('ConversationLinkedDocumentsPanel — attachments', () => {
     await userEvent.click(screen.getByRole('button', { name: /Sources in this conversation/ }));
 
     expect(
-      screen.getByText(/Attached to this chat\. Not in your library/)
+      screen.getByText(/Attached to this chat only/)
     ).toBeInTheDocument();
     // The space checkboxes belong to library documents; an attachment is in no
     // space, so offering to assign one would be a control over nothing.

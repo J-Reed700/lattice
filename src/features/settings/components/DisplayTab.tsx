@@ -180,7 +180,7 @@ export function DisplayTab() {
         )}
         <SettingsRow
           label="Iris"
-          hint="A small light in the sidebar that shows what Lattice is doing and mentions what needs a look. It never calls a model."
+          hint="Sidebar indicator for background activity."
           htmlFor="display-iris"
         >
           <Switch

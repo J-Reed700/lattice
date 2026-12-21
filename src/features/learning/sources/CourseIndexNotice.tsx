@@ -27,8 +27,8 @@ export function describeCourseIndex(status: CourseIndexStatusDto | null): string
 
 /** What indexing means for the course meanwhile, after its counts. Exported for tests. */
 export function describeIndexingMeanwhile(status: IndexingStatus): string {
-  const meanwhile = 'Search covers the whole course by its words and sharpens as passages embed; lesson preparation and verification wait until it finishes.';
-  return status.waitingTurn ? `Another course’s references are indexing first, and this course starts when they finish. ${meanwhile}` : meanwhile;
+  const meanwhile = 'Keyword search works now; lessons start once indexing finishes.';
+  return status.waitingTurn ? `Queued behind another course. ${meanwhile}` : meanwhile;
 }
 
 /** How far the course's passages are embedded: filled while counted, pulsing before. */

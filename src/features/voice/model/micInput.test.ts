@@ -107,12 +107,12 @@ describe('openMic', () => {
   it('points a denied mic at the system’s setting', async () => {
     const { environment, getUserMedia } = fakes();
     getUserMedia.mockRejectedValueOnce(namedError('NotAllowedError'));
-    await expect(openMic(handlers(), environment)).rejects.toThrow(/Privacy & security/);
+    await expect(openMic(handlers(), environment)).rejects.toThrow(/privacy settings/i);
   });
 
   it('says so where the window has no way to reach a mic', async () => {
     const { environment } = fakes();
-    await expect(openMic(handlers(), { ...environment, media: undefined })).rejects.toThrow(/can.t reach a microphone/);
+    await expect(openMic(handlers(), { ...environment, media: undefined })).rejects.toThrow(/unavailable in this window/i);
   });
 
   it('closes the mic again if the audio graph can’t be built', async () => {

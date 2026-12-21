@@ -4,12 +4,11 @@ import { MIC_CAPTURE_PROCESSOR } from './micProcessor';
 export type MicFailure = 'denied' | 'missing' | 'busy' | 'unsupported' | 'failed';
 
 const FAILURE_MESSAGES: Record<MicFailure, string> = {
-  denied:
-    'Lattice isn’t allowed to use the microphone. Turn it on in your system’s privacy settings (on Windows, Settings › Privacy & security › Microphone), then press the mic again.',
-  missing: 'No microphone was found. Connect one and press the mic again.',
-  busy: 'The system wouldn’t hand over the microphone. Another app may have it, or it may be off in your privacy settings (on Windows, Settings › Privacy & security › Microphone).',
-  unsupported: 'This window can’t reach a microphone on this computer.',
-  failed: 'The microphone couldn’t start. Press the mic to try again.',
+  denied: 'Microphone access is off. Enable it in system privacy settings, then try again.',
+  missing: 'No microphone found. Connect one and try again.',
+  busy: 'Microphone is busy or blocked. Check other apps or privacy settings.',
+  unsupported: 'Microphone is unavailable in this window.',
+  failed: 'Couldn’t start the microphone. Try again.',
 };
 
 /** Why the microphone can't be used, in words for the reader. */

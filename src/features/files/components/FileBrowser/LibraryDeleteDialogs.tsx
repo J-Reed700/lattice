@@ -26,7 +26,7 @@ export function LibraryDeleteDialogs({
       <ConfirmDialog
         isOpen={pendingDeleteDoc !== null}
         title="Delete document?"
-        message={`Delete "${pendingDeleteDoc?.fileName ?? 'this document'}"? The document and its embeddings are removed from the index.`}
+        message={`Remove "${pendingDeleteDoc?.fileName ?? 'this document'}" from your library and search index?`}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         variant="danger"
@@ -39,8 +39,8 @@ export function LibraryDeleteDialogs({
         isOpen={pendingBulkDelete !== null}
         title="Delete documents?"
         message={isDeleting
-          ? `Processed ${deleteProgress} of ${pendingBulkDelete?.count ?? 0} documents. Cancel stops after the current document finishes.`
-          : `Delete ${plural(pendingBulkDelete?.count ?? 0, 'document')}? They and their embeddings are removed from the index.`}
+          ? `Deleting ${deleteProgress} of ${pendingBulkDelete?.count ?? 0} documents…`
+          : `Remove ${plural(pendingBulkDelete?.count ?? 0, 'document')} from your library and search index?`}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         variant="danger"

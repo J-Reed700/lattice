@@ -337,7 +337,7 @@ function FileColumnView({
         )}
         {columnEdit.moved && (
           <p role="status" className="shrink-0 border-b border-border-subtle bg-warning-muted/40 px-3 py-1 text-xs text-text-primary">
-            This file changed on disk after the round was read. Refresh to read it again, so the comments follow its new lines.
+            File changed on disk. Refresh to update comments and line numbers.
           </p>
         )}
         <div className="relative min-h-0 flex-1">

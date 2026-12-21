@@ -337,7 +337,7 @@ describe('Learning Studio grounded practice workbench', () => {
     expect(screen.queryByRole('button', { name: /Review reveal choice/ })).not.toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: 'Your response' }), 'My independent response.');
     await user.click(screen.getByRole('button', { name: 'Submit response' }));
-    expect(await screen.findByText(/Evidence interpretation is uncertain/)).toBeVisible();
+    expect(await screen.findByText(/Status: uncertain/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: /^Field notes/ }));
     const reader = await screen.findByRole('complementary', { name: 'Source reader' });
     expect(await within(reader).findByText(/The full captured source/)).toBeVisible();

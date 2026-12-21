@@ -142,7 +142,7 @@ export function SearchTab() {
 
         <SettingsRow
           label="Vector storage"
-          hint="Truncation needs a model trained for it (Qwen3 Embedding); it is ignored for models that are not"
+          hint="Requires a truncation-capable model (e.g. Qwen3 Embedding)."
           htmlFor="search-vector-compression-mode"
         >
           <SettingsSelect
@@ -196,7 +196,7 @@ export function SearchTab() {
 
         <SettingsRow
           label="Document summaries"
-          hint="Summarize each document and section with the utility model so whole-document questions start from the right place. Requires a utility model and takes effect after restart."
+          hint="Summarize documents for whole-doc questions. Applies after restart."
           htmlFor="search-summary-index"
         >
           <Switch
@@ -241,7 +241,7 @@ export function SearchTab() {
 
         <SettingsRow
           label="Hybrid alpha"
-          hint="0 is keyword only, 1 is vector only"
+          hint="0 = keywords only, 1 = meaning only"
           htmlFor="search-hybrid-alpha"
         >
           <RangeStepperControl
@@ -251,7 +251,7 @@ export function SearchTab() {
             max={1}
             step={0.01}
             minLabel="Keyword"
-            maxLabel="Vector"
+            maxLabel="Meaning"
             value={hybridSearchAlpha}
             onDraftChange={(next) => setDraft('hybridSearchAlpha', next)}
             onCommit={(next) =>

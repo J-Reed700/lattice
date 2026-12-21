@@ -385,16 +385,15 @@ export function SelfHostedServerSection({
         htmlFor={ollamaModelSharedWithCloud ? undefined : 'serverModel'}
         hint={
           ollamaModelSharedWithCloud
-            ? 'Your active cloud provider holds the default chat model slot. Switch Default chat source to Auto or Self-hosted server to set a default Ollama chat model, or assign Ollama models per role in Models & Roles.'
-            : 'Type a model ID or click Test connection to discover models from the server.'
+            ? 'Managed by your cloud provider. Switch Default chat source above to pick an Ollama chat model.'
+            : 'Enter a model ID or click Test connection to load models.'
         }
         stacked={discoveredModels.length > 0 || ollamaModelSharedWithCloud}
       >
         {ollamaModelSharedWithCloud ? (
           <div className="w-full min-w-0 space-y-2">
             <p className="text-xs text-text-muted">
-              Managed by your active cloud provider ({llmSettings.provider}). Editing Ollama URL,
-              utility model, or auth here leaves your cloud model untouched.
+              Cloud provider ({llmSettings.provider}) is active; saving here won&apos;t change it.
             </p>
             {discoveredModels.length > 0 ? (
               <div
@@ -463,7 +462,7 @@ export function SelfHostedServerSection({
 
       <SettingsRow
         label="Utility model"
-        hint="Optional faster model on this server for routing and short background calls. Leave blank to reuse the chat model or your local utility assignment."
+        hint="Optional faster model for background tasks. Blank uses the chat model."
         htmlFor="serverUtilityModel"
       >
         <Input

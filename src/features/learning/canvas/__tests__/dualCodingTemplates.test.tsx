@@ -145,7 +145,7 @@ describe('DualCodingToolbar component', () => {
     expect(screen.getByText('Dual Coding')).toBeVisible();
     expect(screen.getByText('Dual Coding & Visualization rationale')).toBeVisible();
     expect(
-      screen.getByText(/Pair dense text or abstract numbers with charts, diagrams, or mental imagery/),
+      screen.getByText(/Pair key concepts with sketches or diagrams/),
     ).toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: /Concept Map/ })).toBeVisible();
@@ -254,7 +254,7 @@ describe('DualCodingToolbar component', () => {
 
     await user.click(screen.getByRole('button', { name: /Side-by-Side Lesson Text & Mermaid Preview/ }));
     expect(
-      screen.getByText(/No lesson text blocks attached to this canvas/i),
+      screen.getByText(/No lesson blocks attached/i),
     ).toBeVisible();
   });
 

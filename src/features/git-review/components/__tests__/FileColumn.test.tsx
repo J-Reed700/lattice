@@ -914,7 +914,7 @@ describe('FileColumn in Edit mode', () => {
     useEditViewStore.getState().begin();
     fileOnDisk(ROOT, PATH, 'changed on disk\n');
     column();
-    expect(screen.getByRole('status')).toHaveTextContent('This file changed on disk after the round was read');
+    expect(screen.getByRole('status')).toHaveTextContent('File changed on disk.');
     expect(useEditViewStore.getState().moved).toEqual([PATH]);
   });
 
