@@ -237,6 +237,30 @@ async fn read_stream_flushes_unterminated_final_line_before_finish_and_timings()
     assert_eq!(timings.generated_tokens, 4);
 }
 
+#[tokio::test]
+async fn a_stream_cut_inside_its_last_line_is_retried_not_refused_as_malformed() {
+    let stream = futures::stream::iter([
+        Ok::<_, std::io::Error>(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n".to_vec(),
+        ),
+        Ok(b"data: {\"choices\":[{\"delta\":{\"con".to_vec()),
+    ]);
+    let result = retry::read_stream(
+        stream,
+        ResponseBudget::default(),
+        retry::Patience {
+            first_frame: Some(Duration::from_secs(5)),
+            stall: Duration::from_secs(5),
+        },
+        |e| AppError::Network(e.to_string()),
+        &|_: String| Ok(()),
+        None,
+        &mut false,
+    )
+    .await;
+    assert!(matches!(result, Err(retry::Failure::Retry(_, None))));
+}
+
 #[test]
 fn dual_field_reasoning_proxy_does_not_duplicate_reasoning_delta() {
     let mut decoder = streaming::Decoder::for_completion();

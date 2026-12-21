@@ -22,6 +22,10 @@ const MIN_VALID_MODEL_SIZE: u64 = 10 * 1024; // 10 KB
 /// server that accepts a HEAD and never answers must not hold a start call.
 const SIZE_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Redirects followed before giving up. A host answers with one or two, so a
+/// chain this long is a loop; `reqwest` ends its own at the same count.
+const MAX_REDIRECTS: usize = 10;
+
 /// HTTP status codes that are typically transient and safe to retry.
 const RETRYABLE_HTTP_STATUSES: [u16; 8] = [408, 409, 425, 429, 500, 502, 503, 504];
 
@@ -378,7 +382,6 @@ impl DownloadEngine for HttpDownloadEngine {
         url: &str,
         auth_token: Option<&str>,
     ) -> Result<(Option<u64>, String), DownloadError> {
-        const MAX_REDIRECTS: usize = 10;
         debug!(url = %url, "Getting file size via HEAD request");
 
         let no_redirect_client = &self.no_redirect_client;

@@ -165,27 +165,15 @@ impl FunctionExecutor {
                 input.query, input.limit, input.offset
             );
             // A page past the first is the same search asked for more, with
-            // the earlier pages skipped. Over-fetch when post-filters are set
-            // so matching documents are not starved before paging.
+            // the earlier pages skipped.
             let wanted = input.offset.saturating_add(input.limit);
-            let has_filters = input
-                .file_types
-                .as_ref()
-                .is_some_and(|types| !types.is_empty())
-                || input.date_from.is_some()
-                || input.date_to.is_some();
-            let fetch_limit = if has_filters {
-                wanted.saturating_mul(4).max(wanted)
-            } else {
-                wanted
-            };
 
-            let raw_results: Vec<DocumentResult> = match input.search_mode {
+            let doc_results: Vec<DocumentResult> = match input.search_mode {
                 SearchMode::Semantic => {
                     let embedding = self.embedding_service.embed_query(&input.query).await?;
                     let results = self
                         .search_service
-                        .search_with_metadata(&embedding, fetch_limit)
+                        .search_with_metadata(&embedding, wanted)
                         .await?
                         .into_iter()
                         .filter(|r| r.score >= input.threshold)
@@ -195,7 +183,7 @@ impl FunctionExecutor {
                 }
                 SearchMode::Keyword => self
                     .bm25_service
-                    .search(&input.query, fetch_limit)
+                    .search(&input.query, wanted)
                     .await?
                     .into_iter()
                     .map(|r| self.build_document_result_from_search(r.into()))
@@ -205,7 +193,7 @@ impl FunctionExecutor {
                     let response = self
                         .hybrid_search
                         .execute_scoped(
-                            SearchRequestDto::hybrid(input.query.clone(), fetch_limit),
+                            SearchRequestDto::hybrid(input.query.clone(), wanted),
                             None,
                             None,
                         )
@@ -214,21 +202,9 @@ impl FunctionExecutor {
                 }
             };
 
-            let filtered_results: Vec<DocumentResult> = if has_filters {
-                raw_results
-                    .into_iter()
-                    .filter(|result| matches_semantic_search_filters(result, &input))
-                    .collect()
-            } else {
-                raw_results
-            };
-
-            let found = filtered_results.len();
-            let doc_results: Vec<DocumentResult> = filtered_results
-                .into_iter()
-                .skip(input.offset)
-                .take(input.limit)
-                .collect();
+            let found = doc_results.len();
+            let doc_results: Vec<DocumentResult> =
+                doc_results.into_iter().skip(input.offset).collect();
             let search_time_ms = start.elapsed().as_secs_f64() * 1000.0;
             let documents = Self::build_document_evidence(&doc_results);
 
@@ -238,7 +214,7 @@ impl FunctionExecutor {
                 total_found: doc_results.len(),
                 search_time_ms,
                 query: input.query,
-                next_offset: (found > wanted || (!has_filters && found >= wanted)).then_some(wanted),
+                next_offset: (found >= wanted).then_some(wanted),
             };
 
             info!(
@@ -248,99 +224,5 @@ impl FunctionExecutor {
 
             Ok(FunctionResult::success(serde_json::to_value(output)?))
         }) // Box::pin handle_semantic_search
-    }
-}
-
-fn result_extension(result: &DocumentResult) -> Option<&str> {
-    std::path::Path::new(&result.file_path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .or_else(|| {
-            std::path::Path::new(&result.filename)
-                .extension()
-                .and_then(|ext| ext.to_str())
-        })
-}
-
-fn matches_semantic_search_filters(result: &DocumentResult, input: &SemanticSearchInput) -> bool {
-    if let Some(types) = input.file_types.as_ref().filter(|types| !types.is_empty()) {
-        let matched = result_extension(result).is_some_and(|actual| {
-            types
-                .iter()
-                .any(|ext| actual.eq_ignore_ascii_case(ext.trim().trim_start_matches('.')))
-        });
-        if !matched {
-            return false;
-        }
-    }
-    if input
-        .date_from
-        .as_ref()
-        .is_some_and(|date_from| result.modified_at < *date_from)
-    {
-        return false;
-    }
-    if input
-        .date_to
-        .as_ref()
-        .is_some_and(|date_to| result.modified_at > *date_to)
-    {
-        return false;
-    }
-    true
-}
-
-#[cfg(test)]
-mod filter_tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    fn doc(filename: &str, path: &str, modified_at: chrono::DateTime<Utc>) -> DocumentResult {
-        DocumentResult {
-            document_id: filename.to_string(),
-            filename: filename.to_string(),
-            file_path: path.to_string(),
-            mime_type: "application/octet-stream".to_string(),
-            score: 0.8,
-            snippet: "body".to_string(),
-            chunk_index: Some(0),
-            chunk_id: Some("c1".to_string()),
-            modified_at,
-            size_bytes: 100,
-        }
-    }
-
-    #[test]
-    fn filters_by_file_types_and_date_bounds() {
-        let old_pdf = doc(
-            "old.pdf",
-            "/docs/old.pdf",
-            Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap(),
-        );
-        let new_pdf = doc(
-            "new.pdf",
-            "/docs/new.pdf",
-            Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap(),
-        );
-        let new_md = doc(
-            "new.md",
-            "/docs/new.md",
-            Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap(),
-        );
-
-        let input = SemanticSearchInput {
-            query: "test".to_string(),
-            limit: 10,
-            offset: 0,
-            threshold: 0.3,
-            search_mode: SearchMode::Hybrid,
-            file_types: Some(vec![".PDF".to_string()]),
-            date_from: Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
-            date_to: Some(Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap()),
-        };
-
-        assert!(!matches_semantic_search_filters(&old_pdf, &input));
-        assert!(matches_semantic_search_filters(&new_pdf, &input));
-        assert!(!matches_semantic_search_filters(&new_md, &input));
     }
 }

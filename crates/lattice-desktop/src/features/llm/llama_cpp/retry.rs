@@ -615,7 +615,13 @@ where
             .map_err(|error| match decoder.take_server_failure() {
                 Some(failure) => Failure::Server(failure),
                 None if decoder.repetition_loop() => Failure::RepetitionLoop(error),
-                None => Failure::Permanent(error),
+                None if matches!(error, AppError::AnswerOverBudget(_)) => Failure::Permanent(error),
+                // The stream was cut inside its last line, so what is wrong is
+                // the missing end, which `finish` reports.
+                None => match decoder.finish() {
+                    Err(cut_short) => Failure::Retry(cut_short, None),
+                    Ok(()) => Failure::Permanent(error),
+                },
             })?;
     for text in trailing_deltas {
         *emitted = true;

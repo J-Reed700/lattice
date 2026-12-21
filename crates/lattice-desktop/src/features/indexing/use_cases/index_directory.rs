@@ -17,7 +17,6 @@ use crate::features::indexing::dto::{
 };
 use crate::features::indexing::engine::IndexingState;
 use crate::features::indexing::use_cases::index_file::IndexFileUseCase;
-use lattice_core::application::ports::SettingsRepositoryPort;
 use lattice_core::shared::error::{AppError, Result};
 
 /// Index directory use case.
@@ -31,7 +30,6 @@ use lattice_core::shared::error::{AppError, Result};
 pub struct IndexDirectoryUseCase {
     index_file_use_case: Arc<IndexFileUseCase>,
     indexing_state: Arc<IndexingState>,
-    settings_repo: Option<Arc<dyn SettingsRepositoryPort>>,
 }
 
 impl IndexDirectoryUseCase {
@@ -43,22 +41,11 @@ impl IndexDirectoryUseCase {
         Self {
             index_file_use_case,
             indexing_state,
-            settings_repo: None,
         }
     }
 
-    /// Attach a settings repository so `settings.indexing.exclude_patterns`
-    /// are honored during directory discovery.
-    #[must_use]
-    pub fn with_settings_repository(
-        mut self,
-        settings_repo: Arc<dyn SettingsRepositoryPort>,
-    ) -> Self {
-        self.settings_repo = Some(settings_repo);
-        self
-    }
-
-    /// Execute directory indexing.
+    /// Execute directory indexing, skipping what `exclude_patterns`
+    /// (`settings.indexing.exclude_patterns`) match.
     ///
     /// # Errors
     ///
@@ -70,24 +57,6 @@ impl IndexDirectoryUseCase {
     /// Note: Individual file failures are collected in the response,
     /// not returned as errors (allows partial success).
     pub async fn execute(
-        &self,
-        request: IndexDirectoryRequestDto,
-    ) -> Result<IndexDirectoryResponseDto> {
-        let exclude_patterns = match &self.settings_repo {
-            Some(repo) => repo
-                .get_all()
-                .await
-                .map(|settings| settings.indexing.exclude_patterns)
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
-        self.execute_with_exclude_patterns(request, exclude_patterns)
-            .await
-    }
-
-    /// Execute directory indexing applying explicit `exclude_patterns`
-    /// (typically from `settings.indexing.exclude_patterns`).
-    pub async fn execute_with_exclude_patterns(
         &self,
         request: IndexDirectoryRequestDto,
         exclude_patterns: Vec<String>,

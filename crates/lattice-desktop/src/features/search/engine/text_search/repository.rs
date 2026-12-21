@@ -137,9 +137,6 @@ pub(super) async fn clear_chunk_indexes(db: &Database) -> Result<()> {
     sqlx::query("DELETE FROM chunks_trigram")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM chunk_fts_rowids")
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     Ok(())
 }

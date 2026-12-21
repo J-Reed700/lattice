@@ -11,11 +11,12 @@
 //! - **DB Model** (defined in repository) - Anemic struct for database persistence
 //! - **Mapper** - Converts between the two
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::document::{
     Category, Document as DomainDocument, DocumentStatus, Language, StoredDocument,
 };
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::types::{DocumentId, ValidatedFilePath};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -105,18 +106,12 @@ impl DocumentMapper {
 
         // Accept RFC3339, SQLite CURRENT_TIMESTAMP, and legacy Unix epoch seconds.
         let parse_timestamp = |ts: &str| -> Result<DateTime<Utc>> {
-            if let Ok(dt) = DateTime::parse_from_rfc3339(ts) {
-                return Ok(dt.with_timezone(&Utc));
-            }
-            if let Ok(naive) = NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") {
-                return Ok(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
-            }
-            if let Ok(secs) = ts.parse::<i64>() {
-                if let Some(dt) = DateTime::from_timestamp(secs, 0) {
-                    return Ok(dt);
-                }
-            }
-            Err(AppError::InvalidData(format!("Invalid timestamp: {ts}")))
+            parse_db_timestamp(ts).or_else(|error| {
+                ts.parse::<i64>()
+                    .ok()
+                    .and_then(|secs| DateTime::from_timestamp(secs, 0))
+                    .ok_or(AppError::InvalidData(error))
+            })
         };
 
         // Parse timestamps with nanosecond precision handling

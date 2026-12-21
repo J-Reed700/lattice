@@ -1,12 +1,13 @@
 //! Maps between database models and domain entities for conversations, their
 //! messages and document references.
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::conversation::{
     ChatModelChoice, CompactionRecord, Conversation, ConversationMessage, DocumentReference,
     MessageRole,
 };
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::types::ConversationId;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -117,18 +118,6 @@ impl ConversationRowMapper {
     }
 }
 
-fn parse_db_timestamp(value: &str, field: &str) -> Result<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
-        return Ok(dt.with_timezone(&Utc));
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
-        return Ok(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
-    }
-    Err(AppError::InvalidData(format!(
-        "Invalid {field} timestamp: {value}"
-    )))
-}
-
 /// Mapper for ConversationMessage entity and database model.
 pub struct ConversationMessageMapper;
 
@@ -141,7 +130,8 @@ impl ConversationMessageMapper {
     /// - `AppError::InvalidData` if conversation ID is invalid
     /// - `AppError::InvalidInput` if message role is invalid
     pub fn to_entity(model: &ConversationMessageModel) -> Result<ConversationMessage> {
-        let created_at = parse_db_timestamp(&model.created_at, "created_at")?;
+        let created_at = parse_db_timestamp(&model.created_at)
+            .map_err(|e| AppError::InvalidData(format!("Invalid created_at timestamp: {e}")))?;
 
         let conversation_id = ConversationId::from_str(&model.conversation_id)?;
         let role = MessageRole::from_str(&model.role)?;
@@ -405,7 +395,10 @@ mod tests {
         };
 
         let converted = ConversationMessageMapper::to_entity(&model).unwrap();
-        assert_eq!(converted.created_at.to_rfc3339(), "2026-01-02T03:04:05+00:00");
+        assert_eq!(
+            converted.created_at.to_rfc3339(),
+            "2026-01-02T03:04:05+00:00"
+        );
     }
 
     #[test]

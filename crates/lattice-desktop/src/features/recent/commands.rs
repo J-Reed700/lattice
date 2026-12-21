@@ -12,16 +12,9 @@ use tauri::State;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum RecentDocumentOperation {
-    Track {
-        document_id: String,
-    },
-    GetRecent {
-        limit: usize,
-    },
-    Clear {
-        #[serde(default)]
-        before_date: Option<String>,
-    },
+    Track { document_id: String },
+    GetRecent { limit: usize },
+    Clear,
 }
 
 #[derive(Debug, Serialize)]
@@ -29,7 +22,7 @@ pub enum RecentDocumentOperation {
 pub enum RecentDocumentResponse {
     Tracked,
     Documents(Vec<RecentDocument>),
-    Cleared { cleared_count: usize },
+    Cleared,
 }
 
 /// Unified dispatcher for recent document operations (track/getRecent/clear)
@@ -60,11 +53,9 @@ pub async fn recent_document_operation(
             let docs = get_recent_documents_internal(limit, repository.as_ref()).await?;
             Ok(RecentDocumentResponse::Documents(docs))
         }
-        RecentDocumentOperation::Clear { before_date } => {
-            let cleared_count =
-                clear_recent_documents_internal(before_date.as_deref(), repository.as_ref())
-                    .await?;
-            Ok(RecentDocumentResponse::Cleared { cleared_count })
+        RecentDocumentOperation::Clear => {
+            clear_recent_documents_internal(repository.as_ref()).await?;
+            Ok(RecentDocumentResponse::Cleared)
         }
     }
 }
@@ -138,21 +129,18 @@ async fn get_recent_documents_internal(
 /// # Architecture
 ///
 /// Thin controller delegating to `clear_recent_documents_internal`
-pub async fn clear_recent_documents(
-    before_date: Option<String>,
-    container: State<'_, Container>,
-) -> Result<usize, AppError> {
+pub async fn clear_recent_documents(container: State<'_, Container>) -> Result<(), AppError> {
     let repository = container.recent_documents_repository();
-    clear_recent_documents_internal(before_date.as_deref(), repository.as_ref())
+    clear_recent_documents_internal(repository.as_ref())
         .await
         .map_err(|e| AppError::Other(format!("Failed to clear recent documents: {}", e)))
 }
 
 async fn clear_recent_documents_internal(
-    before_date: Option<&str>,
     repository: &dyn RecentDocumentsRepositoryPort,
-) -> Result<usize> {
-    repository.clear_recent_history(before_date).await
+) -> Result<()> {
+    repository.clear_recent_history(None).await?;
+    Ok(())
 }
 
 // `list_all_documents` lives in document_list.rs, which returns the full
@@ -160,41 +148,6 @@ async fn clear_recent_documents_internal(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use async_trait::async_trait;
-    use lattice_core::application::contracts::recent_documents::RecentDocumentRecord;
-    use std::sync::Mutex;
 
-    struct RecordingRecentRepo {
-        last_before_date: Mutex<Option<Option<String>>>,
-    }
-
-    #[async_trait]
-    impl RecentDocumentsRepositoryPort for RecordingRecentRepo {
-        async fn track_access(&self, _document_id: &str) -> Result<()> {
-            Ok(())
-        }
-        async fn get_recent_documents(&self, _limit: usize) -> Result<Vec<RecentDocumentRecord>> {
-            Ok(Vec::new())
-        }
-        async fn clear_recent_history(&self, before_date: Option<&str>) -> Result<usize> {
-            *self.last_before_date.lock().unwrap() = Some(before_date.map(str::to_owned));
-            Ok(3)
-        }
-    }
-
-    #[tokio::test]
-    async fn clear_recent_documents_internal_forwards_before_date() {
-        let repo = RecordingRecentRepo {
-            last_before_date: Mutex::new(None),
-        };
-        let cleared = clear_recent_documents_internal(Some("2026-01-01T00:00:00Z"), &repo)
-            .await
-            .unwrap();
-        assert_eq!(cleared, 3);
-        assert_eq!(
-            *repo.last_before_date.lock().unwrap(),
-            Some(Some("2026-01-01T00:00:00Z".to_string()))
-        );
-    }
+    // Tests would go here - integration tests with test database
 }

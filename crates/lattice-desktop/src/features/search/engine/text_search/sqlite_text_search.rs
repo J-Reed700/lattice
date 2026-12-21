@@ -261,10 +261,6 @@ mod tests {
             "CREATE TABLE text_chunks(id TEXT, document_id TEXT, content TEXT);
              CREATE TABLE documents(id TEXT, owner_conversation_id TEXT);
              CREATE TABLE document_space_memberships(document_id TEXT, space_id TEXT);
-             CREATE TABLE chunk_fts_rowids(
-                fts_rowid INTEGER PRIMARY KEY,
-                chunk_id TEXT NOT NULL UNIQUE
-             );
              CREATE VIRTUAL TABLE chunks_fts USING fts5(
                 chunk_id UNINDEXED, content,
                 tokenize='porter unicode61 remove_diacritics 2');
@@ -275,13 +271,8 @@ mod tests {
                 ('b','doc-b','日本語サポート時間。担当チームは月曜日から金曜日まで対応します。'),
                 ('c','doc-c','Политика хранения резервных копий'),
                 ('d','doc-d','El horario de atención en español incluye los sábados');
-             INSERT INTO chunk_fts_rowids(chunk_id) SELECT id FROM text_chunks;
-             INSERT INTO chunks_fts(rowid, chunk_id, content)
-                SELECT m.fts_rowid, c.id, c.content
-                FROM text_chunks c JOIN chunk_fts_rowids m ON m.chunk_id = c.id;
-             INSERT INTO chunks_trigram(rowid, chunk_id, content)
-                SELECT m.fts_rowid, c.id, c.content
-                FROM text_chunks c JOIN chunk_fts_rowids m ON m.chunk_id = c.id;",
+             INSERT INTO chunks_fts SELECT id, content FROM text_chunks;
+             INSERT INTO chunks_trigram SELECT id, content FROM text_chunks;",
         )
         .execute(&pool)
         .await
@@ -400,11 +391,6 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-        let rowid_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunk_fts_rowids")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(rowid_rows, 0);
     }
 
     #[tokio::test]

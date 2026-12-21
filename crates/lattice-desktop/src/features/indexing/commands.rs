@@ -319,17 +319,13 @@ pub async fn index_directory_impl(
     }
 
     // 3. Execute use case with configured exclude patterns
-    let exclude_patterns = container
-        .settings_repository()
-        .get_all()
-        .await
-        .map(|settings| settings.indexing.exclude_patterns)
-        .unwrap_or_default();
+    // Indexing without them would read files the user asked to leave out.
+    let exclude_patterns = match container.settings_repository().get_all().await {
+        Ok(settings) => settings.indexing.exclude_patterns,
+        Err(e) => return ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
+    };
     let use_case = container.index_directory_use_case();
-    match use_case
-        .execute_with_exclude_patterns(request, exclude_patterns)
-        .await
-    {
+    match use_case.execute(request, exclude_patterns).await {
         Ok(response) => {
             if let Some(space_id) = requested_space_id.as_deref() {
                 if let Err(e) = assign_document_memberships(

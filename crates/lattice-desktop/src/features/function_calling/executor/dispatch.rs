@@ -5,23 +5,16 @@
 //! arguments.
 
 use super::FunctionExecutor;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
-use lattice_core::application::contracts::tools::builtin;
+use chrono::{DateTime, Utc};
+use lattice_core::application::contracts::tools::{builtin, normalize_date_filters};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 
 /// Providers `web_search` offered once and no longer does.
 const RETIRED_SEARCH_PROVIDERS: [&str; 2] = ["bing", "bing_html"];
 
 impl FunctionExecutor {
     pub(super) fn parse_datetime(value: &str) -> Option<DateTime<Utc>> {
-        if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
-            return Some(parsed.with_timezone(&Utc));
-        }
-
-        NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S"))
-            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f"))
-            .ok()
-            .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
+        parse_db_timestamp(value).ok()
     }
 
     /// Normalize tool date filters to RFC3339 to satisfy JSON schema validation.
@@ -48,8 +41,7 @@ impl FunctionExecutor {
             return normalized;
         };
 
-        Self::normalize_datetime_filter(object, "date_from", false);
-        Self::normalize_datetime_filter(object, "date_to", true);
+        normalize_date_filters(object);
 
         normalized
     }
@@ -130,51 +122,5 @@ impl FunctionExecutor {
             });
         }
         cleaned
-    }
-
-    fn normalize_datetime_filter(
-        object: &mut serde_json::Map<String, serde_json::Value>,
-        key: &str,
-        end_of_day: bool,
-    ) {
-        let Some(raw_value) = object
-            .get(key)
-            .and_then(|value| value.as_str())
-            .map(str::trim)
-            .map(str::to_owned)
-        else {
-            return;
-        };
-
-        if raw_value.is_empty() {
-            object.remove(key);
-            return;
-        }
-
-        if let Some(parsed) = Self::parse_datetime(raw_value.as_str()) {
-            object.insert(
-                key.to_string(),
-                serde_json::Value::String(parsed.to_rfc3339()),
-            );
-            return;
-        }
-
-        let Ok(date_only) = NaiveDate::parse_from_str(raw_value.as_str(), "%Y-%m-%d") else {
-            return;
-        };
-
-        let naive_dt = if end_of_day {
-            date_only.and_hms_opt(23, 59, 59)
-        } else {
-            date_only.and_hms_opt(0, 0, 0)
-        };
-
-        if let Some(naive) = naive_dt {
-            let datetime = DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc);
-            object.insert(
-                key.to_string(),
-                serde_json::Value::String(datetime.to_rfc3339()),
-            );
-        }
     }
 }

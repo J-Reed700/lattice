@@ -1,7 +1,7 @@
 //! The HTTP transfer: ranged requests, retries, resume, and the checksum check.
 use super::{
     may_forward_authorization, parse_content_range, resolve_redirect_location, DownloadEngine,
-    DownloadResult, HttpDownloadEngine, ProgressCallback,
+    DownloadResult, HttpDownloadEngine, ProgressCallback, MAX_REDIRECTS,
 };
 use lattice_core::domain::download::DownloadError;
 use lattice_core::shared::error::WithCauses;
@@ -106,7 +106,7 @@ impl HttpDownloadEngine {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(super) async fn download_with_retry(
         &self,
         url: &str,
@@ -142,6 +142,8 @@ impl HttpDownloadEngine {
         // Remote model hosts occasionally terminate long streams mid-transfer.
         // A few extra resume attempts drastically improves completion rates.
         const MAX_RETRIES: u32 = 6;
+        // A signed URL can expire during a long download, so it is renewed. When
+        // fresh ones are refused too, the account may not have the file.
         const MAX_RE_RESOLVE_ATTEMPTS: u32 = 2;
         const BACKOFF_DELAYS: [u64; 5] = [1, 2, 4, 8, 12];
 
@@ -280,7 +282,6 @@ impl HttpDownloadEngine {
         auth_token: Option<&String>,
         if_range_etag: Option<&str>,
     ) -> Result<Response, DownloadError> {
-        const MAX_REDIRECTS: usize = 10;
         let mut current_url = url.to_string();
 
         for hop in 0..=MAX_REDIRECTS {
@@ -443,8 +444,7 @@ impl HttpDownloadEngine {
         let total_bytes = expected_total_bytes;
         let content_range_start =
             parse_content_range(response.headers()).map(|(start, _, _)| start);
-        let resume_offset =
-            Self::resolved_resume_offset(resume_from, status, content_range_start)?;
+        let resume_offset = Self::resolved_resume_offset(resume_from, status, content_range_start)?;
 
         if resume_from.is_some() && resume_offset == 0 && status.is_success() {
             warn!(

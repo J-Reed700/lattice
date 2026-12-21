@@ -416,13 +416,16 @@ fn claude_uses_manual_thinking(model: &str) -> bool {
 /// Of the models that think against a budget only Opus 4.5 does; the others
 /// reject it with HTTP 400.
 fn claude_supports_output_effort(model: &str) -> bool {
-    !claude_uses_manual_thinking(model)
-        || claude_family_version(model) == Some(("opus", 4, 5))
+    !claude_uses_manual_thinking(model) || claude_family_version(model) == Some(("opus", 4, 5))
 }
 
 /// Picks a valid manual thinking `budget_tokens` satisfying Anthropic's
 /// `1024 <= budget_tokens < max_tokens` contract, or `None` when `max_tokens`
 /// leaves no room for thinking.
+///
+/// Thinking is paid for out of `max_tokens`, so at least a quarter of it is
+/// kept for the answer. Anthropic publishes no budget for an effort level; the
+/// tiers are ours, each a target to spend, so that a lower effort costs less.
 fn manual_thinking_budget(max_tokens: u32, effort: Option<&str>) -> Option<u32> {
     const MIN_BUDGET: u32 = 1024;
     if max_tokens <= MIN_BUDGET {
@@ -507,7 +510,9 @@ fn messages(input: &[CompletionInput]) -> Result<(Vec<String>, Vec<Value>)> {
     for item in input {
         match item {
             CompletionInput::Native { value } => messages.push(value.clone()),
-            CompletionInput::Message { role, content } if role == "system" || role == "developer" => {
+            CompletionInput::Message { role, content }
+                if role == "system" || role == "developer" =>
+            {
                 system.push(content.clone())
             }
             CompletionInput::Message { role, content } => {

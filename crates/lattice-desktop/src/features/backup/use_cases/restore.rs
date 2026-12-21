@@ -33,7 +33,7 @@ impl RestoreBackupUseCase {
 
         Ok(RestoreBackupResultDto {
             success: true,
-            restored_count: 1,
+            restored_count: 0,
             message: Some("Backup restored successfully".to_string()),
         })
     }
@@ -153,7 +153,7 @@ mod tests {
         assert!(result.is_ok());
         let result = result.unwrap();
         assert!(result.success);
-        assert_eq!(result.restored_count, 1);
+        assert_eq!(result.restored_count, 0);
         assert_eq!(
             result.message,
             Some("Backup restored successfully".to_string())

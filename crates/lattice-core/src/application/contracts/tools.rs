@@ -3,10 +3,12 @@
 
 pub mod builtin;
 mod calls;
+mod date_filters;
 mod dto;
 pub mod explorer;
 
 pub use calls::{FunctionCall, FunctionResult, RegistryStats, ToolDefinition};
+pub use date_filters::normalize_date_filters;
 pub use dto::{
     AttachmentItem, CustomQueryToolInput, CustomQueryToolOutput, DocumentEvidence,
     DocumentEvidenceMatch, DocumentListItem, DocumentMetadata, DocumentResult,
