@@ -826,10 +826,12 @@ impl Answer {
         }
         for call in chunk.message.tool_calls.into_iter().flatten() {
             emitted_token = true;
-            let index = call
-                .function
-                .index
-                .unwrap_or_else(|| self.tool_calls.keys().next_back().map_or(0, |k| k + 1));
+            let index = call.function.index.unwrap_or_else(|| {
+                self.tool_calls
+                    .keys()
+                    .next_back()
+                    .map_or(0, |k| k.saturating_add(1))
+            });
             if !self.tool_calls.contains_key(&index) {
                 self.budget.check_tool_calls(self.tool_calls.len() + 1)?;
             }

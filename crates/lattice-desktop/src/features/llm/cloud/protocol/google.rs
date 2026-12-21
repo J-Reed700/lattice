@@ -519,8 +519,9 @@ fn is_google_hard_quota_exhausted(reply: &Value) -> bool {
 fn has_zero_limit_phrase(lower: &str) -> bool {
     let mut rest = lower;
     while let Some((_, after)) = rest.split_once("limit: 0") {
-        let next_is_digit = after.as_bytes().first().is_some_and(u8::is_ascii_digit);
-        if !next_is_digit {
+        // "limit: 0.5" and "limit: 05" are not zero; "limit: 0." ends a sentence.
+        let fraction = after.strip_prefix('.').unwrap_or(after);
+        if !fraction.starts_with(|next: char| next.is_ascii_digit()) {
             return true;
         }
         rest = after;

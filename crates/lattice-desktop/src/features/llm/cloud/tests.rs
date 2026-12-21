@@ -1444,6 +1444,59 @@ fn non_thinking_sampling_applies_only_to_non_thinking_cloud_models() {
     assert!(google_on.get("top_p").is_none(), "{google_on}");
 }
 
+/// The request a model gets with thinking on and this effort asked for.
+fn claude_body(model: &str, effort: &str) -> serde_json::Value {
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Anthropic,
+        model: model.into(),
+        max_tokens: 16_000,
+        context_window: 200_000,
+        ..Default::default()
+    };
+    CloudLlm::new(&settings, "test".into(), Some(settings.max_tokens))
+        .unwrap()
+        .uncut_body(
+            &legacy::completion(legacy::Completion {
+                thinking: ThinkingMode::On,
+                include_reasoning: true,
+                reasoning_effort: Some(effort.into()),
+                ..Default::default()
+            }),
+            false,
+        )
+        .unwrap()
+}
+
+#[test]
+fn claude_models_from_before_thinking_are_asked_for_neither_it_nor_effort() {
+    for model in [
+        "claude-3-haiku-20240307",
+        "claude-3-opus-20240229",
+        "claude-3-5-sonnet-20241022",
+    ] {
+        let body = claude_body(model, "high");
+        assert!(body.get("thinking").is_none(), "{model}: {body}");
+        assert!(body.get("output_config").is_none(), "{model}: {body}");
+    }
+}
+
+#[test]
+fn claude_effort_is_lowered_to_what_the_model_takes() {
+    for (model, asked, sent) in [
+        ("claude-opus-4-5-20251101", "max", "high"),
+        ("claude-opus-4-5-20251101", "xhigh", "high"),
+        ("claude-opus-4-6", "xhigh", "high"),
+        ("claude-opus-4-6", "max", "max"),
+        ("claude-opus-4-7", "xhigh", "xhigh"),
+    ] {
+        let body = claude_body(model, asked);
+        assert_eq!(
+            body["output_config"]["effort"], sent,
+            "{model} asked for {asked}: {body}"
+        );
+    }
+}
+
 #[test]
 fn anthropic_claude_4_5_uses_a_thinking_budget_and_sends_effort_only_to_opus() {
     use crate::features::llm::fitting::PromptMeasure;

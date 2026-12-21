@@ -615,12 +615,12 @@ where
             .map_err(|error| match decoder.take_server_failure() {
                 Some(failure) => Failure::Server(failure),
                 None if decoder.repetition_loop() => Failure::RepetitionLoop(error),
-                None if matches!(error, AppError::AnswerOverBudget(_)) => Failure::Permanent(error),
                 // The stream was cut inside its last line, so what is wrong is
-                // the missing end, which `finish` reports.
+                // the missing end, which `finish` reports. A whole line that is
+                // refused is as wrong as it would be anywhere else.
                 None => match decoder.finish() {
-                    Err(cut_short) => Failure::Retry(cut_short, None),
-                    Ok(()) => Failure::Permanent(error),
+                    Err(cut_short) if decoder.line_cut_short() => Failure::Retry(cut_short, None),
+                    _ => Failure::Permanent(error),
                 },
             })?;
     for text in trailing_deltas {

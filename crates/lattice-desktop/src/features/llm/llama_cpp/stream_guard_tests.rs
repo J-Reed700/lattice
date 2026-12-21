@@ -261,6 +261,29 @@ async fn a_stream_cut_inside_its_last_line_is_retried_not_refused_as_malformed()
     assert!(matches!(result, Err(retry::Failure::Retry(_, None))));
 }
 
+/// Only a line cut short is worth another try: a whole one the decoder refuses
+/// would be refused again.
+#[tokio::test]
+async fn a_whole_last_line_that_is_refused_is_not_retried() {
+    let stream = futures::stream::iter([Ok::<_, std::io::Error>(
+        b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}".to_vec(),
+    )]);
+    let result = retry::read_stream(
+        stream,
+        ResponseBudget::default(),
+        retry::Patience {
+            first_frame: Some(Duration::from_secs(5)),
+            stall: Duration::from_secs(5),
+        },
+        |e| AppError::Network(e.to_string()),
+        &|_: String| Ok(()),
+        None,
+        &mut false,
+    )
+    .await;
+    assert!(matches!(result, Err(retry::Failure::Permanent(_))));
+}
+
 #[test]
 fn dual_field_reasoning_proxy_does_not_duplicate_reasoning_delta() {
     let mut decoder = streaming::Decoder::for_completion();

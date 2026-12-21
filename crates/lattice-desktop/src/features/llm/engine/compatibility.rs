@@ -362,7 +362,9 @@ fn may_forward_compatibility_auth(source: &str, target: &str) -> bool {
     };
     match (source.host_str(), target.host_str()) {
         (Some(source_host), Some(target_host)) => {
-            is_exact_hf_hub(source_host) && is_exact_hf_hub(target_host)
+            is_exact_hf_hub(source_host)
+                && is_exact_hf_hub(target_host)
+                && source.port_or_known_default() == target.port_or_known_default()
         }
         _ => false,
     }

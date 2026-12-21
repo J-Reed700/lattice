@@ -83,6 +83,7 @@ impl CompletionProtocol for Anthropic {
         // allows that; elsewhere it thinks at the lowest effort.
         let turned_off = effort == Some("none") && !asked && claude_thinking_off(model).is_some();
         let thinks = !turned_off
+            && claude_can_think(model)
             && (claude_thinks_unasked(model)
                 || asked
                 || effort.is_some_and(|effort| effort != "none"));
@@ -146,9 +147,7 @@ impl CompletionProtocol for Anthropic {
             }
         }
         if let Some(effort) = effort.filter(|_| claude_supports_output_effort(model)) {
-            // Anthropic has no "none" effort of its own, so the answer
-            // itself is held at the lowest setting instead.
-            let effort = if effort == "none" { "low" } else { effort };
+            let effort = claude_effort(model, effort);
             set_field(&mut body, "output_config", json!({"effort":effort}))?;
         }
         if !request.tools().is_empty() {
@@ -384,7 +383,7 @@ fn claude_thinking_off(model: &str) -> Option<Value> {
 
 /// Parses `(family, major, minor)` from Anthropic model IDs such as
 /// `claude-sonnet-4-5-20250929`, `claude-opus-4-6`, `claude-sonnet-4-20250514`,
-/// `claude-opus-5-5`, or `claude-3-7-sonnet-20250219`.
+/// `claude-opus-5-5`, `claude-3-7-sonnet-20250219`, or `claude-3-haiku-20240307`.
 fn claude_family_version(model: &str) -> Option<(&str, u32, u32)> {
     let parts: Vec<&str> = model.strip_prefix("claude-")?.split('-').collect();
     let is_ver = |part: &str| {
@@ -397,6 +396,11 @@ fn claude_family_version(model: &str) -> Option<(&str, u32, u32)> {
             return Some((family, major, minor));
         }
     }
+    if let [first, family, ..] = parts.as_slice() {
+        if is_ver(first) && !is_ver(family) {
+            return Some((family, first.parse().ok()?, 0));
+        }
+    }
     let [family, rest @ ..] = parts.as_slice() else {
         return None;
     };
@@ -404,6 +408,12 @@ fn claude_family_version(model: &str) -> Option<(&str, u32, u32)> {
     let major = nums.next()?.parse().ok()?;
     let minor = nums.next().and_then(|part| part.parse().ok()).unwrap_or(0);
     Some((family, major, minor))
+}
+
+/// Whether the model can think at all: extended thinking arrived with Claude
+/// 3.7, and an earlier model answers any `thinking` block with a 400.
+fn claude_can_think(model: &str) -> bool {
+    claude_family_version(model).is_none_or(|(_, major, minor)| (major, minor) >= (3, 7))
 }
 
 /// Claude 4.5 and earlier extended-thinking models reject `type: "adaptive"`
@@ -417,6 +427,19 @@ fn claude_uses_manual_thinking(model: &str) -> bool {
 /// reject it with HTTP 400.
 fn claude_supports_output_effort(model: &str) -> bool {
     !claude_uses_manual_thinking(model) || claude_family_version(model) == Some(("opus", 4, 5))
+}
+
+/// The effort to send for the one asked: a level the model refuses with a 400
+/// becomes the nearest one it takes. Opus 4.5 stops at `high`, and the 4.6
+/// models take `max` but not `xhigh`. Anthropic has no `none` of its own, so
+/// the answer itself is held at the lowest level instead.
+fn claude_effort<'a>(model: &str, asked: &'a str) -> &'a str {
+    let version = claude_family_version(model).map(|(_, major, minor)| (major, minor));
+    match (asked, version) {
+        ("none", _) => "low",
+        ("max" | "xhigh", Some((4, 5))) | ("xhigh", Some((4, 6))) => "high",
+        _ => asked,
+    }
 }
 
 /// Picks a valid manual thinking `budget_tokens` satisfying Anthropic's
@@ -436,7 +459,7 @@ fn manual_thinking_budget(max_tokens: u32, effort: Option<&str>) -> Option<u32> 
     let target = match effort {
         Some("low") => 2_048,
         Some("medium") => 8_192,
-        Some("high") | Some("max") => 16_384,
+        Some("high" | "xhigh" | "max") => 16_384,
         _ => (max_tokens / 2).min(10_000),
     };
     Some(target.clamp(MIN_BUDGET, upper))

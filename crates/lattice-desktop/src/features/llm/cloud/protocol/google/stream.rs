@@ -114,12 +114,18 @@ impl EventDecoder for Events {
                             None => true,
                         };
                         if start_new {
-                            self.tool_calls.keys().next_back().map_or(0, |k| k + 1)
+                            self.tool_calls
+                                .keys()
+                                .next_back()
+                                .map_or(0, |k| k.saturating_add(1))
                         } else {
                             active_idx
                         }
                     } else {
-                        self.tool_calls.keys().next_back().map_or(0, |k| k + 1)
+                        self.tool_calls
+                            .keys()
+                            .next_back()
+                            .map_or(0, |k| k.saturating_add(1))
                     };
                     self.last_tool_index = Some(index);
                     let draft = self.tool_calls.entry(index).or_default();
