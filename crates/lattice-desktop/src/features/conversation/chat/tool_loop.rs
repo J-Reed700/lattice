@@ -822,9 +822,10 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
 
-/// The same, when the model repeated identical tool calls without new progress.
+/// The same, when the model kept making a call that brought back the same
+/// result.
 pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
-    "\n\n_(Stopped here: the model repeated the same tool call before it finished — rewording the question or saying \"continue\" may help.)_";
+    "\n\n_(Stopped here: the model kept repeating a tool call that brought back the same result — rewording the question or saying \"continue\" may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.

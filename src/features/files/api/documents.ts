@@ -255,12 +255,7 @@ export const documentApi = {
       documentIds,
     }),
 
-  /**
-   * Gets comprehensive statistics about indexed content.
-   * Includes total documents, total size, file type breakdown, and more.
-   *
-   * @returns IndexingStats object with counts and metrics
-   */
+  /** Returns document counts, total size, and file-type breakdown for the library. */
   getIndexingStats: async (): Promise<ApiResult<IndexingStats>> => {
     const result = await apiCall('get_indexing_stats');
     if (!result.ok) {

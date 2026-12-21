@@ -16,13 +16,13 @@ Screenshots from the desktop app (dark theme). Click any image to view it at ful
 | **Journal** | **Explorer** |
 | [![Journal with pages, sidebar conversations, and synthesis tools](docs/screenshots/journal.png)](docs/screenshots/journal.png) | [![Explorer with a folder tree, syntax-highlighted code viewer, and side-by-side chat](docs/screenshots/explorer.png)](docs/screenshots/explorer.png) |
 
-## Quickstart (zero experience required)
+## Quickstart
 
 Works on **Windows 10/11 (x64)**, **macOS 13.3+ (Apple Silicon)**, and **Ubuntu 24.04 (x64)**.
 
 ### Step 1: Install Lattice
 
-#### Option A — Download the installer (easiest)
+#### Option A: Download the installer
 
 Check [Releases](https://github.com/J-Reed700/lattice/releases) for the latest **Lattice app release** (look for `Lattice_<version>_...` files — ignore the `llama-server` sidecar releases).
 
@@ -34,7 +34,7 @@ Check [Releases](https://github.com/J-Reed700/lattice/releases) for the latest *
 
 > If there is no `Lattice_<version>` installer on the Releases page yet (or you want the very latest `main` build), use **Option B** below.
 
-#### Option B — Build from this repository (Windows, macOS, or Linux)
+#### Option B: Build from source
 
 If you cloned this repo (or clicked **Code → Download ZIP** and unzipped it), run the setup script inside the folder. It installs any missing prerequisites, builds Lattice, installs it, and opens it for you. To update later, pull the latest changes (or download a fresh ZIP) and run it again. *(First run takes ~10–15 minutes and needs ~8 GB of RAM/swap.)*
 
@@ -51,16 +51,16 @@ If you cloned this repo (or clicked **Code → Download ZIP** and unzipped it), 
 
 The first time you open Lattice, a **Set up AI** window appears. Pick whichever path fits your setup:
 
-#### Path A — Run 100% locally and offline (built-in `llama-server`, no API key needed)
+#### Path A: Run locally (built-in `lattice-llama-server`, no API key)
 
 1. In the **Set up AI** window, pick one of the recommended chat models sized to your machine's memory (Lattice includes an embedding model automatically and shows the total download size).
 2. Click **Install**. Downloads run in the background and activate automatically when finished.
 
-#### Path B — Connect an existing local server (`llama-server`, Ollama, or OpenAI-compatible)
+#### Path B: Connect an existing server (`llama-server`, Ollama, or OpenAI-compatible)
 
 Already running a local or LAN model server? Click **Connect local server** in the **Set up AI** window (or open **Settings → Models & AI → Connections**), pick **OpenAI-compatible** (`llama-server`, vLLM, LM Studio, mlx_lm) or **Ollama**, choose your authentication method if needed (**None**, **API key**, **Basic auth**, or **Custom header**), and assign models to **Chat**, **Utility**, **Embedding**, **Learning**, and **Verifier** roles under **Settings → Models & AI → Models & Roles**.
 
-#### Path C — Use a cloud API key (Claude, OpenAI, or Google) — fastest, no downloads
+#### Path C: Use a cloud API key (Anthropic, OpenAI, or Google Gemini)
 
 1. Click **Use an API key instead**.
 2. Choose your **Provider** (**Anthropic** for Claude is selected by default).
@@ -109,21 +109,21 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 ## What Lattice does
 
 - **Search that understands meaning.** Indexing runs locally: documents are parsed with structure-aware chunking (PDF heading typography, tables, ligature normalization), embedded on-device, and stored in SQLite + `USearch` HNSW, blending exact BM25 keywords with semantic similarity via NQC-adaptive hybrid fusion.
-- **Chat with receipts & tangents.** Ask questions against your library and get answers with clickable footnoted citations that open the exact source passage beside the chat. Highlight any passage or lines of code to spin off an anchored **Tangent** side-thread without derailing the main conversation.
+- **Chat with citations & tangents.** Ask questions against your library and get answers with clickable footnoted citations that open the exact source passage beside the chat. Highlight any passage or lines of code to spin off an anchored **Tangent** side-thread without derailing the main conversation.
 - **Learning Studio & Practice.** Build a course from a topic or your own materials: verified outlines, structured lessons, worked examples, exercises, quizzes, hands-on sandboxed labs (Wasmtime / QuickJS), coaching/interview practice, and cited FSRS spaced-repetition flashcards with full deck/card editing.
 - **Voice, on-device.** Pure-Rust `candle` Whisper transcribes speech and Kokoro reads answers and lessons aloud locally (28 English voices); imported audio becomes searchable timestamped transcripts.
 - **Explorer, Review & Journal.** Browse local folders alongside a code-aware chat with per-folder semantic indexing; review Git changes, GitHub PRs, GitLab MRs, standalone documents, or folder baselines in zoomable columns with domain **Lenses** (code, prose/redline, custom rubrics) and inline **Edit mode**; or write in a journal linked to your sources and conversations.
 
 ## Architecture & under the hood
 
-Lattice is built with a **7-crate Rust workspace** (Tauri v2) and a **React + TypeScript** renderer with generated end-to-end typed IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **7-crate Rust workspace** (Tauri v2) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
         ┌─────────────────────┬───────────────────────────┼───────────────────────────┐
         ▼                     ▼                           ▼                           ▼
-  lattice-index        lattice-learning             lattice-git /               llama-server sidecar
+  lattice-index        lattice-learning             lattice-git /               lattice-llama-server
   SQLite FTS5 +        Curriculum, labs             lattice-forge               (Metal / Vulkan / CPU,
   USearch HNSW +       (Wasmtime/QuickJS),          Pure-Rust gix +             128-bit OsRng bearer
   pread rescoring      FSRS flashcards              imara-diff; GitHub/GitLab   auth, SHA-256 locked)
@@ -132,10 +132,10 @@ React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (
                        lattice-core (domain, ports, contracts, SQLite RW lanes)
 ```
 
-- **Local inference runtime:** Bundled `llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
+- **Local inference runtime:** Bundled `lattice-llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
 - **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with document-level FTS5 BM25 (with identifier phrase matching), `USearch` HNSW vector indexes, NEON/AVX SIMD hot paths, lock-free `pread` full-precision rescoring (`lattice-index`), and NQC-adaptive hybrid rank fusion.
 - **Pure-Rust git & sandboxed labs:** `lattice-git` reads repositories strictly read-only through `gix` + `imara-diff` (no `git` subprocess, in-memory lockdown of `.gitattributes` filter/diff drivers). Coding labs execute in isolated Wasmtime / QuickJS runtimes.
-- **Safety, testing & boundary enforcement:** Workspace-wide `#![deny(unsafe_code)]` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
+- **Safety, testing & boundary enforcement:** Workspace-wide `unsafe_code = "deny"` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
 
 ### Local retrieval benchmarks
 

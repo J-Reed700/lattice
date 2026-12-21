@@ -1579,3 +1579,6 @@ async fn a_safety_filter_that_stops_two_empty_replies_says_so() {
 
 #[path = "limit_loop_tests.rs"]
 mod limit_loop_tests;
+
+#[path = "repeat_loop_tests.rs"]
+mod repeat_loop_tests;

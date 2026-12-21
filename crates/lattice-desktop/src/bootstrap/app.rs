@@ -75,7 +75,7 @@ async fn create_container(
 ) -> Result<crate::interfaces::di::Container, AppError> {
     use crate::interfaces::di::Container;
 
-    tracing::info!("Creating DI Container (pure DDD architecture)");
+    tracing::info!("Creating DI container");
 
     // Create container (always succeeds, AI optional). Builder-style
     // `with_app_handle` attaches the Tauri AppHandle so the sidecar
@@ -140,7 +140,7 @@ pub fn initialize_app(app: &mut tauri::App) {
         std::process::exit(1);
     }
 
-    tracing::info!("✅ Application initialization complete");
+    tracing::info!("Application initialization complete");
 }
 
 /// Async initialization logic
@@ -171,7 +171,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
         let conn = initialize_database_layer(db_path).await?;
         let security_context = initialize_security_layer();
 
-        tracing::info!("🔧 Initializing DI Container (pure DDD architecture)");
+        tracing::info!("Initializing DI container");
 
         // Read Ollama endpoint + model from the unified Settings store. This
         // also runs the one-shot migration of any leftover legacy config.json
@@ -202,7 +202,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
         )
         .await?;
 
-        tracing::info!("✓ DI Container initialized");
+        tracing::info!("DI container initialized");
 
         // File-access policy starts at "app data directory only"; widen it to
         // the user's vault and indexed folders now that settings are readable.
@@ -224,8 +224,6 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     {
         tracing::warn!(error = %e, "Failed to start auto-backup scheduler");
     }
-
-    // Pure DDD Container - all commands use this
 
     tracing::info!("Initializing download management...");
     let download_repository: Arc<
@@ -502,9 +500,8 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     let embedding_state = crate::features::embedding::commands::EmbeddingState::new(
         container.embedding_runtime.clone(),
     );
-    tracing::info!("📦 Managing DI Container in Tauri state");
     app_handle.manage(container);
-    tracing::info!("✅ DI Container available for all commands");
+    tracing::info!("DI container registered in Tauri state");
 
     app_handle.manage(embedding_state);
 

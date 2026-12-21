@@ -109,13 +109,19 @@ fn watch(lattice: libc::pid_t, child: libc::pid_t) -> ! {
 }
 
 /// Registers an exit notification for `pid`; the error is errno (`ESRCH` when `pid` is gone).
+///
+/// # Safety
+/// Must be called from the post-fork watcher with a valid kqueue file descriptor `kq`.
+/// Uses only async-signal-safe libc calls (`kevent`, `__error`) and zeroed POD `kevent`.
 #[allow(unsafe_code)]
 unsafe fn register(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int> {
+    // SAFETY: `libc::kevent` is a C POD struct whose all-zero representation is valid.
     let mut change: libc::kevent = std::mem::zeroed();
     change.ident = pid as libc::uintptr_t;
     change.filter = libc::EVFILT_PROC;
     change.flags = libc::EV_ADD;
     change.fflags = libc::NOTE_EXIT;
+    // SAFETY: `kq` is valid per caller contract; `change` points to 1 initialized `kevent`.
     if libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) < 0 {
         Err(*libc::__error())
     } else {
@@ -123,11 +129,18 @@ unsafe fn register(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int>
     }
 }
 
+/// Terminates the watched child (if requested) and exits the watcher immediately.
+///
+/// # Safety
+/// Must be called only from the post-fork watcher process; invokes async-signal-safe
+/// `kill` and `_exit`, terminating the current process without running destructors.
 #[allow(unsafe_code)]
 unsafe fn end(child: libc::pid_t, kill_child: bool) -> ! {
     // Guard against signalling PID 0/1/negative process groups under any race.
     if kill_child && child > 1 {
+        // SAFETY: `child > 1` guarantees a single positive non-init PID; `kill` is async-signal-safe.
         libc::kill(child, libc::SIGKILL);
     }
+    // SAFETY: `_exit` is async-signal-safe and never returns.
     libc::_exit(0)
 }

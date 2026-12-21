@@ -1,12 +1,4 @@
-/**
- * Skeleton Components
- *
- * Comprehensive skeleton loader system for the Lattice desktop app.
- * Replaces spinners with content-aware loading states.
- *
- * Import CSS for animations:
- * import './skeleton.css';
- */
+/** Loading skeleton components and animation styles. */
 
 // Core skeleton components
 // Import CSS animations

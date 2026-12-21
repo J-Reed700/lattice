@@ -22,11 +22,11 @@ When something goes wrong, Lattice shows you a plain message. Behind most messag
 - **Notifications.** Most failures appear as a notification in the corner of the window with a short message, such as "Couldn't add this folder" followed by the reason.
 - **Chat notices.** Problems with the chat model appear as a notice in the chat: "No chat model yet.", "Chat model is downloading…", "Warming up the model…" or "The chat model didn't load." These link to model settings.
 - **Startup dialogs.** If Lattice can't start, it shows a dialog titled **Application Setup Failed** or **Application Initialization Failed**, then quits. See [Lattice won't start](troubleshooting.md#lattice-wont-start).
-- **Settings > General > Logs.** A record of recent errors and warnings, kept on this device.
+- **Settings → System → Logs.** A record of recent errors and warnings, kept on this device.
 
 ## Finding the code for an error
 
-1. Open **Settings** (⌘, on macOS) and choose **Logs** under General.
+1. Open **Settings** (⌘, on macOS) and choose **Logs** under System.
 2. Click the **Errors** count to show only errors, or search for words from the message.
 3. Expand the entry. If the error came with a code, its details include a `"code"` field.
 
@@ -52,10 +52,10 @@ The Logs page keeps the newest 300 entries. **Export logs** saves them as a JSON
 
 | Code | What it means | What to try |
 |------|---------------|-------------|
-| `MODEL_NOT_LOADED` | The model this action needs isn't downloaded, or it failed to load. | Open **Settings > AI > Downloaded** and check which model has the Chat, Utility or Embedding role. Download one from **Settings > AI > Models** if needed. |
+| `MODEL_NOT_LOADED` | The model this action needs isn't downloaded, or it failed to load. | Open **Settings → Models & AI → Models & Roles** and check which model has the Chat, Utility or Embedding role. Download one from **Settings → Models & AI → Catalog** if needed. |
 | `SERVICE_NOT_AVAILABLE` | A part of Lattice this action depends on isn't running. The usual cause is that the embedding model couldn't load, which blocks importing and indexing. | Check that an embedding model is downloaded and active, then retry. Restart Lattice if it persists. |
 | `EMBEDDING_ERROR` | Turning text into search vectors failed. | Retry. If it keeps happening, restart Lattice. If it still fails, try a different embedding model. |
-| `TOKENIZATION_ERROR` | The model's tokenizer couldn't process the text. | Retry. If one document always fails, look in Settings > General > Logs to see which one, and re-save or convert it. |
+| `TOKENIZATION_ERROR` | The model's tokenizer couldn't process the text. | Retry. If one document always fails, look in **Settings → System → Logs** to see which one, and re-save or convert it. |
 | `QUEUE_FULL` | Too much work is waiting, for example a very large import. | Wait for the current work to finish, then retry. |
 | `RATE_LIMIT_EXCEEDED` | Too many requests arrived in a short time. This can come from Lattice's own limits (for example many searches in a row) or from Hugging Face during a model download. | Wait a minute and retry. |
 
@@ -97,7 +97,7 @@ Two restore messages arrive with a different code:
 
 | Code | What it means | What to try |
 |------|---------------|-------------|
-| `NETWORK_ERROR` | A request to another server failed. This happens with model downloads, URL imports, web search, a remote model server or a cloud provider. | Check your connection. For a remote server, check its URL in **Settings > AI > Chat**. |
+| `NETWORK_ERROR` | A request to another server failed. This happens with model downloads, URL imports, web search, a remote model server or a cloud provider. | Check your connection. For a remote server, check its URL in **Settings → Models & AI → Connections**. |
 | `HTTP_STATUS` | A website answered with an error, such as refusing automated access or a page that is gone. The connection worked. | Open the page in your browser. If it opens there, import the PDF or paste the text instead. For a busy website, Lattice tries again shortly. |
 | `TIMEOUT` | An operation took too long. | Retry. For a slow remote model server, check that it's running and reachable. |
 
@@ -105,7 +105,7 @@ Two restore messages arrive with a different code:
 
 | Code | What it means | What to try |
 |------|---------------|-------------|
-| `PROCESSING_ERROR` | A step inside Lattice failed. | Retry. If it repeats, check Settings > General > Logs for the details. |
+| `PROCESSING_ERROR` | A step inside Lattice failed. | Retry. If it repeats, check **Settings → System → Logs** for the details. |
 | `SERIALIZATION_ERROR`, `DESERIALIZATION_ERROR`, `PARSING_ERROR` | Lattice couldn't read or write data in the expected format, for example a damaged settings or tools file you imported. | Check the file you imported. Otherwise retry, then report it. |
 | `INTERNAL_ERROR` | Something unexpected went wrong inside Lattice. | Retry. If it repeats, report it with exported logs. See [Reporting a problem](troubleshooting.md#reporting-a-problem). |
 | `UNKNOWN` | The error came back as a plain message without a code. Many operations report errors this way. | Read the message itself. It usually says what failed. |
@@ -120,7 +120,7 @@ Some important messages are plain sentences:
 
 - **"The bundled lattice-llama-server can't run on this machine: …"** The local model engine couldn't start. The message ends with what to do. That might be "Update your graphics driver to get a Vulkan runtime", a note that Lattice is using its compatibility build, or "Reinstall Lattice." See [Chat doesn't answer](troubleshooting.md#chat-doesnt-answer-or-the-model-wont-load).
 - **"Failed to create database connection at …"** or **"Failed to initialize database schema."** These appear in the startup dialog. See [Lattice won't start](troubleshooting.md#lattice-wont-start).
-- **"No downloaded utility model is available for use."** Document search still works with basic query planning. Set a utility model in **Settings > AI > Downloaded** to turn on AI query planning.
+- **"No downloaded utility model is available for use."** Document search still works with basic query planning. Set a utility model in **Settings → Models & AI → Models & Roles** to turn on AI query planning.
 
 ## See also
 

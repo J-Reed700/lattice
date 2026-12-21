@@ -33,7 +33,9 @@ build `info,tokenizers=error`.
 
 ## OpenTelemetry
 
-OTEL export is off unless enabled through the environment:
+OTEL exporters are **not compiled into default or release builds**. To enable
+local OTLP trace export, build with the opt-in Cargo feature (`--features otel`)
+and turn export on through the environment:
 
 | Variable | Effect | Default |
 |----------|--------|---------|
@@ -54,7 +56,7 @@ initialization), so what you see is whatever `tracing` spans exist in the code.
 docker run -d --name jaeger -p 4317:4317 -p 4318:4318 -p 16686:16686 \
   jaegertracing/all-in-one:latest
 
-OTEL_ENABLED=true npm run tauri dev
+OTEL_ENABLED=true cargo tauri dev -- --features otel
 ```
 
 Open http://localhost:16686 and pick the `lattice-desktop` service. Any other

@@ -8,7 +8,7 @@ behavioral changes, and avoid committing local reports or work-session notes.
 On macOS or Linux, `./setup.sh --dev` installs the toolchains and
 dependencies and starts the app in development mode (`setup.cmd` or
 `setup.ps1 -Dev` on Windows). The README's
-[Quickstart](README.md#quickstart-zero-experience-required) and
+[Quickstart](README.md#quickstart) and
 [Developer setup](README.md#developer-setup) sections list what it installs.
 
 To do it by hand, install Node.js 20.19+ or 22.12+ (CI uses 24), rustup
@@ -48,7 +48,6 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-store/src/` | Shared SQLite workspace-notes repository adapter |
 | `crates/lattice-sync/src/` | Optional sync service, organized into HTTP, sync, and persistence modules |
 | `scripts/` | Repository checks and evaluation runners |
-| `scripts/build/`, `scripts/dev/` | Build entry points and local development launchers |
 
 Keep code with its owner: embedding loading belongs in `features/embedding/`,
 LLM loading in `features/llm/`, messaging in `infrastructure/events/`, and
@@ -66,10 +65,14 @@ application errors in `shared/error/` and IPC envelopes in `shared/ipc/`.
 Do not recreate a generic `shared/utils/` folder or a second `Result` alias.
 `domain/error.rs` and `shared/constants.rs` remain small, explicit module roots.
 
-The npm entry points remain the supported shortcuts: `npm run dev`,
-`npm run build`, and `npm run build:node`. For direct invocation, use paths such
-as `bash scripts/dev/dev.sh help` or `bash scripts/build/build.sh --help`.
+`npm run dev` runs the app in development mode (`tauri dev`), and
+`npm run build` builds the desktop app and its installers (`tauri build`); pass
+Tauri options after `--`, as in `npm run build -- --debug --no-bundle`. To build
+only the web frontend, run `npx vite build`.
 Run the base-schema smoke check with `bash crates/lattice-desktop/scripts/test-migrations.sh`.
+OpenTelemetry OTLP trace export is excluded from default and release builds; opt
+in locally with `--features otel` (see
+`crates/lattice-desktop/src/infrastructure/observability/README.md`).
 
 ## Architecture conventions
 

@@ -151,6 +151,14 @@ jobs:
         working-directory: crates/lattice-desktop
         run: cargo clippy --keep-going ${{ env.PACKAGE_ARGS }} --all-targets -- -D warnings
 
+      # OpenTelemetry export sits behind the `otel` feature, which is off by
+      # default, so the step above never compiles it. Lint that build too, or
+      # the gated code breaks unseen.
+      - name: cargo clippy (otel feature)
+        if: runner.os == 'Linux' && (env.PACKAGE_ARGS == '--workspace' || contains(env.PACKAGE_ARGS, 'lattice-desktop'))
+        working-directory: crates/lattice-desktop
+        run: cargo clippy --keep-going -p lattice-desktop --features otel --all-targets -- -D warnings
+
   # The macOS child-process binding (a forked watcher) is only exercised on macOS.
   process-macos:
     name: bound process (macOS)
