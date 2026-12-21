@@ -3,9 +3,9 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ApiProvider } from '@/contexts/ApiContext';
 import { EntryEditor } from '@/features/journal/components/EntryEditor';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
-import { ApiProvider } from '@/contexts/ApiContext';
 import { createTestApi } from '@/tests/apiClient';
 
 vi.mock('@/components/TiptapEditor', () => ({
@@ -151,7 +151,7 @@ describe('EntryEditor source citations', () => {
     expect(screen.queryByRole('tab', { name: /Conversation/ })).not.toBeInTheDocument();
 
     rerender(
-      <MemoryRouter>
+      <ApiProvider client={createTestApi({})}><MemoryRouter>
         <TooltipProvider>
           <EntryEditor
             activeNote={{
@@ -169,7 +169,7 @@ describe('EntryEditor source citations', () => {
             onSynthesize={vi.fn(async () => true)} onNotify={vi.fn()} openContextRequest={1}
           />
         </TooltipProvider>
-      </MemoryRouter>,
+      </MemoryRouter></ApiProvider>,
     );
     expect(screen.getByRole('tab', { name: /Conversation/ })).toBeInTheDocument();
   });

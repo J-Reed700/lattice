@@ -216,11 +216,11 @@ export function EntryEditor({
         const matchedNote = notesResult.data.notes.find(
           (note) => note.title.trim().toLowerCase() === needle,
         );
-        if (matchedNote && matchedNote.journalId === activeNote.journalId) {
-          onOpenPage(matchedNote.id);
-          return;
-        }
         if (matchedNote) {
+          if (matchedNote.journalId === activeNote.journalId) {
+            onOpenPage(matchedNote.id);
+            return;
+          }
           const params = new URLSearchParams({ noteId: matchedNote.id });
           if (matchedNote.journalId) {
             params.set('journalSpaceId', matchedNote.journalId);
