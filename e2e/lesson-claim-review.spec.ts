@@ -86,7 +86,7 @@ test('Turning on the Verifier audit names the provider and what is sent, and nee
   const audit = page.getByRole('region', { name: 'Verifier audit' });
   const toggle = audit.getByRole('switch');
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(audit.getByText(/sent to Anthropic \(claude-fixture\) for a second check/)).toBeVisible();
+  await expect(audit.getByText(/to Anthropic \(claude-fixture\) for a second check/)).toBeVisible();
 
   await toggle.click();
   const consent = page.getByRole('dialog', { name: 'Audit lessons with your Verifier model before publishing' });

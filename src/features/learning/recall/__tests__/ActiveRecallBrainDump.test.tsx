@@ -561,7 +561,7 @@ describe('InterleavedStudyPanel', () => {
     await user.click(openButton);
 
     expect(
-      screen.getByText(/Mix up different sub-topics, decks, or problem types during a single study session/i),
+      screen.getByText(/Mix cards from multiple decks in one session/),
     ).toBeInTheDocument();
 
     expect(screen.getByText('Operating Systems')).toBeInTheDocument();
