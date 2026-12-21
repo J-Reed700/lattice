@@ -18,18 +18,19 @@ use lattice_hub::domain::{
     CapabilitySet, ClientId, ContentDigest, Cursor, Degradation, Denied, DeniedReason, DocumentRef,
     EvidenceRef, FactKind, FactScope, Grant, GrantableSensitivity, HubError, HubResult,
     ImportFilename, ImportMeta, ImportReceipt, ImportRequest, InstanceId, ListPage, Locator,
-    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, OperationId, Passage, PassageId,
-    PassageQuery, Principal, Proposal, ProposalDisposition, ProposalId, ProposalState,
-    ProposeRequest, Provenance, QueueReason, QueueReceipt, RecallQuery, ReviseRequest,
-    RevisionAction, SearchPage, SourceRef, SourceText, StagedBlob, Trust, Validity, VaultId,
-    VaultSelector, VaultSummary, DEFAULT_UPLOAD_TIMEOUT,
+    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery,
+    MemorySyncStatus, OperationId, Passage, PassageId, PassageQuery, Principal, Proposal,
+    ProposalDisposition, ProposalId, ProposalState, ProposeRequest, Provenance, QueueReason,
+    QueueReceipt, RecallQuery, ReviseRequest, RevisionAction, SearchPage, SourceRef, SourceText,
+    StagedBlob, Trust, Validity, VaultId, VaultSelector, VaultSummary, DEFAULT_UPLOAD_TIMEOUT,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
-    AuditLog, BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall,
-    MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
+    AuditLog, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
+    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
+    SourceReader,
 };
-use lattice_hub::{Hub, HubSettings};
+use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 use tokio::sync::Notify;
 
 fn assert_send<F: Future + Send>(_: F) {}
@@ -261,16 +262,19 @@ fn build_hub(
     audit: Arc<FakeAudit>,
     timeout: Duration,
 ) -> Hub {
-    Hub::new(
-        search,
-        reader,
-        recall,
-        audit,
-        HubSettings {
-            request_timeout: timeout,
-            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
         },
+        audit,
     )
+    .settings(HubSettings {
+        request_timeout: timeout,
+        upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    })
+    .build()
 }
 
 #[tokio::test]
@@ -559,16 +563,19 @@ async fn hub_preserves_completed_and_denied_audit_entries_if_cancelled_during_re
         result: Ok(ListPage::new(Vec::new(), None)),
     });
     let audit = Arc::new(BackpressuredAudit::new());
-    let hub = Hub::new(
-        search,
-        reader,
-        recall,
-        audit.clone(),
-        HubSettings {
-            request_timeout: Duration::from_secs(5),
-            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    let hub = Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
         },
-    );
+        audit.clone(),
+    )
+    .settings(HubSettings {
+        request_timeout: Duration::from_secs(5),
+        upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    })
+    .build();
 
     // Completed Ok request suspended inside audit.record().await: cancelling
     // must still flush PendingEntry (not drop it or rewrite it as Cancelled).
@@ -788,18 +795,23 @@ async fn hub_import_check_and_stage_enforce_policy_audit_and_send() {
         calls: AtomicUsize::new(0),
     });
     let audit = Arc::new(FakeAudit::default());
-    let hub = Hub::new(
-        search,
-        reader,
-        recall,
-        audit.clone(),
-        HubSettings {
-            request_timeout: Duration::from_secs(5),
-            upload_timeout: Duration::from_secs(60),
+    let hub = Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
         },
+        audit.clone(),
     )
-    .with_blob_staging(staging.clone())
-    .with_ingestor(ingestor.clone());
+    .settings(HubSettings {
+        request_timeout: Duration::from_secs(5),
+        upload_timeout: Duration::from_secs(60),
+    })
+    .with_uplink(UplinkPorts {
+        staging: staging.clone(),
+        ingestor: ingestor.clone(),
+    })
+    .build();
 
     assert!(hub.supports_import());
     assert!(hub.supports_blob_staging());
@@ -878,17 +890,26 @@ async fn hub_stage_blob_uses_upload_timeout_not_request_timeout() {
         calls: AtomicUsize::new(0),
     });
     let audit = Arc::new(FakeAudit::default());
-    let hub = Hub::new(
-        search,
-        reader,
-        recall,
-        audit.clone(),
-        HubSettings {
-            request_timeout: Duration::from_millis(200),
-            upload_timeout: Duration::from_secs(5),
+    let hub = Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
         },
+        audit.clone(),
     )
-    .with_blob_staging(staging);
+    .settings(HubSettings {
+        request_timeout: Duration::from_millis(200),
+        upload_timeout: Duration::from_secs(5),
+    })
+    .with_uplink(UplinkPorts {
+        staging,
+        ingestor: Arc::new(FakeIngestor {
+            result: Err(HubError::BlobNotFound),
+            calls: AtomicUsize::new(0),
+        }),
+    })
+    .build();
 
     let caller = spoke(VaultSelector::all());
     let staged = hub
@@ -1055,7 +1076,6 @@ async fn hub_read_only_returns_feature_disabled_for_remember_and_revise() {
         FactScope::Personal,
         Validity::default(),
         Vec::new(),
-        None,
     )
     .unwrap();
     let rev_req = ReviseRequest::new(
@@ -1064,7 +1084,6 @@ async fn hub_read_only_returns_feature_disabled_for_remember_and_revise() {
         RevisionAction::Forget,
         None,
         Vec::new(),
-        None,
     )
     .unwrap();
 
@@ -1076,6 +1095,43 @@ async fn hub_read_only_returns_feature_disabled_for_remember_and_revise() {
         hub.revise(&who, rev_req).await.unwrap_err(),
         HubError::FeatureDisabled
     );
+}
+
+struct FixedClock(chrono::DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now(&self) -> chrono::DateTime<Utc> {
+        self.0
+    }
+}
+
+struct FixedIdGen {
+    seq: AtomicUsize,
+}
+
+impl FixedIdGen {
+    fn new() -> Self {
+        Self {
+            seq: AtomicUsize::new(1),
+        }
+    }
+}
+
+impl IdGenerator for FixedIdGen {
+    fn next_proposal_id(&self) -> ProposalId {
+        let n = self.seq.fetch_add(1, Ordering::SeqCst);
+        ProposalId::new(format!("prop-{n}")).unwrap()
+    }
+
+    fn next_instance_id(&self) -> InstanceId {
+        let n = self.seq.fetch_add(1, Ordering::SeqCst);
+        InstanceId::new(format!("inst-{n}")).unwrap()
+    }
+
+    fn next_client_id(&self) -> ClientId {
+        let n = self.seq.fetch_add(1, Ordering::SeqCst);
+        ClientId::new(format!("client-{n}")).unwrap()
+    }
 }
 
 #[tokio::test]
@@ -1100,21 +1156,31 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         applied: Mutex::new(Vec::new()),
     });
     let audit = Arc::new(FakeAudit::default());
+    let fixed_now = chrono::DateTime::parse_from_rfc3339("2026-12-20T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
 
-    // Wire writer BEFORE queue to verify builder order independence.
-    let hub = Hub::new(
-        search,
-        reader,
-        recall,
-        audit.clone(),
-        HubSettings {
-            request_timeout: Duration::from_secs(5),
-            upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    let hub = Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
         },
+        audit.clone(),
     )
-    .with_memory_writer(writer.clone())
-    .with_instance_id(InstanceId::new("hub-prod").unwrap())
-    .with_review_queue(queue.clone(), provenance.clone());
+    .settings(HubSettings {
+        request_timeout: Duration::from_secs(5),
+        upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
+    })
+    .instance_id(InstanceId::new("hub-prod").unwrap())
+    .clock(Arc::new(FixedClock(fixed_now)))
+    .id_generator(Arc::new(FixedIdGen::new()))
+    .with_memory_writes(MemoryWritePorts {
+        queue: queue.clone(),
+        provenance: provenance.clone(),
+        writer: Some(writer.clone()),
+    })
+    .build();
 
     assert!(hub.supports_remember());
     assert!(hub.supports_revise());
@@ -1128,7 +1194,6 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         FactScope::Personal,
         Validity::default(),
         vec![sample_evidence()],
-        None,
     )
     .unwrap();
     assert_eq!(
@@ -1144,7 +1209,6 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         FactScope::Space(v_bad.clone()),
         Validity::default(),
         vec![sample_evidence()],
-        None,
     )
     .unwrap();
     assert_eq!(
@@ -1160,7 +1224,6 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         FactScope::Space(v_ok.clone()),
         Validity::default(),
         vec![sample_evidence()],
-        None,
     )
     .unwrap();
     let receipt = hub
@@ -1186,11 +1249,13 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
             ..
         }
     ));
-    assert_eq!(queue.proposals().len(), 1);
-    assert_eq!(
-        queue.proposals()[0].provenance.instance.as_str(),
-        "hub-prod"
-    );
+    let proposals = queue.proposals();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].id.as_str(), "prop-1");
+    assert_eq!(proposals[0].provenance.instance.as_str(), "hub-prod");
+    assert_eq!(proposals[0].provenance.observed_at, fixed_now);
+    assert_eq!(proposals[0].created_at, fixed_now);
+    assert_eq!(audit.entries()[0].at, fixed_now);
 
     // 5. Auto-accept agent with read scope + trusted evidence auto-applies to space ledger.
     let auto_agent = Principal::from_authenticated(
@@ -1211,7 +1276,6 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         FactScope::Space(v_ok),
         Validity::default(),
         vec![sample_evidence()],
-        None,
     )
     .unwrap();
     assert_send(hub.propose(&auto_agent, auto_req.clone()));
@@ -1263,17 +1327,24 @@ async fn hub_revise_prevents_id_oracles_and_always_queues() {
         trust: Trust::Owner,
         calls: AtomicUsize::new(0),
     });
-    let hub = Hub::with_defaults(
-        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
-            Vec::new(),
-        )))),
-        Arc::new(FakeReader {
-            result: Err(HubError::NotFound),
-        }),
-        recall,
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Err(HubError::NotFound),
+            }),
+            recall,
+        },
         Arc::new(FakeAudit::default()),
     )
-    .with_review_queue(queue.clone(), provenance);
+    .with_memory_writes(MemoryWritePorts {
+        queue: queue.clone(),
+        provenance,
+        writer: None,
+    })
+    .build();
 
     let agent = Principal::from_authenticated(
         ClientId::new("revise-agent").unwrap(),
@@ -1281,7 +1352,7 @@ async fn hub_revise_prevents_id_oracles_and_always_queues() {
             .read_vaults(VaultSelector::only([v_ok.clone()]))
             .read_ceiling(Some(GrantableSensitivity::PERSONAL))
             .write_vaults(VaultSelector::only([v_ok]))
-            .capabilities(CapabilitySet::single(Capability::Revise))
+            .capabilities(CapabilitySet::single(Capability::Revise).with(Capability::Recall))
             .auto_accept_pool_memory(true)
             .build()
             .unwrap(),
@@ -1294,7 +1365,6 @@ async fn hub_revise_prevents_id_oracles_and_always_queues() {
         RevisionAction::Forget,
         None,
         Vec::new(),
-        None,
     )
     .unwrap();
     assert_eq!(
@@ -1310,7 +1380,6 @@ async fn hub_revise_prevents_id_oracles_and_always_queues() {
         RevisionAction::correct("New statement").unwrap(),
         Some("Updated after review".to_owned()),
         vec![sample_evidence()],
-        None,
     )
     .unwrap();
     assert_send(hub.revise(&agent, visible_req.clone()));
@@ -1389,42 +1458,98 @@ fn sample_manifest_entry(vault: VaultId) -> ManifestEntry {
     }
 }
 
+struct FakeMemorySyncFeed {
+    result: HubResult<ListPage<MemorySyncEntry>>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl MemorySyncFeed for FakeMemorySyncFeed {
+    async fn list_memories(
+        &self,
+        _query: &MemorySyncQuery,
+        _scope: &EffectiveScope,
+    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.result.clone()
+    }
+}
+
 #[tokio::test]
-async fn hub_pull_sync_enforces_read_policy_feature_flag_and_audits() {
+async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
     let digest = sample_digest();
     let v_ok = VaultId::new("v-ok").unwrap();
     let v_forbidden = VaultId::new("v-bad").unwrap();
     let audit = Arc::new(FakeAudit::default());
 
-    let read_only_hub = Hub::with_defaults(
-        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
-            Vec::new(),
-        )))),
-        Arc::new(FakeReader {
-            result: Err(HubError::NotFound),
-        }),
-        Arc::new(FakeRecall {
-            result: Ok(ListPage::new(Vec::new(), None)),
-        }),
+    let read_only_hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Err(HubError::NotFound),
+            }),
+            recall: Arc::new(FakeRecall {
+                result: Ok(ListPage::new(Vec::new(), None)),
+            }),
+        },
         audit.clone(),
+    )
+    .build();
+    let sync_caller = Principal::from_authenticated(
+        ClientId::new("sync-spoke").unwrap(),
+        Grant::spoke_sync(
+            VaultSelector::only([v_ok.clone()]),
+            GrantableSensitivity::PERSONAL,
+            VaultSelector::only([v_ok.clone()]),
+        ),
     );
     assert!(!read_only_hub.supports_pull_sync());
     assert_eq!(
         read_only_hub
-            .list_documents(&owner(), ManifestQuery::new(VaultSelector::all()))
+            .list_documents(&sync_caller, ManifestQuery::new(VaultSelector::all()))
             .await
             .unwrap_err(),
         HubError::FeatureDisabled
     );
     assert_eq!(
-        read_only_hub.open_blob(&owner(), digest).await.unwrap_err(),
+        read_only_hub
+            .list_memory_sync(&sync_caller, MemorySyncQuery::new(VaultSelector::all()))
+            .await
+            .unwrap_err(),
+        HubError::FeatureDisabled
+    );
+    assert_eq!(
+        read_only_hub
+            .open_blob(&sync_caller, digest)
+            .await
+            .unwrap_err(),
         HubError::FeatureDisabled
     );
 
+    let now = Utc::now();
     let manifest = Arc::new(FakeManifest {
         result: Ok(ListPage::new(
             vec![sample_manifest_entry(v_ok.clone())],
             Some(Cursor::new("next-1").unwrap()),
+        )),
+        calls: AtomicUsize::new(0),
+    });
+    let memory_feed = Arc::new(FakeMemorySyncFeed {
+        result: Ok(ListPage::new(
+            vec![MemorySyncEntry {
+                id: MemoryId::new("m-sync-1").unwrap(),
+                statement: "Forgotten fact".to_owned(),
+                kind: FactKind::Decision,
+                scope: FactScope::Space(v_ok.clone()),
+                status: MemorySyncStatus::Forgotten,
+                validity: Validity::default(),
+                origin_operation_id: Some(OperationId::new("op-orig-1").unwrap()),
+                created_at: now,
+                updated_at: now,
+            }],
+            None,
         )),
         calls: AtomicUsize::new(0),
     });
@@ -1434,65 +1559,73 @@ async fn hub_pull_sync_enforces_read_policy_feature_flag_and_audits() {
         calls: AtomicUsize::new(0),
     });
     let audit2 = Arc::new(FakeAudit::default());
-    // Order-independent wiring: blob_reader before document_manifest.
-    let hub = Hub::new(
-        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
-            Vec::new(),
-        )))),
-        Arc::new(FakeReader {
-            result: Err(HubError::NotFound),
-        }),
-        Arc::new(FakeRecall {
-            result: Ok(ListPage::new(Vec::new(), None)),
-        }),
-        audit2.clone(),
-        HubSettings {
-            request_timeout: Duration::from_secs(5),
-            upload_timeout: Duration::from_secs(60),
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Err(HubError::NotFound),
+            }),
+            recall: Arc::new(FakeRecall {
+                result: Ok(ListPage::new(Vec::new(), None)),
+            }),
         },
+        audit2.clone(),
     )
-    .with_blob_reader(blob_reader.clone())
-    .with_document_manifest(manifest.clone())
-    .with_instance_id(InstanceId::new("hub-sync").unwrap());
+    .settings(HubSettings {
+        request_timeout: Duration::from_secs(5),
+        upload_timeout: Duration::from_secs(60),
+    })
+    .instance_id(InstanceId::new("hub-sync").unwrap())
+    .with_sync(SyncPorts {
+        manifest: manifest.clone(),
+        memory_feed: memory_feed.clone(),
+        blobs: blob_reader.clone(),
+    })
+    .build();
 
     assert!(hub.supports_pull_sync());
     assert_eq!(hub.instance_id().as_str(), "hub-sync");
 
-    // Write-only spoke (read_ceiling: None, no Read cap) is denied.
-    let write_only = spoke(VaultSelector::all());
+    // Plain Read/Owner grant (without Capability::Sync) is denied all sync routes.
+    let reader_only = owner();
     assert_eq!(
-        hub.list_documents(&write_only, ManifestQuery::new(VaultSelector::all()))
+        hub.list_documents(&reader_only, ManifestQuery::new(VaultSelector::all()))
             .await
             .unwrap_err(),
-        HubError::Denied(Denied::MissingCapability(Capability::Read))
+        HubError::Denied(Denied::MissingCapability(Capability::Sync))
     );
-    let read_cap_no_ceiling = Principal::from_authenticated(
-        ClientId::new("no-ceiling-read").unwrap(),
+    assert_eq!(
+        hub.list_memory_sync(&reader_only, MemorySyncQuery::new(VaultSelector::all()))
+            .await
+            .unwrap_err(),
+        HubError::Denied(Denied::MissingCapability(Capability::Sync))
+    );
+    assert_eq!(
+        hub.open_blob(&reader_only, digest).await.unwrap_err(),
+        HubError::Denied(Denied::MissingCapability(Capability::Sync))
+    );
+
+    // Sync capability with read_ceiling: None is denied NoReadAccess.
+    let sync_no_ceiling = Principal::from_authenticated(
+        ClientId::new("no-ceiling-sync").unwrap(),
         Grant::builder()
             .read_vaults(VaultSelector::all())
             .read_ceiling(None)
-            .capabilities(CapabilitySet::single(Capability::Read))
+            .capabilities(CapabilitySet::single(Capability::Sync))
             .build()
             .unwrap(),
     );
     assert_eq!(
-        hub.open_blob(&read_cap_no_ceiling, digest)
-            .await
-            .unwrap_err(),
+        hub.open_blob(&sync_no_ceiling, digest).await.unwrap_err(),
         HubError::Denied(Denied::NoReadAccess)
     );
 
-    // Scoped reader requesting forbidden vault fails loudly.
-    let scoped_reader = Principal::from_authenticated(
-        ClientId::new("scoped").unwrap(),
-        Grant::read_only(
-            VaultSelector::only([v_ok.clone()]),
-            GrantableSensitivity::PERSONAL,
-        ),
-    );
+    // Scoped sync spoke requesting forbidden vault fails loudly.
     assert_eq!(
         hub.list_documents(
-            &scoped_reader,
+            &sync_caller,
             ManifestQuery::new(VaultSelector::only([v_forbidden.clone()])),
         )
         .await
@@ -1500,23 +1633,35 @@ async fn hub_pull_sync_enforces_read_policy_feature_flag_and_audits() {
         HubError::Denied(Denied::ForbiddenVault(v_forbidden))
     );
     assert_eq!(manifest.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(memory_feed.calls.load(Ordering::SeqCst), 0);
     assert_eq!(blob_reader.calls.load(Ordering::SeqCst), 0);
 
-    // Allowed reader gets manifest + streaming download + metadata-only audit.
-    assert_send(hub.list_documents(&scoped_reader, ManifestQuery::new(VaultSelector::all())));
-    assert_send(hub.open_blob(&scoped_reader, digest));
+    // Allowed sync spoke gets manifest, memory sync tombstones, and blob stream.
+    assert_send(hub.list_documents(&sync_caller, ManifestQuery::new(VaultSelector::all())));
+    assert_send(hub.list_memory_sync(&sync_caller, MemorySyncQuery::new(VaultSelector::all())));
+    assert_send(hub.open_blob(&sync_caller, digest));
 
     let page = hub
         .list_documents(
-            &scoped_reader,
-            ManifestQuery::new(VaultSelector::only([v_ok])),
+            &sync_caller,
+            ManifestQuery::new(VaultSelector::only([v_ok.clone()])),
         )
         .await
         .unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].document_id, "doc-sync-1");
 
-    let mut download = hub.open_blob(&scoped_reader, digest).await.unwrap();
+    let mem_page = hub
+        .list_memory_sync(
+            &sync_caller,
+            MemorySyncQuery::new(VaultSelector::only([v_ok])),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mem_page.items.len(), 1);
+    assert_eq!(mem_page.items[0].status, MemorySyncStatus::Forgotten);
+
+    let mut download = hub.open_blob(&sync_caller, digest).await.unwrap();
     assert_eq!(download.size_bytes, 5);
     let mut out = Vec::new();
     tokio::io::AsyncReadExt::read_to_end(&mut download.stream, &mut out)
@@ -1525,61 +1670,100 @@ async fn hub_pull_sync_enforces_read_policy_feature_flag_and_audits() {
     assert_eq!(out, b"hello");
 
     let entries = audit2.entries();
-    assert_eq!(entries.len(), 5);
-    assert_eq!(entries[3].operation, "list_documents");
-    assert_eq!(entries[3].result_ids, vec!["doc-sync-1"]);
-    assert_eq!(entries[4].operation, "blob_download");
-    assert_eq!(entries[4].result_ids, vec![digest.to_hex()]);
+    assert_eq!(entries.len(), 8);
+    assert_eq!(entries[5].operation, "list_documents");
+    assert_eq!(entries[5].result_ids, vec!["doc-sync-1"]);
+    assert_eq!(entries[6].operation, "list_memory_sync");
+    assert_eq!(entries[6].result_ids, vec!["m-sync-1"]);
+    assert_eq!(entries[7].operation, "blob_download");
+    assert_eq!(entries[7].result_ids, vec![digest.to_hex()]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
     let digest = sample_digest();
+    let sync_caller = Principal::from_authenticated(
+        ClientId::new("sync-spoke").unwrap(),
+        Grant::spoke_sync(
+            VaultSelector::all(),
+            GrantableSensitivity::SENSITIVE,
+            VaultSelector::all(),
+        ),
+    );
     let audit = Arc::new(FakeAudit::default());
-    let hub = Hub::new(
-        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
-            Vec::new(),
-        )))),
-        Arc::new(FakeReader {
-            result: Err(HubError::NotFound),
-        }),
-        Arc::new(FakeRecall {
-            result: Ok(ListPage::new(Vec::new(), None)),
-        }),
-        audit.clone(),
-        HubSettings {
-            request_timeout: Duration::from_millis(200),
-            upload_timeout: Duration::from_secs(5),
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Err(HubError::NotFound),
+            }),
+            recall: Arc::new(FakeRecall {
+                result: Ok(ListPage::new(Vec::new(), None)),
+            }),
         },
+        audit.clone(),
     )
-    .with_blob_reader(Arc::new(FakeBlobReader {
-        bytes: Some(b"ok".to_vec()),
-        delay: Some(Duration::from_secs(2)),
-        calls: AtomicUsize::new(0),
-    }));
+    .settings(HubSettings {
+        request_timeout: Duration::from_millis(200),
+        upload_timeout: Duration::from_secs(5),
+    })
+    .with_sync(SyncPorts {
+        manifest: Arc::new(FakeManifest {
+            result: Ok(ListPage::new(Vec::new(), None)),
+            calls: AtomicUsize::new(0),
+        }),
+        memory_feed: Arc::new(FakeMemorySyncFeed {
+            result: Ok(ListPage::new(Vec::new(), None)),
+            calls: AtomicUsize::new(0),
+        }),
+        blobs: Arc::new(FakeBlobReader {
+            bytes: Some(b"ok".to_vec()),
+            delay: Some(Duration::from_secs(2)),
+            calls: AtomicUsize::new(0),
+        }),
+    })
+    .build();
 
-    let dl = hub.open_blob(&owner(), digest).await.unwrap();
+    let dl = hub.open_blob(&sync_caller, digest).await.unwrap();
     assert_eq!(dl.size_bytes, 2);
 
-    let missing_hub = Hub::with_defaults(
-        Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
-            Vec::new(),
-        )))),
-        Arc::new(FakeReader {
-            result: Err(HubError::NotFound),
-        }),
-        Arc::new(FakeRecall {
-            result: Ok(ListPage::new(Vec::new(), None)),
-        }),
+    let missing_hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Err(HubError::NotFound),
+            }),
+            recall: Arc::new(FakeRecall {
+                result: Ok(ListPage::new(Vec::new(), None)),
+            }),
+        },
         audit.clone(),
     )
-    .with_blob_reader(Arc::new(FakeBlobReader {
-        bytes: None,
-        delay: None,
-        calls: AtomicUsize::new(0),
-    }));
+    .with_sync(SyncPorts {
+        manifest: Arc::new(FakeManifest {
+            result: Ok(ListPage::new(Vec::new(), None)),
+            calls: AtomicUsize::new(0),
+        }),
+        memory_feed: Arc::new(FakeMemorySyncFeed {
+            result: Ok(ListPage::new(Vec::new(), None)),
+            calls: AtomicUsize::new(0),
+        }),
+        blobs: Arc::new(FakeBlobReader {
+            bytes: None,
+            delay: None,
+            calls: AtomicUsize::new(0),
+        }),
+    })
+    .build();
     assert_eq!(
-        missing_hub.open_blob(&owner(), digest).await.unwrap_err(),
+        missing_hub
+            .open_blob(&sync_caller, digest)
+            .await
+            .unwrap_err(),
         HubError::NotFound
     );
     assert_eq!(audit.entries()[0].outcome, AuditOutcome::Ok);

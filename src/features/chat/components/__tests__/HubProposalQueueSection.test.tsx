@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
 import { HubProposalQueueSection } from '@/features/chat/components/HubProposalQueueSection';
-import type { HubProposalDto } from '@/lib/bindings';
+import { DEFAULT_HUB_PROPOSALS_PAGE_SIZE } from '@/features/chat/hooks/useHubProposals';
+import type { HubProposalDto, HubProposalPageDto } from '@/lib/bindings';
 
 const hubListProposals = vi.hoisted(() => vi.fn());
 const hubAcceptProposal = vi.hoisted(() => vi.fn());
@@ -49,6 +50,18 @@ function makeProposal(overrides: Partial<HubProposalDto> = {}): HubProposalDto {
   };
 }
 
+function makePage(
+  items: HubProposalDto[],
+  overrides: Partial<Omit<HubProposalPageDto, 'items'>> = {},
+): HubProposalPageDto {
+  return {
+    items,
+    nextCursor: null,
+    totalPending: items.length,
+    ...overrides,
+  };
+}
+
 function renderQueue(options: { isOpen?: boolean } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -73,17 +86,69 @@ describe('HubProposalQueueSection', () => {
   });
 
   it('renders nothing when there are zero pending proposals', async () => {
-    hubListProposals.mockResolvedValue({ ok: true, data: [] });
+    hubListProposals.mockResolvedValue({ ok: true, data: makePage([]) });
     renderQueue();
 
-    await waitFor(() => expect(hubListProposals).toHaveBeenCalledWith('pending', null));
+    await waitFor(() =>
+      expect(hubListProposals).toHaveBeenCalledWith(
+        'pending',
+        DEFAULT_HUB_PROPOSALS_PAGE_SIZE,
+        null,
+      ),
+    );
     expect(screen.queryByTestId('hub-proposal-queue')).not.toBeInTheDocument();
+  });
+
+  it('renders totalPending badge and loads additional pages with Load more', async () => {
+    hubListProposals
+      .mockResolvedValueOnce({
+        ok: true,
+        data: makePage([makeProposal({ id: 'prop-1', statement: 'First page fact' })], {
+          nextCursor: 'cursor-page-2',
+          totalPending: 120,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: makePage(
+          [
+            makeProposal({ id: 'prop-1', statement: 'First page fact' }),
+            makeProposal({ id: 'prop-2', statement: 'Second page fact' }),
+          ],
+          {
+            nextCursor: null,
+            totalPending: 120,
+          },
+        ),
+      });
+
+    renderQueue();
+    const user = userEvent.setup();
+
+    const queue = await screen.findByTestId('hub-proposal-queue');
+    expect(within(queue).getByTestId('hub-proposal-count')).toHaveTextContent('120');
+    expect(within(queue).getAllByTestId('hub-proposal-item')).toHaveLength(1);
+
+    const loadMore = screen.getByRole('button', { name: 'Load more' });
+    await user.click(loadMore);
+
+    await waitFor(() => {
+      expect(hubListProposals).toHaveBeenLastCalledWith(
+        'pending',
+        DEFAULT_HUB_PROPOSALS_PAGE_SIZE,
+        'cursor-page-2',
+      );
+    });
+    expect(await screen.findByText('Second page fact')).toBeInTheDocument();
+    // Duplicate item from overlapping cursor window is deduplicated.
+    expect(within(queue).getAllByTestId('hub-proposal-item')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
 
   it('renders remember and revise proposals with target statement, provenance, and untrusted evidence warning', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
-      data: [
+      data: makePage([
         makeProposal({
           id: 'prop-remember',
           scope: 'space',
@@ -137,7 +202,7 @@ describe('HubProposalQueueSection', () => {
           evidenceTrust: 'client',
           provenanceTrust: 'client',
         }),
-      ],
+      ]),
     });
     renderQueue();
 
@@ -191,7 +256,7 @@ describe('HubProposalQueueSection', () => {
   it('shows a neutral review badge for no-evidence proposals instead of the untrusted warning', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
-      data: [
+      data: makePage([
         makeProposal({
           id: 'prop-owner-forwarded',
           statement: 'Prefer morning deep-work blocks.',
@@ -208,7 +273,7 @@ describe('HubProposalQueueSection', () => {
           evidenceTrust: 'untrusted',
           provenanceTrust: 'client',
         }),
-      ],
+      ]),
     });
     renderQueue();
 
@@ -259,10 +324,10 @@ describe('HubProposalQueueSection', () => {
     });
     hubListProposals.mockResolvedValue({
       ok: true,
-      data: [
+      data: makePage([
         makeProposal({ id: 'prop-a', statement: 'Fact A' }),
         makeProposal({ id: 'prop-b', statement: 'Fact B' }),
-      ],
+      ]),
     });
 
     const { invalidateSpy } = renderQueue();
@@ -319,7 +384,7 @@ describe('HubProposalQueueSection', () => {
   it('rejects a proposal and invalidates the proposal queue without invalidating memory', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
-      data: [makeProposal({ id: 'prop-r', statement: 'Discard me' })],
+      data: makePage([makeProposal({ id: 'prop-r', statement: 'Discard me' })]),
     });
     hubRejectProposal.mockResolvedValue({
       ok: true,
@@ -347,7 +412,7 @@ describe('HubProposalQueueSection', () => {
   it('shows inline error feedback on the proposal when accepting fails and allows retry', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
-      data: [makeProposal({ id: 'prop-err', statement: 'Retry me' })],
+      data: makePage([makeProposal({ id: 'prop-err', statement: 'Retry me' })]),
     });
     hubAcceptProposal.mockResolvedValueOnce({
       ok: false,
@@ -395,7 +460,7 @@ describe('HubProposalQueueSection', () => {
     expect(alert).toHaveTextContent("Couldn't load proposals");
     expect(alert).toHaveTextContent('proposal store offline');
 
-    hubListProposals.mockResolvedValueOnce({ ok: true, data: [] });
+    hubListProposals.mockResolvedValueOnce({ ok: true, data: makePage([]) });
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => {

@@ -1,17 +1,18 @@
-//! Authenticated pull-sync document manifest endpoint (`GET /v1/sync/documents`).
+//! Authenticated pull-sync endpoints (`GET /v1/sync/documents` and `GET /v1/sync/memories`).
 //!
 //! Exposed over HTTP rather than MCP `tools/list` so bulk sync metadata does not
 //! consume LLM tool-definition context.
 
 use std::collections::BTreeSet;
 
-use axum::extract::{RawQuery, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Extension, RawQuery, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use lattice_hub::domain::{
-    Cursor, ManifestEntry, ManifestQuery, Provenance, VaultId, VaultSelector, VaultSummary,
-    MAX_MANIFEST_LIMIT,
+    Cursor, FactScope, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery, Principal,
+    Provenance, Validity, VaultId, VaultSelector, VaultSummary, MAX_MANIFEST_LIMIT,
+    MAX_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -65,6 +66,51 @@ pub struct WireProvenance {
     pub observed_at: String,
 }
 
+/// Wire response returned by `GET /v1/sync/memories`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireMemorySyncPage {
+    pub hub_instance_id: String,
+    pub items: Vec<WireMemorySyncEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// Wire representation of a single memory entry (including tombstones) in the sync feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireMemorySyncEntry {
+    pub id: String,
+    pub statement: String,
+    pub kind: String,
+    pub scope: WireFactScope,
+    pub status: String,
+    pub validity: WireValidity,
+    pub origin_operation_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Wire representation of [`FactScope`] with camelCase `vaultId`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireFactScope {
+    Personal,
+    Space {
+        #[serde(rename = "vaultId")]
+        vault_id: String,
+    },
+}
+
+/// Wire representation of temporal [`Validity`] timestamps with camelCase keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireValidity {
+    pub valid_from: Option<String>,
+    pub valid_until: Option<String>,
+    pub verified_at: Option<String>,
+}
+
 impl From<&VaultSummary> for WireVaultSummary {
     fn from(vault: &VaultSummary) -> Self {
         Self {
@@ -104,34 +150,57 @@ impl From<&ManifestEntry> for WireManifestEntry {
     }
 }
 
+impl From<&FactScope> for WireFactScope {
+    fn from(scope: &FactScope) -> Self {
+        match scope {
+            FactScope::Personal => Self::Personal,
+            FactScope::Space(vault) => Self::Space {
+                vault_id: vault.as_str().to_owned(),
+            },
+        }
+    }
+}
+
+impl From<&Validity> for WireValidity {
+    fn from(validity: &Validity) -> Self {
+        Self {
+            valid_from: validity.valid_from.map(|dt| dt.to_rfc3339()),
+            valid_until: validity.valid_until.map(|dt| dt.to_rfc3339()),
+            verified_at: validity.verified_at.map(|dt| dt.to_rfc3339()),
+        }
+    }
+}
+
+impl From<&MemorySyncEntry> for WireMemorySyncEntry {
+    fn from(entry: &MemorySyncEntry) -> Self {
+        Self {
+            id: entry.id.as_str().to_owned(),
+            statement: entry.statement.clone(),
+            kind: entry.kind.as_str().to_owned(),
+            scope: WireFactScope::from(&entry.scope),
+            status: entry.status.as_str().to_owned(),
+            validity: WireValidity::from(&entry.validity),
+            origin_operation_id: entry
+                .origin_operation_id
+                .as_ref()
+                .map(|id| id.as_str().to_owned()),
+            created_at: entry.created_at.to_rfc3339(),
+            updated_at: entry.updated_at.to_rfc3339(),
+        }
+    }
+}
+
 /// Handles `GET /v1/sync/documents` with deterministic keyset pagination.
 ///
-/// Query parameters:
-/// - `cursor`: optional opaque cursor from a previous response
-/// - `limit`: optional page size (`1..=MAX_MANIFEST_LIMIT`)
-/// - `vault`: repeatable optional vault ID filter (omit for all granted vaults)
+/// Requires `Capability::Sync` (enforced by `Hub::list_documents`).
 pub(crate) async fn handle_sync_documents(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(principal): Extension<Principal>,
     RawQuery(raw_query): RawQuery,
 ) -> Response {
-    let principal = match state.auth.principal(&headers).await {
-        Ok(principal) => principal,
-        Err(err) => return err.into_response(),
-    };
-
     let query = match parse_manifest_query(raw_query.as_deref()) {
         Ok(query) => query,
-        Err(message) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "invalid_query",
-                    "message": message,
-                })),
-            )
-                .into_response();
-        }
+        Err(message) => return invalid_query_response(message),
     };
 
     match state.hub.list_documents(&principal, query).await {
@@ -147,7 +216,53 @@ pub(crate) async fn handle_sync_documents(
     }
 }
 
-fn parse_manifest_query(raw_query: Option<&str>) -> Result<ManifestQuery, String> {
+/// Handles `GET /v1/sync/memories` with explicit status tombstones and keyset pagination.
+///
+/// Requires `Capability::Sync` (enforced by `Hub::list_memory_sync`).
+pub(crate) async fn handle_sync_memories(
+    State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    let query = match parse_memory_sync_query(raw_query.as_deref()) {
+        Ok(query) => query,
+        Err(message) => return invalid_query_response(message),
+    };
+
+    match state.hub.list_memory_sync(&principal, query).await {
+        Ok(page) => {
+            let wire = WireMemorySyncPage {
+                hub_instance_id: state.hub.instance_id().as_str().to_owned(),
+                items: page.items.iter().map(WireMemorySyncEntry::from).collect(),
+                next_cursor: page.next.map(|c| c.into_inner()),
+            };
+            (StatusCode::OK, Json(wire)).into_response()
+        }
+        Err(err) => hub_error_response(&err, false),
+    }
+}
+
+fn invalid_query_response(message: String) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "code": "invalid_query",
+            "message": message,
+        })),
+    )
+        .into_response()
+}
+
+struct ParsedSyncParams {
+    vaults: VaultSelector,
+    cursor: Option<Cursor>,
+    limit: Option<usize>,
+}
+
+fn parse_sync_params(
+    raw_query: Option<&str>,
+    max_limit: usize,
+) -> Result<ParsedSyncParams, String> {
     let mut cursor: Option<Cursor> = None;
     let mut limit: Option<usize> = None;
     let mut vaults = BTreeSet::new();
@@ -171,9 +286,9 @@ fn parse_manifest_query(raw_query: Option<&str>) -> Result<ManifestQuery, String
                         let parsed: usize = value
                             .parse()
                             .map_err(|_| "invalid limit: expected positive integer".to_owned())?;
-                        if parsed == 0 || parsed > MAX_MANIFEST_LIMIT {
+                        if parsed == 0 || parsed > max_limit {
                             return Err(format!(
-                                "invalid limit: must be between 1 and {MAX_MANIFEST_LIMIT}"
+                                "invalid limit: must be between 1 and {max_limit}"
                             ));
                         }
                         limit = Some(parsed);
@@ -197,11 +312,33 @@ fn parse_manifest_query(raw_query: Option<&str>) -> Result<ManifestQuery, String
         VaultSelector::Only(vaults)
     };
 
-    let mut query = ManifestQuery::new(selector);
-    if let Some(c) = cursor {
+    Ok(ParsedSyncParams {
+        vaults: selector,
+        cursor,
+        limit,
+    })
+}
+
+fn parse_manifest_query(raw_query: Option<&str>) -> Result<ManifestQuery, String> {
+    let parsed = parse_sync_params(raw_query, MAX_MANIFEST_LIMIT)?;
+    let mut query = ManifestQuery::new(parsed.vaults);
+    if let Some(c) = parsed.cursor {
         query = query.with_cursor(c);
     }
-    if let Some(l) = limit {
+    if let Some(l) = parsed.limit {
+        query = query.with_limit(l);
+    }
+    query.validate().map_err(|err| err.to_string())?;
+    Ok(query)
+}
+
+fn parse_memory_sync_query(raw_query: Option<&str>) -> Result<MemorySyncQuery, String> {
+    let parsed = parse_sync_params(raw_query, MAX_MEMORY_SYNC_LIMIT)?;
+    let mut query = MemorySyncQuery::new(parsed.vaults);
+    if let Some(c) = parsed.cursor {
+        query = query.with_cursor(c);
+    }
+    if let Some(l) = parsed.limit {
         query = query.with_limit(l);
     }
     query.validate().map_err(|err| err.to_string())?;

@@ -24,8 +24,26 @@ pub mod policy;
 pub mod ports;
 pub mod use_cases;
 
-pub use hub::{Hub, HubSettings};
+pub use hub::{Hub, HubBuilder, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 pub use policy::{
     Action, ActionKind, EffectiveScope, Import, Permit, Policy, Propose, Read, Recall, Revise,
-    Search,
+    Search, Sync,
 };
+
+use crate::domain::{ClientId, InstanceId, ProposalId};
+use crate::ports::{IdGenerator, UuidGenerator};
+
+/// Generates a fresh random [`InstanceId`] outside the pure `domain` module.
+pub fn generate_instance_id() -> InstanceId {
+    UuidGenerator.next_instance_id()
+}
+
+/// Generates a fresh random [`ProposalId`] outside the pure `domain` module.
+pub fn generate_proposal_id() -> ProposalId {
+    UuidGenerator.next_proposal_id()
+}
+
+/// Generates a fresh random [`ClientId`] outside the pure `domain` module.
+pub fn generate_client_id() -> ClientId {
+    UuidGenerator.next_client_id()
+}

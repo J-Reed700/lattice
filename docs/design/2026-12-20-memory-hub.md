@@ -1,6 +1,6 @@
 # Memory hub: Lattice as the personal memory every agent reads
 
-2026-12-20 (revised). Status: design; nothing built. Research behind it:
+2026-12-20 (revised). Status: P1–P3.5 implemented; P4 deferred. Research behind it:
 `~/Code/reports/Personal AI memory layer.md` and its notes folder.
 
 ## 1. What it is
@@ -51,23 +51,28 @@ merging the results) is rejected in §12.
 ## 3. Crates and dependency direction
 
 ```
-lattice-core            existing: domain, ports (HybridSearchTrait, EmbeddingPort, …)
-   ▲
-lattice-hub      NEW    hub domain, Policy, use cases, the ports it consumes.
-   ▲                    Depends on lattice-core only. No I/O, no Tauri, no sqlx, no axum.
-lattice-mcp      NEW    MCP transport (axum + JSON-RPC/Streamable HTTP), Authenticator,
-   ▲                    and staged blob route. Depends on lattice-hub.
-lattice-desktop         adapters implementing lattice-hub ports over existing repositories;
-                        features/hub/ (mount, settings, uplink job, review UI commands);
-                        bin/lattice-hub (headless server host).
+lattice-core            existing: domain, ports (HybridSearchTrait, EmbeddingPort,
+                        HubSpokeTriggerPort, …)
+lattice-hub      NEW    standalone hub domain, Policy, use cases, ports (Clock,
+   ▲                    IdGenerator, MemorySyncFeed, …), cohesive HubBuilder.
+   │                    Depends on NO Lattice crate. No I/O, no Tauri, no sqlx, no axum.
+lattice-mcp      NEW    MCP transport (axum + stateless Streamable HTTP), header-level
+   ▲                    require_auth middleware, Origin/Host guard, staged blob & sync routes.
+   │                    Depends on lattice-hub.
+lattice-desktop         adapters implementing lattice-hub ports over existing repositories
+                        and shared memory_ledger writer; features/hub/ (mount, settings,
+                        uplink/forward/pull-sync jobs, review UI commands); bin/lattice-hub.
 
 lattice-mcp-stdio NEW   standalone stdio ↔ Streamable HTTP bridge for stdio-only clients
-                        (Builder). Depends on no Lattice crate.
+                        (Builder). Refuses non-loopback plain http:// by default.
+                        Depends on no Lattice crate.
 ```
 
 **Why the ports live in `lattice-hub` and not in core.** Only the hub
-consumes them, and under DIP the consumer owns the abstraction. The
-`lattice-learning` crate already follows this pattern.
+consumes them, and under DIP the consumer owns the abstraction. Keeping
+`lattice-hub` completely standalone (zero `lattice-core` dependency) keeps
+domain, policy, and use-case tests pure and instant; `lattice-desktop` bridges
+`lattice-hub` ports to `lattice-core` and SQLite.
 
 **Ports that already exist are reused, not wrapped twice.** The desktop
 adapter for `PassageSearch` uses `HybridSearchTrait::search_branches`, `fuse`,
@@ -634,5 +639,5 @@ database.
 | **P1** Headless read-only hub + vaults | `lattice-hub` (search, read, recall, policy), `lattice-mcp` (stateless Streamable HTTP, `Host`/`Origin`, bearer auth), `bin/lattice-hub` + shared `.lattice.lock`, `lattice-mcp-stdio`, `hub_clients`/`hub_grants`, space `sensitivity` (max-sensitivity dominance + SQL filtering), batched `hub_audit` | Headless server runs; Builder and Claude Code search the library with citations and recall memories; all scope-leak tests pass |
 | **P2** Spoke document uplink | Staged blob route (`HEAD`/`PUT /v1/blobs/{sha256}` + 24h sweep), `import` tool adopting into CAS under `BlobLease`, `document_provenance`, spoke `hub.uplink` job on `JobRuntime` + Settings hub URL/token | Dropping a PDF into Lattice on Mac automatically uploads (deduplicated) and indexes it on the Linux hub |
 | **P3** Memory write path & forwarding | `remember`/`revise` tools, `ProvenanceLookup` guard, `hub_proposals` review queue inside the existing memory panel, atomic proposal → ledger commit (`KnowledgeCommand`), spoke `MemoryForwarding` | Mac-extracted facts and agent proposals appear in the memory panel; accepting writes once to the hub's ledger |
-| **P3.5** Idempotent pull sync & safe disconnect | `GET /v1/sync/documents`, `GET /v1/blobs/{sha256}`, `DocumentManifest` & `BlobReader` ports, `hub_pull_sync_state` resumable checkpoint, `hub_pulled_memories` relational idempotency ledger, monotonic space sensitivity, hub correction/forget reconciliation, atomic `role = 'hub'` disconnect | A spoke pulls its full readable library and memories back idempotently (zero duplicates on replay, never downgrading local sensitivity) and disconnects atomically only after complete sync |
+| **P3.5** Idempotent pull sync & safe disconnect | `Capability::Sync` (separate from `Read`), `GET /v1/sync/documents`, `GET /v1/sync/memories` (explicit `active`/`forgotten`/`superseded` tombstones + `originOperationId`), `GET /v1/blobs/{sha256}`, `DocumentManifest`/`MemorySyncFeed`/`BlobReader` ports, `hub_pull_sync_state` resumable checkpoint, `hub_pulled_memories` + `hub_memory_origins` + `hub_forwarded_memories` idempotency ledgers, monotonic space sensitivity, canonical `memory_ledger` forget/reactivate reconciliation, atomic `role = 'hub'` disconnect | A spoke pulls its full readable library and memories back idempotently (zero duplicates, zero text-match hijacking, no prune-by-absence, reactivations restored, never downgrading local sensitivity) and disconnects atomically only after complete sync |
 | **P4** Anywhere (deferred) | `OAuthResource` (`OAuth 2.1 + PKCE`), Settings → Connections client management polish | `claude.ai` remote connector works |

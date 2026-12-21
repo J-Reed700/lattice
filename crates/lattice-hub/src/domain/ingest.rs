@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::ids::{ContentDigest, InstanceId, VaultId};
+use super::ids::{ContentDigest, VaultId};
 use super::records::DocumentRef;
 
 /// Streaming chunk buffer size used when hashing and writing uploaded blobs.
@@ -143,6 +143,9 @@ impl From<ImportFilename> for String {
 }
 
 /// Metadata supplied when adopting a staged blob into the hub library.
+///
+/// Origin instance and trust are always stamped server-side (never accepted
+/// from untrusted client payloads) to prevent provenance forgery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportMeta {
     /// Original safe single-segment filename for CAS storage.
@@ -155,8 +158,6 @@ pub struct ImportMeta {
     pub title: Option<String>,
     /// Optional original source URL recorded on the document.
     pub source_url: Option<String>,
-    /// Optional originating spoke [`InstanceId`] recorded in provenance.
-    pub origin_instance: Option<InstanceId>,
 }
 
 impl ImportMeta {
@@ -168,7 +169,6 @@ impl ImportMeta {
             target_vault: None,
             title: None,
             source_url: None,
-            origin_instance: None,
         }
     }
 
@@ -193,12 +193,6 @@ impl ImportMeta {
     /// Sets the original source URL.
     pub fn with_source_url(mut self, url: impl Into<String>) -> Self {
         self.source_url = Some(url.into());
-        self
-    }
-
-    /// Sets the originating spoke instance ID.
-    pub fn with_origin_instance(mut self, instance: InstanceId) -> Self {
-        self.origin_instance = Some(instance);
         self
     }
 }

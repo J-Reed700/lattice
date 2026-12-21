@@ -97,6 +97,9 @@ pub struct Container {
     /// Shared swappable cell backing `embedding_starter` so
     /// `Container::with_embedding_starter` updates every module that captured it.
     swappable_embedding_starter: Arc<SwappableEmbeddingStarter>,
+    /// Swappable trigger notifying the Memory Hub spoke uplink / memory-forward
+    /// jobs without adding a `features::conversation -> features::hub` edge.
+    hub_spoke_trigger: Arc<SwappableHubSpokeTrigger>,
     /// The embedding servers `embedding_starter` has started, for the
     /// activity view.
     pub(crate) embedding_servers: Arc<crate::features::embedding::activity::StartedServers>,
@@ -535,6 +538,7 @@ impl Container {
             embedding_runtime,
             embedding_starter,
             swappable_embedding_starter,
+            hub_spoke_trigger: Arc::new(SwappableHubSpokeTrigger::default()),
             embedding_servers,
             vault_writer,
             vault_watcher,
@@ -689,6 +693,36 @@ impl Container {
         );
         self.index_turns = Some(turns);
         self
+    }
+}
+
+struct SwappableHubSpokeTrigger {
+    inner: std::sync::RwLock<Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>>,
+}
+
+impl Default for SwappableHubSpokeTrigger {
+    fn default() -> Self {
+        Self {
+            inner: std::sync::RwLock::new(Arc::new(
+                lattice_core::application::ports::NoopHubSpokeTrigger,
+            )),
+        }
+    }
+}
+
+impl SwappableHubSpokeTrigger {
+    fn current(&self) -> Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort> {
+        match self.inner.read() {
+            Ok(guard) => Arc::clone(&guard),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        }
+    }
+
+    fn replace(&self, trigger: Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>) {
+        match self.inner.write() {
+            Ok(mut guard) => *guard = trigger,
+            Err(poisoned) => *poisoned.into_inner() = trigger,
+        }
     }
 }
 

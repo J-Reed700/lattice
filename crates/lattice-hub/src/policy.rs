@@ -3,8 +3,8 @@
 use std::marker::PhantomData;
 
 use crate::domain::{
-    Capability, ClientId, Denied, GrantableSensitivity, Principal, Sensitivity, VaultId,
-    VaultSelector,
+    Capability, CapabilitySet, ClientId, Denied, GrantableSensitivity, Principal, Sensitivity,
+    VaultId, VaultSelector,
 };
 
 mod sealed {
@@ -26,8 +26,10 @@ pub enum ActionKind {
 ///
 /// Sealed so external crates cannot invent unreviewed capability checks.
 pub trait Action: sealed::Sealed + 'static {
-    /// Capability required on the caller's grant.
+    /// Primary capability associated with this action.
     const CAPABILITY: Capability;
+    /// Complete capability set required on the caller's grant.
+    const REQUIRED_CAPABILITIES: CapabilitySet;
     /// Stable operation name recorded in audit logs.
     const OPERATION_NAME: &'static str;
     /// Whether this action reads existing data or writes/proposes data.
@@ -35,7 +37,7 @@ pub trait Action: sealed::Sealed + 'static {
 }
 
 macro_rules! action_marker {
-    ($(#[$meta:meta])* $name:ident, $cap:expr, $op:literal, $kind:expr) => {
+    ($(#[$meta:meta])* $name:ident, $cap:expr, $required:expr, $op:literal, $kind:expr) => {
         $(#[$meta])*
         pub enum $name {}
 
@@ -43,6 +45,7 @@ macro_rules! action_marker {
 
         impl Action for $name {
             const CAPABILITY: Capability = $cap;
+            const REQUIRED_CAPABILITIES: CapabilitySet = $required;
             const OPERATION_NAME: &'static str = $op;
             const KIND: ActionKind = $kind;
         }
@@ -53,6 +56,7 @@ action_marker!(
     /// Hybrid passage search.
     Search,
     Capability::Search,
+    CapabilitySet::single(Capability::Search),
     "search",
     ActionKind::Read
 );
@@ -60,6 +64,7 @@ action_marker!(
     /// Source reading by passage or document ID.
     Read,
     Capability::Read,
+    CapabilitySet::single(Capability::Read),
     "read",
     ActionKind::Read
 );
@@ -67,6 +72,7 @@ action_marker!(
     /// Deterministic memory ledger recall.
     Recall,
     Capability::Recall,
+    CapabilitySet::single(Capability::Recall),
     "recall",
     ActionKind::Read
 );
@@ -74,14 +80,16 @@ action_marker!(
     /// Proposing new memory facts for review.
     Propose,
     Capability::Propose,
+    CapabilitySet::single(Capability::Propose),
     "propose",
     ActionKind::Write
 );
 action_marker!(
-    /// Revising existing memory facts (requires read scope to avoid ID oracles
-    /// and non-empty write scope).
+    /// Revising existing memory facts (requires both `Recall` and `Revise`
+    /// plus read scope to avoid ID oracles and non-empty write scope).
     Revise,
     Capability::Revise,
+    CapabilitySet::single(Capability::Recall).with(Capability::Revise),
     "revise",
     ActionKind::ReadWrite
 );
@@ -89,8 +97,17 @@ action_marker!(
     /// Importing documents into granted write vaults.
     Import,
     Capability::Import,
+    CapabilitySet::single(Capability::Import),
     "import",
     ActionKind::Write
+);
+action_marker!(
+    /// Bulk hub → local pull sync (document manifest, memory sync feed, blob download).
+    Sync,
+    Capability::Sync,
+    CapabilitySet::single(Capability::Sync),
+    "sync",
+    ActionKind::Read
 );
 
 /// Effective vault and sensitivity scope minted by [`Policy::permit`].
@@ -269,8 +286,9 @@ impl Policy {
         wanted: &VaultSelector,
     ) -> Result<Permit<A>, Denied> {
         let grant = who.grant();
-        if !grant.capabilities().contains(A::CAPABILITY) {
-            return Err(Denied::MissingCapability(A::CAPABILITY));
+        let missing = A::REQUIRED_CAPABILITIES.difference(grant.capabilities());
+        if let Some(cap) = missing.iter().next() {
+            return Err(Denied::MissingCapability(cap));
         }
 
         let (scope, read_scope) = match A::KIND {

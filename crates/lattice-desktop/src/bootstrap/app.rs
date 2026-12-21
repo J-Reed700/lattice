@@ -505,7 +505,9 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     // whatever is queued from now on.
 
     match super::load_or_create_instance_id(container.core.data_dir()) {
-        Ok(instance_id) => super::register_hub_uplink_job(&container, instance_id).await,
+        Ok(instance_id) => {
+            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone()).await
+        }
         Err(error) => {
             tracing::warn!(%error, "Could not load instance id; hub.uplink job handler not registered");
         }

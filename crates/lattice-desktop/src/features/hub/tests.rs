@@ -99,6 +99,14 @@ async fn insert_conversation(pool: &SqlitePool, conv_id: &str, space_id: &str) {
     .execute(pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_state (conversation_id, memory_revision, validity, schema_version) \
+         VALUES (?, 0, 'ready', 1)",
+    )
+    .bind(conv_id)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn insert_memory_item(
@@ -357,7 +365,7 @@ fn search_scope(
         .capabilities(CapabilitySet::read_only())
         .build()
         .unwrap();
-    let principal = Principal::from_authenticated(ClientId::generate(), grant);
+    let principal = Principal::from_authenticated(lattice_hub::generate_client_id(), grant);
     Policy::new()
         .permit::<Search>(&principal, &vaults)
         .unwrap()
@@ -377,7 +385,7 @@ fn recall_scope(
         .capabilities(CapabilitySet::read_only())
         .build()
         .unwrap();
-    let principal = Principal::from_authenticated(ClientId::generate(), grant);
+    let principal = Principal::from_authenticated(lattice_hub::generate_client_id(), grant);
     Policy::new()
         .permit::<Recall>(&principal, &vaults)
         .unwrap()
@@ -793,6 +801,16 @@ async fn null_scope_memories_match_space_pool_sharing_rules() {
     .execute(&pool)
     .await
     .unwrap();
+    for conv_id in ["conv_folder", "conv_course", "conv_review"] {
+        sqlx::query(
+            "INSERT INTO conversation_memory_state (conversation_id, memory_revision, validity, schema_version) \
+             VALUES (?, 0, 'ready', 1)",
+        )
+        .bind(conv_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     // Shared kinds in an ordinary space chat MUST be visible.
     for (id, kind) in [
@@ -871,6 +889,407 @@ async fn null_scope_memories_match_space_pool_sharing_rules() {
             "NULL-scoped memory {id} must not be readable via get_by_id"
         );
     }
+}
+
+#[tokio::test]
+async fn rebuild_required_conversations_excluded_from_hub_recall_and_sync() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_personal", "Personal", "personal").await;
+    insert_conversation(&pool, "conv_ready", "sp_personal").await;
+    sqlx::query(
+        "INSERT INTO conversations (id, title, space_id, created_at, updated_at) \
+         VALUES ('conv_stale', 'Stale', 'sp_personal', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_state (conversation_id, memory_revision, validity, schema_version) \
+         VALUES ('conv_stale', 0, 'rebuild_required', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    insert_memory_item(
+        &pool,
+        "mem_ready",
+        "conv_ready",
+        "user_fact",
+        "ready fact",
+        Some("space"),
+        Some("sp_personal"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    insert_memory_item(
+        &pool,
+        "mem_stale",
+        "conv_stale",
+        "user_fact",
+        "stale fact",
+        Some("space"),
+        Some("sp_personal"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+
+    let recall = HubMemoryRecall::new(database.clone(), InstanceId::new("hub-1").unwrap());
+    let scope = recall_scope(VaultSelector::All, GrantableSensitivity::SENSITIVE, true);
+    let page = recall
+        .recall(&RecallQuery::new(VaultSelector::All), &scope)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.items.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["mem_ready"]
+    );
+    assert!(recall
+        .get_by_id(
+            &lattice_hub::domain::MemoryId::new("mem_stale").unwrap(),
+            &scope
+        )
+        .await
+        .unwrap()
+        .is_none());
+
+    let sync_feed = crate::features::hub::memory_sync_feed::SqlMemorySyncFeed::new(database);
+    let sync_page = lattice_hub::ports::MemorySyncFeed::list_memories(
+        &sync_feed,
+        &lattice_hub::domain::MemorySyncQuery::new(VaultSelector::All),
+        &scope,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sync_page
+            .items
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["mem_ready"]
+    );
+}
+
+#[tokio::test]
+async fn domain_sql_scope_equivalence_matrix() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_pub", "Public", "public").await;
+    insert_space(&pool, "sp_per", "Personal", "personal").await;
+    insert_space(&pool, "sp_sen", "Sensitive", "sensitive").await;
+    insert_space(&pool, "sp_res", "Restricted", "restricted").await;
+
+    // Documents spanning every sensitivity level + multi-space dominance + unfiled + attachment.
+    for (doc_id, chk_id, spaces, owner) in [
+        ("d_pub", "c_pub", vec!["sp_pub"], None),
+        ("d_per", "c_per", vec!["sp_per"], None),
+        ("d_sen", "c_sen", vec!["sp_sen"], None),
+        ("d_res", "c_res", vec!["sp_res"], None),
+        ("d_pub_sen", "c_pub_sen", vec!["sp_pub", "sp_sen"], None),
+        ("d_pub_res", "c_pub_res", vec!["sp_pub", "sp_res"], None),
+        ("d_unfiled", "c_unfiled", vec![], None),
+        ("d_attach", "c_attach", vec!["sp_pub"], Some("conv_priv")),
+    ] {
+        insert_doc_and_chunk(
+            &pool,
+            doc_id,
+            chk_id,
+            &format!("{doc_id}.md"),
+            "equivtoken",
+            owner,
+        )
+        .await;
+        for sp in spaces {
+            link_doc_space(&pool, doc_id, sp).await;
+        }
+    }
+
+    let reader = HubSourceReader::new(
+        database.clone(),
+        Sensitivity::Personal,
+        InstanceId::new("hub-eq").unwrap(),
+    );
+
+    // Every (vault_grant, ceiling, expected_visible_docs) must match exact
+    // EffectiveScope dominance rules.
+    let cases: &[(VaultSelector, GrantableSensitivity, &[&str])] = &[
+        (VaultSelector::All, GrantableSensitivity::PUBLIC, &["d_pub"]),
+        (
+            VaultSelector::All,
+            GrantableSensitivity::PERSONAL,
+            &["d_pub", "d_per", "d_unfiled"],
+        ),
+        (
+            VaultSelector::All,
+            GrantableSensitivity::SENSITIVE,
+            &["d_pub", "d_per", "d_sen", "d_pub_sen", "d_unfiled"],
+        ),
+        (
+            VaultSelector::only([VaultId::new("sp_pub").unwrap()]),
+            GrantableSensitivity::SENSITIVE,
+            &["d_pub", "d_pub_sen"],
+        ),
+        (
+            VaultSelector::only([
+                VaultId::new("sp_pub").unwrap(),
+                VaultId::new("sp_sen").unwrap(),
+            ]),
+            GrantableSensitivity::PERSONAL,
+            &["d_pub"],
+        ),
+    ];
+
+    let all_docs = [
+        "d_pub",
+        "d_per",
+        "d_sen",
+        "d_res",
+        "d_pub_sen",
+        "d_pub_res",
+        "d_unfiled",
+        "d_attach",
+    ];
+    for (vaults, ceiling, expected) in cases {
+        let scope = search_scope(vaults.clone(), *ceiling);
+        for doc_id in all_docs {
+            let readable = reader
+                .read(
+                    &SourceRef::Document {
+                        id: doc_id.to_owned(),
+                    },
+                    None,
+                    &scope,
+                )
+                .await
+                .is_ok();
+            let should_read = expected.contains(&doc_id);
+            assert_eq!(
+                readable, should_read,
+                "mismatch for doc={doc_id}, vaults={vaults:?}, ceiling={ceiling:?}"
+            );
+        }
+    }
+
+    // Memory temporal validity & scope equivalence.
+    insert_conversation(&pool, "conv_eq_pub", "sp_pub").await;
+    insert_conversation(&pool, "conv_eq_res", "sp_res").await;
+    insert_memory_item(
+        &pool,
+        "meq_active",
+        "conv_eq_pub",
+        "user_fact",
+        "active",
+        Some("space"),
+        Some("sp_pub"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    insert_memory_item(
+        &pool,
+        "meq_future",
+        "conv_eq_pub",
+        "user_fact",
+        "future",
+        Some("space"),
+        Some("sp_pub"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    sqlx::query("UPDATE conversation_memory_attributes SET valid_from = '2099-01-01T00:00:00Z' WHERE item_id = 'meq_future'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    insert_memory_item(
+        &pool,
+        "meq_expired",
+        "conv_eq_pub",
+        "user_fact",
+        "expired",
+        Some("space"),
+        Some("sp_pub"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    sqlx::query("UPDATE conversation_memory_attributes SET valid_until = '2020-01-01T00:00:00Z' WHERE item_id = 'meq_expired'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    insert_memory_item(
+        &pool,
+        "meq_res_pers",
+        "conv_eq_res",
+        "user_fact",
+        "restricted personal",
+        Some("personal"),
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+
+    let recall = HubMemoryRecall::new(database, InstanceId::new("hub-eq").unwrap());
+    let pub_scope = recall_scope(VaultSelector::All, GrantableSensitivity::SENSITIVE, true);
+    let page = recall
+        .recall(&RecallQuery::new(VaultSelector::All), &pub_scope)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.items.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["meq_active"]
+    );
+}
+
+#[tokio::test]
+async fn memory_sync_tombstones_never_leak_private_or_unauthorized_personal_items() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_work", "Work", "personal").await;
+    insert_conversation(&pool, "conv_work", "sp_work").await;
+    insert_conversation(&pool, "hub_inbox:space_general", "space_general").await;
+    // (a) Private conversation-scoped user_fact in a space chat: forgotten AND resolved.
+    insert_memory_item(
+        &pool,
+        "priv_forgotten",
+        "conv_work",
+        "user_fact",
+        "private forgotten secret",
+        Some("conversation"),
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    insert_memory_item(
+        &pool,
+        "priv_resolved",
+        "conv_work",
+        "user_fact",
+        "private resolved secret",
+        Some("conversation"),
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    // (b) Personal memory in hub_inbox:space_general that will be forgotten.
+    insert_memory_item(
+        &pool,
+        "pers_forgotten",
+        "hub_inbox:space_general",
+        "preference",
+        "personal forgotten fact",
+        Some("personal"),
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    // (c) Space-scoped memory in sp_work that will be forgotten.
+    insert_memory_item(
+        &pool,
+        "space_forgotten",
+        "conv_work",
+        "decision",
+        "space forgotten decision",
+        Some("space"),
+        Some("sp_work"),
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+
+    let mut tx = database.begin_write().await.unwrap();
+    crate::infrastructure::persistence::memory_ledger::forget_memory_tx(
+        &mut tx,
+        "priv_forgotten",
+        &["conv_work"],
+        "2026-12-02T00:00:00Z",
+        "user_forget",
+        None,
+    )
+    .await
+    .unwrap();
+    crate::infrastructure::persistence::memory_ledger::forget_memory_tx(
+        &mut tx,
+        "pers_forgotten",
+        &["hub_inbox:space_general"],
+        "2026-12-02T00:00:00Z",
+        "user_forget",
+        None,
+    )
+    .await
+    .unwrap();
+    crate::infrastructure::persistence::memory_ledger::forget_memory_tx(
+        &mut tx,
+        "space_forgotten",
+        &["conv_work"],
+        "2026-12-02T00:00:00Z",
+        "user_forget",
+        None,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    sqlx::query(
+        "UPDATE conversation_memory_items SET state = 'resolved' WHERE id = 'priv_resolved'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let feed = crate::features::hub::memory_sync_feed::SqlMemorySyncFeed::new(database);
+    let query = lattice_hub::domain::MemorySyncQuery::new(VaultSelector::All);
+
+    // Only({"space_general"}) with include_personal_memory = false must see NEITHER private NOR personal tombstones.
+    let scope_gen_no_pers = recall_scope(
+        VaultSelector::only([VaultId::new("space_general").unwrap()]),
+        GrantableSensitivity::SENSITIVE,
+        false,
+    );
+    let gen_page =
+        lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_gen_no_pers)
+            .await
+            .unwrap();
+    assert!(
+        gen_page.items.is_empty(),
+        "unexpected leak for Only(space_general) without personal: {:?}",
+        gen_page.items
+    );
+
+    // Only({"sp_work"}) with include_personal_memory = false must see ONLY `space_forgotten` with FactScope::Space("sp_work").
+    let scope_work = recall_scope(
+        VaultSelector::only([VaultId::new("sp_work").unwrap()]),
+        GrantableSensitivity::SENSITIVE,
+        false,
+    );
+    let work_page = lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_work)
+        .await
+        .unwrap();
+    assert_eq!(work_page.items.len(), 1);
+    assert_eq!(work_page.items[0].id.as_str(), "space_forgotten");
+    assert_eq!(
+        work_page.items[0].status,
+        lattice_hub::domain::MemorySyncStatus::Forgotten
+    );
+    assert_eq!(
+        work_page.items[0].scope,
+        FactScope::Space(VaultId::new("sp_work").unwrap())
+    );
+
+    // All with include_personal_memory = true sees both `pers_forgotten` and `space_forgotten`, NEVER private items.
+    let scope_all_pers = recall_scope(VaultSelector::All, GrantableSensitivity::SENSITIVE, true);
+    let all_page =
+        lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_all_pers)
+            .await
+            .unwrap();
+    let mut ids: Vec<&str> = all_page.items.iter().map(|m| m.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, vec!["pers_forgotten", "space_forgotten"]);
+    let pers_entry = all_page
+        .items
+        .iter()
+        .find(|m| m.id.as_str() == "pers_forgotten")
+        .unwrap();
+    assert_eq!(pers_entry.scope, FactScope::Personal);
+    assert_eq!(
+        pers_entry.status,
+        lattice_hub::domain::MemorySyncStatus::Forgotten
+    );
 }
 
 #[tokio::test]

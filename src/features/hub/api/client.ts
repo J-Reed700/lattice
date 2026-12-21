@@ -9,14 +9,16 @@ import type { ApiResult } from '@/types';
  * keeping initial-bundle JS overhead at zero.
  */
 export const hubApi = {
-  /** Lists queued memory proposals filtered by state (defaults to `"pending"` on the backend). */
+  /** Lists one keyset-paginated page of queued memory proposals (defaults to `"pending"` on the backend). */
   listProposals: (
     state?: string | null,
     limit?: number | null,
-  ): Promise<ApiResult<Wire.HubProposalDto[]>> =>
+    cursor?: string | null,
+  ): Promise<ApiResult<Wire.HubProposalPageDto>> =>
     apiCall('hub_list_proposals', {
       state: state ?? null,
       limit: limit ?? null,
+      cursor: cursor ?? null,
     }),
 
   /** Accepts a pending proposal and commits it atomically into the memory ledger. */

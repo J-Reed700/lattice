@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::access::{Grant, Provenance, Trust};
-use super::ids::{ClientId, InstanceId, MemoryId, OperationId, ProposalId};
+use super::ids::{ClientId, MemoryId, OperationId, ProposalId};
 use super::records::{EvidenceRef, FactKind, FactScope, MemoryFact, Validity};
 
 /// Maximum UTF-8 byte length of a proposed or revised memory statement.
@@ -148,6 +148,9 @@ impl RevisionAction {
 }
 
 /// Client request to propose a new memory fact (`remember`).
+///
+/// Origin instance and trust are always stamped server-side to prevent
+/// provenance forgery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeRequest {
     /// Client-scoped idempotency key for safe retries.
@@ -162,8 +165,6 @@ pub struct ProposeRequest {
     pub validity: Validity,
     /// Supporting source citations (trust is always resolved server-side).
     pub evidence: Vec<EvidenceRef>,
-    /// Optional originating spoke instance ID (defaults to hub instance ID).
-    pub origin_instance: Option<InstanceId>,
 }
 
 impl ProposeRequest {
@@ -175,7 +176,6 @@ impl ProposeRequest {
         scope: FactScope,
         validity: Validity,
         evidence: Vec<EvidenceRef>,
-        origin_instance: Option<InstanceId>,
     ) -> Result<Self, ProposalValidationError> {
         let req = Self {
             operation_id,
@@ -184,7 +184,6 @@ impl ProposeRequest {
             scope,
             validity,
             evidence,
-            origin_instance,
         };
         req.validate()?;
         Ok(req)
@@ -200,6 +199,9 @@ impl ProposeRequest {
 }
 
 /// Client request to revise an existing memory fact (`revise`).
+///
+/// Origin instance and trust are always stamped server-side to prevent
+/// provenance forgery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviseRequest {
     /// Client-scoped idempotency key for safe retries.
@@ -212,8 +214,6 @@ pub struct ReviseRequest {
     pub reason: Option<String>,
     /// Supporting source citations (trust is always resolved server-side).
     pub evidence: Vec<EvidenceRef>,
-    /// Optional originating spoke instance ID (defaults to hub instance ID).
-    pub origin_instance: Option<InstanceId>,
 }
 
 impl ReviseRequest {
@@ -224,7 +224,6 @@ impl ReviseRequest {
         action: RevisionAction,
         reason: Option<String>,
         evidence: Vec<EvidenceRef>,
-        origin_instance: Option<InstanceId>,
     ) -> Result<Self, ProposalValidationError> {
         let req = Self {
             operation_id,
@@ -232,7 +231,6 @@ impl ReviseRequest {
             action,
             reason,
             evidence,
-            origin_instance,
         };
         req.validate()?;
         Ok(req)

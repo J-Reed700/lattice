@@ -52,6 +52,20 @@ pub use validation::{parse_patch, validate_patch, SourceIndex};
 /// than being parsed as empty memory (invariant 14).
 pub const MEMORY_SCHEMA_VERSION: i64 = 1;
 
+/// Memory kinds that share automatically inside a chat's pool unless the user
+/// keeps them to one conversation. Single source of truth for both
+/// `memory_pool`/`knowledge` and Memory Hub recall/sync queries.
+pub const MEMORY_POOL_SHARED_KINDS_SQL: &str = "'user_fact','preference','goal'";
+
+/// Predicate identifying a plain space chat (not tied to an Explorer folder,
+/// Learning course, or Git review), aliased as `c`.
+pub const MEMORY_POOL_SPACE_CHAT_FILTER_SQL: &str =
+    "c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL";
+
+/// Predicate requiring a conversation's memory state row (`s`) to be ready and
+/// at the current schema version before its items are served.
+pub const MEMORY_STATE_READY_FILTER_SQL: &str = "s.validity = 'ready' AND s.schema_version = 1";
+
 /// Prefix on every stored digest, so the hash function is part of the value and
 /// a future change is detectable rather than silently compared across schemes.
 pub const DIGEST_SCHEME: &str = "sha256:";

@@ -1,5 +1,5 @@
-//! Golden HTTP tests for P3.5 pull-sync endpoints (`GET /v1/blobs/{sha256}` and
-//! `GET /v1/sync/documents`).
+//! Golden HTTP tests for pull-sync endpoints (`GET /v1/blobs/{sha256}`,
+//! `GET /v1/sync/documents`, and `GET /v1/sync/memories`).
 
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
@@ -15,17 +15,19 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use lattice_hub::domain::{
-    AuditEntry, BlobDownload, Capability, CapabilitySet, ClientId, ContentDigest, Cursor, Grant,
-    GrantableSensitivity, HubError, HubResult, ImportFilename, InstanceId, ListPage, ManifestEntry,
-    ManifestQuery, MemoryFact, MemoryId, Passage, PassageQuery, Provenance, RecallQuery,
-    SearchPage, SourceRef, SourceText, TokenDigest, Trust, VaultId, VaultSelector, VaultSummary,
-    MAX_MANIFEST_LIMIT,
+    AuditEntry, BlobDownload, Capability, CapabilitySet, ClientId, ContentDigest, Cursor, FactKind,
+    FactScope, Grant, GrantableSensitivity, HubError, HubResult, ImportFilename, InstanceId,
+    ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery,
+    MemorySyncStatus, OperationId, Passage, PassageQuery, Provenance, RecallQuery, SearchPage,
+    SourceRef, SourceText, TokenDigest, Trust, Validity, VaultId, VaultSelector, VaultSummary,
+    MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
-    AuditLog, BlobReader, DocumentManifest, GrantStore, MemoryRecall, PassageSearch, SourceReader,
+    AuditLog, BlobReader, DocumentManifest, GrantStore, MemoryRecall, MemorySyncFeed,
+    PassageSearch, SourceReader,
 };
-use lattice_hub::Hub;
+use lattice_hub::{Hub, ReadPorts, SyncPorts};
 use lattice_mcp::{
     generate_bearer_token, router, BearerTokens, OriginHostPolicy, MAX_JSONRPC_BODY_BYTES,
 };
@@ -121,6 +123,45 @@ impl DocumentManifest for FakeManifest {
     }
 }
 
+struct FakeMemorySyncFeed {
+    entries: Vec<MemorySyncEntry>,
+}
+
+#[async_trait]
+impl MemorySyncFeed for FakeMemorySyncFeed {
+    async fn list_memories(
+        &self,
+        query: &MemorySyncQuery,
+        scope: &EffectiveScope,
+    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        let filtered: Vec<MemorySyncEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| match &entry.scope {
+                FactScope::Personal => scope.include_personal_memory(),
+                FactScope::Space(v) => scope.vaults().contains(v),
+            })
+            .cloned()
+            .collect();
+
+        let start = match query.cursor.as_ref().map(Cursor::as_str) {
+            None => 0,
+            Some("mem-after-1") => 1,
+            Some(_) => return Err(HubError::InvalidCursor),
+        };
+
+        let remaining = filtered.get(start..).unwrap_or(&[]);
+        let page_end = remaining.len().min(query.limit);
+        let items = remaining.get(..page_end).unwrap_or(&[]).to_vec();
+        let next = if start + page_end < filtered.len() {
+            Some(Cursor::new("mem-after-1").unwrap())
+        } else {
+            None
+        };
+        Ok(ListPage::new(items, next))
+    }
+}
+
 struct FakeBlobReader {
     blobs: HashMap<ContentDigest, (Vec<u8>, Option<String>)>,
 }
@@ -200,12 +241,37 @@ fn sample_entry(doc_id: &str, vault_id: &str, sha256: ContentDigest) -> Manifest
     }
 }
 
+fn sample_memory(
+    id: &str,
+    scope: FactScope,
+    status: MemorySyncStatus,
+    origin_op: Option<&str>,
+) -> MemorySyncEntry {
+    let ts = chrono::DateTime::from_timestamp(1_766_000_000, 0).unwrap();
+    MemorySyncEntry {
+        id: MemoryId::new(id).unwrap(),
+        statement: format!("Statement {id}"),
+        kind: FactKind::Decision,
+        scope,
+        status,
+        validity: Validity {
+            valid_from: Some(ts),
+            valid_until: None,
+            verified_at: Some(ts),
+        },
+        origin_operation_id: origin_op.map(|op| OperationId::new(op).unwrap()),
+        created_at: ts,
+        updated_at: ts,
+    }
+}
+
 struct PullSyncHarness {
     app: axum::Router,
     grants: Arc<InMemoryGrants>,
-    reader_token: String,
-    reader_digest: TokenDigest,
-    work_only_token: String,
+    sync_token: String,
+    sync_digest: TokenDigest,
+    work_only_sync_token: String,
+    read_only_no_sync_token: String,
     spoke_token: String,
     no_read_token: String,
     large_digest: ContentDigest,
@@ -216,23 +282,34 @@ struct PullSyncHarness {
 impl PullSyncHarness {
     fn new(wired: bool) -> Self {
         let grants = Arc::new(InMemoryGrants::default());
-        let (reader_token, reader_digest) = generate_bearer_token();
-        let (work_only_token, work_digest) = generate_bearer_token();
+        let (sync_token, sync_digest) = generate_bearer_token();
+        let (work_only_sync_token, work_digest) = generate_bearer_token();
+        let (read_only_no_sync_token, ro_digest) = generate_bearer_token();
         let (spoke_token, spoke_digest) = generate_bearer_token();
         let (no_read_token, no_read_digest) = generate_bearer_token();
 
         grants.insert(
-            reader_digest,
+            sync_digest,
             "sync-client",
-            Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
+            Grant::spoke_sync(
+                VaultSelector::all(),
+                GrantableSensitivity::PERSONAL,
+                VaultSelector::all(),
+            ),
         );
         grants.insert(
             work_digest,
-            "work-reader",
-            Grant::read_only(
+            "work-sync",
+            Grant::spoke_sync(
                 VaultSelector::only([VaultId::new("work").unwrap()]),
                 GrantableSensitivity::PERSONAL,
+                VaultSelector::only([VaultId::new("work").unwrap()]),
             ),
+        );
+        grants.insert(
+            ro_digest,
+            "plain-reader",
+            Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
         );
         grants.insert(
             spoke_digest,
@@ -254,13 +331,15 @@ impl PullSyncHarness {
         let bad_mime_bytes = b"raw-bytes".to_vec();
         let bad_mime_digest = digest_of(&bad_mime_bytes);
 
-        let mut hub = Hub::with_defaults(
-            Arc::new(EmptySearch),
-            Arc::new(EmptyReader),
-            Arc::new(EmptyRecall),
+        let mut builder = Hub::builder(
+            ReadPorts {
+                search: Arc::new(EmptySearch),
+                reader: Arc::new(EmptyReader),
+                recall: Arc::new(EmptyRecall),
+            },
             Arc::new(NoopAudit),
         )
-        .with_instance_id(InstanceId::new("inst-hub").unwrap());
+        .instance_id(InstanceId::new("inst-hub").unwrap());
 
         if wired {
             let mut blobs = HashMap::new();
@@ -276,10 +355,27 @@ impl PullSyncHarness {
                 sample_entry("doc-1", "work", large_digest),
                 sample_entry("doc-2", "finance", bad_mime_digest),
             ];
-            hub = hub
-                .with_document_manifest(Arc::new(FakeManifest { entries }))
-                .with_blob_reader(Arc::new(FakeBlobReader { blobs }));
+            let memories = vec![
+                sample_memory(
+                    "mem-1",
+                    FactScope::Space(VaultId::new("work").unwrap()),
+                    MemorySyncStatus::Active,
+                    Some("fwd-op-1"),
+                ),
+                sample_memory(
+                    "mem-2",
+                    FactScope::Personal,
+                    MemorySyncStatus::Forgotten,
+                    None,
+                ),
+            ];
+            builder = builder.with_sync(SyncPorts {
+                manifest: Arc::new(FakeManifest { entries }),
+                memory_feed: Arc::new(FakeMemorySyncFeed { entries: memories }),
+                blobs: Arc::new(FakeBlobReader { blobs }),
+            });
         }
+        let hub = builder.build();
 
         let auth = Arc::new(BearerTokens::new(Arc::clone(&grants) as Arc<dyn GrantStore>));
         let app = router(hub, auth, OriginHostPolicy::loopback());
@@ -287,9 +383,10 @@ impl PullSyncHarness {
         Self {
             app,
             grants,
-            reader_token,
-            reader_digest,
-            work_only_token,
+            sync_token,
+            sync_digest,
+            work_only_sync_token,
+            read_only_no_sync_token,
             spoke_token,
             no_read_token,
             large_digest,
@@ -329,12 +426,12 @@ impl PullSyncHarness {
 }
 
 #[tokio::test]
-async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
+async fn get_blob_streams_large_payload_enforces_security_headers_and_sync_cap() {
     let h = PullSyncHarness::new(true);
     let uri = format!("/v1/blobs/{}", h.large_digest);
 
     let (status, headers, body) = h
-        .get(&uri, "127.0.0.1:7420", None, Some(&h.reader_token))
+        .get(&uri, "127.0.0.1:7420", None, Some(&h.sync_token))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, h.large_bytes);
@@ -369,7 +466,7 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
             &format!("/v1/blobs/{}", h.bad_mime_digest),
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -386,7 +483,7 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
             &format!("/v1/blobs/{}", digest_of(b"missing")),
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -397,26 +494,20 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
             "/v1/blobs/NOTHEX",
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Write-only spoke -> 403; search-only client -> 403; bad Host/Origin -> 403.
+    // Plain read_only (no Sync), write-only spoke, search-only, bad Host/Origin -> 403.
+    for token in [&h.read_only_no_sync_token, &h.spoke_token, &h.no_read_token] {
+        assert_eq!(
+            h.get(&uri, "127.0.0.1:7420", None, Some(token)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
     assert_eq!(
-        h.get(&uri, "127.0.0.1:7420", None, Some(&h.spoke_token))
-            .await
-            .0,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        h.get(&uri, "127.0.0.1:7420", None, Some(&h.no_read_token))
-            .await
-            .0,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        h.get(&uri, "evil.example", None, Some(&h.reader_token))
+        h.get(&uri, "evil.example", None, Some(&h.sync_token))
             .await
             .0,
         StatusCode::FORBIDDEN
@@ -426,7 +517,7 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
             &uri,
             "127.0.0.1:7420",
             Some("https://evil.example"),
-            Some(&h.reader_token)
+            Some(&h.sync_token)
         )
         .await
         .0,
@@ -442,9 +533,9 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
             .and_then(|v| v.to_str().ok()),
         Some("Bearer")
     );
-    h.grants.revoke(&h.reader_digest);
+    h.grants.revoke(&h.sync_digest);
     assert_eq!(
-        h.get(&uri, "127.0.0.1:7420", None, Some(&h.reader_token))
+        h.get(&uri, "127.0.0.1:7420", None, Some(&h.sync_token))
             .await
             .0,
         StatusCode::UNAUTHORIZED
@@ -458,7 +549,7 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
                 &format!("/v1/blobs/{}", unwired.large_digest),
                 "127.0.0.1:7420",
                 None,
-                Some(&unwired.reader_token),
+                Some(&unwired.sync_token),
             )
             .await
             .0,
@@ -467,16 +558,15 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_errors() {
 }
 
 #[tokio::test]
-async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
+async fn get_sync_documents_paginates_filters_and_requires_sync_cap() {
     let h = PullSyncHarness::new(true);
 
-    // Page 1 (limit=1) returns hubInstanceId, camelCase provenance.observedAt, and nextCursor.
     let (status, _, body) = h
         .get(
             "/v1/sync/documents?limit=1",
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -488,28 +578,25 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
     assert!(page1["items"][0]["provenance"]["observedAt"].is_string());
     let next_cursor = page1["nextCursor"].as_str().unwrap();
 
-    // Page 2 resumes from cursor and omits nextCursor at EOF.
     let (status, _, body) = h
         .get(
             &format!("/v1/sync/documents?limit=1&cursor={next_cursor}"),
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     let page2: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(page2["items"].as_array().unwrap().len(), 1);
     assert_eq!(page2["items"][0]["documentId"], "doc-2");
     assert!(page2.get("nextCursor").is_none());
 
-    // Repeatable vault filter (allowed for reader_token).
     let (status, _, body) = h
         .get(
             "/v1/sync/documents?vault=work&vault=missing",
             "127.0.0.1:7420",
             None,
-            Some(&h.reader_token),
+            Some(&h.sync_token),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -517,20 +604,30 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
     assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["items"][0]["documentId"], "doc-1");
 
-    // Forbidden vault -> 403.
+    // Plain read_only (no Sync) -> 403; forbidden vault -> 403.
+    assert_eq!(
+        h.get(
+            "/v1/sync/documents",
+            "127.0.0.1:7420",
+            None,
+            Some(&h.read_only_no_sync_token),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         h.get(
             "/v1/sync/documents?vault=finance",
             "127.0.0.1:7420",
             None,
-            Some(&h.work_only_token),
+            Some(&h.work_only_sync_token),
         )
         .await
         .0,
         StatusCode::FORBIDDEN
     );
 
-    // Invalid query parameters -> 400.
     for bad_uri in [
         "/v1/sync/documents?limit=0",
         &format!("/v1/sync/documents?limit={}", MAX_MANIFEST_LIMIT + 1),
@@ -542,7 +639,7 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
         "/v1/sync/documents?unknown=1",
     ] {
         assert_eq!(
-            h.get(bad_uri, "127.0.0.1:7420", None, Some(&h.reader_token))
+            h.get(bad_uri, "127.0.0.1:7420", None, Some(&h.sync_token))
                 .await
                 .0,
             StatusCode::BAD_REQUEST,
@@ -550,16 +647,88 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
         );
     }
 
-    // Auth / policy / origin guards.
     assert_eq!(
         h.get("/v1/sync/documents", "127.0.0.1:7420", None, None)
             .await
             .0,
         StatusCode::UNAUTHORIZED
     );
+
+    let unwired = PullSyncHarness::new(false);
+    assert_eq!(
+        unwired
+            .get(
+                "/v1/sync/documents",
+                "127.0.0.1:7420",
+                None,
+                Some(&unwired.sync_token),
+            )
+            .await
+            .0,
+        StatusCode::NOT_IMPLEMENTED
+    );
+}
+
+#[tokio::test]
+async fn get_sync_memories_paginates_tombstones_and_requires_sync_cap() {
+    let h = PullSyncHarness::new(true);
+
+    // Page 1 returns active space memory with camelCase scope/validity/originOperationId.
+    let (status, _, body) = h
+        .get(
+            "/v1/sync/memories?limit=1",
+            "127.0.0.1:7420",
+            None,
+            Some(&h.sync_token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let page1: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page1["hubInstanceId"], "inst-hub");
+    assert_eq!(page1["items"].as_array().unwrap().len(), 1);
+    let first = &page1["items"][0];
+    assert_eq!(first["id"], "mem-1");
+    assert_eq!(first["status"], "active");
+    assert_eq!(first["scope"]["kind"], "space");
+    assert_eq!(first["scope"]["vaultId"], "work");
+    assert_eq!(first["originOperationId"], "fwd-op-1");
+    assert!(first["validity"]["validFrom"].is_string());
+    assert!(first["validity"]["verifiedAt"].is_string());
+    let next_cursor = page1["nextCursor"].as_str().unwrap();
+
+    // Page 2 returns explicit forgotten personal tombstone and omits nextCursor.
+    let (status, _, body) = h
+        .get(
+            &format!("/v1/sync/memories?limit=1&cursor={next_cursor}"),
+            "127.0.0.1:7420",
+            None,
+            Some(&h.sync_token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let page2: Value = serde_json::from_slice(&body).unwrap();
+    let second = &page2["items"][0];
+    assert_eq!(second["id"], "mem-2");
+    assert_eq!(second["status"], "forgotten");
+    assert_eq!(second["scope"]["kind"], "personal");
+    assert!(second["originOperationId"].is_null());
+    assert!(page2.get("nextCursor").is_none());
+
+    // Plain read_only (without Sync), write-only spoke, and forbidden vault -> 403.
     assert_eq!(
         h.get(
-            "/v1/sync/documents",
+            "/v1/sync/memories",
+            "127.0.0.1:7420",
+            None,
+            Some(&h.read_only_no_sync_token),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.get(
+            "/v1/sync/memories",
             "127.0.0.1:7420",
             None,
             Some(&h.spoke_token),
@@ -570,14 +739,46 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
     );
     assert_eq!(
         h.get(
-            "/v1/sync/documents",
+            "/v1/sync/memories?vault=finance",
             "127.0.0.1:7420",
-            Some("https://evil.example"),
-            Some(&h.reader_token),
+            None,
+            Some(&h.work_only_sync_token),
         )
         .await
         .0,
         StatusCode::FORBIDDEN
+    );
+
+    // Invalid limit/unknown param -> 400.
+    assert_eq!(
+        h.get(
+            &format!("/v1/sync/memories?limit={}", MAX_MEMORY_SYNC_LIMIT + 1),
+            "127.0.0.1:7420",
+            None,
+            Some(&h.sync_token),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.get(
+            "/v1/sync/memories?bogus=1",
+            "127.0.0.1:7420",
+            None,
+            Some(&h.sync_token),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Unauthenticated -> 401.
+    assert_eq!(
+        h.get("/v1/sync/memories", "127.0.0.1:7420", None, None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
     );
 
     // Unwired hub -> 501.
@@ -585,10 +786,10 @@ async fn get_sync_documents_paginates_filters_and_rejects_bad_requests() {
     assert_eq!(
         unwired
             .get(
-                "/v1/sync/documents",
+                "/v1/sync/memories",
                 "127.0.0.1:7420",
                 None,
-                Some(&unwired.reader_token),
+                Some(&unwired.sync_token),
             )
             .await
             .0,

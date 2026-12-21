@@ -42,6 +42,29 @@ pub async fn setup_database(db_path: PathBuf) -> Result<db::DatabaseConnection> 
     Ok(conn)
 }
 
+/// Opens an existing migrated database without running `sqlx::migrate!()`.
+/// Verifies the file exists and that the Memory Hub schema (`hub_clients`) is
+/// already present so live admin CLI commands never race migrations against a
+/// running `serve` or desktop process.
+pub async fn open_existing_database_no_migrate(db_path: PathBuf) -> Result<db::DatabaseConnection> {
+    let conn = db::DatabaseConnection::open_existing_no_migrate(db_path.clone()).await?;
+    let mut read = conn.database().begin_read().await?;
+    let has_hub_clients: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hub_clients' LIMIT 1",
+    )
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|e| AppError::Database(format!("Failed to verify hub schema: {e}")))?;
+    read.commit().await?;
+    if has_hub_clients.is_none() {
+        return Err(AppError::Migration(format!(
+            "Memory Hub schema (`hub_clients`) is missing in {}. Start `lattice-hub serve` or Lattice once to apply migrations.",
+            db_path.display()
+        )));
+    }
+    Ok(conn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

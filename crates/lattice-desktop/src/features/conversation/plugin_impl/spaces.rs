@@ -212,10 +212,17 @@ pub async fn set_document_space_membership_impl(
     assigned: bool,
     container: &Container,
 ) -> Result<RenameConversationResponseDto, ApiError> {
-    ConversationRepository::new(container.database().clone())
-        .set_document_space_membership(document_id, space_id, assigned)
+    let response = ConversationRepository::new(container.database().clone())
+        .set_document_space_membership(document_id.clone(), space_id.clone(), assigned)
         .await
-        .map_err(ApiError::from)
+        .map_err(ApiError::from)?;
+    if assigned {
+        container
+            .hub_spoke_trigger()
+            .on_documents_assigned_to_space(&space_id, &[document_id])
+            .await;
+    }
+    Ok(response)
 }
 
 pub async fn set_documents_space_membership_impl(
@@ -224,8 +231,15 @@ pub async fn set_documents_space_membership_impl(
     assigned: bool,
     container: &Container,
 ) -> Result<RenameConversationResponseDto, ApiError> {
-    ConversationRepository::new(container.database().clone())
-        .set_documents_space_membership(document_ids, space_id, assigned)
+    let response = ConversationRepository::new(container.database().clone())
+        .set_documents_space_membership(document_ids.clone(), space_id.clone(), assigned)
         .await
-        .map_err(ApiError::from)
+        .map_err(ApiError::from)?;
+    if assigned {
+        container
+            .hub_spoke_trigger()
+            .on_documents_assigned_to_space(&space_id, &document_ids)
+            .await;
+    }
+    Ok(response)
 }

@@ -22,6 +22,7 @@
 pub mod database;
 pub mod helpers;
 pub mod mappers;
+pub mod memory_ledger;
 pub mod repositories;
 
 pub use helpers::query_indexed_directories;

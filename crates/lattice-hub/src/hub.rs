@@ -1,4 +1,5 @@
-//! The [`Hub`] façade and its single cross-cutting execution guard.
+//! The [`Hub`] façade, cohesive capability port bundles, [`HubBuilder`], and
+//! the single cross-cutting execution guard.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -7,28 +8,30 @@ use std::time::{Duration, Instant};
 use crate::domain::{
     AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobDownload, BlobPresence, ClientId,
     ContentDigest, Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest,
-    InstanceId, ListPage, ManifestEntry, ManifestQuery, MemoryFact, Passage, PassageQuery,
-    Principal, ProposalReceipt, ProposeRequest, RecallQuery, ReviseRequest, SearchPage, SourceRef,
-    SourceText, StagedBlob, VaultSelector, DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
+    InstanceId, ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemorySyncEntry,
+    MemorySyncQuery, Passage, PassageQuery, Principal, ProposalReceipt, ProposeRequest,
+    RecallQuery, ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
+    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
-use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search};
+use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync};
 use crate::ports::{
-    AuditLog, BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall,
-    MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
+    AuditLog, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
+    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
+    SourceReader, SystemClock, UuidGenerator,
 };
 use crate::use_cases::{
-    DownloadBlob, ImportDocument, ListManifest, ProposeMemory, ReadSource, RecallMemory,
-    ReviseMemory, SearchKnowledge, StageBlob,
+    DownloadBlob, ImportDocument, ListManifest, ListMemorySync, ProposeMemory, ReadSource,
+    RecallMemory, ReviseMemory, SearchKnowledge, StageBlob,
 };
 
 /// Runtime settings for [`Hub`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HubSettings {
-    /// Deadline applied to query/read/recall/import operations so stalled
-    /// calls release worker tasks promptly.
+    /// Deadline applied to query/read/recall/import/manifest/memory-sync calls
+    /// so stalled operations release worker tasks promptly.
     pub request_timeout: Duration,
-    /// Deadline applied to streaming blob uploads (separate from
-    /// `request_timeout` so large legitimate uploads are not aborted early).
+    /// Deadline applied to streaming blob uploads and downloads (separate from
+    /// `request_timeout` so large legitimate transfers are not aborted early).
     pub upload_timeout: Duration,
 }
 
@@ -41,9 +44,141 @@ impl Default for HubSettings {
     }
 }
 
-struct MemoryQueueWiring {
+/// Core read ports required by every hub deployment.
+pub struct ReadPorts {
+    pub search: Arc<dyn PassageSearch>,
+    pub reader: Arc<dyn SourceReader>,
+    pub recall: Arc<dyn MemoryRecall>,
+}
+
+/// Optional spoke → hub document uplink ports (`HEAD`/`PUT /v1/blobs` + `import`).
+pub struct UplinkPorts {
+    pub staging: Arc<dyn BlobStaging>,
+    pub ingestor: Arc<dyn Ingestor>,
+}
+
+/// Optional memory write ports (`remember` + `revise` + optional auto-apply writer).
+pub struct MemoryWritePorts {
+    pub queue: Arc<dyn ReviewQueue>,
+    pub provenance: Arc<dyn ProvenanceLookup>,
+    pub writer: Option<Arc<dyn MemoryWriter>>,
+}
+
+/// Optional hub → local pull-sync ports (`GET /v1/sync/{documents,memories}` + `GET /v1/blobs`).
+pub struct SyncPorts {
+    pub manifest: Arc<dyn DocumentManifest>,
+    pub memory_feed: Arc<dyn MemorySyncFeed>,
+    pub blobs: Arc<dyn BlobReader>,
+}
+
+struct UplinkWiring {
+    staging: Arc<StageBlob>,
+    ingestor: Arc<ImportDocument>,
+}
+
+struct MemoryWriteWiring {
     queue: Arc<dyn ReviewQueue>,
     provenance: Arc<dyn ProvenanceLookup>,
+    writer: Option<Arc<dyn MemoryWriter>>,
+}
+
+struct SyncWiring {
+    manifest: Arc<ListManifest>,
+    memory_feed: Arc<ListMemorySync>,
+    blobs: Arc<DownloadBlob>,
+}
+
+/// Builder assembling a [`Hub`] from cohesive capability port bundles.
+pub struct HubBuilder {
+    read: ReadPorts,
+    audit: Arc<dyn AuditLog>,
+    settings: HubSettings,
+    instance_id: InstanceId,
+    clock: Arc<dyn Clock>,
+    id_gen: Arc<dyn IdGenerator>,
+    uplink: Option<UplinkPorts>,
+    memory_writes: Option<MemoryWritePorts>,
+    sync: Option<SyncPorts>,
+}
+
+impl HubBuilder {
+    /// Sets runtime deadlines (defaults to [`HubSettings::default`]).
+    pub fn settings(mut self, settings: HubSettings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Sets the stable hub [`InstanceId`] stamped into server-side provenance.
+    pub fn instance_id(mut self, instance_id: InstanceId) -> Self {
+        self.instance_id = instance_id;
+        self
+    }
+
+    /// Overrides the wall clock (defaults to [`SystemClock`]).
+    pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Overrides the identifier generator (defaults to [`UuidGenerator`]).
+    pub fn id_generator(mut self, id_gen: Arc<dyn IdGenerator>) -> Self {
+        self.id_gen = id_gen;
+        self
+    }
+
+    /// Enables spoke → hub blob staging and document import.
+    pub fn with_uplink(mut self, ports: UplinkPorts) -> Self {
+        self.uplink = Some(ports);
+        self
+    }
+
+    /// Enables memory proposals (`remember`) and revisions (`revise`).
+    pub fn with_memory_writes(mut self, ports: MemoryWritePorts) -> Self {
+        self.memory_writes = Some(ports);
+        self
+    }
+
+    /// Enables hub → local pull sync (document manifest, memory sync feed, blob download).
+    pub fn with_sync(mut self, ports: SyncPorts) -> Self {
+        self.sync = Some(ports);
+        self
+    }
+
+    /// Finalizes the [`Hub`] façade.
+    pub fn build(self) -> Hub {
+        Hub {
+            policy: Policy::new(),
+            search: Arc::new(SearchKnowledge::new(self.read.search)),
+            read: Arc::new(ReadSource::new(self.read.reader)),
+            recall: Arc::new(RecallMemory::new(Arc::clone(&self.read.recall))),
+            recall_port: self.read.recall,
+            uplink: self.uplink.map(|ports| {
+                Arc::new(UplinkWiring {
+                    staging: Arc::new(StageBlob::new(ports.staging)),
+                    ingestor: Arc::new(ImportDocument::new(ports.ingestor)),
+                })
+            }),
+            memory_write: self.memory_writes.map(|ports| {
+                Arc::new(MemoryWriteWiring {
+                    queue: ports.queue,
+                    provenance: ports.provenance,
+                    writer: ports.writer,
+                })
+            }),
+            sync: self.sync.map(|ports| {
+                Arc::new(SyncWiring {
+                    manifest: Arc::new(ListManifest::new(ports.manifest)),
+                    memory_feed: Arc::new(ListMemorySync::new(ports.memory_feed)),
+                    blobs: Arc::new(DownloadBlob::new(ports.blobs)),
+                })
+            }),
+            hub_instance: self.instance_id,
+            clock: self.clock,
+            id_gen: self.id_gen,
+            audit: self.audit,
+            settings: self.settings,
+        }
+    }
 }
 
 /// Cheaply cloneable façade exposing memory hub operations.
@@ -58,110 +193,30 @@ pub struct Hub {
     read: Arc<ReadSource>,
     recall: Arc<RecallMemory>,
     recall_port: Arc<dyn MemoryRecall>,
-    import: Option<Arc<ImportDocument>>,
-    staging: Option<Arc<StageBlob>>,
-    review_queue: Option<Arc<MemoryQueueWiring>>,
-    memory_writer: Option<Arc<dyn MemoryWriter>>,
-    document_manifest: Option<Arc<ListManifest>>,
-    blob_reader: Option<Arc<DownloadBlob>>,
+    uplink: Option<Arc<UplinkWiring>>,
+    memory_write: Option<Arc<MemoryWriteWiring>>,
+    sync: Option<Arc<SyncWiring>>,
     hub_instance: InstanceId,
+    clock: Arc<dyn Clock>,
+    id_gen: Arc<dyn IdGenerator>,
     audit: Arc<dyn AuditLog>,
     settings: HubSettings,
 }
 
 impl Hub {
-    /// Constructs a read-only [`Hub`] from concrete read ports, audit sink, and settings.
-    pub fn new(
-        search: Arc<dyn PassageSearch>,
-        reader: Arc<dyn SourceReader>,
-        recall: Arc<dyn MemoryRecall>,
-        audit: Arc<dyn AuditLog>,
-        settings: HubSettings,
-    ) -> Self {
-        Self {
-            policy: Policy::new(),
-            search: Arc::new(SearchKnowledge::new(search)),
-            read: Arc::new(ReadSource::new(reader)),
-            recall: Arc::new(RecallMemory::new(Arc::clone(&recall))),
-            recall_port: recall,
-            import: None,
-            staging: None,
-            review_queue: None,
-            memory_writer: None,
-            document_manifest: None,
-            blob_reader: None,
-            hub_instance: default_hub_instance(),
+    /// Starts building a [`Hub`] from required read ports and audit sink.
+    pub fn builder(read: ReadPorts, audit: Arc<dyn AuditLog>) -> HubBuilder {
+        HubBuilder {
+            read,
             audit,
-            settings,
+            settings: HubSettings::default(),
+            instance_id: default_hub_instance(),
+            clock: Arc::new(SystemClock),
+            id_gen: Arc::new(UuidGenerator),
+            uplink: None,
+            memory_writes: None,
+            sync: None,
         }
-    }
-
-    /// Constructs a read-only [`Hub`] with [`HubSettings::default`].
-    pub fn with_defaults(
-        search: Arc<dyn PassageSearch>,
-        reader: Arc<dyn SourceReader>,
-        recall: Arc<dyn MemoryRecall>,
-        audit: Arc<dyn AuditLog>,
-    ) -> Self {
-        Self::new(search, reader, recall, audit, HubSettings::default())
-    }
-
-    /// Wires an [`Ingestor`] enabling [`Hub::import`].
-    pub fn with_ingestor(mut self, ingestor: Arc<dyn Ingestor>) -> Self {
-        self.import = Some(Arc::new(ImportDocument::new(ingestor)));
-        self
-    }
-
-    /// Wires a [`BlobStaging`] backend enabling [`Hub::check_blob`] and [`Hub::stage_blob`].
-    pub fn with_blob_staging(mut self, staging: Arc<dyn BlobStaging>) -> Self {
-        self.staging = Some(Arc::new(StageBlob::new(staging)));
-        self
-    }
-
-    /// Wires a [`ReviewQueue`] and [`ProvenanceLookup`], enabling
-    /// [`Hub::propose`] and [`Hub::revise`] (queue-only unless
-    /// [`Hub::with_memory_writer`] is also called).
-    pub fn with_review_queue(
-        mut self,
-        queue: Arc<dyn ReviewQueue>,
-        provenance: Arc<dyn ProvenanceLookup>,
-    ) -> Self {
-        self.review_queue = Some(Arc::new(MemoryQueueWiring { queue, provenance }));
-        self
-    }
-
-    /// Wires an optional [`MemoryWriter`] allowing eligible space-scoped
-    /// proposals to auto-apply when `auto_accept_pool_memory` is enabled.
-    ///
-    /// Order-independent with [`Hub::with_review_queue`].
-    pub fn with_memory_writer(mut self, writer: Arc<dyn MemoryWriter>) -> Self {
-        self.memory_writer = Some(writer);
-        self
-    }
-
-    /// Sets the stable hub [`InstanceId`] stamped into provenance when a
-    /// request does not specify `origin_instance`.
-    ///
-    /// Order-independent with [`Hub::with_review_queue`].
-    pub fn with_instance_id(mut self, instance_id: InstanceId) -> Self {
-        self.hub_instance = instance_id;
-        self
-    }
-
-    /// Wires a [`DocumentManifest`] backend enabling [`Hub::list_documents`].
-    ///
-    /// Order-independent with [`Hub::with_blob_reader`].
-    pub fn with_document_manifest(mut self, manifest: Arc<dyn DocumentManifest>) -> Self {
-        self.document_manifest = Some(Arc::new(ListManifest::new(manifest)));
-        self
-    }
-
-    /// Wires a [`BlobReader`] backend enabling [`Hub::open_blob`].
-    ///
-    /// Order-independent with [`Hub::with_document_manifest`].
-    pub fn with_blob_reader(mut self, reader: Arc<dyn BlobReader>) -> Self {
-        self.blob_reader = Some(Arc::new(DownloadBlob::new(reader)));
-        self
     }
 
     /// Returns the hub's stable [`InstanceId`].
@@ -171,28 +226,28 @@ impl Hub {
 
     /// Returns `true` if document import is configured on this hub.
     pub fn supports_import(&self) -> bool {
-        self.import.is_some()
+        self.uplink.is_some()
     }
 
     /// Returns `true` if staged blob upload/check routes are configured on this hub.
     pub fn supports_blob_staging(&self) -> bool {
-        self.staging.is_some()
+        self.uplink.is_some()
     }
 
     /// Returns `true` if memory proposals (`remember`) are configured on this hub.
     pub fn supports_remember(&self) -> bool {
-        self.review_queue.is_some()
+        self.memory_write.is_some()
     }
 
     /// Returns `true` if memory revisions (`revise`) are configured on this hub.
     pub fn supports_revise(&self) -> bool {
-        self.review_queue.is_some()
+        self.memory_write.is_some()
     }
 
-    /// Returns `true` if both document manifest listing and blob downloads are
-    /// configured on this hub.
+    /// Returns `true` if hub → local pull sync (manifest, memory feed, blob download)
+    /// is configured on this hub.
     pub fn supports_pull_sync(&self) -> bool {
-        self.document_manifest.is_some() && self.blob_reader.is_some()
+        self.sync.is_some()
     }
 
     /// Searches passages across `q.vaults` under `who`'s grant.
@@ -242,10 +297,10 @@ impl Hub {
             .target_vault
             .clone()
             .map_or_else(VaultSelector::all, |vault| VaultSelector::only([vault]));
-        let import = self.import.clone();
+        let uplink = self.uplink.clone();
         self.guarded::<Import, _, _>(who, &wanted, move |permit| async move {
-            let use_case = import.ok_or(HubError::FeatureDisabled)?;
-            use_case.run(permit, req).await
+            let uplink = uplink.ok_or(HubError::FeatureDisabled)?;
+            uplink.ingestor.run(permit, req).await
         })
         .await
     }
@@ -258,15 +313,15 @@ impl Hub {
         sha256: ContentDigest,
     ) -> HubResult<BlobPresence> {
         let wanted = VaultSelector::all();
-        let staging = self.staging.clone();
+        let uplink = self.uplink.clone();
         self.guarded_with_timeout::<Import, _, _>(
             who,
             &wanted,
             "blob_check",
             self.settings.request_timeout,
             move |permit| async move {
-                let use_case = staging.ok_or(HubError::FeatureDisabled)?;
-                use_case.check(permit, &sha256).await
+                let uplink = uplink.ok_or(HubError::FeatureDisabled)?;
+                uplink.staging.check(permit, &sha256).await
             },
         )
         .await
@@ -281,15 +336,15 @@ impl Hub {
         stream: BlobStream,
     ) -> HubResult<StagedBlob> {
         let wanted = VaultSelector::all();
-        let staging = self.staging.clone();
+        let uplink = self.uplink.clone();
         self.guarded_with_timeout::<Import, _, _>(
             who,
             &wanted,
             "blob_stage",
             self.settings.upload_timeout,
             move |permit| async move {
-                let use_case = staging.ok_or(HubError::FeatureDisabled)?;
-                use_case.stage(permit, &sha256, stream).await
+                let uplink = uplink.ok_or(HubError::FeatureDisabled)?;
+                uplink.staging.stage(permit, &sha256, stream).await
             },
         )
         .await
@@ -305,9 +360,10 @@ impl Hub {
             FactScope::Personal => VaultSelector::all(),
             FactScope::Space(vault_id) => VaultSelector::only([vault_id.clone()]),
         };
-        let wiring = self.review_queue.clone();
-        let writer = self.memory_writer.clone();
+        let wiring = self.memory_write.clone();
         let hub_instance = self.hub_instance.clone();
+        let clock = Arc::clone(&self.clock);
+        let id_gen = Arc::clone(&self.id_gen);
         self.guarded_with_timeout::<Propose, _, _>(
             who,
             &wanted,
@@ -317,10 +373,12 @@ impl Hub {
                 let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
                 let use_case = ProposeMemory::new(
                     Arc::clone(&wiring.queue),
-                    writer,
+                    wiring.writer.clone(),
                     Arc::clone(&wiring.provenance),
                     AcceptanceRules::new(),
                     hub_instance,
+                    clock,
+                    id_gen,
                 );
                 use_case.run(permit, req).await
             },
@@ -331,9 +389,11 @@ impl Hub {
     /// Queues a revision (`revise`) to an existing memory fact under `who`'s grant.
     pub async fn revise(&self, who: &Principal, req: ReviseRequest) -> HubResult<ProposalReceipt> {
         let wanted = VaultSelector::all();
-        let wiring = self.review_queue.clone();
+        let wiring = self.memory_write.clone();
         let recall = Arc::clone(&self.recall_port);
         let hub_instance = self.hub_instance.clone();
+        let clock = Arc::clone(&self.clock);
+        let id_gen = Arc::clone(&self.id_gen);
         self.guarded_with_timeout::<Revise, _, _>(
             who,
             &wanted,
@@ -346,6 +406,8 @@ impl Hub {
                     Arc::clone(&wiring.queue),
                     Arc::clone(&wiring.provenance),
                     hub_instance,
+                    clock,
+                    id_gen,
                 );
                 use_case.run(permit, req).await
             },
@@ -353,44 +415,68 @@ impl Hub {
         .await
     }
 
-    /// Lists readable library documents for deterministic hub → local pull sync.
+    /// Lists readable library documents for deterministic hub → local pull sync
+    /// (requires [`crate::domain::Capability::Sync`]).
     pub async fn list_documents(
         &self,
         who: &Principal,
         query: ManifestQuery,
     ) -> HubResult<ListPage<ManifestEntry>> {
         let wanted = query.vaults.clone();
-        let manifest = self.document_manifest.clone();
-        self.guarded_with_timeout::<Read, _, _>(
+        let sync = self.sync.clone();
+        self.guarded_with_timeout::<Sync, _, _>(
             who,
             &wanted,
             "list_documents",
             self.settings.request_timeout,
             move |permit| async move {
-                let use_case = manifest.ok_or(HubError::FeatureDisabled)?;
-                use_case.run(permit, &query).await
+                let sync = sync.ok_or(HubError::FeatureDisabled)?;
+                sync.manifest.run(permit, &query).await
+            },
+        )
+        .await
+    }
+
+    /// Lists readable memory entries (including explicit `forgotten`/`superseded`
+    /// tombstones) for deterministic hub → local pull sync (requires
+    /// [`crate::domain::Capability::Sync`]).
+    pub async fn list_memory_sync(
+        &self,
+        who: &Principal,
+        query: MemorySyncQuery,
+    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        let wanted = query.vaults.clone();
+        let sync = self.sync.clone();
+        self.guarded_with_timeout::<Sync, _, _>(
+            who,
+            &wanted,
+            "list_memory_sync",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let sync = sync.ok_or(HubError::FeatureDisabled)?;
+                sync.memory_feed.run(permit, &query).await
             },
         )
         .await
     }
 
     /// Opens a scoped streaming download for `sha256`, bounded by
-    /// [`HubSettings::upload_timeout`].
+    /// [`HubSettings::upload_timeout`] (requires [`crate::domain::Capability::Sync`]).
     pub async fn open_blob(
         &self,
         who: &Principal,
         sha256: ContentDigest,
     ) -> HubResult<BlobDownload> {
         let wanted = VaultSelector::all();
-        let reader = self.blob_reader.clone();
-        self.guarded_with_timeout::<Read, _, _>(
+        let sync = self.sync.clone();
+        self.guarded_with_timeout::<Sync, _, _>(
             who,
             &wanted,
             "blob_download",
             self.settings.upload_timeout,
             move |permit| async move {
-                let use_case = reader.ok_or(HubError::FeatureDisabled)?;
-                use_case.run(permit, &sha256).await
+                let sync = sync.ok_or(HubError::FeatureDisabled)?;
+                sync.blobs.run(permit, &sha256).await
             },
         )
         .await
@@ -445,8 +531,10 @@ impl Hub {
                     AuditOutcome::from(&denied),
                     Vec::new(),
                     elapsed_ms(started_at),
+                    self.clock.now(),
                 );
-                let mut guard = CancelAuditGuard::disarmed(Arc::clone(&self.audit));
+                let mut guard =
+                    CancelAuditGuard::disarmed(Arc::clone(&self.audit), Arc::clone(&self.clock));
                 self.record_guarded(entry, &mut guard).await;
                 return Err(HubError::Denied(denied));
             }
@@ -454,6 +542,7 @@ impl Hub {
 
         let mut cancel_guard = CancelAuditGuard::armed_cancel(
             Arc::clone(&self.audit),
+            Arc::clone(&self.clock),
             client_id.clone(),
             operation,
             started_at,
@@ -474,6 +563,7 @@ impl Hub {
             outcome,
             result_ids,
             elapsed_ms(started_at),
+            self.clock.now(),
         );
         self.record_guarded(entry, &mut cancel_guard).await;
 
@@ -508,18 +598,21 @@ enum GuardState {
 
 struct CancelAuditGuard {
     audit: Arc<dyn AuditLog>,
+    clock: Arc<dyn Clock>,
     state: GuardState,
 }
 
 impl CancelAuditGuard {
     fn armed_cancel(
         audit: Arc<dyn AuditLog>,
+        clock: Arc<dyn Clock>,
         client_id: ClientId,
         operation: &'static str,
         started_at: Instant,
     ) -> Self {
         Self {
             audit,
+            clock,
             state: GuardState::PendingCancel {
                 client_id,
                 operation,
@@ -528,9 +621,10 @@ impl CancelAuditGuard {
         }
     }
 
-    fn disarmed(audit: Arc<dyn AuditLog>) -> Self {
+    fn disarmed(audit: Arc<dyn AuditLog>, clock: Arc<dyn Clock>) -> Self {
         Self {
             audit,
+            clock,
             state: GuardState::Disarmed,
         }
     }
@@ -558,6 +652,7 @@ impl Drop for CancelAuditGuard {
                 AuditOutcome::Cancelled,
                 Vec::new(),
                 elapsed_ms(started_at),
+                self.clock.now(),
             ),
             GuardState::PendingEntry(entry) => entry,
             GuardState::Disarmed => return,
@@ -579,5 +674,5 @@ fn elapsed_ms(started_at: Instant) -> u64 {
 }
 
 fn default_hub_instance() -> InstanceId {
-    InstanceId::new("hub").unwrap_or_else(|_| InstanceId::generate())
+    InstanceId::new("hub").unwrap_or_else(|_| crate::generate_instance_id())
 }

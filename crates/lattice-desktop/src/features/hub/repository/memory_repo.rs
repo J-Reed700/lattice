@@ -14,6 +14,9 @@ use crate::features::hub::scope::{
     decode_recall_cursor, encode_recall_cursor, parse_timestamp, sensitivity_rank, vault_ids_json,
 };
 use chrono::Utc;
+use lattice_core::domain::conversation::memory::{
+    MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL, MEMORY_STATE_READY_FILTER_SQL,
+};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     FactKind, FactScope, GrantableSensitivity, HubError, HubResult, InstanceId, ListPage,
@@ -24,19 +27,31 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::str::FromStr;
 
-const MEMORY_SELECT_BASE: &str =
-    "SELECT i.id, i.kind, i.label, i.created_at, \
-            a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
-            c.space_id AS conv_space_id \
-     FROM conversation_memory_items i \
-     JOIN conversations c ON c.id = i.conversation_id \
-     LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-     LEFT JOIN conversation_spaces cs ON cs.id = c.space_id \
-     LEFT JOIN conversation_spaces cs_scope ON a.scope_kind = 'space' AND cs_scope.id = a.scope_key \
-     WHERE i.state = 'active' \
-       AND COALESCE(a.forgotten, 0) = 0 \
-       AND (a.valid_from IS NULL OR julianday(a.valid_from) <= julianday('now')) \
-       AND (a.valid_until IS NULL OR julianday(a.valid_until) > julianday('now'))";
+fn push_memory_select_base(qb: &mut QueryBuilder<Sqlite>, active_only: bool) {
+    qb.push(
+        "SELECT i.id, i.kind, i.label, i.created_at, i.updated_at, i.state, \
+                a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
+                COALESCE(a.forgotten, 0) AS forgotten, \
+                c.space_id AS conv_space_id \
+         FROM conversation_memory_items i \
+         JOIN conversations c ON c.id = i.conversation_id \
+         LEFT JOIN conversation_memory_state s ON s.conversation_id = i.conversation_id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         LEFT JOIN conversation_spaces cs ON cs.id = c.space_id \
+         LEFT JOIN conversation_spaces cs_scope ON a.scope_kind = 'space' AND cs_scope.id = a.scope_key \
+         WHERE 1 = 1",
+    );
+    qb.push(" AND ");
+    qb.push(MEMORY_STATE_READY_FILTER_SQL);
+    if active_only {
+        qb.push(
+            " AND i.state = 'active' \
+              AND COALESCE(a.forgotten, 0) = 0 \
+              AND (a.valid_from IS NULL OR julianday(a.valid_from) <= julianday('now')) \
+              AND (a.valid_until IS NULL OR julianday(a.valid_until) > julianday('now'))",
+        );
+    }
+}
 
 /// Recalls permitted memory facts ordered deterministically by `(created_at, id)`.
 pub async fn recall_memories(
@@ -49,7 +64,8 @@ pub async fn recall_memories(
         return Ok(ListPage::new(Vec::new(), None));
     };
 
-    let mut qb = QueryBuilder::<Sqlite>::new(MEMORY_SELECT_BASE);
+    let mut qb = QueryBuilder::<Sqlite>::new("");
+    push_memory_select_base(&mut qb, true);
     push_memory_scope(&mut qb, scope, ceiling)?;
 
     if !q.kinds.is_empty() {
@@ -134,7 +150,8 @@ pub async fn get_memory_by_id(
         return Ok(None);
     };
 
-    let mut qb = QueryBuilder::<Sqlite>::new(MEMORY_SELECT_BASE);
+    let mut qb = QueryBuilder::<Sqlite>::new("");
+    push_memory_select_base(&mut qb, true);
     qb.push(" AND i.id = ");
     qb.push_bind(id.as_str().to_owned());
     push_memory_scope(&mut qb, scope, ceiling)?;
@@ -157,7 +174,7 @@ pub async fn get_memory_by_id(
         .transpose()
 }
 
-fn push_memory_scope(
+pub(super) fn push_memory_scope(
     qb: &mut QueryBuilder<Sqlite>,
     scope: &EffectiveScope,
     ceiling: GrantableSensitivity,
@@ -176,13 +193,12 @@ fn push_memory_scope(
     qb.push(")");
 
     // Branch 2: NULL scope inherits the source conversation's space ONLY for
-    // shared kinds in ordinary space chats (matching `memory_pool.rs`).
-    qb.push(
-        " OR (a.scope_kind IS NULL AND cs.id IS NOT NULL \
-          AND i.kind IN ('user_fact', 'preference', 'goal') \
-          AND c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL \
-          AND (",
-    );
+    // shared kinds in ordinary space chats (canonical SQL from `lattice-core`).
+    qb.push(" OR (a.scope_kind IS NULL AND cs.id IS NOT NULL AND i.kind IN (");
+    qb.push(MEMORY_POOL_SHARED_KINDS_SQL);
+    qb.push(") AND ");
+    qb.push(MEMORY_POOL_SPACE_CHAT_FILTER_SQL);
+    qb.push(" AND (");
     qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
     qb.push(") <= ");
     qb.push_bind(ceiling_rank);
@@ -262,7 +278,7 @@ fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<Mem
     })
 }
 
-fn push_vault_membership(
+pub(super) fn push_vault_membership(
     qb: &mut QueryBuilder<Sqlite>,
     column: &str,
     vaults: &VaultSelector,

@@ -37,6 +37,7 @@ pub mod file_storage_port;
 pub mod file_system_port;
 pub mod forge;
 pub mod git_repository;
+pub mod hub_spoke_trigger_port;
 pub mod hybrid_search;
 pub mod ingested_document_store;
 pub mod library_passages;
@@ -109,6 +110,7 @@ pub use embedding_unavailable::{EmbeddingUnavailable, UnavailableEmbedding};
 pub use favorites_port::FavoritesRepositoryPort;
 pub use file_storage_port::{FileMetadata, FileStoragePort};
 pub use file_system_port::FileSystemPort;
+pub use hub_spoke_trigger_port::{HubSpokeTriggerPort, NoopHubSpokeTrigger};
 pub use ingested_document_store::IngestedDocumentStorePort;
 pub use library_passages::{
     LibraryChunk, LibraryDocumentText, LibraryPassageHit, LibraryPassagesPort,

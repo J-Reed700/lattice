@@ -80,9 +80,14 @@ fn settles(hash: &str, outcome: &Result<BlobRemoval>) -> bool {
     }
 }
 
+/// Age threshold before orphaned `.tmp-*` CAS staging files are removed.
+/// Guards active in-flight copies without requiring a lock per temp file.
+const STALE_TMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// Removes library blobs that a record names and no document references.
 pub struct LibraryGc {
     library: Arc<dyn ContentAddressedStoragePort>,
+    tmp_storage: Option<Arc<crate::infrastructure::storage::ContentAddressedStorage>>,
     documents: Arc<dyn DocumentRepositoryPort>,
     intents: Option<FileIntents>,
     gate: Arc<SweepGate>,
@@ -99,6 +104,7 @@ impl LibraryGc {
     ) -> Self {
         Self {
             library,
+            tmp_storage: None,
             documents,
             intents: None,
             gate,
@@ -108,6 +114,17 @@ impl LibraryGc {
     #[must_use]
     pub fn with_intents(mut self, intents: FileIntents) -> Self {
         self.intents = Some(intents);
+        self
+    }
+
+    /// Attaches concrete CAS storage so [`Self::sweep`] also cleans orphaned
+    /// `.tmp-*` staging files older than [`STALE_TMP_MAX_AGE`].
+    #[must_use]
+    pub fn with_tmp_storage(
+        mut self,
+        storage: Arc<crate::infrastructure::storage::ContentAddressedStorage>,
+    ) -> Self {
+        self.tmp_storage = Some(storage);
         self
     }
 
@@ -248,6 +265,16 @@ impl LibraryGc {
             let ids: Vec<i64> = named.into_values().flatten().collect();
             self.forget(&ids).await;
             return Ok(SweepReport::default());
+        }
+
+        if let Some(storage) = &self.tmp_storage {
+            match storage.sweep_stale_tmp_files(STALE_TMP_MAX_AGE).await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "Removed stale CAS staging temp files"),
+                Err(error) => {
+                    tracing::warn!(%error, "Failed to sweep stale CAS staging temp files")
+                }
+            }
         }
 
         let mut report = SweepReport::default();

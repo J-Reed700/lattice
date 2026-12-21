@@ -234,17 +234,20 @@ pub enum Capability {
     Revise = 1 << 4,
     /// Uploading and importing documents into granted write vaults.
     Import = 1 << 5,
+    /// Bulk hub → local pull sync (document manifest, memory sync feed, blob download).
+    Sync = 1 << 6,
 }
 
 impl Capability {
     /// All defined capabilities in canonical bit order.
-    pub const ALL: [Capability; 6] = [
+    pub const ALL: [Capability; 7] = [
         Self::Search,
         Self::Read,
         Self::Recall,
         Self::Propose,
         Self::Revise,
         Self::Import,
+        Self::Sync,
     ];
 
     /// Bitmask value for this capability.
@@ -261,6 +264,7 @@ impl Capability {
             Self::Propose => "propose",
             Self::Revise => "revise",
             Self::Import => "import",
+            Self::Sync => "sync",
         }
     }
 }
@@ -287,6 +291,7 @@ impl FromStr for Capability {
             "propose" => Ok(Self::Propose),
             "revise" => Ok(Self::Revise),
             "import" => Ok(Self::Import),
+            "sync" => Ok(Self::Sync),
             other => Err(ParseCapabilityError(other.to_owned())),
         }
     }
@@ -302,7 +307,8 @@ impl CapabilitySet {
         | Capability::Recall.bit()
         | Capability::Propose.bit()
         | Capability::Revise.bit()
-        | Capability::Import.bit();
+        | Capability::Import.bit()
+        | Capability::Sync.bit();
 
     /// An empty capability set.
     pub const EMPTY: Self = Self(0);
@@ -662,6 +668,28 @@ impl Grant {
             include_personal_memory: false,
             write_vaults,
             capabilities: CapabilitySet::single(Capability::Import).with(Capability::Propose),
+            auto_accept_pool_memory: false,
+        }
+    }
+
+    /// Preset for a spoke that can push blobs/proposals and perform bulk pull
+    /// sync (`Import | Propose | Sync`) without exposing interactive agent
+    /// search/read/recall/revise capabilities.
+    pub fn spoke_sync(
+        read_vaults: VaultSelector,
+        read_ceiling: GrantableSensitivity,
+        write_vaults: VaultSelector,
+    ) -> Self {
+        let include_personal_memory =
+            Self::default_include_personal_memory(&read_vaults, Some(read_ceiling));
+        Self {
+            read_vaults,
+            read_ceiling: Some(read_ceiling),
+            include_personal_memory,
+            write_vaults,
+            capabilities: CapabilitySet::single(Capability::Import)
+                .with(Capability::Propose)
+                .with(Capability::Sync),
             auto_accept_pool_memory: false,
         }
     }

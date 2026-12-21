@@ -80,6 +80,7 @@ pub struct MemoryForwardRow {
     pub conv_space_id: String,
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
+    pub verified_at: Option<String>,
     pub forgotten: bool,
     pub state: String,
 }
@@ -146,17 +147,31 @@ pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Res
 
 /// Enables or disables automatic hub uplink for a space.
 pub async fn set_uplink_space_enabled(db: &Database, space_id: &str, enabled: bool) -> Result<()> {
+    set_uplink_space_mapping(db, space_id, enabled, None).await
+}
+
+/// Enables or disables automatic hub uplink for a space and optionally sets
+/// its remote Memory Hub vault ID mapping.
+pub async fn set_uplink_space_mapping(
+    db: &Database,
+    space_id: &str,
+    enabled: bool,
+    remote_vault_id: Option<&str>,
+) -> Result<()> {
     let now = Utc::now().to_rfc3339();
+    let trimmed_remote = remote_vault_id.map(str::trim).filter(|s| !s.is_empty());
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        "INSERT INTO hub_uplink_spaces (space_id, enabled, updated_at) \
-         VALUES (?, ?, ?) \
+        "INSERT INTO hub_uplink_spaces (space_id, enabled, remote_vault_id, updated_at) \
+         VALUES (?, ?, ?, ?) \
          ON CONFLICT(space_id) DO UPDATE SET \
             enabled = excluded.enabled, \
+            remote_vault_id = COALESCE(excluded.remote_vault_id, hub_uplink_spaces.remote_vault_id), \
             updated_at = excluded.updated_at",
     )
     .bind(space_id)
     .bind(i64::from(enabled))
+    .bind(trimmed_remote)
     .bind(&now)
     .execute(&mut *tx)
     .await
@@ -165,9 +180,56 @@ pub async fn set_uplink_space_enabled(db: &Database, space_id: &str, enabled: bo
     Ok(())
 }
 
-/// Returns the target hub vault ID (`remote_vault_id`, falling back to
-/// `space_id`) for the first space in `space_ids` configured for automatic
-/// uplink.
+/// Resolves the remote Memory Hub vault ID for `local_space_id`, falling back
+/// to `local_space_id` when no explicit mapping exists in `hub_uplink_spaces`.
+pub async fn resolve_remote_vault_id(db: &Database, local_space_id: &str) -> Result<String> {
+    let mut read = db.begin_read().await?;
+    let mapped: Option<Option<String>> =
+        sqlx::query_scalar("SELECT remote_vault_id FROM hub_uplink_spaces WHERE space_id = ?")
+            .bind(local_space_id)
+            .fetch_optional(&mut *read)
+            .await
+            .map_err(|err| {
+                AppError::Database(format!("Failed to resolve remote vault mapping: {err}"))
+            })?;
+    read.commit().await?;
+    Ok(mapped
+        .flatten()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| local_space_id.to_owned()))
+}
+
+/// Records that a locally authored memory item was forwarded to the hub with
+/// `operation_id`, enabling exact round-trip dedup during pull sync without
+/// ever matching unrelated facts by text.
+pub async fn record_forwarded_memory(
+    db: &Database,
+    local_memory_id: &str,
+    operation_id: &str,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        "INSERT INTO hub_forwarded_memories (local_memory_id, operation_id, forwarded_at) \
+         VALUES (?, ?, ?) \
+         ON CONFLICT(local_memory_id) DO UPDATE SET \
+            operation_id = excluded.operation_id, \
+            forwarded_at = excluded.forwarded_at",
+    )
+    .bind(local_memory_id)
+    .bind(operation_id)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to record forwarded memory: {err}")))?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Returns the local `space_id` for the first space in `space_ids` configured
+/// for automatic uplink (remote vault mapping is resolved once inside
+/// `HubUplinkJobHandler::run` so chained mappings `a -> b -> c` never occur).
 pub async fn first_enabled_uplink_space(
     db: &Database,
     space_ids: &[String],
@@ -178,8 +240,8 @@ pub async fn first_enabled_uplink_space(
     let json = serde_json::to_string(space_ids)
         .map_err(|err| AppError::InternalError(format!("Failed to encode space ids: {err}")))?;
     let mut read = db.begin_read().await?;
-    let target_vault: Option<String> = sqlx::query_scalar(
-        "SELECT COALESCE(NULLIF(TRIM(remote_vault_id), ''), space_id) \
+    let space_id: Option<String> = sqlx::query_scalar(
+        "SELECT space_id \
          FROM hub_uplink_spaces \
          WHERE enabled = 1 AND space_id IN (SELECT value FROM json_each(?)) \
          ORDER BY space_id ASC LIMIT 1",
@@ -189,7 +251,7 @@ pub async fn first_enabled_uplink_space(
     .await
     .map_err(|err| AppError::Database(format!("Failed to query hub uplink spaces: {err}")))?;
     read.commit().await?;
-    Ok(target_vault)
+    Ok(space_id)
 }
 
 /// Loads local document metadata required by the `hub.uplink` job handler.
@@ -232,7 +294,7 @@ pub async fn load_memory_item_for_forwarding(
     let mut read = db.begin_read().await?;
     let row = sqlx::query(
         "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
-                a.scope_kind, a.scope_key, a.valid_from, a.valid_until, \
+                a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
                 COALESCE(a.forgotten, 0) AS forgotten \
          FROM conversation_memory_items i \
          JOIN conversations c ON c.id = i.conversation_id \
@@ -254,6 +316,7 @@ pub async fn load_memory_item_for_forwarding(
         conv_space_id: row.get("conv_space_id"),
         valid_from: row.get("valid_from"),
         valid_until: row.get("valid_until"),
+        verified_at: row.get("verified_at"),
         forgotten: row.get::<i64, _>("forgotten") != 0,
         state: row.get("state"),
     }))

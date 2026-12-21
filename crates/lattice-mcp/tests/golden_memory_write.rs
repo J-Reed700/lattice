@@ -24,7 +24,7 @@ use lattice_hub::ports::{
     AuditLog, GrantStore, MemoryRecall, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
     SourceReader,
 };
-use lattice_hub::Hub;
+use lattice_hub::{Hub, MemoryWritePorts, ReadPorts};
 use lattice_mcp::{
     generate_bearer_token, router, BearerTokens, OriginHostPolicy, MCP_PROTOCOL_VERSION_HEADER,
 };
@@ -218,6 +218,7 @@ struct MemoryWriteHarness {
     auto_accept_token: String,
     work_only_token: String,
     read_only_token: String,
+    revise_no_recall_token: String,
 }
 
 impl MemoryWriteHarness {
@@ -227,6 +228,7 @@ impl MemoryWriteHarness {
         let (auto_accept_token, auto_digest) = generate_bearer_token();
         let (work_only_token, work_digest) = generate_bearer_token();
         let (read_only_token, ro_digest) = generate_bearer_token();
+        let (revise_no_recall_token, rnr_digest) = generate_bearer_token();
 
         grants.insert(owner_digest, "owner", Grant::owner_default());
         let auto_grant = Grant::builder()
@@ -262,22 +264,33 @@ impl MemoryWriteHarness {
             Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
         );
 
-        let mut hub = Hub::with_defaults(
-            Arc::new(EmptySearch),
-            Arc::new(EmptyReader),
-            Arc::new(FakeRecall::with_work_fact()),
+        let revise_no_recall_grant = Grant::builder()
+            .read_vaults(VaultSelector::all())
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::all())
+            .capabilities(CapabilitySet::single(Capability::Revise))
+            .build()
+            .unwrap();
+        grants.insert(rnr_digest, "revise-only", revise_no_recall_grant);
+
+        let mut builder = Hub::builder(
+            ReadPorts {
+                search: Arc::new(EmptySearch),
+                reader: Arc::new(EmptyReader),
+                recall: Arc::new(FakeRecall::with_work_fact()),
+            },
             Arc::new(NoopAudit),
         )
-        .with_instance_id(InstanceId::new("inst-hub").unwrap());
+        .instance_id(InstanceId::new("inst-hub").unwrap());
 
         if wired {
-            hub = hub
-                .with_review_queue(
-                    Arc::new(FakeQueue::default()),
-                    Arc::new(FakeProvenance { trust }),
-                )
-                .with_memory_writer(Arc::new(FakeWriter));
+            builder = builder.with_memory_writes(MemoryWritePorts {
+                queue: Arc::new(FakeQueue::default()),
+                provenance: Arc::new(FakeProvenance { trust }),
+                writer: Some(Arc::new(FakeWriter)),
+            });
         }
+        let hub = builder.build();
 
         let auth = Arc::new(BearerTokens::new(grants as Arc<dyn GrantStore>));
         let app = router(hub, auth, OriginHostPolicy::loopback());
@@ -288,6 +301,7 @@ impl MemoryWriteHarness {
             auto_accept_token,
             work_only_token,
             read_only_token,
+            revise_no_recall_token,
         }
     }
 
@@ -556,6 +570,30 @@ async fn remember_queued_auto_applied_idempotent_and_errors() {
         )
         .await;
     assert_eq!(bad_space["error"]["code"], -32602);
+
+    // Spoofing originInstance is rejected by deny_unknown_fields -> JSON-RPC -32602.
+    let spoofed = h
+        .call_mcp(
+            &h.owner_token,
+            "2025-06-18",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": "remember",
+                    "arguments": {
+                        "operationId": "op-spoof",
+                        "statement": "Spoof attempt",
+                        "kind": "decision",
+                        "scope": "personal",
+                        "originInstance": "forged-instance"
+                    }
+                }
+            }),
+        )
+        .await;
+    assert_eq!(spoofed["error"]["code"], -32602);
 }
 
 #[tokio::test]
@@ -701,6 +739,32 @@ async fn revise_correct_forget_verify_not_found_invalid_and_unwired() {
         )
         .await;
     assert_eq!(bad_forget["error"]["code"], -32602);
+
+    // Revise requires Recall in addition to Revise.
+    let no_recall = h
+        .call_mcp(
+            &h.revise_no_recall_token,
+            "2025-06-18",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": "revise",
+                    "arguments": {
+                        "operationId": "rev-no-recall",
+                        "memoryId": "mem-work-1",
+                        "action": "verify"
+                    }
+                }
+            }),
+        )
+        .await;
+    assert_eq!(no_recall["result"]["isError"], true);
+    assert_eq!(
+        no_recall["result"]["structuredContent"]["code"],
+        "forbidden_capability"
+    );
 
     // Unwired hub -> feature_disabled.
     let unwired = MemoryWriteHarness::new(false, Trust::Owner);

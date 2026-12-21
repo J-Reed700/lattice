@@ -12,14 +12,15 @@ use chrono::{Duration, Utc};
 use lattice_hub::domain::{
     AcceptanceDecision, AcceptanceRules, Capability, CapabilitySet, ClientId, ContentDigest,
     Cursor, Denied, ErrorCode, EvidenceRef, FactKind, FactScope, Grant, GrantError,
-    GrantableSensitivity, ImportFilename, ManifestQuery, MemoryId, OperationId, PassageQuery,
-    Principal, ProposalId, ProposalValidationError, ProposeRequest, QueryValidationError,
-    QueueReason, RecallQuery, ReviseRequest, RevisionAction, Sensitivity, TokenDigest, Trust,
-    Validity, VaultId, VaultSelector, VaultSummary, MAX_CURSOR_BYTES, MAX_EVIDENCE_REFS,
-    MAX_FILENAME_BYTES, MAX_MANIFEST_LIMIT, MAX_MEMORY_STATEMENT_BYTES, MAX_OPERATION_ID_BYTES,
-    MAX_QUERY_CHARS, MAX_RECALL_LIMIT, MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
+    GrantableSensitivity, ImportFilename, ManifestQuery, MemoryId, MemorySyncQuery,
+    MemorySyncStatus, OperationId, PassageQuery, Principal, ProposalId, ProposalValidationError,
+    ProposeRequest, QueryValidationError, QueueReason, RecallQuery, ReviseRequest, RevisionAction,
+    Sensitivity, TokenDigest, Trust, Validity, VaultId, VaultSelector, VaultSummary,
+    MAX_CURSOR_BYTES, MAX_EVIDENCE_REFS, MAX_FILENAME_BYTES, MAX_MANIFEST_LIMIT,
+    MAX_MEMORY_STATEMENT_BYTES, MAX_MEMORY_SYNC_LIMIT, MAX_OPERATION_ID_BYTES, MAX_QUERY_CHARS,
+    MAX_RECALL_LIMIT, MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
 };
-use lattice_hub::policy::{Import, Policy, Propose, Read, Recall, Revise, Search};
+use lattice_hub::policy::{Import, Policy, Propose, Read, Recall, Revise, Search, Sync};
 
 fn vid(name: &str) -> VaultId {
     VaultId::new(name).unwrap()
@@ -145,8 +146,10 @@ fn ids_and_cursor_reject_blank_or_oversized_values() {
     assert!(serde_json::from_str::<VaultId>("\"  \"").is_err());
     assert!(serde_json::from_str::<VaultId>("\"a \"").is_err());
 
-    let generated = ClientId::generate();
+    let generated = lattice_hub::generate_client_id();
     assert!(!generated.as_str().is_empty());
+    assert!(!lattice_hub::generate_instance_id().as_str().is_empty());
+    assert!(!lattice_hub::generate_proposal_id().as_str().is_empty());
 
     assert!(Cursor::new("").is_err());
     assert!(Cursor::new("  ").is_err());
@@ -227,7 +230,7 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
     let v_b = vid("b");
     let v_c = vid("c");
 
-    // 1. Missing capability denials for all 6 actions.
+    // 1. Missing capability denials for all 7 actions.
     let empty_grant = Grant::builder().build().unwrap();
     let empty_caller = principal("empty", empty_grant);
     assert_eq!(
@@ -258,13 +261,19 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
         policy
             .permit::<Revise>(&empty_caller, &VaultSelector::all())
             .err(),
-        Some(Denied::MissingCapability(Capability::Revise))
+        Some(Denied::MissingCapability(Capability::Recall))
     );
     assert_eq!(
         policy
             .permit::<Import>(&empty_caller, &VaultSelector::all())
             .err(),
         Some(Denied::MissingCapability(Capability::Import))
+    );
+    assert_eq!(
+        policy
+            .permit::<Sync>(&empty_caller, &VaultSelector::all())
+            .err(),
+        Some(Denied::MissingCapability(Capability::Sync))
     );
 
     // 2. Write-only client with read_ceiling = None is denied reads even if capability present.
@@ -404,7 +413,11 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
             .read_vaults(VaultSelector::only([v_a.clone()]))
             .read_ceiling(Some(GrantableSensitivity::PERSONAL))
             .write_vaults(VaultSelector::only([v_a.clone()]))
-            .capabilities(CapabilitySet::single(Capability::Propose).with(Capability::Revise))
+            .capabilities(
+                CapabilitySet::single(Capability::Propose)
+                    .with(Capability::Recall)
+                    .with(Capability::Revise),
+            )
             .build()
             .unwrap(),
     );
@@ -759,7 +772,6 @@ fn acceptance_rules_truth_table_matches_design_7_1() {
             scope,
             Validity::default(),
             evidence,
-            None,
         )
         .unwrap()
     };
@@ -892,7 +904,6 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
             FactScope::Personal,
             Validity::default(),
             Vec::new(),
-            None,
         )
         .unwrap_err(),
         ProposalValidationError::EmptyStatement
@@ -905,7 +916,6 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
             FactScope::Personal,
             Validity::default(),
             Vec::new(),
-            None,
         )
         .unwrap_err(),
         ProposalValidationError::StatementTooLong
@@ -926,7 +936,6 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
                 FactScope::Personal,
                 bad_validity,
                 Vec::new(),
-                None,
             )
             .unwrap_err(),
             ProposalValidationError::InvalidValidityRange
@@ -942,7 +951,6 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
             FactScope::Personal,
             Validity::default(),
             too_many,
-            None,
         )
         .unwrap_err(),
         ProposalValidationError::TooManyEvidenceRefs
@@ -959,7 +967,6 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
             RevisionAction::Forget,
             Some("r".repeat(MAX_REVISION_REASON_BYTES + 1)),
             Vec::new(),
-            None,
         )
         .unwrap_err(),
         ProposalValidationError::ReasonTooLong
@@ -967,14 +974,31 @@ fn proposal_ids_and_request_validation_enforce_documented_bounds() {
 }
 
 #[test]
-fn revise_policy_requires_read_ceiling_and_non_empty_write_vaults() {
+fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
     let policy = Policy::new();
+    let revise_without_recall = principal(
+        "revise-no-recall",
+        Grant::builder()
+            .read_vaults(VaultSelector::all())
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::all())
+            .capabilities(CapabilitySet::single(Capability::Revise))
+            .build()
+            .unwrap(),
+    );
+    assert_eq!(
+        policy
+            .permit::<Revise>(&revise_without_recall, &VaultSelector::all())
+            .err(),
+        Some(Denied::MissingCapability(Capability::Recall))
+    );
+
     let write_only_revise = principal(
         "write-only-revise",
         Grant::builder()
             .read_ceiling(None)
             .write_vaults(VaultSelector::all())
-            .capabilities(CapabilitySet::single(Capability::Revise))
+            .capabilities(CapabilitySet::single(Capability::Revise).with(Capability::Recall))
             .build()
             .unwrap(),
     );
@@ -991,7 +1015,7 @@ fn revise_policy_requires_read_ceiling_and_non_empty_write_vaults() {
             .read_vaults(VaultSelector::all())
             .read_ceiling(Some(GrantableSensitivity::PERSONAL))
             .write_vaults(VaultSelector::none())
-            .capabilities(CapabilitySet::single(Capability::Revise))
+            .capabilities(CapabilitySet::single(Capability::Revise).with(Capability::Recall))
             .build()
             .unwrap(),
     );
@@ -1086,7 +1110,11 @@ fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
             .read_vaults(VaultSelector::only([v_read.clone()]))
             .read_ceiling(Some(GrantableSensitivity::PERSONAL))
             .write_vaults(VaultSelector::only([v_write.clone()]))
-            .capabilities(CapabilitySet::single(Capability::Propose).with(Capability::Revise))
+            .capabilities(
+                CapabilitySet::single(Capability::Propose)
+                    .with(Capability::Recall)
+                    .with(Capability::Revise),
+            )
             .build()
             .unwrap(),
     );
@@ -1119,4 +1147,90 @@ fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
         revise_rs.read_ceiling(),
         Some(GrantableSensitivity::PERSONAL)
     );
+}
+
+#[test]
+fn sync_capability_is_separate_from_read_and_write_presets() {
+    assert!(
+        !Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL)
+            .capabilities()
+            .contains(Capability::Sync)
+    );
+    assert!(!Grant::owner_default()
+        .capabilities()
+        .contains(Capability::Sync));
+    assert!(!Grant::builder_default()
+        .capabilities()
+        .contains(Capability::Sync));
+    assert!(!Grant::spoke_write_only(VaultSelector::all())
+        .capabilities()
+        .contains(Capability::Sync));
+
+    let spoke_sync_grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::SENSITIVE,
+        VaultSelector::all(),
+    );
+    assert!(spoke_sync_grant.capabilities().contains(Capability::Sync));
+    assert!(spoke_sync_grant.capabilities().contains(Capability::Import));
+    assert!(spoke_sync_grant
+        .capabilities()
+        .contains(Capability::Propose));
+    assert!(!spoke_sync_grant.capabilities().contains(Capability::Search));
+    assert!(!spoke_sync_grant.capabilities().contains(Capability::Read));
+    assert!(!spoke_sync_grant.capabilities().contains(Capability::Recall));
+    assert!(!spoke_sync_grant.capabilities().contains(Capability::Revise));
+    assert!(spoke_sync_grant.include_personal_memory());
+
+    let policy = Policy::new();
+    let owner = principal("owner", Grant::owner_default());
+    assert_eq!(
+        policy.permit::<Sync>(&owner, &VaultSelector::all()).err(),
+        Some(Denied::MissingCapability(Capability::Sync))
+    );
+    let sync_caller = principal("sync-spoke", spoke_sync_grant);
+    let permit = policy
+        .permit::<Sync>(&sync_caller, &VaultSelector::all())
+        .unwrap();
+    assert_eq!(
+        permit.scope().read_ceiling(),
+        Some(GrantableSensitivity::SENSITIVE)
+    );
+    assert!(permit.scope().include_personal_memory());
+    assert_eq!(
+        policy
+            .permit::<Search>(&sync_caller, &VaultSelector::all())
+            .err(),
+        Some(Denied::MissingCapability(Capability::Search))
+    );
+
+    assert_eq!(Capability::from_str("sync").unwrap(), Capability::Sync);
+    assert_eq!(Capability::Sync.as_str(), "sync");
+    assert_eq!(
+        MemorySyncStatus::from_str("forgotten").unwrap(),
+        MemorySyncStatus::Forgotten
+    );
+    assert_eq!(
+        serde_json::to_string(&MemorySyncStatus::Superseded).unwrap(),
+        "\"superseded\""
+    );
+    assert_eq!(
+        MemorySyncQuery::new(VaultSelector::all())
+            .with_limit(0)
+            .validate(),
+        Err(QueryValidationError::ZeroLimit)
+    );
+    assert_eq!(
+        MemorySyncQuery::new(VaultSelector::all())
+            .with_limit(MAX_MEMORY_SYNC_LIMIT + 1)
+            .validate(),
+        Err(QueryValidationError::LimitTooLarge {
+            requested: MAX_MEMORY_SYNC_LIMIT + 1,
+            max: MAX_MEMORY_SYNC_LIMIT,
+        })
+    );
+    assert!(MemorySyncQuery::new(VaultSelector::all())
+        .with_limit(MAX_MEMORY_SYNC_LIMIT)
+        .validate()
+        .is_ok());
 }

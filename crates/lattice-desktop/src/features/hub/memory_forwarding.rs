@@ -110,7 +110,8 @@ impl JobHandler for HubMemoryForwardJobHandler {
             Some("personal") => FactScope::Personal,
             Some("space") => {
                 let key = item.scope_key.as_deref().unwrap_or(&item.conv_space_id);
-                let vault = VaultId::new(key.to_owned())
+                let mapped = spoke_store::resolve_remote_vault_id(&self.database, key).await?;
+                let vault = VaultId::new(mapped)
                     .map_err(|err| AppError::InvalidInput(format!("Invalid vault id: {err}")))?;
                 FactScope::Space(vault)
             }
@@ -129,16 +130,15 @@ impl JobHandler for HubMemoryForwardJobHandler {
         let validity = Validity {
             valid_from: item.valid_from.as_deref().and_then(parse_timestamp),
             valid_until: item.valid_until.as_deref().and_then(parse_timestamp),
-            verified_at: None,
+            verified_at: item.verified_at.as_deref().and_then(parse_timestamp),
         };
         let req = ProposeRequest::new(
-            operation_id,
+            operation_id.clone(),
             item.statement,
             kind,
             scope,
             validity,
             Vec::new(),
-            Some(self.instance_id.clone()),
         )
         .map_err(|err| AppError::InvalidInput(err.to_string()))?;
 
@@ -155,6 +155,15 @@ impl JobHandler for HubMemoryForwardJobHandler {
 
         match result {
             Ok(outcome) => {
+                // Propagate persistence errors so `JobRuntime` retries (hub
+                // `remember` is idempotent on `operation_id`), ensuring
+                // `hub_forwarded_memories` is recorded for pull-sync dedup.
+                spoke_store::record_forwarded_memory(
+                    &self.database,
+                    &item.id,
+                    operation_id.as_str(),
+                )
+                .await?;
                 let result_ref = outcome
                     .proposal_id
                     .clone()

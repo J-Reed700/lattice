@@ -1,14 +1,15 @@
 //! Read-only pull-sync contracts (hub → local full document & blob sync).
 
 use std::fmt;
+use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::access::{GrantableSensitivity, Provenance, VaultSelector};
-use super::ids::{ContentDigest, VaultId};
+use super::ids::{ContentDigest, MemoryId, OperationId, VaultId};
 use super::ingest::ImportFilename;
-use super::records::{Cursor, QueryValidationError};
+use super::records::{Cursor, FactKind, FactScope, QueryValidationError, Validity};
 
 /// Default number of document manifest entries returned per page.
 pub const DEFAULT_MANIFEST_LIMIT: usize = 50;
@@ -18,6 +19,16 @@ pub const DEFAULT_MANIFEST_LIMIT: usize = 50;
 /// Bound dictated by HTTP JSON response size and per-request memory budgets;
 /// callers paginate deterministically using [`Cursor`].
 pub const MAX_MANIFEST_LIMIT: usize = 200;
+
+/// Default number of memory sync entries returned per page.
+pub const DEFAULT_MEMORY_SYNC_LIMIT: usize = 50;
+
+/// Maximum memory sync entries per page.
+///
+/// Bound dictated by a 4 MiB HTTP response payload budget (200 entries × up to
+/// 8 KiB statement + JSON metadata stays safely under 4 MiB); callers paginate
+/// deterministically using [`Cursor`].
+pub const MAX_MEMORY_SYNC_LIMIT: usize = 200;
 
 /// Incrementally readable, `Send` byte stream for staged blob uploads and
 /// hub → local blob downloads.
@@ -132,5 +143,126 @@ impl fmt::Debug for BlobDownload {
             .field("mime_type", &self.mime_type)
             .field("stream", &"<stream>")
             .finish()
+    }
+}
+
+/// Lifecycle status emitted in the explicit memory sync feed so spokes apply
+/// tombstones instead of inferring deletions from absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySyncStatus {
+    /// Active fact currently in force on the hub (may have future/past validity dates).
+    Active,
+    /// Explicitly forgotten/retracted on the hub.
+    Forgotten,
+    /// Replaced by a newer fact on the hub.
+    Superseded,
+}
+
+impl MemorySyncStatus {
+    /// Canonical lowercase representation used on the wire.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Forgotten => "forgotten",
+            Self::Superseded => "superseded",
+        }
+    }
+}
+
+impl fmt::Display for MemorySyncStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Error returned when parsing an unknown [`MemorySyncStatus`] label.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown memory sync status: {0}")]
+pub struct ParseMemorySyncStatusError(pub String);
+
+impl FromStr for MemorySyncStatus {
+    type Err = ParseMemorySyncStatusError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "active" => Ok(Self::Active),
+            "forgotten" => Ok(Self::Forgotten),
+            "superseded" => Ok(Self::Superseded),
+            other => Err(ParseMemorySyncStatusError(other.to_owned())),
+        }
+    }
+}
+
+/// One memory fact entry (including explicit `forgotten`/`superseded`
+/// tombstones) emitted by [`crate::ports::MemorySyncFeed`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemorySyncEntry {
+    /// Stable hub ledger identifier.
+    pub id: MemoryId,
+    /// Natural-language statement of the fact.
+    pub statement: String,
+    /// Typed ledger category.
+    pub kind: FactKind,
+    /// Exposure scope on the hub.
+    pub scope: FactScope,
+    /// Explicit lifecycle status (never inferred by absence).
+    pub status: MemorySyncStatus,
+    /// Temporal validity timestamps (preserved verbatim during sync).
+    pub validity: Validity,
+    /// Client operation ID recorded when a spoke forwarded this memory, used
+    /// to correlate round-tripped facts without fuzzy text matching.
+    pub origin_operation_id: Option<OperationId>,
+    /// Creation timestamp on the hub.
+    pub created_at: DateTime<Utc>,
+    /// Last modification timestamp on the hub.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for deterministic `(updated_at, id)` memory sync pagination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemorySyncQuery {
+    /// Vaults requested by the caller (checked strictly against the grant).
+    pub vaults: VaultSelector,
+    /// Maximum entries to return (`1..=MAX_MEMORY_SYNC_LIMIT`).
+    pub limit: usize,
+    /// Deterministic keyset cursor from a previous [`super::ListPage`].
+    pub cursor: Option<Cursor>,
+}
+
+impl MemorySyncQuery {
+    /// Constructs a memory sync query targeting `vaults` with [`DEFAULT_MEMORY_SYNC_LIMIT`].
+    pub fn new(vaults: VaultSelector) -> Self {
+        Self {
+            vaults,
+            limit: DEFAULT_MEMORY_SYNC_LIMIT,
+            cursor: None,
+        }
+    }
+
+    /// Sets the requested page size.
+    pub fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Sets the continuation cursor.
+    pub fn with_cursor(mut self, cursor: Cursor) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    /// Validates pagination bounds before invoking the memory sync feed port.
+    pub fn validate(&self) -> Result<(), QueryValidationError> {
+        if self.limit == 0 {
+            return Err(QueryValidationError::ZeroLimit);
+        }
+        if self.limit > MAX_MEMORY_SYNC_LIMIT {
+            return Err(QueryValidationError::LimitTooLarge {
+                requested: self.limit,
+                max: MAX_MEMORY_SYNC_LIMIT,
+            });
+        }
+        Ok(())
     }
 }

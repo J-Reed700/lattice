@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import { Check, ChevronRight, ShieldAlert, X } from 'lucide-react';
 
 import { Button } from '@/components/ui';
@@ -345,10 +347,24 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
   const proposalsQuery = useHubProposalsQuery(isOpen);
   const { pendingById, errorById, accept, reject } = useHubProposalDecisions();
 
+  const proposals = useMemo(() => {
+    const pages = proposalsQuery.data?.pages ?? [];
+    const seen = new Set<string>();
+    const items: HubProposalDto[] = [];
+    for (const page of pages) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    return items;
+  }, [proposalsQuery.data]);
+
   if (!isOpen) return null;
 
-  const proposals = proposalsQuery.data ?? [];
   const listError = proposalsQuery.error?.message ?? null;
+  const totalPending = proposalsQuery.data?.pages[0]?.totalPending ?? proposals.length;
 
   if (!listError && proposals.length === 0) return null;
 
@@ -365,12 +381,12 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
         >
           Pending proposals
         </h3>
-        {proposals.length > 0 && (
+        {totalPending > 0 && (
           <span
             className="rounded-full bg-[hsl(var(--accent)/0.14)] px-1.5 py-0.5 text-xxs font-medium tabular-nums text-[hsl(var(--accent))]"
             data-testid="hub-proposal-count"
           >
-            {proposals.length}
+            {totalPending}
           </span>
         )}
       </div>
@@ -378,7 +394,7 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
         Proposed facts and edits from connected agents or devices wait here until you accept or reject them.
       </p>
 
-      {listError && (
+      {listError && proposals.length === 0 && (
         <div
           className="mt-2 rounded-lg border border-[hsl(var(--danger)/0.4)] bg-[hsl(var(--danger)/0.08)] p-3"
           role="alert"
@@ -408,6 +424,30 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
             />
           ))}
         </ul>
+      )}
+
+      {listError && proposals.length > 0 && (
+        <p
+          className="mt-2 text-xs leading-relaxed text-[hsl(var(--danger-fg))]"
+          role="alert"
+          data-testid="hub-proposal-load-more-error"
+        >
+          Couldn&apos;t load more proposals: {listError}
+        </p>
+      )}
+
+      {proposalsQuery.hasNextPage && (
+        <div className="mt-2.5 flex justify-center">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={proposalsQuery.isFetchingNextPage}
+            onClick={() => void proposalsQuery.fetchNextPage()}
+          >
+            {proposalsQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </Button>
+        </div>
       )}
     </section>
   );

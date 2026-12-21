@@ -24,7 +24,7 @@ use lattice_hub::ports::{
     AuditLog, BlobStaging, BlobStream, GrantStore, Ingestor, MemoryRecall, PassageSearch,
     SourceReader,
 };
-use lattice_hub::Hub;
+use lattice_hub::{Hub, ReadPorts, UplinkPorts};
 use lattice_mcp::{
     generate_bearer_token, router, BearerTokens, OriginHostPolicy, MAX_JSONRPC_BODY_BYTES,
     MCP_PROTOCOL_VERSION_HEADER,
@@ -231,7 +231,7 @@ struct UplinkHarness {
 }
 
 impl UplinkHarness {
-    fn new(staging: Option<Arc<FakeStaging>>, ingestor: bool) -> Self {
+    fn new(staging: Option<Arc<FakeStaging>>, _ingestor: bool) -> Self {
         let grants = Arc::new(InMemoryGrants::default());
         let (spoke_token, spoke_digest) = generate_bearer_token();
         let (work_only_spoke_token, work_digest) = generate_bearer_token();
@@ -253,21 +253,24 @@ impl UplinkHarness {
             Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
         );
 
-        let mut hub = Hub::with_defaults(
-            Arc::new(EmptySearch),
-            Arc::new(EmptyReader),
-            Arc::new(EmptyRecall),
+        let mut builder = Hub::builder(
+            ReadPorts {
+                search: Arc::new(EmptySearch),
+                reader: Arc::new(EmptyReader),
+                recall: Arc::new(EmptyRecall),
+            },
             Arc::new(NoopAudit),
         );
         if let Some(ref st) = staging {
-            hub = hub.with_blob_staging(Arc::clone(st) as Arc<dyn BlobStaging>);
-            if ingestor {
-                hub = hub.with_ingestor(Arc::new(FakeIngestor {
+            builder = builder.with_uplink(UplinkPorts {
+                staging: Arc::clone(st) as Arc<dyn BlobStaging>,
+                ingestor: Arc::new(FakeIngestor {
                     staged: Arc::clone(st),
                     imported: Mutex::new(HashSet::new()),
-                }));
-            }
+                }),
+            });
         }
+        let hub = builder.build();
 
         let auth = Arc::new(BearerTokens::new(grants as Arc<dyn GrantStore>));
         let app = router(hub, auth, OriginHostPolicy::loopback());
@@ -652,7 +655,9 @@ async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
     assert!(import_tool["inputSchema"]["properties"]["filename"].is_object());
     assert!(import_tool["inputSchema"]["properties"]["mimeType"].is_object());
     assert!(import_tool["inputSchema"]["properties"]["sourceUrl"].is_object());
-    assert!(import_tool["inputSchema"]["properties"]["originInstance"].is_object());
+    assert!(import_tool["inputSchema"]["properties"]
+        .get("originInstance")
+        .is_none());
 
     // Calling import before staging -> blob_not_found
     let (_, missing) = h

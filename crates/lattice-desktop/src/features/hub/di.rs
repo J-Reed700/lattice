@@ -9,6 +9,7 @@ use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
 use crate::features::hub::ingestor::{AdoptedDocumentIndexer, CasHubIngestor};
 use crate::features::hub::manifest_adapter::SqlDocumentManifest;
 use crate::features::hub::memory_recall::HubMemoryRecall;
+use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
 use crate::features::hub::memory_writer::SqlMemoryWriter;
 use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
 use crate::features::hub::repository::grant_store::SqlGrantStore;
@@ -23,9 +24,9 @@ use lattice_core::shared::error::Result;
 use lattice_hub::domain::{InstanceId, Sensitivity};
 use lattice_hub::ports::{
     AuditLog, BlobReader, BlobStaging, DocumentManifest, GrantStore, Ingestor, MemoryRecall,
-    MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
+    MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
 };
-use lattice_hub::{Hub, HubSettings};
+use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -64,7 +65,7 @@ impl std::fmt::Debug for HubConfig {
 impl Default for HubConfig {
     fn default() -> Self {
         Self {
-            instance_id: InstanceId::generate(),
+            instance_id: lattice_hub::generate_instance_id(),
             default_vault_sensitivity: Sensitivity::Personal,
             security: OriginHostPolicy::loopback(),
             settings: HubSettings::default(),
@@ -162,6 +163,7 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         config.default_vault_sensitivity,
         config.instance_id.clone(),
     ));
+    let memory_feed: Arc<dyn MemorySyncFeed> = Arc::new(SqlMemorySyncFeed::new(database.clone()));
     let blob_reader: Arc<dyn BlobReader> = Arc::new(CasBlobReader::new(
         database.clone(),
         config.default_vault_sensitivity,
@@ -169,14 +171,31 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
 
     let audit_writer = BatchedAuditLog::start(database.clone());
     let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());
-    let hub = Hub::new(search, reader, recall, audit, config.settings)
-        .with_instance_id(config.instance_id)
-        .with_blob_staging(Arc::new(staging_store.clone()) as Arc<dyn BlobStaging>)
-        .with_ingestor(Arc::new(ingestor_impl) as Arc<dyn Ingestor>)
-        .with_review_queue(review_queue, provenance_lookup)
-        .with_memory_writer(memory_writer)
-        .with_document_manifest(manifest)
-        .with_blob_reader(blob_reader);
+    let hub = Hub::builder(
+        ReadPorts {
+            search,
+            reader,
+            recall,
+        },
+        audit,
+    )
+    .settings(config.settings)
+    .instance_id(config.instance_id)
+    .with_uplink(UplinkPorts {
+        staging: Arc::new(staging_store.clone()) as Arc<dyn BlobStaging>,
+        ingestor: Arc::new(ingestor_impl) as Arc<dyn Ingestor>,
+    })
+    .with_memory_writes(MemoryWritePorts {
+        queue: review_queue,
+        provenance: provenance_lookup,
+        writer: Some(memory_writer),
+    })
+    .with_sync(SyncPorts {
+        manifest,
+        memory_feed,
+        blobs: blob_reader,
+    })
+    .build();
 
     let sweep_task = staging_store.spawn_sweep_loop(shutdown_token.clone());
 

@@ -136,21 +136,16 @@ pub fn read_token_file(path: &Path) -> Result<Zeroizing<String>> {
 /// Durable job handler implementing `hub.uplink` on Lattice's `JobRuntime`.
 pub struct HubUplinkJobHandler {
     database: Database,
-    instance_id: InstanceId,
     tokens: Arc<dyn SpokeTokenProvider>,
 }
 
 impl HubUplinkJobHandler {
     pub fn new(
         database: Database,
-        instance_id: InstanceId,
+        _instance_id: InstanceId,
         tokens: Arc<dyn SpokeTokenProvider>,
     ) -> Self {
-        Self {
-            database,
-            instance_id,
-            tokens,
-        }
+        Self { database, tokens }
     }
 
     /// Builds the [`JobKindRegistration`] ready to register on [`JobRuntime`].
@@ -220,7 +215,7 @@ impl JobHandler for HubUplinkJobHandler {
         };
         let filename = ImportFilename::new(&doc.file_name)
             .map_err(|err| AppError::InvalidInput(format!("Invalid filename for uplink: {err}")))?;
-        let mut meta = ImportMeta::new(filename).with_origin_instance(self.instance_id.clone());
+        let mut meta = ImportMeta::new(filename);
         if let Some(mime) = doc.mime_type {
             meta = meta.with_mime_type(mime);
         }
@@ -228,7 +223,8 @@ impl JobHandler for HubUplinkJobHandler {
             meta = meta.with_source_url(url);
         }
         if let Some(vault_raw) = payload.target_vault {
-            let vault = VaultId::new(vault_raw)
+            let mapped = spoke_store::resolve_remote_vault_id(&self.database, &vault_raw).await?;
+            let vault = VaultId::new(mapped)
                 .map_err(|err| AppError::InvalidInput(format!("Invalid target vault: {err}")))?;
             meta = meta.with_target_vault(vault);
         }

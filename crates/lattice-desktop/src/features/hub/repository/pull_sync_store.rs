@@ -37,18 +37,23 @@ pub struct RemoteManifestDoc {
     pub updated_at: String,
 }
 
-/// Remote memory fact carried inside a `recall` page.
+/// One tombstone-capable memory sync entry returned by `GET /v1/sync/memories`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteMemoryFact {
+pub struct RemoteMemorySyncEntry {
     pub id: String,
     pub statement: String,
     pub kind: String,
     /// `"personal"` or `"space"`.
     pub scope_kind: String,
     pub vault_id: Option<String>,
+    /// `"active"`, `"forgotten"`, or `"superseded"`.
+    pub status: String,
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
     pub verified_at: Option<String>,
+    pub origin_operation_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 /// Snapshot of the singleton `hub_pull_sync_state` row.
@@ -185,25 +190,31 @@ pub async fn begin_or_resume_sync(
     });
 
     let next_state = if let (true, Some(row)) = (resume, existing) {
-        // When permanently disconnecting, always re-scan documents from the
-        // start so anything added to the hub since a prior failed attempt is
-        // pulled locally before flipping `role = 'hub'`.
-        let (doc_cursor, docs_complete) = if disconnect_on_complete {
-            (None, false)
-        } else {
-            (
-                row.get::<Option<String>, _>("doc_cursor"),
-                row.get::<i64, _>("docs_complete") != 0,
-            )
-        };
+        // When permanently disconnecting, always re-scan BOTH documents and
+        // memories from the start so nothing added or modified on the hub since
+        // a prior failed attempt is missed before flipping `role = 'hub'`.
+        let (doc_cursor, docs_complete, memory_cursor, memories_complete) =
+            if disconnect_on_complete {
+                (None, false, None, false)
+            } else {
+                (
+                    row.get::<Option<String>, _>("doc_cursor"),
+                    row.get::<i64, _>("docs_complete") != 0,
+                    row.get::<Option<String>, _>("memory_cursor"),
+                    row.get::<i64, _>("memories_complete") != 0,
+                )
+            };
         sqlx::query(
             "UPDATE hub_pull_sync_state \
              SET state = 'running', doc_cursor = ?, docs_complete = ?, \
+                 memory_cursor = ?, memories_complete = ?, \
                  disconnect_on_complete = ?, last_error = NULL, updated_at = ? \
              WHERE id = 1",
         )
         .bind(doc_cursor.as_deref())
         .bind(i64::from(docs_complete))
+        .bind(memory_cursor.as_deref())
+        .bind(i64::from(memories_complete))
         .bind(i64::from(disconnect_on_complete))
         .bind(&now)
         .execute(&mut *tx)
@@ -216,8 +227,8 @@ pub async fn begin_or_resume_sync(
             state: "running".to_owned(),
             doc_cursor,
             docs_complete,
-            memory_cursor: row.get("memory_cursor"),
-            memories_complete: row.get::<i64, _>("memories_complete") != 0,
+            memory_cursor,
+            memories_complete,
             disconnect_on_complete,
             docs_synced: u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
             docs_deduped: u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
@@ -362,37 +373,56 @@ pub async fn reconcile_vaults_tx(
                 }
             }
         }
+        // Backfill `hub_uplink_spaces.remote_vault_id` only when unset so
+        // explicit user mappings (`X -> Y`) are never clobbered.
+        sqlx::query(
+            "UPDATE hub_uplink_spaces SET remote_vault_id = ?, updated_at = ? \
+             WHERE space_id = ? AND (remote_vault_id IS NULL OR TRIM(remote_vault_id) = '')",
+        )
+        .bind(&vault.id)
+        .bind(now)
+        .bind(&vault.id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!("failed to persist remote_vault_id mapping: {err}"))
+        })?;
     }
     Ok(())
 }
 
 /// Checks if a non-chat document with `sha256` already exists locally. If so,
 /// reconciles its vaults, memberships, and provenance atomically in one write
-/// tx and returns `Some(local_document_id)` (zero network blob download).
+/// tx and returns `Some((local_document_id, needs_indexing))` (zero network
+/// blob download). `needs_indexing` is `true` when `documents.status != 'indexed'`
+/// so a prior crash mid-index is retried automatically.
 pub async fn reconcile_existing_document_by_sha(
     db: &Database,
     doc: &RemoteManifestDoc,
-) -> HubResult<Option<String>> {
+) -> HubResult<Option<(String, bool)>> {
     let now = Utc::now().to_rfc3339();
     let mut tx = db
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
 
-    let existing_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM documents WHERE owner_conversation_id IS NULL AND checksum = ? LIMIT 1",
+    let existing = sqlx::query(
+        "SELECT id, status FROM documents WHERE owner_conversation_id IS NULL AND checksum = ? LIMIT 1",
     )
     .bind(&doc.sha256)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|err| HubError::Internal(format!("failed to check local document: {err}")))?;
 
-    let Some(local_id) = existing_id else {
+    let Some(row) = existing else {
         tx.commit()
             .await
             .map_err(|err| HubError::Internal(format!("failed to commit read check tx: {err}")))?;
         return Ok(None);
     };
+    let local_id: String = row.get("id");
+    let status: Option<String> = row.get("status");
+    let needs_indexing = status.as_deref() != Some("indexed");
 
     reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
     link_document_vaults_and_provenance_tx(&mut tx, &local_id, doc).await?;
@@ -400,7 +430,7 @@ pub async fn reconcile_existing_document_by_sha(
     tx.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit doc dedup tx: {err}")))?;
-    Ok(Some(local_id))
+    Ok(Some((local_id, needs_indexing)))
 }
 
 /// Commits a newly downloaded document, its vault memberships (with monotonic

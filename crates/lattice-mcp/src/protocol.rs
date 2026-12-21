@@ -1,10 +1,10 @@
 //! Stateless Streamable HTTP MCP router (`POST /mcp`, `GET|HEAD|PUT /v1/blobs/{sha256}`,
-//! `GET /v1/sync/documents`, `GET /health`).
+//! `GET /v1/sync/documents`, `GET /v1/sync/memories`, `GET /health`).
 
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
@@ -13,15 +13,15 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lattice_hub::domain::{
     ContentDigest, Cursor, EvidenceRef, FactKind, FactScope, ImportFilename, ImportMeta,
-    ImportRequest, InstanceId, MemoryId, OperationId, PassageId, PassageQuery, Principal,
-    ProposeRequest, RecallQuery, ReviseRequest, RevisionAction, SourceRef, Validity, VaultId,
-    VaultSelector,
+    ImportRequest, MemoryId, OperationId, PassageId, PassageQuery, Principal, ProposeRequest,
+    RecallQuery, ReviseRequest, RevisionAction, SourceRef, Validity, VaultId, VaultSelector,
+    MAX_EVIDENCE_REFS,
 };
 use lattice_hub::Hub;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::Authenticator;
+use crate::auth::{require_auth, Authenticator};
 use crate::blobs::{handle_blob_get, handle_blob_head, handle_blob_put};
 use crate::jsonrpc::{
     accepted_notification, error_response, ok_response, JsonRpcRequest, INVALID_PARAMS,
@@ -34,7 +34,7 @@ use crate::schema::{
     TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
-use crate::sync::handle_sync_documents;
+use crate::sync::{handle_sync_documents, handle_sync_memories};
 use crate::version::{self, ProtocolVersion};
 
 /// Server identifier advertised in `initialize`.
@@ -53,7 +53,6 @@ pub const MAX_JSONRPC_BODY_BYTES: usize = 1024 * 1024;
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) hub: Hub,
-    pub(crate) auth: Arc<dyn Authenticator>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,14 +79,18 @@ struct InitializeParams {
 ///   with `DefaultBodyLimit::disable()` so uploads/downloads stream without
 ///   buffering whole payloads in RAM.
 /// - `GET /v1/sync/documents`: authenticated paginated document manifest for
-///   hub → local pull sync.
+///   hub → local pull sync (requires `Capability::Sync`).
+/// - `GET /v1/sync/memories`: authenticated paginated memory sync feed with
+///   explicit status tombstones (requires `Capability::Sync`).
 /// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
 ///
 /// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
-/// browser CSRF guard).
+/// browser CSRF guard). All routes except `/health` run [`require_auth`]
+/// **before** body limits or body extractors, so unauthenticated requests are
+/// rejected on headers with zero body bytes buffered.
 pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy) -> Router {
-    let state = AppState { hub, auth };
-    Router::new()
+    let state = AppState { hub };
+    let authenticated = Router::new()
         .route(
             "/mcp",
             post(handle_mcp_post).layer(DefaultBodyLimit::max(MAX_JSONRPC_BODY_BYTES)),
@@ -100,6 +103,11 @@ pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy
                 .layer(DefaultBodyLimit::disable()),
         )
         .route("/v1/sync/documents", get(handle_sync_documents))
+        .route("/v1/sync/memories", get(handle_sync_memories))
+        .layer(middleware::from_fn_with_state(auth, require_auth));
+
+    Router::new()
+        .merge(authenticated)
         .route("/health", get(handle_health))
         .layer(middleware::from_fn_with_state(
             security,
@@ -114,14 +122,10 @@ async fn handle_health() -> impl IntoResponse {
 
 async fn handle_mcp_post(
     State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let principal = match state.auth.principal(&headers).await {
-        Ok(principal) => principal,
-        Err(err) => return err.into_response(),
-    };
-
     let header_version = match version::from_headers(&headers) {
         Ok(ver) => ver,
         Err(reason) => {
@@ -419,11 +423,6 @@ async fn call_import(
     if let Some(source_url) = args.source_url.filter(|s| !s.trim().is_empty()) {
         meta = meta.with_source_url(source_url);
     }
-    if let Some(raw_instance) = args.origin_instance {
-        let instance =
-            InstanceId::new(raw_instance).map_err(|err| (INVALID_PARAMS, err.to_string()))?;
-        meta = meta.with_origin_instance(instance);
-    }
 
     let request = ImportRequest { blob, meta };
     match hub.import(principal, request).await {
@@ -483,13 +482,6 @@ async fn call_remember(
     };
 
     let evidence = parse_evidence(args.evidence)?;
-    let origin_instance = match args.origin_instance {
-        Some(raw) => Some(
-            InstanceId::new(raw)
-                .map_err(|err| (INVALID_PARAMS, format!("invalid originInstance: {err}")))?,
-        ),
-        None => None,
-    };
 
     let request = ProposeRequest::new(
         operation_id,
@@ -498,7 +490,6 @@ async fn call_remember(
         scope,
         validity,
         evidence,
-        origin_instance,
     )
     .map_err(|err| (INVALID_PARAMS, err.to_string()))?;
 
@@ -551,13 +542,6 @@ async fn call_revise(
     };
 
     let evidence = parse_evidence(args.evidence)?;
-    let origin_instance = match args.origin_instance {
-        Some(raw) => Some(
-            InstanceId::new(raw)
-                .map_err(|err| (INVALID_PARAMS, format!("invalid originInstance: {err}")))?,
-        ),
-        None => None,
-    };
 
     let request = ReviseRequest::new(
         operation_id,
@@ -565,7 +549,6 @@ async fn call_revise(
         action,
         args.reason,
         evidence,
-        origin_instance,
     )
     .map_err(|err| (INVALID_PARAMS, err.to_string()))?;
 
@@ -591,6 +574,12 @@ fn parse_evidence(raw: Option<Vec<EvidenceArg>>) -> Result<Vec<EvidenceRef>, (i6
     let Some(list) = raw else {
         return Ok(Vec::new());
     };
+    if list.len() > MAX_EVIDENCE_REFS {
+        return Err((
+            INVALID_PARAMS,
+            format!("evidence list exceeds maximum of {MAX_EVIDENCE_REFS} references"),
+        ));
+    }
     let mut out = Vec::with_capacity(list.len());
     for item in list {
         if item.document_id.trim().is_empty() || item.document_id.trim() != item.document_id {

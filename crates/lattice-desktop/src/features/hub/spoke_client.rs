@@ -8,7 +8,7 @@
 //!    `tools/call` `import` with metadata and parse `ImportReceipt`.
 
 use crate::features::hub::repository::pull_sync_store::{
-    RemoteManifestDoc, RemoteMemoryFact, RemoteVaultSummary,
+    RemoteManifestDoc, RemoteMemorySyncEntry, RemoteVaultSummary,
 };
 use futures::stream::try_unfold;
 use lattice_hub::domain::{
@@ -110,11 +110,22 @@ pub struct RemoteManifestPage {
     pub next_cursor: Option<String>,
 }
 
-/// One page returned by `tools/call` `recall`.
+/// One page returned by `GET /v1/sync/memories`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteRecallPage {
-    pub items: Vec<RemoteMemoryFact>,
+pub struct RemoteMemorySyncPage {
+    pub hub_instance_id: String,
+    pub items: Vec<RemoteMemorySyncEntry>,
     pub next_cursor: Option<String>,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let normalized = host.trim_start_matches('[').trim_end_matches(']');
+    if normalized.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    normalized
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// HTTP client pushing local spoke files to a hub without loading them into RAM.
@@ -127,11 +138,41 @@ pub struct SpokeHttpClient {
 
 impl SpokeHttpClient {
     /// Constructs a spoke client pointing at `hub_url` using `bearer_token`.
+    ///
+    /// Refuses sending bearer tokens over plain `http://` to non-loopback hosts.
     pub fn new(hub_url: Url, bearer_token: Zeroizing<String>) -> Result<Self, SpokeError> {
-        if !matches!(hub_url.scheme(), "http" | "https") {
-            return Err(SpokeError::InvalidUrl(
-                "hub URL scheme must be http or https".into(),
-            ));
+        Self::build(hub_url, bearer_token, false)
+    }
+
+    /// Constructs a spoke client explicitly opting in to plain `http://` for
+    /// non-loopback hosts (e.g., trusted private LAN / test proxy).
+    pub fn new_allowing_insecure_http(
+        hub_url: Url,
+        bearer_token: Zeroizing<String>,
+    ) -> Result<Self, SpokeError> {
+        Self::build(hub_url, bearer_token, true)
+    }
+
+    fn build(
+        hub_url: Url,
+        bearer_token: Zeroizing<String>,
+        allow_insecure_http: bool,
+    ) -> Result<Self, SpokeError> {
+        match hub_url.scheme() {
+            "https" => {}
+            "http" => {
+                let host = hub_url.host_str().unwrap_or_default();
+                if !allow_insecure_http && !is_loopback_host(host) {
+                    return Err(SpokeError::InvalidUrl(format!(
+                        "refusing to send bearer token over insecure http:// to non-loopback host '{host}'; use https://"
+                    )));
+                }
+            }
+            _ => {
+                return Err(SpokeError::InvalidUrl(
+                    "hub URL scheme must be http or https".into(),
+                ));
+            }
         }
         if !hub_url.username().is_empty() || hub_url.password().is_some() {
             return Err(SpokeError::InvalidUrl(
@@ -406,12 +447,6 @@ impl SpokeHttpClient {
         if let Some(ref source_url) = meta.source_url {
             args.insert("sourceUrl".to_owned(), Value::String(source_url.clone()));
         }
-        if let Some(ref origin) = meta.origin_instance {
-            args.insert(
-                "originInstance".to_owned(),
-                Value::String(origin.as_str().to_owned()),
-            );
-        }
 
         let structured = self.call_mcp_tool("import", args).await?;
 
@@ -491,12 +526,6 @@ impl SpokeHttpClient {
                 .collect();
             args.insert("evidence".to_owned(), Value::Array(evidence));
         }
-        if let Some(ref origin) = req.origin_instance {
-            args.insert(
-                "originInstance".to_owned(),
-                Value::String(origin.as_str().to_owned()),
-            );
-        }
 
         let structured = self.call_mcp_tool("remember", args).await?;
         let disposition = structured
@@ -550,13 +579,15 @@ impl SpokeHttpClient {
         })
     }
 
-    /// Fetches one keyset-paginated document manifest page (`GET /v1/sync/documents`).
-    pub async fn fetch_manifest_page(
+    /// Shared GET + status check + bounded JSON envelope parser for `/v1/sync/*`.
+    async fn get_sync_page_envelope(
         &self,
+        path: &str,
+        label: &str,
         cursor: Option<&str>,
         limit: usize,
-    ) -> Result<RemoteManifestPage, SpokeError> {
-        let mut url = self.endpoint("/v1/sync/documents")?;
+    ) -> Result<(String, Vec<Value>, Option<String>), SpokeError> {
+        let mut url = self.endpoint(path)?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("limit", &limit.to_string());
@@ -591,29 +622,41 @@ impl SpokeHttpClient {
 
         let raw_bytes = read_bounded_bytes(resp, MAX_MANIFEST_RESPONSE_BYTES).await?;
         let payload: Value = serde_json::from_slice(&raw_bytes)
-            .map_err(|err| SpokeError::Protocol(format!("invalid manifest JSON: {err}")))?;
+            .map_err(|err| SpokeError::Protocol(format!("invalid {label} JSON: {err}")))?;
 
         let hub_instance_id = payload
             .get("hubInstanceId")
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| SpokeError::Protocol("manifest missing hubInstanceId".into()))?
+            .ok_or_else(|| SpokeError::Protocol(format!("{label} missing hubInstanceId")))?
             .to_owned();
         let next_cursor = payload
             .get("nextCursor")
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
             .map(str::to_owned);
-
-        let items_arr = payload
+        let items = payload
             .get("items")
             .and_then(Value::as_array)
-            .ok_or_else(|| SpokeError::Protocol("manifest missing items array".into()))?;
+            .cloned()
+            .ok_or_else(|| SpokeError::Protocol(format!("{label} missing items array")))?;
+
+        Ok((hub_instance_id, items, next_cursor))
+    }
+
+    /// Fetches one keyset-paginated document manifest page (`GET /v1/sync/documents`).
+    pub async fn fetch_manifest_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<RemoteManifestPage, SpokeError> {
+        let (hub_instance_id, items_arr, next_cursor) = self
+            .get_sync_page_envelope("/v1/sync/documents", "manifest", cursor, limit)
+            .await?;
         let mut items = Vec::with_capacity(items_arr.len());
-        for entry in items_arr {
+        for entry in &items_arr {
             items.push(parse_manifest_doc(entry, &hub_instance_id)?);
         }
-
         Ok(RemoteManifestPage {
             hub_instance_id,
             items,
@@ -721,40 +764,89 @@ impl SpokeHttpClient {
         Ok(written)
     }
 
-    /// Invokes the hub's `recall` MCP tool to fetch one keyset-paginated page
-    /// of memory facts within this spoke's granted read scope.
-    pub async fn recall_page(
+    /// Fetches one keyset-paginated tombstone-capable memory sync page
+    /// (`GET /v1/sync/memories`). Requires `Capability::Sync`.
+    pub async fn fetch_memory_sync_page(
         &self,
         cursor: Option<&str>,
         limit: usize,
-    ) -> Result<RemoteRecallPage, SpokeError> {
-        let mut args = serde_json::Map::new();
-        args.insert(
-            "limit".to_owned(),
-            Value::Number(serde_json::Number::from(limit)),
-        );
-        if let Some(cur) = cursor {
-            args.insert("cursor".to_owned(), Value::String(cur.to_owned()));
-        }
-
-        let structured = self.call_mcp_tool("recall", args).await?;
-        let next_cursor = structured
-            .get("nextCursor")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        let items_arr = structured
-            .get("items")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SpokeError::Protocol("recall response missing items array".into()))?;
-
+    ) -> Result<RemoteMemorySyncPage, SpokeError> {
+        let (hub_instance_id, items_arr, next_cursor) = self
+            .get_sync_page_envelope("/v1/sync/memories", "memory sync", cursor, limit)
+            .await?;
         let mut items = Vec::with_capacity(items_arr.len());
-        for entry in items_arr {
-            items.push(parse_remote_memory(entry)?);
+        for entry in &items_arr {
+            items.push(parse_remote_memory_sync_entry(entry)?);
         }
-
-        Ok(RemoteRecallPage { items, next_cursor })
+        Ok(RemoteMemorySyncPage {
+            hub_instance_id,
+            items,
+            next_cursor,
+        })
     }
+}
+
+fn parse_remote_memory_sync_entry(entry: &Value) -> Result<RemoteMemorySyncEntry, SpokeError> {
+    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
+        obj.get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| SpokeError::Protocol(format!("memory sync entry missing '{field}'")))
+    };
+    let id = required_str(entry, "id")?;
+    let statement = required_str(entry, "statement")?;
+    let kind = required_str(entry, "kind")?;
+    let status = required_str(entry, "status")?;
+    let created_at = required_str(entry, "createdAt")?;
+    let updated_at = required_str(entry, "updatedAt")?;
+    let origin_operation_id = entry
+        .get("originOperationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+
+    let scope = entry
+        .get("scope")
+        .ok_or_else(|| SpokeError::Protocol("memory sync entry missing 'scope'".into()))?;
+    let scope_kind = required_str(scope, "kind")?;
+    let vault_id = match scope_kind.as_str() {
+        "personal" => None,
+        "space" => Some(required_str(scope, "vaultId")?),
+        other => {
+            return Err(SpokeError::Protocol(format!(
+                "unsupported memory sync scope '{other}'"
+            )));
+        }
+    };
+
+    let validity = entry.get("validity");
+    let valid_from = validity
+        .and_then(|v| v.get("validFrom"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let valid_until = validity
+        .and_then(|v| v.get("validUntil"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let verified_at = validity
+        .and_then(|v| v.get("verifiedAt"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    Ok(RemoteMemorySyncEntry {
+        id,
+        statement,
+        kind,
+        scope_kind,
+        vault_id,
+        status,
+        valid_from,
+        valid_until,
+        verified_at,
+        origin_operation_id,
+        created_at,
+        updated_at,
+    })
 }
 
 async fn read_bounded_bytes(mut resp: Response, max_bytes: usize) -> Result<Vec<u8>, SpokeError> {
@@ -886,53 +978,6 @@ fn parse_manifest_doc(
         provenance_observed_at,
         created_at,
         updated_at,
-    })
-}
-
-fn parse_remote_memory(entry: &Value) -> Result<RemoteMemoryFact, SpokeError> {
-    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
-        obj.get(field)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SpokeError::Protocol(format!("recall entry missing '{field}'")))
-    };
-    let id = required_str(entry, "id")?;
-    let statement = required_str(entry, "statement")?;
-    let kind = required_str(entry, "kind")?;
-
-    let scope_obj = entry
-        .get("scope")
-        .ok_or_else(|| SpokeError::Protocol("recall entry missing 'scope'".into()))?;
-    let scope_kind = required_str(scope_obj, "kind")?;
-    let vault_id = scope_obj
-        .get("vault_id")
-        .or_else(|| scope_obj.get("vaultId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    let validity = entry.get("validity");
-    let valid_from = validity
-        .and_then(|v| v.get("valid_from").or_else(|| v.get("validFrom")))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let valid_until = validity
-        .and_then(|v| v.get("valid_until").or_else(|| v.get("validUntil")))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let verified_at = validity
-        .and_then(|v| v.get("verified_at").or_else(|| v.get("verifiedAt")))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    Ok(RemoteMemoryFact {
-        id,
-        statement,
-        kind,
-        scope_kind,
-        vault_id,
-        valid_from,
-        valid_until,
-        verified_at,
     })
 }
 

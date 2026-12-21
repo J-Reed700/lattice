@@ -5,17 +5,64 @@
 //! fakes in tests).
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
 
 use crate::domain::{
     AcceptedChange, AuditEntry, BlobDownload, BlobPresence, ClientId, ContentDigest, Cursor,
-    EvidenceRef, Grant, HubResult, ImportReceipt, ImportRequest, ListPage, ManifestEntry,
-    ManifestQuery, MemoryFact, MemoryId, Passage, PassageQuery, Proposal, QueueReceipt,
-    RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, TokenDigest, Trust,
+    EvidenceRef, Grant, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery, Passage,
+    PassageQuery, Proposal, ProposalId, QueueReceipt, RecallQuery, SearchPage, SourceRef,
+    SourceText, StagedBlob, TokenDigest, Trust,
 };
 use crate::policy::EffectiveScope;
 
 /// Incrementally readable, `Send` byte stream for staged blob uploads and downloads.
 pub use crate::domain::BlobStream;
+
+/// Clock abstraction keeping `domain/` and `use_cases/` deterministic and testable.
+pub trait Clock: Send + Sync {
+    /// Returns the current UTC timestamp.
+    fn now(&self) -> DateTime<Utc>;
+}
+
+/// Default wall-clock implementation backed by [`Utc::now`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// Identifier generator abstraction keeping `domain/` free of RNG/UUID side effects.
+pub trait IdGenerator: Send + Sync {
+    /// Mints a fresh [`ProposalId`].
+    fn next_proposal_id(&self) -> ProposalId;
+    /// Mints a fresh [`InstanceId`].
+    fn next_instance_id(&self) -> InstanceId;
+    /// Mints a fresh [`ClientId`].
+    fn next_client_id(&self) -> ClientId;
+}
+
+/// Default identifier generator backed by random UUID v4 entropy.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UuidGenerator;
+
+impl IdGenerator for UuidGenerator {
+    fn next_proposal_id(&self) -> ProposalId {
+        ProposalId::from_uuid_bytes(*Uuid::new_v4().as_bytes())
+    }
+
+    fn next_instance_id(&self) -> InstanceId {
+        InstanceId::from_uuid_bytes(*Uuid::new_v4().as_bytes())
+    }
+
+    fn next_client_id(&self) -> ClientId {
+        ClientId::from_uuid_bytes(*Uuid::new_v4().as_bytes())
+    }
+}
 
 /// Hybrid passage search constrained strictly by `scope` before ranking.
 #[async_trait]
@@ -171,6 +218,22 @@ pub trait BlobReader: Send + Sync {
         sha256: &ContentDigest,
         scope: &EffectiveScope,
     ) -> HubResult<BlobDownload>;
+}
+
+/// Explicit, tombstone-bearing memory feed for hub → local pull sync.
+///
+/// Separate from [`MemoryRecall`] (which serves only active, currently valid
+/// facts to agents): includes `forgotten` and `superseded` rows and does not
+/// filter out future/expired validity windows.
+#[async_trait]
+pub trait MemorySyncFeed: Send + Sync {
+    /// Lists in-scope memory entries ordered deterministically by
+    /// `(updated_at, id)`.
+    async fn list_memories(
+        &self,
+        query: &MemorySyncQuery,
+        scope: &EffectiveScope,
+    ) -> HubResult<ListPage<MemorySyncEntry>>;
 }
 
 /// Sink for metadata-only audit entries (IDs and outcomes, never content).
