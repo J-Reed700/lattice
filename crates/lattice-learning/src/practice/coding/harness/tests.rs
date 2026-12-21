@@ -914,6 +914,7 @@ mod real_python {
         let saved = "57f303d20553929e4329b9096679b326fc419d2e752c9829032f8ed9dbf41ead";
         let code = "def add(a, b):\n    return [(3, 1), {'b': 1, 'a': 2}]\n";
         let old = ProblemCase {
+            scale: true,
             compare: CaseCompare::Unordered,
             digest: Some(saved.into()),
             ..case("old", ["1", "2"], None, true)
