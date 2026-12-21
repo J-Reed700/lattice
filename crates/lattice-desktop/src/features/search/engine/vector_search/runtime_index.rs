@@ -225,6 +225,16 @@ impl VectorSearchPort for RuntimeVectorIndex {
     ) -> Result<Vec<SearchResultRecord>> {
         self.current().search_scoped(query, k, threshold, allowed)
     }
+    fn search_excluded(
+        &self,
+        query: &[f32],
+        k: usize,
+        threshold: f32,
+        excluded: &HashSet<String>,
+    ) -> Result<Vec<SearchResultRecord>> {
+        self.current()
+            .search_excluded(query, k, threshold, excluded)
+    }
     fn add_embedding(&self, id: String, embedding: Vec<f32>) -> Result<()> {
         self.current().add_embedding(id, embedding)
     }

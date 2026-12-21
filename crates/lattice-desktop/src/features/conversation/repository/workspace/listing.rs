@@ -159,7 +159,10 @@ impl<'a> ConversationListing<'a> {
           AND c.id != 
         "#,
         );
-        qb.push_bind(super::super::conversations::INTERNAL_LIBRARY_SNAPSHOTS_ID);
+        qb.push_bind(super::super::conversations::INTERNAL_LIBRARY_SNAPSHOTS_ID)
+            .push(" AND c.id NOT LIKE ")
+            .push_bind(super::super::conversations::INTERNAL_HUB_INBOX_LIKE)
+            .push(r" ESCAPE '\'");
 
         if let Some(journal_space_id) = self.journal_space_id {
             qb.push(

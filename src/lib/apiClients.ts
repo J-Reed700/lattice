@@ -14,6 +14,7 @@ import { filesApi } from '@/features/files/api/client';
 import { functionsApi } from '@/features/functions/api/client';
 import { gitReviewApi } from '@/features/git-review/api/client';
 import { healthApi } from '@/features/health/api/client';
+import { hubVaultClient } from '@/features/hub/api/client';
 import { huggingfaceApi } from '@/features/huggingface/api/client';
 import { journalApi } from '@/features/journal/api/client';
 import { learningApi } from '@/features/learning/api/client';
@@ -53,6 +54,7 @@ export const vaultClients = {
   ...cacheApi,
   ...updatesApi,
   ...huggingfaceApi,
+  ...hubVaultClient,
   ...batchApi,
   ...mentionApi,
   ...corpusVaultClient,

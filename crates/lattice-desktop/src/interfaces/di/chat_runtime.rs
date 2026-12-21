@@ -100,6 +100,9 @@ impl ChatStorage for Container {
     {
         Container::conversation_memory(self)
     }
+    fn hub_spoke_trigger(&self) -> Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort> {
+        Container::hub_spoke_trigger(self)
+    }
     fn chat_images(&self) -> Arc<dyn lattice_core::application::ports::ChatImagesPort> {
         Container::chat_images(self)
     }

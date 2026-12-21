@@ -14,6 +14,7 @@ pub mod entities;
 pub mod error;
 pub mod file_edit;
 pub mod git_review;
+pub mod knowledge_command;
 pub mod learning;
 pub mod models;
 pub mod ports;

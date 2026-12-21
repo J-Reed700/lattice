@@ -56,7 +56,7 @@ describe('Learning Studio portable packs', () => {
     expect(screen.getByLabelText(/Include learner evidence/)).toBeChecked();
     expect(screen.getByLabelText(/Include practical work artifacts/)).toBeChecked();
     expect(screen.getByLabelText(/Include full source text/)).not.toBeChecked();
-    expect(screen.getByText(/the other computer gets excerpts only; web references can be refreshed there/)).toBeVisible();
+    expect(screen.getByText(/Without full source text, only excerpts are included/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Save to…' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Export to app folder' })).toBeEnabled();
   });

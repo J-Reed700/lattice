@@ -43,8 +43,8 @@ describe('FolderReviewDialog', () => {
         null,
       ),
     );
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-folder'));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-folder');
   });
 
   it('starts a two-folder comparison review', async () => {
@@ -80,6 +80,6 @@ describe('FolderReviewDialog', () => {
         null,
       ),
     );
-    expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-folders');
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-folders'));
   });
 });

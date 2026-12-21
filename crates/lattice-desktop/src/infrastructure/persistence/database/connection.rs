@@ -124,6 +124,44 @@ impl DatabaseConnection {
         })
     }
 
+    /// Opens an existing SQLite database without creating it, without running
+    /// corruption move-aside recovery, and without executing migrations.
+    /// Used by live CLI admin commands so they never race schema migrations
+    /// against a running `lattice-hub serve` or desktop instance.
+    pub async fn open_existing_no_migrate(db_path: PathBuf) -> Result<Self> {
+        if !db_path.is_file() {
+            return Err(AppError::NotFound(format!(
+                "Database file not found at {}. Start `lattice-hub serve` or Lattice once first.",
+                db_path.display()
+            )));
+        }
+        let connect_options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(false)
+            .busy_timeout(BUSY_TIMEOUT)
+            .pragma("foreign_keys", "ON")
+            .pragma("journal_mode", "WAL")
+            .pragma("synchronous", "NORMAL")
+            .pragma("cache_size", "-20000")
+            .pragma("temp_store", "MEMORY")
+            .pragma("mmap_size", "268435456")
+            .analysis_limit(ANALYSIS_LIMIT)
+            .optimize_on_close(false, None);
+
+        let (reader_pool, writer_pool) =
+            Self::open_pools_once(&connect_options).await.map_err(|e| {
+                AppError::Database(format!(
+                    "Failed to open existing database at {}: {e}",
+                    db_path.display()
+                ))
+            })?;
+        let database = Database::with_writer_pool(reader_pool, writer_pool);
+        Ok(Self {
+            database,
+            recovered_from: None,
+        })
+    }
+
     /// The corrupt database moved aside on this open, if any.
     pub fn recovered_from(&self) -> Option<&Path> {
         self.recovered_from.as_deref()

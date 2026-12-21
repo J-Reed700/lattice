@@ -182,6 +182,12 @@ impl IndexingModule {
         &self.web.web_archive
     }
 
+    pub fn content_storage(
+        &self,
+    ) -> &Arc<dyn lattice_core::application::ports::ContentAddressedStoragePort> {
+        &self.indexing.content_storage
+    }
+
     pub fn file_storage(&self) -> &Arc<dyn FileStoragePort> {
         &self.indexing.file_storage
     }

@@ -199,11 +199,11 @@ describe('related source import', () => {
     const user = userEvent.setup();
     render(<TooltipProvider><BatchFileImport /></TooltipProvider>);
     expect(await screen.findByText('Failed — Unreadable PDF')).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: /same book/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /Group as one book/ })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Start a new import' }));
     expect(screen.queryByText('old.pdf')).not.toBeInTheDocument();
     expect(mocks.operations.get('old-book')).toBe(operation);
-    await user.click(screen.getByRole('checkbox', { name: /same book/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Group as one book/ }));
     await user.type(screen.getByRole('textbox', { name: 'Source title' }), 'New book');
     mocks.selectFiles.mockResolvedValue(['C:\\Downloads\\chapter2.pdf', 'C:\\Downloads\\chapter2.pdf']);
     mocks.startBatchImport.mockResolvedValue({ ok: true, data: 'new-book' });
@@ -223,7 +223,7 @@ describe('related source import', () => {
     mocks.startBatchImport.mockResolvedValue({ ok: true, data: 'ordered-book' });
     render(<TooltipProvider><BatchFileImport /></TooltipProvider>);
     await user.click(screen.getByRole('button', { name: 'choose files' }));
-    await user.click(screen.getByRole('checkbox', { name: /same book/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Group as one book/ }));
     expect(screen.getByRole('button', { name: 'Import 2 files' })).toBeDisabled();
     await user.type(screen.getByRole('textbox', { name: 'Source title' }), 'MPEP');
     await user.type(screen.getByRole('textbox', { name: 'Edition or version' }), '2024');

@@ -288,7 +288,7 @@ describe('ExplorerPage and the folder index', () => {
     render(<ExplorerPage />);
     expect(await screen.findByRole('button', { name: /Choose a folder/ })).toBeInTheDocument();
     await waitFor(() => expect(mocks.foldersList).toHaveBeenCalledOnce());
-    expect(screen.getByText(/stays until you delete it/)).toBeInTheDocument();
+    expect(screen.getByText(/never inside your folder/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Your folders' })).not.toBeInTheDocument();
     expect(mocks.indexOpen).not.toHaveBeenCalled();
   });

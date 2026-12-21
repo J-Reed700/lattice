@@ -1,5 +1,5 @@
 //! The index as a `VectorSearchPort` and a `SearchServiceTrait`.
-use super::search::RescoreScratch;
+use super::search::{DocumentScope, RescoreScratch};
 use super::{KeyState, USearchVectorIndex, HNSW_EXPANSION_SEARCH};
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::engine::SearchResult;
@@ -28,6 +28,174 @@ struct ScopedCollection<'a> {
 }
 
 impl USearchVectorIndex {
+    fn search_filtered(
+        &self,
+        query_embedding: &[f32],
+        top_k: usize,
+        threshold: f32,
+        scope: Option<DocumentScope<'_>>,
+    ) -> Result<Vec<SearchResultRecord>> {
+        if query_embedding.len() != self.dimension {
+            return Err(AppError::InvalidInput(format!(
+                "Query embedding dimension mismatch: expected {}, got {}",
+                self.dimension,
+                query_embedding.len()
+            )));
+        }
+
+        if top_k == 0 {
+            return Err(AppError::InvalidInput(
+                "top_k must be greater than 0".to_string(),
+            ));
+        }
+
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(AppError::InvalidInput(format!(
+                "Threshold must be in [0.0, 1.0], got {}",
+                threshold
+            )));
+        }
+
+        let state = self.state.read();
+        if self.index.size() == 0 {
+            return Ok(Vec::new());
+        }
+        if matches!(scope, Some(DocumentScope::Allow(allowed)) if allowed.is_empty()) {
+            return Ok(Vec::new());
+        }
+
+        let index_size = self.index.size();
+        let eligible_count = self.eligible_count(&state, scope);
+        let target_k = top_k.min(eligible_count);
+        if target_k == 0 {
+            return Ok(Vec::new());
+        }
+        let rescoring = self.compression.is_active();
+        let mut candidate_k = self.candidate_window(target_k, index_size);
+        if scope.is_some() {
+            // A predicate keeps out-of-scope neighbours out of the result set
+            // but cannot conjure in-scope ones the traversal never reached, so
+            // a scoped search still asks for a wider window than an open one.
+            let widened_start = target_k.saturating_mul(4).max(32).min(index_size);
+            candidate_k = candidate_k.max(widened_start);
+        }
+        let maximum_candidate_k = if scope.is_some() {
+            target_k
+                .max(self.max_hnsw_scoped_candidates)
+                .min(index_size)
+        } else {
+            candidate_k
+        };
+        candidate_k = candidate_k.min(maximum_candidate_k);
+
+        // The stored vectors are truncated/quantized, so the query has to be
+        // projected into the same space before USearch can compare them. The
+        // untouched `query_embedding` stays the reference for rescoring.
+        let projected_query = self.compression.project(query_embedding)?;
+
+        let collection = ScopedCollection {
+            query_embedding,
+            threshold,
+            target_k,
+            top_k,
+            rescoring,
+        };
+
+        // Widen past `HNSW_EXPANSION_SEARCH` (`512 -> 2048 -> 8192 -> 32768`)
+        // when out-of-scope clusters starve the default HNSW beam, and fall
+        // back to `exact_filtered` if filtered HNSW still underfills `target_k`
+        // without proving a score-threshold miss.
+        loop {
+            let (keys, distances, exact_scope) = self.nearest(
+                &state,
+                projected_query.as_ref(),
+                candidate_k,
+                scope,
+                query_embedding,
+            )?;
+
+            let (results, best_seen, worst_seen) =
+                self.collect_scoped_records(&state, &keys, &distances, exact_scope, &collection);
+
+            if results.len() >= target_k || exact_scope || scope.is_none() {
+                return Ok(results);
+            }
+
+            // When rescoring is active the approximate order USearch returns
+            // is not exactly the order of true cosine, so a vector further out
+            // can still rescore slightly higher. Give that reordering room, and
+            // never trust an underfilled beam (`keys.len() < candidate_k`) or a
+            // narrow scoped pass below `HNSW_EXPANSION_SEARCH` to prove that no
+            // further in-scope vector meets `threshold`.
+            //
+            // When the beam IS full (`keys.len() >= candidate_k`) and even its
+            // outermost returned neighbor (`worst_seen`) is strictly below
+            // `threshold` (with rescore margin), any remaining in-scope vectors
+            // further out are below `threshold` too — return the genuine hits
+            // collected so far without widening or falling back to `exact_filtered`.
+            let trusted_beam = keys.len() >= candidate_k
+                && (scope.is_none()
+                    || candidate_k >= HNSW_EXPANSION_SEARCH.min(maximum_candidate_k));
+            if trusted_beam {
+                let margin = if rescoring { RESCORE_ORDER_MARGIN } else { 0.0 };
+                let boundary = worst_seen.or(best_seen);
+                if let Some(edge) = boundary {
+                    if edge + margin < threshold {
+                        tracing::debug!(
+                            candidate_k,
+                            best_similarity = best_seen,
+                            worst_similarity = worst_seen,
+                            threshold,
+                            results_found = results.len(),
+                            "USearch search stopping: outer candidate boundary is below threshold"
+                        );
+                        return Ok(results);
+                    }
+                }
+            }
+
+            if candidate_k >= maximum_candidate_k {
+                let Some(active_scope) = scope else {
+                    return Ok(results);
+                };
+                tracing::debug!(
+                    candidate_k,
+                    eligible_count,
+                    target_k,
+                    "USearch filtered HNSW underfilled target_k; falling back to exact_filtered"
+                );
+                let (exact_keys, exact_distances) = self.exact_filtered(
+                    &state,
+                    projected_query.as_ref(),
+                    query_embedding,
+                    target_k,
+                    active_scope,
+                )?;
+                let (exact_results, _, _) = self.collect_scoped_records(
+                    &state,
+                    &exact_keys,
+                    &exact_distances,
+                    true,
+                    &collection,
+                );
+                return Ok(exact_results);
+            }
+
+            let next_k = candidate_k
+                .saturating_mul(4)
+                .max(HNSW_EXPANSION_SEARCH.saturating_mul(2))
+                .max(candidate_k.saturating_add(1))
+                .min(maximum_candidate_k);
+            tracing::debug!(
+                from_candidate_k = candidate_k,
+                to_candidate_k = next_k,
+                target_k,
+                "USearch filtered search widening candidate window past HNSW expansion"
+            );
+            candidate_k = next_k;
+        }
+    }
+
     fn collect_scoped_records(
         &self,
         state: &KeyState,
@@ -110,171 +278,30 @@ impl VectorSearchPort for USearchVectorIndex {
         threshold: f32,
         allowed_document_ids: Option<&HashSet<String>>,
     ) -> Result<Vec<SearchResultRecord>> {
-        if query_embedding.len() != self.dimension {
-            return Err(AppError::InvalidInput(format!(
-                "Query embedding dimension mismatch: expected {}, got {}",
-                self.dimension,
-                query_embedding.len()
-            )));
-        }
-
-        if top_k == 0 {
-            return Err(AppError::InvalidInput(
-                "top_k must be greater than 0".to_string(),
-            ));
-        }
-
-        if !(0.0..=1.0).contains(&threshold) {
-            return Err(AppError::InvalidInput(format!(
-                "Threshold must be in [0.0, 1.0], got {}",
-                threshold
-            )));
-        }
-
-        let state = self.state.read();
-        if self.index.size() == 0 {
-            return Ok(Vec::new());
-        }
-        if matches!(allowed_document_ids, Some(scope) if scope.is_empty()) {
-            return Ok(Vec::new());
-        }
-
-        let index_size = self.index.size();
-        let eligible_count = allowed_document_ids.map_or(index_size, |scope| {
-            scope
-                .iter()
-                .filter_map(|document_id| state.document_to_keys.get(document_id.as_str()))
-                .map(HashSet::len)
-                .sum::<usize>()
-        });
-        let target_k = top_k.min(eligible_count);
-        if target_k == 0 {
-            return Ok(Vec::new());
-        }
-        let rescoring = self.compression.is_active();
-        let mut candidate_k = self.candidate_window(target_k, index_size);
-        if allowed_document_ids.is_some() {
-            // A predicate keeps out-of-scope neighbours out of the result set
-            // but cannot conjure in-scope ones the traversal never reached, so
-            // a scoped search still asks for a wider window than an open one.
-            let widened_start = target_k.saturating_mul(4).max(32).min(index_size);
-            candidate_k = candidate_k.max(widened_start);
-        }
-        let maximum_candidate_k = if allowed_document_ids.is_some() {
-            target_k
-                .max(self.max_hnsw_scoped_candidates)
-                .min(index_size)
-        } else {
-            candidate_k
-        };
-        candidate_k = candidate_k.min(maximum_candidate_k);
-
-        // The stored vectors are truncated/quantized, so the query has to be
-        // projected into the same space before USearch can compare them. The
-        // untouched `query_embedding` stays the reference for rescoring.
-        let projected_query = self.compression.project(query_embedding)?;
-
-        let collection = ScopedCollection {
+        self.search_filtered(
             query_embedding,
-            threshold,
-            target_k,
             top_k,
-            rescoring,
-        };
+            threshold,
+            allowed_document_ids.map(DocumentScope::Allow),
+        )
+    }
 
-        // Widen past `HNSW_EXPANSION_SEARCH` (`512 -> 2048 -> 8192 -> 32768`)
-        // when out-of-scope clusters starve the default HNSW beam, and fall
-        // back to `exact_scoped` over `state.document_to_keys` if filtered HNSW
-        // still underfills `target_k` without proving a score-threshold miss.
-        loop {
-            let (keys, distances, exact_scope) = self.nearest(
-                &state,
-                projected_query.as_ref(),
-                candidate_k,
-                allowed_document_ids,
-                query_embedding,
-            )?;
-
-            let (results, best_seen, worst_seen) =
-                self.collect_scoped_records(&state, &keys, &distances, exact_scope, &collection);
-
-            if results.len() >= target_k || exact_scope || allowed_document_ids.is_none() {
-                return Ok(results);
-            }
-
-            // When rescoring is active the approximate order USearch returns
-            // is not exactly the order of true cosine, so a vector further out
-            // can still rescore slightly higher. Give that reordering room, and
-            // never trust an underfilled beam (`keys.len() < candidate_k`) or a
-            // narrow scoped pass below `HNSW_EXPANSION_SEARCH` to prove that no
-            // further in-scope vector meets `threshold`.
-            //
-            // When the beam IS full (`keys.len() >= candidate_k`) and even its
-            // outermost returned neighbor (`worst_seen`) is strictly below
-            // `threshold` (with rescore margin), any remaining in-scope vectors
-            // further out are below `threshold` too — return the genuine hits
-            // collected so far without widening or falling back to `exact_scoped`.
-            let trusted_beam = keys.len() >= candidate_k
-                && (allowed_document_ids.is_none()
-                    || candidate_k >= HNSW_EXPANSION_SEARCH.min(maximum_candidate_k));
-            if trusted_beam {
-                let margin = if rescoring { RESCORE_ORDER_MARGIN } else { 0.0 };
-                let boundary = worst_seen.or(best_seen);
-                if let Some(edge) = boundary {
-                    if edge + margin < threshold {
-                        tracing::debug!(
-                            candidate_k,
-                            best_similarity = best_seen,
-                            worst_similarity = worst_seen,
-                            threshold,
-                            results_found = results.len(),
-                            "USearch search stopping: outer candidate boundary is below threshold"
-                        );
-                        return Ok(results);
-                    }
-                }
-            }
-
-            if candidate_k >= maximum_candidate_k {
-                let Some(scope) = allowed_document_ids else {
-                    return Ok(results);
-                };
-                tracing::debug!(
-                    candidate_k,
-                    eligible_count,
-                    target_k,
-                    "USearch filtered HNSW underfilled target_k; falling back to exact_scoped"
-                );
-                let (exact_keys, exact_distances) = self.exact_scoped(
-                    &state,
-                    projected_query.as_ref(),
-                    query_embedding,
-                    target_k,
-                    scope,
-                )?;
-                let (exact_results, _, _) = self.collect_scoped_records(
-                    &state,
-                    &exact_keys,
-                    &exact_distances,
-                    true,
-                    &collection,
-                );
-                return Ok(exact_results);
-            }
-
-            let next_k = candidate_k
-                .saturating_mul(4)
-                .max(HNSW_EXPANSION_SEARCH.saturating_mul(2))
-                .max(candidate_k.saturating_add(1))
-                .min(maximum_candidate_k);
-            tracing::debug!(
-                from_candidate_k = candidate_k,
-                to_candidate_k = next_k,
-                target_k,
-                "USearch filtered search widening candidate window past HNSW expansion"
-            );
-            candidate_k = next_k;
-        }
+    fn search_excluded(
+        &self,
+        query_embedding: &[f32],
+        top_k: usize,
+        threshold: f32,
+        excluded_document_ids: &HashSet<String>,
+    ) -> Result<Vec<SearchResultRecord>> {
+        // Always route through `DocumentScope::Deny` even when empty so
+        // unattributed keys (missing from `key_to_document`) fail closed
+        // consistently.
+        self.search_filtered(
+            query_embedding,
+            top_k,
+            threshold,
+            Some(DocumentScope::Deny(excluded_document_ids)),
+        )
     }
 
     fn add_embedding(&self, id: String, embedding: Vec<f32>) -> Result<()> {
