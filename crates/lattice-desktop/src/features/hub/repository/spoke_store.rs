@@ -165,7 +165,9 @@ pub async fn set_uplink_space_enabled(db: &Database, space_id: &str, enabled: bo
     Ok(())
 }
 
-/// Returns the first space in `space_ids` configured for automatic uplink.
+/// Returns the target hub vault ID (`remote_vault_id`, falling back to
+/// `space_id`) for the first space in `space_ids` configured for automatic
+/// uplink.
 pub async fn first_enabled_uplink_space(
     db: &Database,
     space_ids: &[String],
@@ -176,8 +178,9 @@ pub async fn first_enabled_uplink_space(
     let json = serde_json::to_string(space_ids)
         .map_err(|err| AppError::InternalError(format!("Failed to encode space ids: {err}")))?;
     let mut read = db.begin_read().await?;
-    let space_id: Option<String> = sqlx::query_scalar(
-        "SELECT space_id FROM hub_uplink_spaces \
+    let target_vault: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(remote_vault_id), ''), space_id) \
+         FROM hub_uplink_spaces \
          WHERE enabled = 1 AND space_id IN (SELECT value FROM json_each(?)) \
          ORDER BY space_id ASC LIMIT 1",
     )
@@ -186,7 +189,7 @@ pub async fn first_enabled_uplink_space(
     .await
     .map_err(|err| AppError::Database(format!("Failed to query hub uplink spaces: {err}")))?;
     read.commit().await?;
-    Ok(space_id)
+    Ok(target_vault)
 }
 
 /// Loads local document metadata required by the `hub.uplink` job handler.

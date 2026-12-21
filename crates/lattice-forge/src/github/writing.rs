@@ -457,11 +457,17 @@ impl GithubForge {
         let posted_lines = u32::try_from(on_lines.len()).unwrap_or(u32::MAX);
         let waiting: Vec<&OutgoingComment> = on_lines.iter().map(|(comment, _)| *comment).collect();
 
+        let target = PullTarget {
+            owner,
+            repo,
+            number: &number,
+        };
+
         // A review of this very submission already on the pull request means
         // an earlier try got through and its answer was lost.
-        if let Some(existing) = self.find_review(owner, repo, &number, &marker).await? {
+        if let Some(existing) = self.find_review(target, &marker).await? {
             let id = existing.id.to_string();
-            self.report_review(owner, repo, &number, &id, &waiting, review, progress)
+            self.report_review(target, &id, &waiting, review, progress)
                 .await;
             return Ok(SubmittedReview {
                 published: published.saturating_add(posted_lines),
@@ -482,9 +488,14 @@ impl GithubForge {
             "event": event_of(review.verdict),
             "comments": lines,
         });
-        let url = self
-            .client
-            .url(&["repos", owner, repo, "pulls", &number, "reviews"])?;
+        let url = self.client.url(&[
+            "repos",
+            target.owner,
+            target.repo,
+            "pulls",
+            target.number,
+            "reviews",
+        ])?;
         match self
             .client
             .send_json::<_, SubmittedReviewReply>(Method::POST, url, &payload)
@@ -492,7 +503,7 @@ impl GithubForge {
         {
             Ok(reply) => {
                 let id = reply.id.to_string();
-                self.report_review(owner, repo, &number, &id, &waiting, review, progress)
+                self.report_review(target, &id, &waiting, review, progress)
                     .await;
                 Ok(SubmittedReview {
                     published: published.saturating_add(posted_lines),
@@ -533,15 +544,16 @@ impl GithubForge {
     }
 
     /// The review of this submission that is on the pull request, if one is.
-    async fn find_review(
-        &self,
-        owner: &str,
-        repo: &str,
-        number: &str,
-        marker: &str,
-    ) -> Result<Option<Review>> {
+    async fn find_review(&self, target: PullTarget<'_>, marker: &str) -> Result<Option<Review>> {
         let url = self.client.url_with(
-            &["repos", owner, repo, "pulls", number, "reviews"],
+            &[
+                "repos",
+                target.owner,
+                target.repo,
+                "pulls",
+                target.number,
+                "reviews",
+            ],
             &[("per_page", PER_PAGE)],
         )?;
         let reviews = self.client.get_pages::<Review>(url, usize::MAX).await?;
@@ -552,12 +564,9 @@ impl GithubForge {
     /// the summary. The review is on GitHub whether or not its comments can be
     /// listed, so a failure to list them reports each under the review's own
     /// id rather than reporting a failure.
-    #[allow(clippy::too_many_arguments)]
     async fn report_review(
         &self,
-        owner: &str,
-        repo: &str,
-        number: &str,
+        target: PullTarget<'_>,
         review_id: &str,
         waiting: &[&OutgoingComment],
         review: &OutgoingReview,
@@ -565,7 +574,14 @@ impl GithubForge {
     ) {
         let listed = match self.client.url_with(
             &[
-                "repos", owner, repo, "pulls", number, "reviews", review_id, "comments",
+                "repos",
+                target.owner,
+                target.repo,
+                "pulls",
+                target.number,
+                "reviews",
+                review_id,
+                "comments",
             ],
             &[("per_page", PER_PAGE)],
         ) {
@@ -589,6 +605,14 @@ impl GithubForge {
             progress.summary_landed(&format!("review-{review_id}"));
         }
     }
+}
+
+/// Repository and pull-request coordinates on GitHub.
+#[derive(Clone, Copy)]
+struct PullTarget<'a> {
+    owner: &'a str,
+    repo: &'a str,
+    number: &'a str,
 }
 
 /// The review among `reviews` that is the one a submission sent, by the

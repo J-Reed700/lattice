@@ -16,7 +16,6 @@ use lattice_hub::policy::EffectiveScope;
 use sha2::{Digest, Sha256};
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::HashSet;
-use std::path::Path;
 
 /// Returns a deterministic, path-safe subdirectory name for `client_id`.
 ///
@@ -24,23 +23,6 @@ use std::path::Path;
 /// `hub_staging/` via path traversal or invalid filesystem characters.
 pub fn client_staging_key(client_id: &str) -> String {
     hex::encode(Sha256::digest(client_id.as_bytes()))
-}
-
-/// Snapshot returned by [`check_blob_presence`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoredBlobMatch {
-    /// Staged by this client and verified present on disk.
-    Staged { size_bytes: u64 },
-    /// Already stored as a non-chat document inside the caller's `write_vaults`.
-    InWriteVault { size_bytes: u64 },
-}
-
-impl StoredBlobMatch {
-    pub fn size_bytes(self) -> u64 {
-        match self {
-            Self::Staged { size_bytes } | Self::InWriteVault { size_bytes } => size_bytes,
-        }
-    }
 }
 
 /// Returns the total byte count recorded in `hub_staged_blobs` excluding
@@ -138,43 +120,21 @@ pub async fn upsert_staged_blob(
     Ok(existing_size.is_some())
 }
 
-/// Checks whether `sha256` is visible to `client_id` under `scope` (threat model §8).
-pub async fn check_blob_presence(
+/// Returns the recorded byte size of a non-chat library document with
+/// `checksum == sha256` strictly inside the caller's `write_vaults`.
+///
+/// Filesystem presence checks for staged uploads live outside `repository/`
+/// (in `FsBlobStaging`) so the SQLite repository barrier stays intact.
+pub async fn find_doc_blob_in_write_vaults(
     db: &Database,
     sha256: &str,
-    client_id: &ClientId,
     scope: &EffectiveScope,
-    staging_dir: &Path,
-) -> HubResult<Option<StoredBlobMatch>> {
+) -> HubResult<Option<u64>> {
     let mut read = db
         .begin_read()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
 
-    let staged_row: Option<i64> = sqlx::query_scalar(
-        "SELECT size_bytes FROM hub_staged_blobs WHERE client_id = ? AND sha256 = ?",
-    )
-    .bind(client_id.as_str())
-    .bind(sha256)
-    .fetch_optional(&mut *read)
-    .await
-    .map_err(|err| HubError::Internal(format!("failed to query staged blob: {err}")))?;
-
-    if let Some(size_i64) = staged_row {
-        let path = staging_dir
-            .join(client_staging_key(client_id.as_str()))
-            .join(sha256);
-        if path.is_file() {
-            read.commit()
-                .await
-                .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
-            return Ok(Some(StoredBlobMatch::Staged {
-                size_bytes: u64::try_from(size_i64).unwrap_or(0),
-            }));
-        }
-    }
-
-    // Check non-chat library documents strictly inside the caller's write_vaults.
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT d.size_bytes FROM documents d \
          WHERE d.checksum = ",
@@ -210,9 +170,7 @@ pub async fn check_blob_presence(
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
 
-    Ok(doc_row.map(|row| StoredBlobMatch::InWriteVault {
-        size_bytes: u64::try_from(row.get::<i64, _>(0)).unwrap_or(0),
-    }))
+    Ok(doc_row.map(|row| u64::try_from(row.get::<i64, _>(0)).unwrap_or(0)))
 }
 
 /// Removes `hub_staged_blobs` rows strictly older than `cutoff_rfc3339` and

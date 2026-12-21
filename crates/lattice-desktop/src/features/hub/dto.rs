@@ -16,6 +16,8 @@ pub struct HubProposalDto {
     pub revise_action: Option<String>,
     /// For `"revise"`: target memory item ID.
     pub target_memory_id: Option<String>,
+    /// Current statement (`conversation_memory_items.label`) of the target memory item for `"revise"`, when it exists.
+    pub target_memory_statement: Option<String>,
     /// Statement text for `"remember"` or `"correct"`.
     pub statement: Option<String>,
     /// Optional reason provided for `"revise"`.
@@ -34,6 +36,8 @@ pub struct HubProposalDto {
     pub evidence_refs: Vec<String>,
     /// Server-resolved evidence trust: `"owner"`, `"client"`, or `"untrusted"`.
     pub evidence_trust: String,
+    /// Provenance trust of the submitting client/source: `"owner"`, `"client"`, or `"untrusted"`.
+    pub provenance_trust: String,
     /// `"pending"`, `"accepted"`, or `"rejected"`.
     pub state: String,
     pub origin_instance: Option<String>,

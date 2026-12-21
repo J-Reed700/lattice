@@ -1,12 +1,10 @@
-import { useState } from 'react';
-
 import { Check, ChevronRight, ShieldAlert, X } from 'lucide-react';
 
 import { Button } from '@/components/ui';
 import {
-  useAcceptHubProposalMutation,
+  useHubProposalDecisions,
   useHubProposalsQuery,
-  useRejectHubProposalMutation,
+  type HubProposalAction,
 } from '@/features/chat/hooks/useHubProposals';
 import type { HubProposalDto } from '@/lib/bindings';
 
@@ -14,12 +12,26 @@ interface HubProposalQueueSectionProps {
   isOpen: boolean;
 }
 
-type PendingAction = 'accept' | 'reject';
-
 type ActionBadge = {
   label: string;
   className: string;
 };
+
+type TrustPresentation =
+  | {
+      kind: 'untrusted_evidence';
+      badgeLabel: string;
+      note: string;
+    }
+  | {
+      kind: 'owner_no_evidence' | 'no_evidence';
+      badgeLabel: string;
+      note: string;
+    }
+  | {
+      kind: 'evidence';
+      badgeLabel: string;
+    };
 
 function readableLabel(value: string): string {
   return value.replace(/_/g, ' ');
@@ -63,60 +75,91 @@ function describeScope(proposal: HubProposalDto): string | null {
 }
 
 function describeSummary(proposal: HubProposalDto): string {
-  if (proposal.statement?.trim()) {
-    return proposal.statement;
-  }
-  if (proposal.proposalKind === 'revise') {
+  if (proposal.proposalKind === 'revise' && proposal.reviseAction !== 'correct') {
+    if (proposal.targetMemoryStatement?.trim()) {
+      return proposal.targetMemoryStatement;
+    }
     switch (proposal.reviseAction) {
       case 'forget':
         return 'Forget saved memory';
       case 'verify':
         return 'Verify saved memory';
-      case 'correct':
-        return 'Correct saved memory';
       default:
         return 'Revise saved memory';
     }
   }
+  if (proposal.statement?.trim()) {
+    return proposal.statement;
+  }
+  if (proposal.proposalKind === 'revise' && proposal.reviseAction === 'correct') {
+    return 'Correct saved memory';
+  }
   return 'Proposed memory';
 }
 
-function TrustBadge({ trust }: { trust: string }) {
-  if (trust === 'untrusted') {
+function classifyTrust(proposal: HubProposalDto): TrustPresentation {
+  if (proposal.evidenceRefs.length > 0 && proposal.evidenceTrust === 'untrusted') {
+    return {
+      kind: 'untrusted_evidence',
+      badgeLabel: 'Untrusted source',
+      note: 'Check this carefully before accepting — one or more cited sources could not be confirmed as trusted.',
+    };
+  }
+  if (proposal.evidenceRefs.length === 0) {
+    if (proposal.provenanceTrust === 'owner') {
+      return {
+        kind: 'owner_no_evidence',
+        badgeLabel: 'From your device',
+        note: 'From your device · review before accepting.',
+      };
+    }
+    return {
+      kind: 'no_evidence',
+      badgeLabel: 'No evidence attached',
+      note: 'No evidence attached · review before accepting.',
+    };
+  }
+  if (proposal.evidenceTrust === 'owner') {
+    return { kind: 'evidence', badgeLabel: 'Owner source' };
+  }
+  if (proposal.evidenceTrust === 'client') {
+    return { kind: 'evidence', badgeLabel: 'Client source' };
+  }
+  return { kind: 'evidence', badgeLabel: readableLabel(proposal.evidenceTrust) };
+}
+
+function TrustBadge({ presentation }: { presentation: TrustPresentation }) {
+  if (presentation.kind === 'untrusted_evidence') {
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] px-1.5 py-0.5 text-xxs font-medium uppercase tracking-wide text-[hsl(var(--warning-fg))]"
         data-testid="hub-proposal-trust-untrusted"
       >
         <ShieldAlert className="h-3 w-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-        Untrusted
+        {presentation.badgeLabel}
       </span>
     );
   }
-  if (trust === 'owner') {
+  if (presentation.kind === 'owner_no_evidence' || presentation.kind === 'no_evidence') {
     return (
-      <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-secondary">
-        Owner source
-      </span>
-    );
-  }
-  if (trust === 'client') {
-    return (
-      <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
-        Client source
+      <span
+        className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-secondary"
+        data-testid="hub-proposal-trust-review"
+      >
+        {presentation.badgeLabel}
       </span>
     );
   }
   return (
     <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
-      {readableLabel(trust)}
+      {presentation.badgeLabel}
     </span>
   );
 }
 
 interface ProposalCardProps {
   proposal: HubProposalDto;
-  pendingAction: PendingAction | undefined;
+  pendingAction: HubProposalAction | undefined;
   errorMessage: string | undefined;
   onAccept: (proposalId: string) => void;
   onReject: (proposalId: string) => void;
@@ -132,8 +175,18 @@ function HubProposalCard({
   const action = describeAction(proposal);
   const scopeLabel = describeScope(proposal);
   const summary = describeSummary(proposal);
-  const isUntrusted = proposal.evidenceTrust === 'untrusted';
+  const trust = classifyTrust(proposal);
+  const isUntrustedEvidence = trust.kind === 'untrusted_evidence';
   const isPending = pendingAction !== undefined;
+  const targetStatement = proposal.targetMemoryStatement?.trim() || null;
+  const showTargetStatementBelow =
+    proposal.proposalKind === 'revise' &&
+    proposal.reviseAction === 'correct' &&
+    targetStatement !== null;
+  const showTargetIdFallback =
+    proposal.proposalKind === 'revise' &&
+    targetStatement === null &&
+    proposal.targetMemoryId !== null;
   const dateRange = [
     proposal.validFrom ? `From ${proposal.validFrom.slice(0, 10)}` : null,
     proposal.validUntil ? `Until ${proposal.validUntil.slice(0, 10)}` : null,
@@ -144,7 +197,7 @@ function HubProposalCard({
   return (
     <li
       className={`rounded-lg border p-3 ${
-        isUntrusted
+        isUntrustedEvidence
           ? 'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.06)]'
           : 'border-[hsl(var(--border-subtle))] bg-surface'
       }`}
@@ -167,7 +220,7 @@ function HubProposalCard({
             {readableLabel(proposal.kind)}
           </span>
         )}
-        <TrustBadge trust={proposal.evidenceTrust} />
+        <TrustBadge presentation={trust} />
       </div>
 
       <p
@@ -177,7 +230,16 @@ function HubProposalCard({
         {summary}
       </p>
 
-      {proposal.proposalKind === 'revise' && proposal.targetMemoryId && (
+      {showTargetStatementBelow && (
+        <p
+          className="mt-1.5 border-l-2 border-[hsl(var(--border-default))] pl-2.5 text-xs leading-relaxed text-text-secondary"
+          data-testid="hub-proposal-target-statement"
+        >
+          Replaces: {targetStatement}
+        </p>
+      )}
+
+      {showTargetIdFallback && (
         <p className="mt-1 text-xxs text-text-tertiary">
           Target memory: <code>{proposal.targetMemoryId}</code>
         </p>
@@ -193,21 +255,27 @@ function HubProposalCard({
         <p className="mt-1 text-xxs tabular-nums text-text-muted">{dateRange}</p>
       )}
 
-      {isUntrusted && (
+      {trust.kind === 'untrusted_evidence' && (
         <p
           className="mt-2 text-xs leading-relaxed text-[hsl(var(--warning-fg))]"
           data-testid="hub-proposal-untrusted-warning"
         >
-          Check this carefully before accepting — one or more sources could not be confirmed as trusted.
+          {trust.note}
+        </p>
+      )}
+
+      {(trust.kind === 'owner_no_evidence' || trust.kind === 'no_evidence') && (
+        <p
+          className="mt-2 text-xs leading-relaxed text-text-muted"
+          data-testid="hub-proposal-review-note"
+        >
+          {trust.note}
         </p>
       )}
 
       <p className="mt-2 text-xxs text-text-tertiary">
         From {proposal.clientName}
         {proposal.originInstance ? ` · via ${proposal.originInstance}` : ''}
-        {proposal.proposalKind === 'remember' && proposal.evidenceRefs.length === 0
-          ? ' · no evidence attached'
-          : ''}
       </p>
 
       {proposal.evidenceRefs.length > 0 && (
@@ -223,8 +291,8 @@ function HubProposalCard({
               : `${proposal.evidenceRefs.length} evidence sources`}
           </summary>
           <ul className="mt-1.5 list-none space-y-1 border-t border-[hsl(var(--border-subtle))] pt-1.5">
-            {proposal.evidenceRefs.map((ref) => (
-              <li key={ref} className="break-all text-xxs text-text-secondary">
+            {proposal.evidenceRefs.map((ref, index) => (
+              <li key={`${ref}-${index}`} className="break-all text-xxs text-text-secondary">
                 <code>{ref}</code>
               </li>
             ))}
@@ -275,10 +343,7 @@ function HubProposalCard({
  */
 export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps) {
   const proposalsQuery = useHubProposalsQuery(isOpen);
-  const acceptMutation = useAcceptHubProposalMutation();
-  const rejectMutation = useRejectHubProposalMutation();
-  const [pendingById, setPendingById] = useState<Record<string, PendingAction>>({});
-  const [errorById, setErrorById] = useState<Record<string, string>>({});
+  const { pendingById, errorById, accept, reject } = useHubProposalDecisions();
 
   if (!isOpen) return null;
 
@@ -286,56 +351,6 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
   const listError = proposalsQuery.error?.message ?? null;
 
   if (!listError && proposals.length === 0) return null;
-
-  const setPending = (proposalId: string, action: PendingAction | undefined) => {
-    setPendingById((prev) => {
-      const next = { ...prev };
-      if (action === undefined) {
-        delete next[proposalId];
-      } else {
-        next[proposalId] = action;
-      }
-      return next;
-    });
-  };
-
-  const setError = (proposalId: string, message: string | undefined) => {
-    setErrorById((prev) => {
-      const next = { ...prev };
-      if (message === undefined) {
-        delete next[proposalId];
-      } else {
-        next[proposalId] = message;
-      }
-      return next;
-    });
-  };
-
-  const handleAccept = (proposalId: string) => {
-    setError(proposalId, undefined);
-    setPending(proposalId, 'accept');
-    acceptMutation.mutate(proposalId, {
-      onError: (error) => {
-        setError(proposalId, error instanceof Error ? error.message : String(error));
-      },
-      onSettled: () => {
-        setPending(proposalId, undefined);
-      },
-    });
-  };
-
-  const handleReject = (proposalId: string) => {
-    setError(proposalId, undefined);
-    setPending(proposalId, 'reject');
-    rejectMutation.mutate(proposalId, {
-      onError: (error) => {
-        setError(proposalId, error instanceof Error ? error.message : String(error));
-      },
-      onSettled: () => {
-        setPending(proposalId, undefined);
-      },
-    });
-  };
 
   return (
     <section
@@ -388,8 +403,8 @@ export function HubProposalQueueSection({ isOpen }: HubProposalQueueSectionProps
               proposal={proposal}
               pendingAction={pendingById[proposal.id]}
               errorMessage={errorById[proposal.id]}
-              onAccept={handleAccept}
-              onReject={handleReject}
+              onAccept={accept}
+              onReject={reject}
             />
           ))}
         </ul>

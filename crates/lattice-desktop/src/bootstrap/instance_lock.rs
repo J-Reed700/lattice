@@ -9,27 +9,45 @@
 
 use lattice_core::shared::error::{AppError, Result};
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Lock filename placed directly inside the Lattice data directory.
 pub const LOCK_FILE_NAME: &str = ".lattice.lock";
 
+/// Sibling metadata filename storing the lock holder's PID so Windows
+/// mandatory file locks on [`.lattice.lock`](LOCK_FILE_NAME) do not block
+/// diagnostics when a second instance fails to acquire the lock.
+pub const LOCK_PID_FILE_NAME: &str = ".lattice.lock.pid";
+
 /// Holds the exclusive OS file lock for a data directory until dropped.
 ///
-/// The lock file is intentionally never unlinked on drop: unlinking an
+/// The lock file itself is intentionally never unlinked on drop: unlinking an
 /// advisory lock file lets a waiting/racing process open a new inode and
-/// acquire a second lock simultaneously.
+/// acquire a second lock simultaneously. Only the sibling PID file is removed
+/// best-effort before the OS lock is released.
 #[derive(Debug)]
 pub struct InstanceLockGuard {
     _file: File,
     path: PathBuf,
+    pid_path: PathBuf,
 }
 
 impl InstanceLockGuard {
     /// Path to the lock file held by this guard.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Path to the sibling PID metadata file written while the lock is held.
+    pub fn pid_path(&self) -> &Path {
+        &self.pid_path
+    }
+}
+
+impl Drop for InstanceLockGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.pid_path);
     }
 }
 
@@ -47,9 +65,10 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
     })?;
 
     let lock_path = data_dir.join(LOCK_FILE_NAME);
-    // Do NOT pass `.truncate(true)`: truncating before acquiring the lock
-    // would erase the current holder's PID before `try_lock` fails.
-    let mut file = OpenOptions::new()
+    let pid_path = data_dir.join(LOCK_PID_FILE_NAME);
+    // Keep `.lattice.lock` strictly for the OS lock so mandatory Windows locks
+    // never block reading PID diagnostics from `.lattice.lock.pid`.
+    let file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
@@ -64,14 +83,15 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
 
     match file.try_lock() {
         Ok(()) => {
-            write_holder_info(&mut file, &lock_path);
+            write_holder_info(&pid_path);
             Ok(InstanceLockGuard {
                 _file: file,
                 path: lock_path,
+                pid_path,
             })
         }
         Err(TryLockError::WouldBlock) => {
-            let holder = read_holder_info(&mut file);
+            let holder = read_holder_info(&pid_path);
             let detail = match holder {
                 Some(info) => format!(" (held by {info})"),
                 None => String::new(),
@@ -90,33 +110,32 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
     }
 }
 
-fn write_holder_info(file: &mut File, path: &Path) {
+fn write_holder_info(pid_path: &Path) {
     let payload = format!("pid={}\n", std::process::id());
-    let write_res = file
-        .set_len(0)
-        .and_then(|()| file.seek(SeekFrom::Start(0)))
-        .and_then(|_| file.write_all(payload.as_bytes()))
-        .and_then(|()| file.flush());
+    let write_res = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(pid_path)
+        .and_then(|mut file| {
+            file.write_all(payload.as_bytes())?;
+            file.flush()
+        });
     if let Err(err) = write_res {
         tracing::warn!(
-            path = %path.display(),
+            path = %pid_path.display(),
             error = %err,
             "Acquired instance lock but failed to write holder PID metadata"
         );
     }
 }
 
-fn read_holder_info(file: &mut File) -> Option<String> {
-    if file.seek(SeekFrom::Start(0)).is_err() {
-        return None;
-    }
+fn read_holder_info(pid_path: &Path) -> Option<String> {
+    let file = File::open(pid_path).ok()?;
     let mut buf = String::new();
     // Holder metadata is a tiny diagnostic line (`pid=12345\n`); cap the read
-    // so a corrupted lock file cannot allocate unbounded memory on error.
-    let read_ok = std::io::Read::by_ref(file)
-        .take(256)
-        .read_to_string(&mut buf)
-        .is_ok();
+    // so a corrupted PID file cannot allocate unbounded memory on error.
+    let read_ok = file.take(256).read_to_string(&mut buf).is_ok();
     if !read_ok {
         return None;
     }
@@ -133,8 +152,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = acquire_instance_lock(dir.path()).unwrap();
         assert_eq!(first.path(), dir.path().join(LOCK_FILE_NAME));
+        assert_eq!(first.pid_path(), dir.path().join(LOCK_PID_FILE_NAME));
 
-        let contents = std::fs::read_to_string(first.path()).unwrap();
+        let contents = std::fs::read_to_string(first.pid_path()).unwrap();
         assert_eq!(contents, format!("pid={}\n", std::process::id()));
 
         let err = acquire_instance_lock(dir.path()).unwrap_err();
@@ -148,10 +168,13 @@ mod tests {
             "error should include holder PID: {message}"
         );
 
+        let pid_path = first.pid_path().to_path_buf();
         drop(first);
+        assert!(!pid_path.exists());
 
         let reacquired = acquire_instance_lock(dir.path()).unwrap();
         assert!(reacquired.path().is_file());
+        assert!(reacquired.pid_path().is_file());
     }
 
     #[test]

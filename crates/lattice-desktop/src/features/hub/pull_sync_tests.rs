@@ -637,3 +637,250 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
     server.abort();
     audit.shutdown().await;
 }
+
+#[tokio::test]
+async fn resumed_disconnect_repulls_documents_added_after_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub_files = temp.path().join("hub_files");
+    std::fs::create_dir_all(&hub_files).unwrap();
+
+    let (hub_db, hub_pool) = db().await;
+    insert_space(&hub_pool, "sp_work", "Work", "personal").await;
+    insert_doc_with_file(
+        &hub_pool,
+        &hub_files,
+        "doc_1",
+        "first.txt",
+        b"first document",
+        "sp_work",
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
+        .build()
+        .unwrap();
+    let (_cid, token) = register_client(&hub_db, "resume-disconnect", &grant).await;
+    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-resume").unwrap());
+    let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
+        grant_store::SqlGrantStore::new(hub_db),
+    )));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            lattice_mcp::router(hub, auth, OriginHostPolicy::loopback()),
+        )
+        .await;
+    });
+    let hub_url = Url::parse(&format!("http://{addr}")).unwrap();
+
+    let (spoke_db, spoke_pool) = db().await;
+    spoke_store::save_spoke_settings(
+        &spoke_db,
+        &spoke_store::SpokeSettings {
+            role: spoke_store::SpokeRole::Spoke,
+            hub_url: Some(format!("http://{addr}")),
+            credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Seed a failed prior sync that had finished Phase 1 (`docs_complete = 1`)
+    // before failing in Phase 2.
+    let hub_url_str = hub_url.as_str().trim_end_matches('/');
+    sqlx::query(
+        "UPDATE hub_pull_sync_state \
+         SET hub_url = ?, hub_instance_id = 'hub-resume', state = 'failed', \
+             doc_cursor = 'stale-cursor', docs_complete = 1, \
+             memory_cursor = NULL, memories_complete = 0, last_error = 'simulated failure' \
+         WHERE id = 1",
+    )
+    .bind(hub_url_str)
+    .execute(&spoke_pool)
+    .await
+    .unwrap();
+
+    // Add a second document on the hub AFTER Phase 1 previously completed.
+    insert_doc_with_file(
+        &hub_pool,
+        &hub_files,
+        "doc_2",
+        "second.txt",
+        b"second document added while failed",
+        "sp_work",
+        None,
+        "2026-12-02T00:00:00Z",
+    )
+    .await;
+
+    let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
+        as Arc<dyn ContentAddressedStoragePort>;
+    let service = HubPullSyncService::new(spoke_db.clone(), cas, temp.path());
+    let final_state = service
+        .run_pull_sync(hub_url, Zeroizing::new(token), true)
+        .await
+        .unwrap();
+    assert_eq!(final_state.state, "completed");
+    assert!(final_state.disconnect_on_complete);
+
+    let pulled_names: Vec<String> =
+        sqlx::query_scalar("SELECT file_name FROM documents ORDER BY file_name ASC")
+            .fetch_all(&spoke_pool)
+            .await
+            .unwrap();
+    assert_eq!(pulled_names, vec!["first.txt", "second.txt"]);
+
+    let settings = spoke_store::load_spoke_settings(&spoke_db).await.unwrap();
+    assert_eq!(settings.role, spoke_store::SpokeRole::Hub);
+
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn pull_sync_dedupes_forwarded_memory_and_reconciles_hub_forgets() {
+    let temp = tempfile::tempdir().unwrap();
+    let (hub_db, hub_pool) = db().await;
+    insert_space(&hub_pool, "sp_work", "Work", "personal").await;
+    insert_memory(
+        &hub_pool,
+        "hub_c1",
+        "sp_work",
+        "remote_forwarded",
+        "preference",
+        "Prefer concise diffs",
+        "personal",
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    insert_memory(
+        &hub_pool,
+        "remote_to_forget",
+        "sp_work",
+        "remote_forget",
+        "user_fact",
+        "Temporary note",
+        "space",
+        Some("sp_work"),
+        "2026-12-02T00:00:00Z",
+    )
+    .await;
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
+        .build()
+        .unwrap();
+    let (_cid, token) = register_client(&hub_db, "dedup-forget", &grant).await;
+    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-df").unwrap());
+    let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
+        grant_store::SqlGrantStore::new(hub_db),
+    )));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            lattice_mcp::router(hub, auth, OriginHostPolicy::loopback()),
+        )
+        .await;
+    });
+    let hub_url = Url::parse(&format!("http://{addr}")).unwrap();
+
+    // Seed local spoke with the exact same personal memory (as if authored locally & forwarded).
+    let (spoke_db, spoke_pool) = db().await;
+    insert_space(&spoke_pool, "sp_work", "Work", "personal").await;
+    insert_memory(
+        &spoke_pool,
+        "spoke_local_c1",
+        "sp_work",
+        "local_orig",
+        "preference",
+        "Prefer concise diffs",
+        "personal",
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+
+    let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
+        as Arc<dyn ContentAddressedStoragePort>;
+    let service = HubPullSyncService::new(spoke_db.clone(), cas, temp.path());
+    let run1 = service
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(run1.memories_deduped, 1);
+    assert_eq!(run1.memories_synced, 1);
+
+    let total_memories: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversation_memory_items")
+        .fetch_one(&spoke_pool)
+        .await
+        .unwrap();
+    assert_eq!(total_memories, 2, "forwarded memory must not be duplicated");
+
+    // Verify the remote ID was linked directly to the pre-existing local item.
+    let linked_local: String = sqlx::query_scalar(
+        "SELECT local_memory_id FROM hub_pulled_memories \
+         WHERE hub_instance_id = 'hub-df' AND remote_memory_id = 'remote_forwarded'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(linked_local, "local_orig");
+
+    // Forget `remote_forget` on the hub, then run a full pull sync again.
+    sqlx::query(
+        "UPDATE conversation_memory_items SET state = 'resolved' WHERE id = 'remote_forget'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE conversation_memory_attributes SET forgotten = 1 WHERE item_id = 'remote_forget'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    service
+        .run_pull_sync(hub_url, Zeroizing::new(token), false)
+        .await
+        .unwrap();
+
+    let (state, forgotten): (String, i64) = sqlx::query_as(
+        "SELECT i.state, COALESCE(a.forgotten, 0) \
+         FROM conversation_memory_items i \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.label = 'Temporary note'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "resolved");
+    assert_eq!(forgotten, 1);
+
+    let stale_link: Option<String> = sqlx::query_scalar(
+        "SELECT local_memory_id FROM hub_pulled_memories \
+         WHERE hub_instance_id = 'hub-df' AND remote_memory_id = 'remote_forget'",
+    )
+    .fetch_optional(&spoke_pool)
+    .await
+    .unwrap();
+    assert!(stale_link.is_none());
+
+    server.abort();
+    audit.shutdown().await;
+}

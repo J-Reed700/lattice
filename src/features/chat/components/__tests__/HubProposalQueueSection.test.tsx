@@ -29,6 +29,7 @@ function makeProposal(overrides: Partial<HubProposalDto> = {}): HubProposalDto {
     proposalKind: 'remember',
     reviseAction: null,
     targetMemoryId: null,
+    targetMemoryStatement: null,
     statement: 'Prefers concise Rust examples without boilerplate.',
     reason: null,
     kind: 'preference',
@@ -39,6 +40,7 @@ function makeProposal(overrides: Partial<HubProposalDto> = {}): HubProposalDto {
     validUntil: null,
     evidenceRefs: ['doc:notes-1'],
     evidenceTrust: 'owner',
+    provenanceTrust: 'owner',
     state: 'pending',
     originInstance: null,
     createdAt: '2026-12-20T12:00:00Z',
@@ -78,7 +80,7 @@ describe('HubProposalQueueSection', () => {
     expect(screen.queryByTestId('hub-proposal-queue')).not.toBeInTheDocument();
   });
 
-  it('renders remember and revise proposals with scope, kind, provenance, and untrusted warning', async () => {
+  it('renders remember and revise proposals with target statement, provenance, and untrusted evidence warning', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
       data: [
@@ -93,54 +95,168 @@ describe('HubProposalQueueSection', () => {
           originInstance: 'mac-laptop',
           evidenceRefs: ['doc:runbook-1', 'passage:runbook-1#p4'],
           evidenceTrust: 'untrusted',
+          provenanceTrust: 'client',
         }),
         makeProposal({
           id: 'prop-forget',
           proposalKind: 'revise',
           reviseAction: 'forget',
           targetMemoryId: 'mem-42',
+          targetMemoryStatement: 'Deploy exclusively to us-west-1.',
           statement: null,
           reason: 'Outdated deployment target',
           kind: null,
           scope: null,
-          evidenceRefs: [],
+          evidenceRefs: ['doc:deploy-2'],
           evidenceTrust: 'client',
+          provenanceTrust: 'client',
+        }),
+        makeProposal({
+          id: 'prop-correct',
+          proposalKind: 'revise',
+          reviseAction: 'correct',
+          targetMemoryId: 'mem-99',
+          targetMemoryStatement: 'Staging uses Postgres 14.',
+          statement: 'Staging uses Postgres 16.',
+          kind: null,
+          scope: null,
+          evidenceRefs: ['doc:infra-3'],
+          evidenceTrust: 'owner',
+          provenanceTrust: 'owner',
+        }),
+        makeProposal({
+          id: 'prop-fallback-uuid',
+          proposalKind: 'revise',
+          reviseAction: 'verify',
+          targetMemoryId: 'mem-missing-label',
+          targetMemoryStatement: null,
+          statement: null,
+          kind: null,
+          scope: null,
+          evidenceRefs: ['doc:audit-1'],
+          evidenceTrust: 'client',
+          provenanceTrust: 'client',
         }),
       ],
     });
     renderQueue();
 
     const queue = await screen.findByTestId('hub-proposal-queue');
-    expect(within(queue).getByTestId('hub-proposal-count')).toHaveTextContent('2');
+    expect(within(queue).getByTestId('hub-proposal-count')).toHaveTextContent('4');
 
     const items = within(queue).getAllByTestId('hub-proposal-item');
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(4);
 
-    const first = items[0];
-    expect(first).toHaveTextContent('Remember');
-    expect(first).toHaveTextContent('Engineering');
-    expect(first).toHaveTextContent('constraint');
-    expect(first).toHaveTextContent('Never skip integration tests before tagging a release.');
-    expect(first).toHaveTextContent('From Builder · via mac-laptop');
-    expect(within(first).getByTestId('hub-proposal-trust-untrusted')).toHaveTextContent('Untrusted');
-    expect(within(first).getByTestId('hub-proposal-untrusted-warning')).toBeInTheDocument();
-    expect(first).toHaveTextContent('2 evidence sources');
-    expect(first).toHaveTextContent('doc:runbook-1');
+    const rememberCard = items[0];
+    expect(rememberCard).toHaveTextContent('Remember');
+    expect(rememberCard).toHaveTextContent('Engineering');
+    expect(rememberCard).toHaveTextContent('constraint');
+    expect(rememberCard).toHaveTextContent('Never skip integration tests before tagging a release.');
+    expect(rememberCard).toHaveTextContent('From Builder · via mac-laptop');
+    expect(within(rememberCard).getByTestId('hub-proposal-trust-untrusted')).toHaveTextContent(
+      'Untrusted source',
+    );
+    expect(within(rememberCard).getByTestId('hub-proposal-untrusted-warning')).toBeInTheDocument();
+    expect(rememberCard).toHaveTextContent('2 evidence sources');
+    expect(rememberCard).toHaveTextContent('doc:runbook-1');
 
-    const second = items[1];
-    expect(second).toHaveTextContent('Forget');
-    expect(second).toHaveTextContent('Forget saved memory');
-    expect(second).toHaveTextContent('mem-42');
-    expect(second).toHaveTextContent('Reason: Outdated deployment target');
-    expect(second).toHaveTextContent('Client source');
-    expect(within(second).queryByTestId('hub-proposal-trust-untrusted')).not.toBeInTheDocument();
+    const forgetCard = items[1];
+    expect(forgetCard).toHaveTextContent('Forget');
+    expect(within(forgetCard).getByTestId('hub-proposal-summary')).toHaveTextContent(
+      'Deploy exclusively to us-west-1.',
+    );
+    expect(forgetCard).not.toHaveTextContent('mem-42');
+    expect(forgetCard).toHaveTextContent('Reason: Outdated deployment target');
+    expect(forgetCard).toHaveTextContent('Client source');
+    expect(within(forgetCard).queryByTestId('hub-proposal-trust-untrusted')).not.toBeInTheDocument();
+
+    const correctCard = items[2];
+    expect(correctCard).toHaveTextContent('Correct');
+    expect(within(correctCard).getByTestId('hub-proposal-summary')).toHaveTextContent(
+      'Staging uses Postgres 16.',
+    );
+    expect(within(correctCard).getByTestId('hub-proposal-target-statement')).toHaveTextContent(
+      'Replaces: Staging uses Postgres 14.',
+    );
+    expect(correctCard).not.toHaveTextContent('mem-99');
+
+    const fallbackCard = items[3];
+    expect(fallbackCard).toHaveTextContent('Verify');
+    expect(within(fallbackCard).getByTestId('hub-proposal-summary')).toHaveTextContent(
+      'Verify saved memory',
+    );
+    expect(fallbackCard).toHaveTextContent('mem-missing-label');
   });
 
-  it('accepts a proposal with per-item pending state and invalidates proposal and memory queries', async () => {
-    let resolveAccept!: (value: unknown) => void;
-    hubAcceptProposal.mockImplementation(
-      () => new Promise((resolve) => { resolveAccept = resolve; }),
+  it('shows a neutral review badge for no-evidence proposals instead of the untrusted warning', async () => {
+    hubListProposals.mockResolvedValue({
+      ok: true,
+      data: [
+        makeProposal({
+          id: 'prop-owner-forwarded',
+          statement: 'Prefer morning deep-work blocks.',
+          clientName: 'Mac Desktop',
+          evidenceRefs: [],
+          evidenceTrust: 'untrusted',
+          provenanceTrust: 'owner',
+        }),
+        makeProposal({
+          id: 'prop-client-no-evidence',
+          statement: 'Uses pnpm for frontend packages.',
+          clientName: 'Claude Code',
+          evidenceRefs: [],
+          evidenceTrust: 'untrusted',
+          provenanceTrust: 'client',
+        }),
+      ],
+    });
+    renderQueue();
+
+    const items = await screen.findAllByTestId('hub-proposal-item');
+    expect(items).toHaveLength(2);
+
+    const ownerForwarded = items[0];
+    expect(within(ownerForwarded).getByTestId('hub-proposal-trust-review')).toHaveTextContent(
+      'From your device',
     );
+    expect(within(ownerForwarded).getByTestId('hub-proposal-review-note')).toHaveTextContent(
+      'From your device · review before accepting.',
+    );
+    expect(
+      within(ownerForwarded).queryByTestId('hub-proposal-trust-untrusted'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(ownerForwarded).queryByTestId('hub-proposal-untrusted-warning'),
+    ).not.toBeInTheDocument();
+
+    const clientNoEvidence = items[1];
+    expect(within(clientNoEvidence).getByTestId('hub-proposal-trust-review')).toHaveTextContent(
+      'No evidence attached',
+    );
+    expect(within(clientNoEvidence).getByTestId('hub-proposal-review-note')).toHaveTextContent(
+      'No evidence attached · review before accepting.',
+    );
+    expect(
+      within(clientNoEvidence).queryByTestId('hub-proposal-trust-untrusted'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(clientNoEvidence).queryByTestId('hub-proposal-untrusted-warning'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('handles concurrent Accept clicks independently when one fails and the other succeeds', async () => {
+    let resolveA!: (value: unknown) => void;
+    let resolveB!: (value: unknown) => void;
+    hubAcceptProposal.mockImplementation((proposalId: string) => {
+      if (proposalId === 'prop-a') {
+        return new Promise((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveB = resolve;
+      });
+    });
     hubListProposals.mockResolvedValue({
       ok: true,
       data: [
@@ -156,22 +272,29 @@ describe('HubProposalQueueSection', () => {
     const acceptA = screen.getByRole('button', { name: 'Accept proposal: Fact A' });
     const rejectA = screen.getByRole('button', { name: 'Reject proposal: Fact A' });
     const acceptB = screen.getByRole('button', { name: 'Accept proposal: Fact B' });
+    const rejectB = screen.getByRole('button', { name: 'Reject proposal: Fact B' });
 
     await user.click(acceptA);
-
-    expect(hubAcceptProposal).toHaveBeenCalledWith('prop-a');
     expect(acceptA).toBeDisabled();
     expect(rejectA).toBeDisabled();
     expect(acceptA).toHaveTextContent('Accepting…');
     expect(acceptB).toBeEnabled();
 
-    resolveAccept({
+    await user.click(acceptB);
+    expect(acceptB).toBeDisabled();
+    expect(rejectB).toBeDisabled();
+    expect(acceptB).toHaveTextContent('Accepting…');
+    expect(acceptA).toBeDisabled();
+    expect(hubAcceptProposal).toHaveBeenCalledTimes(2);
+
+    resolveA({ ok: false, error: 'conflict on A' });
+    resolveB({
       ok: true,
       data: {
-        proposalId: 'prop-a',
+        proposalId: 'prop-b',
         state: 'accepted',
         alreadyDecided: false,
-        memoryId: 'mem-new',
+        memoryId: 'mem-b',
       },
     });
 
@@ -179,6 +302,17 @@ describe('HubProposalQueueSection', () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hubProposals'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversationMemory'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversationKnowledge'] });
+    });
+
+    const items = screen.getAllByTestId('hub-proposal-item');
+    const errorA = await within(items[0]).findByTestId('hub-proposal-item-error');
+    expect(errorA).toHaveAttribute('role', 'alert');
+    expect(errorA).toHaveTextContent('conflict on A');
+    expect(within(items[1]).queryByTestId('hub-proposal-item-error')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(acceptA).toBeEnabled();
+      expect(acceptB).toBeEnabled();
     });
   });
 

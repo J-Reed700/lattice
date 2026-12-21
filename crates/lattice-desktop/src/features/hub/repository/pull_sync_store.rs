@@ -185,11 +185,25 @@ pub async fn begin_or_resume_sync(
     });
 
     let next_state = if let (true, Some(row)) = (resume, existing) {
+        // When permanently disconnecting, always re-scan documents from the
+        // start so anything added to the hub since a prior failed attempt is
+        // pulled locally before flipping `role = 'hub'`.
+        let (doc_cursor, docs_complete) = if disconnect_on_complete {
+            (None, false)
+        } else {
+            (
+                row.get::<Option<String>, _>("doc_cursor"),
+                row.get::<i64, _>("docs_complete") != 0,
+            )
+        };
         sqlx::query(
             "UPDATE hub_pull_sync_state \
-             SET state = 'running', disconnect_on_complete = ?, last_error = NULL, updated_at = ? \
+             SET state = 'running', doc_cursor = ?, docs_complete = ?, \
+                 disconnect_on_complete = ?, last_error = NULL, updated_at = ? \
              WHERE id = 1",
         )
+        .bind(doc_cursor.as_deref())
+        .bind(i64::from(docs_complete))
         .bind(i64::from(disconnect_on_complete))
         .bind(&now)
         .execute(&mut *tx)
@@ -200,8 +214,8 @@ pub async fn begin_or_resume_sync(
             hub_url: Some(hub_url.to_owned()),
             hub_instance_id: row.get("hub_instance_id"),
             state: "running".to_owned(),
-            doc_cursor: row.get("doc_cursor"),
-            docs_complete: row.get::<i64, _>("docs_complete") != 0,
+            doc_cursor,
+            docs_complete,
             memory_cursor: row.get("memory_cursor"),
             memories_complete: row.get::<i64, _>("memories_complete") != 0,
             disconnect_on_complete,

@@ -175,8 +175,14 @@ fn push_memory_scope(
     push_vault_membership(qb, "a.scope_key", scope.vaults())?;
     qb.push(")");
 
-    // Branch 2: NULL scope inherits the source conversation's space
-    qb.push(" OR (a.scope_kind IS NULL AND cs.id IS NOT NULL AND (");
+    // Branch 2: NULL scope inherits the source conversation's space ONLY for
+    // shared kinds in ordinary space chats (matching `memory_pool.rs`).
+    qb.push(
+        " OR (a.scope_kind IS NULL AND cs.id IS NOT NULL \
+          AND i.kind IN ('user_fact', 'preference', 'goal') \
+          AND c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL \
+          AND (",
+    );
     qb.push(sensitivity_rank_sql(SensitivityAlias::Space));
     qb.push(") <= ");
     qb.push_bind(ceiling_rank);

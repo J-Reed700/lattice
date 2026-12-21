@@ -1043,3 +1043,80 @@ fn manifest_query_bounds_and_vault_summary_reject_restricted() {
     let restricted_json = r#"{"id":"v-2","name":"Secrets","sensitivity":"restricted"}"#;
     assert!(serde_json::from_str::<VaultSummary>(restricted_json).is_err());
 }
+
+#[test]
+fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
+    let policy = Policy::new();
+    let v_read = vid("read-space");
+    let v_write = vid("write-space");
+
+    // Read action: read_scope mirrors scope (including narrowed personal memory flag).
+    let owner = principal("owner", Grant::owner_default());
+    let search_all = policy
+        .permit::<Search>(&owner, &VaultSelector::all())
+        .unwrap();
+    assert_eq!(search_all.read_scope(), Some(search_all.scope()));
+    let search_narrow = policy
+        .permit::<Search>(&owner, &VaultSelector::only([v_read.clone()]))
+        .unwrap();
+    assert_eq!(search_narrow.read_scope(), Some(search_narrow.scope()));
+    assert!(!search_narrow
+        .read_scope()
+        .unwrap()
+        .include_personal_memory());
+
+    // Write-only spoke (read_ceiling = None): read_scope is None on Propose and Import.
+    let spoke = principal(
+        "spoke",
+        Grant::spoke_write_only(VaultSelector::only([v_write.clone()])),
+    );
+    let import_permit = policy
+        .permit::<Import>(&spoke, &VaultSelector::only([v_write.clone()]))
+        .unwrap();
+    assert_eq!(import_permit.read_scope(), None);
+    let propose_spoke = policy
+        .permit::<Propose>(&spoke, &VaultSelector::only([v_write.clone()]))
+        .unwrap();
+    assert_eq!(propose_spoke.read_scope(), None);
+
+    // Propose with read_ceiling: scope stays write-only (None ceiling), read_scope carries read grant.
+    let dual = principal(
+        "dual",
+        Grant::builder()
+            .read_vaults(VaultSelector::only([v_read.clone()]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::only([v_write.clone()]))
+            .capabilities(CapabilitySet::single(Capability::Propose).with(Capability::Revise))
+            .build()
+            .unwrap(),
+    );
+    let propose_dual = policy
+        .permit::<Propose>(&dual, &VaultSelector::only([v_write.clone()]))
+        .unwrap();
+    assert_eq!(propose_dual.scope().read_ceiling(), None);
+    assert_eq!(
+        propose_dual.scope().vaults(),
+        &VaultSelector::only([v_write.clone()])
+    );
+    let propose_rs = propose_dual.read_scope().unwrap();
+    assert_eq!(propose_rs.vaults(), &VaultSelector::only([v_read.clone()]));
+    assert_eq!(
+        propose_rs.read_ceiling(),
+        Some(GrantableSensitivity::PERSONAL)
+    );
+
+    // Revise: scope carries write_vaults, read_scope carries distinct read_vaults.
+    let revise_dual = policy
+        .permit::<Revise>(&dual, &VaultSelector::only([v_write.clone()]))
+        .unwrap();
+    assert_eq!(
+        revise_dual.scope().vaults(),
+        &VaultSelector::only([v_write])
+    );
+    let revise_rs = revise_dual.read_scope().unwrap();
+    assert_eq!(revise_rs.vaults(), &VaultSelector::only([v_read]));
+    assert_eq!(
+        revise_rs.read_ceiling(),
+        Some(GrantableSensitivity::PERSONAL)
+    );
+}

@@ -838,11 +838,8 @@ fn parse_manifest_doc(
                 .and_then(Value::as_str)
                 .unwrap_or(&id)
                 .to_owned();
-            let sens_raw = v
-                .get("sensitivity")
-                .and_then(Value::as_str)
-                .unwrap_or("personal");
-            let sensitivity = Sensitivity::from_str(sens_raw).map_err(|err| {
+            let sens_raw = required_str(v, "sensitivity")?;
+            let sensitivity = Sensitivity::from_str(&sens_raw).map_err(|err| {
                 SpokeError::Protocol(format!("invalid vault sensitivity '{sens_raw}': {err}"))
             })?;
             vaults.push(RemoteVaultSummary {

@@ -18,6 +18,15 @@ use std::sync::Arc;
 /// abandon a widening pass over a gap smaller than this.
 const RESCORE_ORDER_MARGIN: f32 = 0.05;
 
+/// Shared query parameters for turning candidate keys/distances into scored records.
+struct ScopedCollection<'a> {
+    query_embedding: &'a [f32],
+    threshold: f32,
+    target_k: usize,
+    top_k: usize,
+    rescoring: bool,
+}
+
 impl USearchVectorIndex {
     fn search_filtered(
         &self,
@@ -84,6 +93,14 @@ impl USearchVectorIndex {
         // untouched `query_embedding` stays the reference for rescoring.
         let projected_query = self.compression.project(query_embedding)?;
 
+        let collection = ScopedCollection {
+            query_embedding,
+            threshold,
+            target_k,
+            top_k,
+            rescoring,
+        };
+
         // Widen past `HNSW_EXPANSION_SEARCH` (`512 -> 2048 -> 8192 -> 32768`)
         // when out-of-scope clusters starve the default HNSW beam, and fall
         // back to `exact_filtered` if filtered HNSW still underfills `target_k`
@@ -97,17 +114,8 @@ impl USearchVectorIndex {
                 query_embedding,
             )?;
 
-            let (results, best_seen, worst_seen) = self.collect_scoped_records(
-                &state,
-                &keys,
-                &distances,
-                exact_scope,
-                query_embedding,
-                threshold,
-                target_k,
-                top_k,
-                rescoring,
-            );
+            let (results, best_seen, worst_seen) =
+                self.collect_scoped_records(&state, &keys, &distances, exact_scope, &collection);
 
             if results.len() >= target_k || exact_scope || scope.is_none() {
                 return Ok(results);
@@ -168,11 +176,7 @@ impl USearchVectorIndex {
                     &exact_keys,
                     &exact_distances,
                     true,
-                    query_embedding,
-                    threshold,
-                    target_k,
-                    top_k,
-                    rescoring,
+                    &collection,
                 );
                 return Ok(exact_results);
             }
@@ -192,24 +196,19 @@ impl USearchVectorIndex {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn collect_scoped_records(
         &self,
         state: &KeyState,
         keys: &[u64],
         distances: &[f32],
         exact_scope: bool,
-        query_embedding: &[f32],
-        threshold: f32,
-        target_k: usize,
-        top_k: usize,
-        rescoring: bool,
+        params: &ScopedCollection<'_>,
     ) -> (Vec<SearchResultRecord>, Option<f32>, Option<f32>) {
         let mut results = Vec::new();
         let mut best_seen: Option<f32> = None;
         let mut worst_seen: Option<f32> = None;
-        let mut scratch = RescoreScratch::new(if rescoring && !exact_scope {
-            query_embedding.len()
+        let mut scratch = RescoreScratch::new(if params.rescoring && !exact_scope {
+            params.query_embedding.len()
         } else {
             0
         });
@@ -229,11 +228,11 @@ impl USearchVectorIndex {
             let similarity = if exact_scope {
                 1.0 - distance
             } else {
-                self.candidate_similarity_into(key, query_embedding, distance, &mut scratch)
+                self.candidate_similarity_into(key, params.query_embedding, distance, &mut scratch)
             };
             best_seen = Some(best_seen.map_or(similarity, |best: f32| best.max(similarity)));
             worst_seen = Some(worst_seen.map_or(similarity, |worst: f32| worst.min(similarity)));
-            if similarity < threshold {
+            if similarity < params.threshold {
                 continue;
             }
 
@@ -247,16 +246,16 @@ impl USearchVectorIndex {
             // `top_k` matches USearch handed back are not necessarily the best
             // `top_k`. `exact_scoped` already returns exact-scored matches in
             // descending order.
-            if (!rescoring || exact_scope) && results.len() >= target_k {
+            if (!params.rescoring || exact_scope) && results.len() >= params.target_k {
                 break;
             }
         }
 
-        if rescoring && !exact_scope {
+        if params.rescoring && !exact_scope {
             Self::sort_by_score_desc(&mut results, |r| r.score);
         }
-        if results.len() > top_k {
-            results.truncate(top_k);
+        if results.len() > params.top_k {
+            results.truncate(params.top_k);
         }
         (results, best_seen, worst_seen)
     }

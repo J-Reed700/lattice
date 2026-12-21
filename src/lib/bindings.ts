@@ -9546,6 +9546,10 @@ reviseAction: string | null;
  */
 targetMemoryId: string | null;
 /**
+ * Current statement (`conversation_memory_items.label`) of the target memory item for `"revise"`, when it exists.
+ */
+targetMemoryStatement: string | null;
+/**
  * Statement text for `"remember"` or `"correct"`.
  */
 statement: string | null;
@@ -9577,6 +9581,10 @@ evidenceRefs: string[];
  * Server-resolved evidence trust: `"owner"`, `"client"`, or `"untrusted"`.
  */
 evidenceTrust: string;
+/**
+ * Provenance trust of the submitting client/source: `"owner"`, `"client"`, or `"untrusted"`.
+ */
+provenanceTrust: string;
 /**
  * `"pending"`, `"accepted"`, or `"rejected"`.
  */

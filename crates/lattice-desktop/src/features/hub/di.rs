@@ -256,9 +256,18 @@ impl EmbeddingPort for LazyContainerEmbedder {
 /// Default [`AdoptedDocumentIndexer`] delegating newly adopted hub documents
 /// to Lattice's existing `ReindexDocumentUseCase` via `Container` (no direct
 /// `features::indexing` dependency).
-struct ContainerReindexAdapter {
+pub(crate) struct ContainerReindexAdapter {
     container: Container,
     shutdown: CancellationToken,
+}
+
+impl ContainerReindexAdapter {
+    pub(crate) fn new(container: &Container, shutdown: CancellationToken) -> Self {
+        Self {
+            container: container.clone(),
+            shutdown,
+        }
+    }
 }
 
 #[async_trait]

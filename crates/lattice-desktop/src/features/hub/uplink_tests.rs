@@ -824,6 +824,41 @@ fn spoke_endpoint_preserves_reverse_proxy_subpath() {
     }
 }
 
+#[test]
+fn read_token_file_reads_valid_token_and_rejects_empty_or_oversized() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let valid = temp.path().join("valid.tok");
+    std::fs::write(&valid, "  cross-platform-secret\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&valid, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(
+        read_token_file(&valid).unwrap().as_str(),
+        "cross-platform-secret"
+    );
+
+    let empty = temp.path().join("empty.tok");
+    std::fs::write(&empty, "   \n\t  ").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(read_token_file(&empty).is_err());
+
+    let oversized = temp.path().join("oversized.tok");
+    std::fs::write(&oversized, vec![b'a'; (16 * 1024) + 1]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&oversized, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(read_token_file(&oversized).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn read_token_file_accepts_owner_only_modes_and_rejects_shared_modes() {
