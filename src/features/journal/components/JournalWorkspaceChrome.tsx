@@ -56,7 +56,7 @@ export function JournalEmptyState({
       <EmptyState
         icon={<NotebookPen strokeWidth={1.6} />}
         title="Start a journal."
-        description="A journal is a notebook of your own thinking. Conversations attached to it become entries you can return to."
+        description="Write notes and keep related conversations alongside them."
         asPageHeading
         action={{
           label: isCreatingJournal ? 'Creating journal…' : 'New journal',

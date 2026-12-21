@@ -81,8 +81,8 @@ export function CourseSyllabus({
       >
         <p className="mb-5 max-w-3xl text-sm leading-6 text-text-secondary">
           {program.summary.status === 'draft'
-            ? 'Review the whole progression before you begin. Choose a module to open it, or a lesson to inspect its objective. Your pace is flexible, and you can revise upcoming work in the Plan.'
-            : 'Follow the sequence or revisit a topic: choose a module to pick up at its next lesson, or a lesson to go straight to it. Opening a lesson never marks it complete.'}
+            ? 'Review the outline before starting. You can adjust modules and lessons anytime in Plan.'
+            : 'Pick any module or lesson to continue or revisit.'}
         </p>
         {evidence?.unavailableCount ? (
           <p className="mb-4 rounded-lg border border-border-subtle bg-surface-sunken/70 p-3 text-xs leading-5 text-text-secondary">

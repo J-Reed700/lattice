@@ -58,6 +58,9 @@ pub struct ExportImageRow {
 
 /// Internal sentinel row holding standalone web snapshots; never exported as a chat.
 const INTERNAL_LIBRARY_SNAPSHOTS_ID: &str = "__library_snapshots__";
+/// SQL `LIKE` pattern matching internal Memory Hub inbox conversations with
+/// escaped `_` (pair with `ESCAPE '\'`).
+const INTERNAL_HUB_INBOX_LIKE: &str = r"hub\_inbox:%";
 
 pub struct ExportRepository {
     db: Database,
@@ -76,10 +79,12 @@ impl ExportRepository {
             SELECT id, title, model_choice, created_at, updated_at
               FROM conversations
              WHERE id != ?
+               AND id NOT LIKE ? ESCAPE '\'
              ORDER BY updated_at DESC
             "#,
         )
         .bind(INTERNAL_LIBRARY_SNAPSHOTS_ID)
+        .bind(INTERNAL_HUB_INBOX_LIKE)
         .fetch_all(&mut *read)
         .await
         .map_err(|e| {
@@ -152,13 +157,14 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn list_conversations_excludes_internal_library_snapshots() {
+    async fn list_conversations_excludes_internal_library_snapshots_and_hub_inboxes() {
         let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
             .await
             .unwrap();
         sqlx::query(
             "INSERT INTO conversations (id, title, space_id, created_at, updated_at) VALUES \
              ('__library_snapshots__', 'Saved Web Snapshots', 'space_general', '2026-10-13T00:00:00Z', '2026-10-13T00:00:00Z'), \
+             ('hub_inbox:space_general', 'Memory Hub Inbox (space_general)', 'space_general', '2026-10-13T00:00:00Z', '2026-10-13T00:00:00Z'), \
              ('conv-real', 'Real Chat', 'space_general', '2026-10-13T00:00:00Z', '2026-10-13T00:00:00Z')",
         )
         .execute(&pool)

@@ -247,6 +247,11 @@ pub trait ChatStorage: Send + Sync {
     fn conversation_memory(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::conversation_memory::ConversationMemoryPort>;
+    /// Trigger notifying the Memory Hub spoke forwarding queue after memory commits.
+    /// Test runtimes keep the default no-op implementation.
+    fn hub_spoke_trigger(&self) -> Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort> {
+        Arc::new(lattice_core::application::ports::NoopHubSpokeTrigger)
+    }
     /// Ask for a frozen copy of a cited page (the Page view): saves its row and
     /// queues its capture job, nothing more. Failures are logged, never
     /// returned. Test runtimes keep this no-op.

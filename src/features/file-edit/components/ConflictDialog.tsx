@@ -41,8 +41,7 @@ export function ConflictDialog({ request, open, onChoose }: ConflictDialogProps)
         <DialogHeader>
           <DialogTitle>This file changed on disk</DialogTitle>
           <DialogDescription>
-            <span className="font-medium text-text-secondary">{name}</span> was changed outside Lattice since you started
-            editing it, so nothing has been saved.
+            <span className="font-medium text-text-secondary">{name}</span> changed outside Lattice — nothing was saved.
           </DialogDescription>
         </DialogHeader>
 
@@ -79,16 +78,16 @@ export function ConflictDialog({ request, open, onChoose }: ConflictDialogProps)
               >
                 <span className="text-sm font-medium text-text-primary">Compare</span>
                 <span className="text-xs text-text-muted">
-                  See both versions side by side, change yours, and save what you want to keep.
+                  Compare side by side and save what you want to keep.
                 </span>
               </button>
               <button type="button" className={OPTION} onClick={() => onChoose({ kind: 'keep-mine' })}>
                 <span className="text-sm font-medium text-text-primary">Keep mine</span>
-                <span className="text-xs text-text-muted">Replace the file on disk with your version.</span>
+                <span className="text-xs text-text-muted">Overwrite the file on disk with your version.</span>
               </button>
               <button type="button" className={OPTION} onClick={() => onChoose({ kind: 'use-disk' })}>
                 <span className="text-sm font-medium text-text-primary">Use the disk version</span>
-                <span className="text-xs text-text-muted">Drop your changes and show the file as it is on disk.</span>
+                <span className="text-xs text-text-muted">Discard your changes and reload from disk.</span>
               </button>
             </div>
             <DialogFooter>

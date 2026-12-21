@@ -33,7 +33,7 @@ export function describeCorpusStatus(source: CorpusSourceDto): string {
     case 'indexing':
       return `Indexing ${indexStatus.filesIndexed.toLocaleString()} of ${indexStatus.filesTotal.toLocaleString()} files…`;
     case 'partial':
-      return `${source.entryCount.toLocaleString()} indexed · partially embedded`;
+      return `${source.entryCount.toLocaleString()} indexed · partially searchable`;
     case 'notIndexed':
       return 'Not indexed yet';
     case 'refused':
@@ -148,7 +148,7 @@ export function CorpusBrowserView({
               }
               description={
                 source.indexStatus.message ??
-                'Open this folder in Explorer to build or repair its local search index.'
+                'Open in Explorer to index this folder.'
               }
               action={
                 canOpenInExplorer && source.rootPath

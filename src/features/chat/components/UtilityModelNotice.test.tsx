@@ -27,7 +27,7 @@ describe('UtilityModelNotice', () => {
   it('explains unavailable utility planning and links directly to the catalog', () => {
     mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
     show();
-    expect(screen.getByRole('status')).toHaveTextContent('No utility model is set up');
+    expect(screen.getByRole('status')).toHaveTextContent('Using basic document search');
     expect(screen.getByRole('link')).toHaveAttribute('href', '/settings?tab=models');
   });
 
@@ -42,7 +42,7 @@ describe('UtilityModelNotice', () => {
     mocks.models.mockReturnValue({ downloadedModels: [{ model_id: 'local', model_name: 'Utility', backend: 'local', is_active_for_utility: true }], isLoading: false });
     mocks.downloaded.mockResolvedValue({ ok: true, data: false });
     show();
-    expect(await screen.findByRole('status')).toHaveTextContent('not fully downloaded or its file is missing');
+    expect(await screen.findByRole('status')).toHaveTextContent('missing or incomplete');
   });
 
   it('reports status errors without claiming a model is missing', () => {
@@ -106,7 +106,7 @@ describe('UtilityModelNotice', () => {
     mocks.models.mockReturnValue({ downloadedModels: [{ model_id: 'local', model_name: 'Utility', backend: 'local', is_active_for_utility: true }], isLoading: false });
     mocks.downloaded.mockResolvedValue({ ok: true, data: false });
     show();
-    expect(await screen.findByRole('status')).toHaveTextContent('not fully downloaded');
+    expect(await screen.findByRole('status')).toHaveTextContent('missing or incomplete');
   });
 
   it('reports a failed check again even after it was dismissed', () => {

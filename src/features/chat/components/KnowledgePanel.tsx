@@ -85,7 +85,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
       <div>
         <h3 className="text-sm font-medium text-text-primary">Saved knowledge</h3>
         <p className="mt-1 text-xs leading-relaxed text-text-muted">
-          Facts, decisions and open work you can reuse. What you say about yourself reaches the chats in this {pool} when it bears on them, unless you keep it to this conversation. Decisions and instructions stay here unless you share them. Dates describe when a fact applies; verification records when you checked it.
+          Facts, preferences, and decisions reused in this conversation or {pool}.
         </p>
       </div>
 
@@ -106,7 +106,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
       >
         <div>
           <label className="mb-1.5 block text-xs font-medium text-text-secondary">
-            {editing ? 'Correction (saved as your exact words)' : 'Remember something'}
+            {editing ? 'Edit item' : 'Remember something'}
           </label>
           <Textarea
             aria-label="Memory text"
@@ -224,7 +224,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  Evidence and provenance
+                  Source messages
                 </summary>
                 <div className="mt-2 space-y-2 border-t border-border-subtle pt-2">
                   {item.evidence.map((e, i) => (
@@ -291,7 +291,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
 
               {!owned && (
                 <p className="mt-2.5 text-text-muted">
-                  Correcting or forgetting this changes it in every chat that shares it. Open its source conversation to change its sharing, dates or check.
+                  Shared across chats. Open its source conversation to change sharing or dates.
                   {onOpenConversation && (
                     <Button
                       type="button"
@@ -311,7 +311,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
       </ul>
 
       <p className="text-xs leading-relaxed text-text-muted">
-        Forgetting stops using this saved item. Original conversation messages remain in history. Saved knowledge is evidence, not permission to take actions.
+        Forgetting stops using an item without deleting original messages.
       </p>
 
       {(offset > 0 || query.data?.hasMore) && (

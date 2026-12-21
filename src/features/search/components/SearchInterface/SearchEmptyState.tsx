@@ -44,8 +44,8 @@ export function SearchEmptyState({ hasSearched, query, isSearching, onPickRecent
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12"><Search className="h-5 w-5" aria-hidden="true" /></span>
         <div>
           <h2 className="font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary">Search across your sources</h2>
-          <p className="mt-1.5 max-w-[48ch] text-sm leading-relaxed text-text-secondary">Start with a topic, phrase, or question. Results point you back to the original document.</p>
-          <p className="mt-3 text-xs leading-relaxed text-text-muted">Hybrid combines meaning and keywords. Semantic finds related ideas; Keyword matches words.</p>
+          <p className="mt-1.5 max-w-[48ch] text-sm leading-relaxed text-text-secondary">Search by topic, phrase, or question.</p>
+          <p className="mt-3 text-xs leading-relaxed text-text-muted">Hybrid blends meaning and keywords; Semantic matches ideas; Keyword matches exact words.</p>
         </div>
       </div>
     );

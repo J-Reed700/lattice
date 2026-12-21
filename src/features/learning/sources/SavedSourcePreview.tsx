@@ -70,7 +70,7 @@ export function SavedSourcePreview({
         <details className="group mt-4 border-t border-border-subtle pt-3">
           <summary className="cursor-pointer text-xs font-medium text-text-muted transition-colors hover:text-text-primary">Exact capture</summary>
           <p className="mt-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xxs leading-4 text-text-muted">
-            This is the immutable text used for evidence, search, and the saved content hash.
+            Saved text used for search and citations.
           </p>
           <pre className="mt-3 max-h-[60vh] overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-xs leading-6 text-text-secondary">{fullText}</pre>
         </details>

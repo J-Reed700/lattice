@@ -156,6 +156,13 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     app_handle.manage(shutdown_token.clone());
     let app_dir = setup_app_directories(&app_handle).map_err(StartupFailure::setup)?;
 
+    // Acquire the cross-process lock before touching lattice.db or running
+    // migrations so a running headless `lattice-hub` (or another desktop
+    // process) cannot share the same database file.
+    let instance_lock =
+        Arc::new(super::acquire_instance_lock(&app_dir).map_err(StartupFailure::setup)?);
+    app_handle.manage(instance_lock);
+
     crate::infrastructure::crash::set_crashes_directory(app_dir.clone());
     let settings_dir_for_summaries = app_dir.clone();
 
@@ -496,6 +503,15 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     // reconciliation pauses sessions a previous run left queued or
     // mid-transfer so the user can resume them, and the loop above promotes
     // whatever is queued from now on.
+
+    match super::load_or_create_instance_id(container.core.data_dir()) {
+        Ok(instance_id) => {
+            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone()).await
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Could not load instance id; hub.uplink job handler not registered");
+        }
+    }
 
     let embedding_state = crate::features::embedding::commands::EmbeddingState::new(
         container.embedding_runtime.clone(),

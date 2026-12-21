@@ -32,6 +32,7 @@ impl ConversationRepository {
         parent_id: &str,
         anchor: &CodeAnchor,
     ) -> Result<ConversationTangentDto> {
+        super::conversations::reject_internal_conversation(parent_id)?;
         #[derive(sqlx::FromRow)]
         struct ParentRow {
             space_id: String,

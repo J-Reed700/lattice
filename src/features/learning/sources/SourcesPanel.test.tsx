@@ -148,7 +148,7 @@ describe('Learning Studio Sources workspace', () => {
 
     // The exact capture is still there, unformatted, for checking what evidence used.
     await user.click(within(preview).getByText('Exact capture'));
-    expect(within(preview).getByText(/immutable text used for evidence/)).toBeVisible();
+    expect(within(preview).getByText(/Saved text used for search and citations/)).toBeVisible();
     expect(container.querySelector('pre')).toHaveTextContent('By default, this is inside the workspace.');
     expect(container.querySelector('pre')?.textContent).toContain('By default,\nthis is inside the workspace.');
   });

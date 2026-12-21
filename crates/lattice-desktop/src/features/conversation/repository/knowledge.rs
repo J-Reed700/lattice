@@ -1,12 +1,15 @@
 //! Scope, explicit user memory edits and time metadata on the same ledger.
-use super::memory_pool::SHARED_KINDS;
 use super::ConversationRepository;
 use crate::features::conversation::knowledge_dto::{
     KnowledgeItemDto, KnowledgeRequestDto, KnowledgeResponseDto,
 };
 use crate::features::conversation::memory_dto::MemoryEvidenceDto;
+use crate::infrastructure::persistence::memory_ledger::{
+    self, MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_STATE_READY_FILTER_SQL,
+};
 use lattice_core::application::ports::conversation_memory::SHARED_RELEVANCE_FLOOR;
 use lattice_core::domain::conversation::memory::compute_digest;
+use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::stored_references::text_without_references;
 use lattice_core::shared::text::informative_terms;
@@ -35,12 +38,26 @@ struct Row {
 
 impl ConversationRepository {
     pub async fn knowledge(&self, request: &KnowledgeRequestDto) -> Result<KnowledgeResponseDto> {
-        if request.action == "list" {
-            return self
-                .list_knowledge(&request.conversation_id, request.offset.unwrap_or(0), false)
-                .await;
+        let cmd = KnowledgeCommand::try_from(request.clone())
+            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        match cmd {
+            KnowledgeCommand::List {
+                conversation_id,
+                offset,
+            } => {
+                self.list_knowledge(&conversation_id, offset.unwrap_or(0), false)
+                    .await
+            }
+            command => {
+                self.execute_knowledge_command(
+                    &request.conversation_id,
+                    command,
+                    request.scope.is_some(),
+                    request.offset.unwrap_or(0),
+                )
+                .await
+            }
         }
-        self.change_knowledge(request).await
     }
 
     pub async fn list_knowledge(
@@ -64,7 +81,7 @@ impl ConversationRepository {
         let chat_pool = Self::chat_pool(&mut *conn, conversation).await?;
         let page_size = if for_prompt { PROMPT_PAGE } else { 50 };
         let sql = format!(
-            "SELECT i.id,i.conversation_id,c.title AS conversation_title,i.label,i.kind,i.state,COALESCE(a.scope_kind,CASE WHEN i.kind IN ({SHARED_KINDS}) THEN ? ELSE 'conversation' END) AS scope,i.created_at AS learned_at,a.valid_from,a.valid_until,a.verified_at,COALESCE(a.forgotten,0) AS forgotten,i.superseded_by FROM conversation_memory_items i JOIN conversations c ON c.id=i.conversation_id LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id LEFT JOIN conversation_memory_state s ON s.conversation_id=i.conversation_id WHERE {} AND (?=0 OR (i.state='active' AND COALESCE(a.forgotten,0)=0 AND s.validity='ready' AND s.schema_version=1 AND (a.valid_from IS NULL OR julianday(a.valid_from)<=julianday('now')) AND (a.valid_until IS NULL OR julianday(a.valid_until)>julianday('now')))) ORDER BY i.created_at DESC,i.id LIMIT ? OFFSET ?",
+            "SELECT i.id,i.conversation_id,c.title AS conversation_title,i.label,i.kind,i.state,COALESCE(a.scope_kind,CASE WHEN i.kind IN ({MEMORY_POOL_SHARED_KINDS_SQL}) THEN ? ELSE 'conversation' END) AS scope,i.created_at AS learned_at,a.valid_from,a.valid_until,a.verified_at,COALESCE(a.forgotten,0) AS forgotten,i.superseded_by FROM conversation_memory_items i JOIN conversations c ON c.id=i.conversation_id LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id LEFT JOIN conversation_memory_state s ON s.conversation_id=i.conversation_id WHERE {} AND (?=0 OR (i.state='active' AND COALESCE(a.forgotten,0)=0 AND {MEMORY_STATE_READY_FILTER_SQL} AND (a.valid_from IS NULL OR julianday(a.valid_from)<=julianday('now')) AND (a.valid_until IS NULL OR julianday(a.valid_until)>julianday('now')))) ORDER BY i.created_at DESC,i.id LIMIT ? OFFSET ?",
             chat_pool.readable_by_sql(),
         );
         let mut rows = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql.as_str()))
@@ -190,181 +207,245 @@ impl ConversationRepository {
         })
     }
 
-    async fn change_knowledge(&self, r: &KnowledgeRequestDto) -> Result<KnowledgeResponseDto> {
-        if r.scope
-            .as_deref()
-            .is_some_and(|scope| !["conversation", "pool", "personal"].contains(&scope))
-        {
-            return Err(AppError::InvalidInput("Unknown memory scope".into()));
-        }
-        let valid_from = timestamp(r.valid_from.as_deref())?;
-        let valid_until = timestamp(r.valid_until.as_deref())?;
-        if let (Some(a), Some(b)) = (&valid_from, &valid_until) {
-            if a >= b {
-                return Err(AppError::InvalidInput(
-                    "Valid until must follow valid from".into(),
-                ));
+    async fn execute_knowledge_command(
+        &self,
+        conversation_id: &str,
+        command: KnowledgeCommand,
+        explicit_scope: bool,
+        offset: i64,
+    ) -> Result<KnowledgeResponseDto> {
+        let mut tx = self.db.begin_write().await?;
+        let chat_pool = Self::chat_pool(&mut tx, conversation_id).await?;
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        fn resolve_scope<'a>(
+            scope: &'a KnowledgeScope,
+            chat_pool: &'a super::memory_pool::ChatPool,
+        ) -> (Option<&'a str>, Option<&'a str>) {
+            match scope {
+                KnowledgeScope::Conversation => (Some("conversation"), None),
+                KnowledgeScope::Pool => (Some(chat_pool.kind.name()), Some(chat_pool.key.as_str())),
+                KnowledgeScope::Space(key) => (Some("space"), Some(key.as_str())),
+                KnowledgeScope::Personal => (Some("personal"), None),
             }
         }
-        let mut tx = self.db.begin_write().await?;
-        let chat_pool = Self::chat_pool(&mut tx, &r.conversation_id).await?;
-        let mut source = r.conversation_id.clone();
-        let (scope_kind, scope_key) = match r.scope.as_deref() {
-            Some("pool") => (Some(chat_pool.kind.name()), Some(chat_pool.key.as_str())),
-            scope => (scope, None),
-        };
-        let target = if r.action == "remember" {
-            None
-        } else {
-            let id = r
-                .item_id
-                .as_deref()
-                .ok_or_else(|| AppError::InvalidInput("Memory item is required".into()))?;
+
+        async fn find_target_owner(
+            tx: &mut lattice_core::shared::persistence::WriteTx,
+            item_id: &str,
+            across_chats: bool,
+            conv_id: &str,
+            pool: &super::memory_pool::ChatPool,
+        ) -> Result<String> {
             // A correction or a forget reaches a shared item from any chat that
-            // can read it. Its sharing, dates and check stay with its source.
-            let across_chats = ["correct", "forget"].contains(&r.action.as_str());
+            // can read it. Its sharing, dates and check stay with its source —
+            // except hub-inbox memories, which have no user-openable chat and
+            // can therefore be verified, re-scoped, and dated from any chat in
+            // that readable pool.
             let reach = if across_chats {
-                chat_pool.readable_by_sql()
+                pool.readable_by_sql()
             } else {
-                "i.conversation_id=?".to_owned()
+                format!(
+                    r"(i.conversation_id=? OR (i.conversation_id LIKE ? ESCAPE '\' AND {}))",
+                    pool.readable_by_sql()
+                )
             };
             let sql = format!(
-                "SELECT i.conversation_id FROM conversation_memory_items i JOIN conversations c ON c.id=i.conversation_id LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id WHERE i.id=? AND i.state='active' AND {reach}"
+                "SELECT i.conversation_id FROM conversation_memory_items i \
+                 JOIN conversations c ON c.id=i.conversation_id \
+                 LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id \
+                 WHERE i.id=? AND i.state='active' AND {reach}"
             );
             let mut owner =
-                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.as_str())).bind(id);
+                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.as_str())).bind(item_id);
             if across_chats {
-                for value in chat_pool.bind_values(&r.conversation_id)? {
+                for value in pool.bind_values(conv_id)? {
                     owner = owner.bind(value);
                 }
             } else {
-                owner = owner.bind(&r.conversation_id);
+                owner = owner
+                    .bind(conv_id)
+                    .bind(super::conversations::INTERNAL_HUB_INBOX_LIKE);
+                for value in pool.bind_values(conv_id)? {
+                    owner = owner.bind(value);
+                }
             }
-            let owner = owner.fetch_optional(&mut *tx).await?.ok_or_else(|| {
+            owner.fetch_optional(&mut **tx).await?.ok_or_else(|| {
                 AppError::NotFound("Open the source conversation to change this memory".into())
-            })?;
-            source = owner;
-            Some(id.to_owned())
-        };
-        let now = chrono::Utc::now().to_rfc3339();
-        let mut changed = target.clone();
-        if r.action == "remember" || r.action == "correct" {
+            })
+        }
+
+        fn validate_text(raw: &str) -> Result<&str> {
             let max_chars = lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
-            let text = r
-                .text
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| {
-                    !s.is_empty() && (s.len() <= max_chars || s.chars().count() <= max_chars)
-                })
-                .ok_or_else(|| {
-                    AppError::InvalidInput(format!(
-                        "Memory must contain between 1 and {max_chars} characters of text"
-                    ))
-                })?;
-            let sequence = Self::allocate_sequence(&mut tx, &r.conversation_id).await?;
-            let message = uuid::Uuid::new_v4().to_string();
-            let id = uuid::Uuid::new_v4().to_string();
-            changed = Some(id.clone());
-            let digest = compute_digest(text);
-            let tokens = i64::try_from(
-                lattice_core::application::ports::llm_port::estimate_tokens(text),
-            )
-            .unwrap_or(i64::MAX);
-            sqlx::query("INSERT INTO conversation_messages(id,conversation_id,role,content,tokens,status,sequence,content_digest,metadata) VALUES (?,?,'user',?,?,'completed',?,?, '{\"memoryNote\":true}')")
-                .bind(&message).bind(&r.conversation_id).bind(text).bind(tokens).bind(sequence).bind(&digest).execute(&mut *tx).await?;
-            sqlx::query("UPDATE conversations SET message_count=message_count+1,total_tokens=total_tokens+?,updated_at=? WHERE id=?").bind(tokens).bind(&now).bind(&r.conversation_id).execute(&mut *tx).await?;
-            let kind: String = if let Some(target) = &target {
-                sqlx::query_scalar("SELECT kind FROM conversation_memory_items WHERE id=?")
-                    .bind(target)
-                    .fetch_one(&mut *tx)
-                    .await?
-            } else {
-                let kind = r.kind.as_deref().unwrap_or("user_fact");
-                if ![
-                    "user_fact",
-                    "preference",
-                    "constraint",
-                    "goal",
-                    "decision",
-                    "open_question",
-                ]
-                .contains(&kind)
-                {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || (trimmed.len() > max_chars && trimmed.chars().count() > max_chars)
+            {
+                return Err(AppError::InvalidInput(format!(
+                    "Memory must contain between 1 and {max_chars} characters of text"
+                )));
+            }
+            Ok(trimmed)
+        }
+
+        fn validate_bounds(
+            from: Option<&str>,
+            until: Option<&str>,
+        ) -> Result<(Option<String>, Option<String>)> {
+            let valid_from = timestamp(from)?;
+            let valid_until = timestamp(until)?;
+            if let (Some(a), Some(b)) = (&valid_from, &valid_until) {
+                if a >= b {
+                    return Err(AppError::InvalidInput(
+                        "Valid until must follow valid from".into(),
+                    ));
+                }
+            }
+            Ok((valid_from, valid_until))
+        }
+
+        match command {
+            KnowledgeCommand::Remember {
+                text,
+                kind,
+                scope,
+                valid_from,
+                valid_until,
+            } => {
+                if !kind.is_user_writable() {
                     return Err(AppError::InvalidInput("Choose a user memory kind".into()));
                 }
-                kind.into()
-            };
-            sqlx::query("INSERT INTO conversation_memory_items(id,conversation_id,kind,label,created_at_sequence,changed_at_sequence,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
-                .bind(&id).bind(&r.conversation_id).bind(kind).bind(text).bind(sequence).bind(sequence).bind(&now).bind(&now).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO conversation_memory_evidence(item_id,ordinal,message_id,sequence,role,start_byte,end_byte,content_digest,purpose) VALUES (?,0,?,?,'user',0,?,?,'assertion')")
-                .bind(&id).bind(&message).bind(sequence).bind(text.len() as i64).bind(digest).execute(&mut *tx).await?;
-            if let Some(target) = &target {
-                sqlx::query("UPDATE conversation_memory_items SET state='superseded',superseded_by=?,changed_at_sequence=?,revision=revision+1,updated_at=? WHERE id=? AND state='active'").bind(&id).bind(sequence).bind(&now).bind(target).execute(&mut *tx).await?;
-            }
-            sqlx::query("INSERT INTO conversation_memory_attributes(item_id,scope_kind,scope_key,valid_from,valid_until,verified_at) VALUES (?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET scope_kind=CASE WHEN ? THEN excluded.scope_kind ELSE scope_kind END,scope_key=CASE WHEN ? THEN excluded.scope_key ELSE scope_key END,valid_from=excluded.valid_from,valid_until=excluded.valid_until,verified_at=excluded.verified_at")
-                .bind(&id).bind(scope_kind).bind(scope_key).bind(valid_from).bind(valid_until).bind(None::<&str>).bind(r.scope.is_some()).bind(r.scope.is_some()).execute(&mut *tx).await?;
-        } else {
-            let id = target
-                .as_deref()
-                .ok_or_else(|| AppError::InvalidInput("Missing memory".into()))?;
-            sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
-                .bind(id)
-                .execute(&mut *tx)
+                let trimmed = validate_text(&text)?;
+                let (valid_from, valid_until) =
+                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                let (scope_kind, scope_key) = if explicit_scope {
+                    resolve_scope(&scope, &chat_pool)
+                } else {
+                    (None, None)
+                };
+                memory_ledger::remember_memory_tx(
+                    &mut tx,
+                    memory_ledger::RememberParams {
+                        conv_id: conversation_id,
+                        text: trimmed,
+                        kind: kind.as_str(),
+                        scope_kind,
+                        scope_key,
+                        valid_from: valid_from.as_deref(),
+                        valid_until: valid_until.as_deref(),
+                        verified_at: None,
+                        now: &now,
+                        operation: "user_remember",
+                        event_operation_id: None,
+                    },
+                )
                 .await?;
-            match r.action.as_str() {
-                "scope" => {
-                    sqlx::query("UPDATE conversation_memory_attributes SET scope_kind=?,scope_key=? WHERE item_id=?").bind(scope_kind).bind(scope_key).bind(id).execute(&mut *tx).await?;
-                }
-                "dates" => {
-                    sqlx::query("UPDATE conversation_memory_attributes SET valid_from=?,valid_until=? WHERE item_id=?").bind(valid_from).bind(valid_until).bind(id).execute(&mut *tx).await?;
-                }
-                "verify" => {
-                    sqlx::query(
-                        "UPDATE conversation_memory_attributes SET verified_at=? WHERE item_id=?",
-                    )
-                    .bind(&now)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                "forget" => {
-                    sqlx::query("UPDATE conversation_memory_items SET state='resolved',revision=revision+1,updated_at=? WHERE id=?")
-                        .bind(&now).bind(id).execute(&mut *tx).await?;
-                    sqlx::query("INSERT OR IGNORE INTO conversation_memory_suppressions(message_id,start_byte,end_byte,content_digest) SELECT message_id,start_byte,end_byte,content_digest FROM conversation_memory_evidence WHERE item_id=? AND purpose='assertion'")
-                        .bind(id).execute(&mut *tx).await?;
-                    sqlx::query("UPDATE conversation_memory_attributes SET forgotten=1,scope_kind='conversation',scope_key=NULL WHERE item_id=?").bind(id).execute(&mut *tx).await?;
-                }
-                _ => return Err(AppError::InvalidInput("Unknown memory action".into())),
+            }
+            KnowledgeCommand::Correct {
+                memory_id,
+                text,
+                valid_from,
+                valid_until,
+            } => {
+                let trimmed = validate_text(&text)?;
+                let (valid_from, valid_until) =
+                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                let owner =
+                    find_target_owner(&mut tx, &memory_id, true, conversation_id, &chat_pool)
+                        .await?;
+                memory_ledger::correct_memory_tx(
+                    &mut tx,
+                    memory_ledger::CorrectParams {
+                        write_conv_id: conversation_id,
+                        target_id: &memory_id,
+                        target_owner_conv_id: &owner,
+                        text: trimmed,
+                        scope_kind: None,
+                        scope_key: None,
+                        keep_target_scope_if_none: true,
+                        valid_from: valid_from.as_deref(),
+                        valid_until: valid_until.as_deref(),
+                        verified_at: None,
+                        now: &now,
+                        operation: "user_correct",
+                        event_operation_id: None,
+                    },
+                )
+                .await?;
+            }
+            KnowledgeCommand::SetScope { memory_id, scope } => {
+                let owner =
+                    find_target_owner(&mut tx, &memory_id, false, conversation_id, &chat_pool)
+                        .await?;
+                let (scope_kind, scope_key) = resolve_scope(&scope, &chat_pool);
+                memory_ledger::set_scope_tx(
+                    &mut tx,
+                    &memory_id,
+                    scope_kind,
+                    scope_key,
+                    &[conversation_id, owner.as_str()],
+                    &now,
+                    "user_scope",
+                    None,
+                )
+                .await?;
+            }
+            KnowledgeCommand::SetDates {
+                memory_id,
+                valid_from,
+                valid_until,
+            } => {
+                let (valid_from, valid_until) =
+                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                let owner =
+                    find_target_owner(&mut tx, &memory_id, false, conversation_id, &chat_pool)
+                        .await?;
+                memory_ledger::set_dates_tx(
+                    &mut tx,
+                    &memory_id,
+                    valid_from.as_deref(),
+                    valid_until.as_deref(),
+                    &[conversation_id, owner.as_str()],
+                    &now,
+                    "user_dates",
+                    None,
+                )
+                .await?;
+            }
+            KnowledgeCommand::Verify { memory_id } => {
+                let owner =
+                    find_target_owner(&mut tx, &memory_id, false, conversation_id, &chat_pool)
+                        .await?;
+                memory_ledger::verify_memory_tx(
+                    &mut tx,
+                    &memory_id,
+                    &[conversation_id, owner.as_str()],
+                    &now,
+                    "user_verify",
+                    None,
+                )
+                .await?;
+            }
+            KnowledgeCommand::Forget { memory_id } => {
+                let owner =
+                    find_target_owner(&mut tx, &memory_id, true, conversation_id, &chat_pool)
+                        .await?;
+                memory_ledger::forget_memory_tx(
+                    &mut tx,
+                    &memory_id,
+                    &[conversation_id, owner.as_str()],
+                    &now,
+                    "user_forget",
+                    None,
+                )
+                .await?;
+            }
+            KnowledgeCommand::List { .. } => {
+                return Err(AppError::InvalidInput("Unexpected list command".into()));
             }
         }
-        let affected: Vec<&str> = target
-            .iter()
-            .chain(changed.iter())
-            .map(String::as_str)
-            .collect();
-        let touched = std::collections::BTreeSet::from([&r.conversation_id, &source]);
-        for conversation in touched {
-            // Invalidate in-flight model commits. A user's edit cannot be overwritten
-            // by a patch extracted before the edit. The original watermark stays put.
-            sqlx::query("INSERT INTO conversation_memory_state(conversation_id,memory_revision) VALUES (?,1) ON CONFLICT(conversation_id) DO UPDATE SET memory_revision=memory_revision+1,updated_at=CURRENT_TIMESTAMP")
-                .bind(conversation).execute(&mut *tx).await?;
-            // An old prose summary can contain a corrected/forgotten value. It is
-            // regenerated by consolidation, never served as current after an edit.
-            if ["correct", "forget"].contains(&r.action.as_str()) {
-                sqlx::query("DELETE FROM conversation_summaries WHERE conversation_id=?")
-                    .bind(conversation)
-                    .execute(&mut *tx)
-                    .await?;
-            } else {
-                sqlx::query("UPDATE conversation_summaries SET memory_revision=(SELECT memory_revision FROM conversation_memory_state WHERE conversation_id=?) WHERE conversation_id=?").bind(conversation).bind(conversation).execute(&mut *tx).await?;
-            }
-            sqlx::query("INSERT INTO conversation_memory_events(id,conversation_id,operation_id,memory_revision,operation,item_ids) SELECT ?,?,?,memory_revision,?,? FROM conversation_memory_state WHERE conversation_id=?")
-                .bind(uuid::Uuid::new_v4().to_string()).bind(conversation).bind(uuid::Uuid::new_v4().to_string()).bind(format!("user_{}",r.action)).bind(serde_json::to_string(&affected)?).bind(conversation).execute(&mut *tx).await?;
-        }
-        let response =
-            Self::list_knowledge_on(&mut tx, &r.conversation_id, r.offset.unwrap_or(0), false)
-                .await?;
+
+        let response = Self::list_knowledge_on(&mut tx, conversation_id, offset, false).await?;
         tx.commit().await?;
         Ok(response)
     }

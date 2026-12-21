@@ -32,16 +32,16 @@ export function UtilityModelNotice() {
   // A failed check is worth hearing about again the next time it fails.
   let rememberDismissal = true;
   if (error || settings.error || readiness.error) {
-    message = 'Utility model availability could not be checked.';
+    message = 'Helper model availability could not be checked.';
     rememberDismissal = false;
   } else if (!utility) {
-    message = 'No utility model is set up, so document search uses basic query planning.';
+    message = 'Using basic document search. Add a helper model for smarter search.';
   } else if (utility.backend === 'ollama' || readiness.data === true) {
     return null;
   } else if (readiness.isPending) {
     return null;
   } else {
-    message = `${utility.model_name} is not fully downloaded or its file is missing. Document search uses basic query planning until it is ready.`;
+    message = `${utility.model_name} is missing or incomplete. Using basic document search.`;
   }
 
   if (dismissedMessage === message) return null;

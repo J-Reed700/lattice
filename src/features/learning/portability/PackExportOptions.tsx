@@ -24,14 +24,14 @@ export const packOptionsRequest = (value: PackExportOptionsValue): PackExportOpt
 export function PackExportOptions({ value, onChange }: { value: PackExportOptionsValue; onChange: (next: PackExportOptionsValue) => void }) {
   const set = (patch: Partial<PackExportOptionsValue>) => onChange({ ...value, ...patch });
   return <>
-    <p className="mt-3 rounded-lg border border-warning/20 bg-warning-muted/40 p-3 text-xs leading-5 text-warning-fg">Assessment answer keys are included in the pack so restored questions still work. They are not shown in normal app views, but anyone who can inspect the pack file can read them. Hidden practical evaluator files are excluded.</p>
+    <p className="mt-3 rounded-lg border border-warning/20 bg-warning-muted/40 p-3 text-xs leading-5 text-warning-fg">Includes assessment answer keys (readable inside the pack file). Hidden grading files are excluded.</p>
     <div className="mt-4 space-y-2">
       <div className="rounded-lg border border-border-subtle bg-bg p-3">
         <Checkbox
           checked={value.includeEvidence}
           onCheckedChange={(checked) => set({ includeEvidence: checked })}
           label="Include learner evidence"
-          description="Includes submitted responses, recall and review history, program tutor turns, workbench history, and Canvas documents. Restorable assessments include their model-authored answer keys; hidden evaluators remain out."
+          description="Includes your answers, review history, tutor chats, and Canvas pages."
         />
       </div>
       <div className="rounded-lg border border-border-subtle bg-bg p-3">
@@ -39,7 +39,7 @@ export function PackExportOptions({ value, onChange }: { value: PackExportOption
           checked={value.includePracticalArtifacts}
           onCheckedChange={(checked) => set({ includePracticalArtifacts: checked })}
           label="Include practical work artifacts"
-          description="Includes authored activities and saved learner files; hidden evaluator files remain out."
+          description="Includes exercises and your saved files."
         />
       </div>
       <div className="rounded-lg border border-border-subtle bg-bg p-3">
@@ -58,8 +58,8 @@ export function PackExportOptions({ value, onChange }: { value: PackExportOption
             label="I confirm that full source bodies in this pack may be redistributed."
           />
         </div>
-        : <p className="px-1 text-xs leading-5 text-text-muted">Without full source text, the other computer gets excerpts only; web references can be refreshed there.</p>}
-      <p className="rounded-lg border border-border-subtle bg-surface-sunken p-3 text-xs leading-5 text-text-muted">The privacy manifest records whether answer keys, hidden evaluators, learner evidence, practical artifacts, and full source bodies are included. Credentials and Lattice chat outside this program are excluded.</p>
+        : <p className="px-1 text-xs leading-5 text-text-muted">Without full source text, only excerpts are included.</p>}
+      <p className="rounded-lg border border-border-subtle bg-surface-sunken p-3 text-xs leading-5 text-text-muted">Credentials and chats outside this course are never exported.</p>
     </div>
   </>;
 }

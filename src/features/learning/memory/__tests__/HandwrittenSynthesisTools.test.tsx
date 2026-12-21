@@ -148,7 +148,7 @@ describe('HandwrittenSynthesisTools UI', () => {
     await user.click(toggleButton);
 
     expect(toggleButton).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/Write key takeaways down by hand instead of typing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Write key takeaways by hand with a stylus/i)).toBeInTheDocument();
 
     // Select blue color
     const blueButton = screen.getByTitle('Blue');

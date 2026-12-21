@@ -32,25 +32,25 @@ function howChecked(verdict: ClaimVerdict): string {
   if (verdict.verdict === 'unverified') {
     switch (verdict.unverifiedReason) {
       case 'no_text':
-        return 'The cited page has no saved text to check against';
+        return 'No saved text on this page to check';
       case 'judge_failed':
-        return 'The checking model gave no usable answer for this sentence';
+        return 'Couldn’t check this sentence';
       case 'low_confidence': {
         const sure = verdict.confidence != null
           ? ` (${Math.round(verdict.confidence * 100)}% sure)`
           : '';
-        return `The checker read the passage but was not confident enough to mark this as a finding${sure}`;
+        return `Checked, but not confident enough to call${sure}`;
       }
       default:
-        return 'Nothing read the cited passage against this sentence';
+        return 'Not checked against the source';
     }
   }
-  if (verdict.method === 'quote') return 'The quoted words were looked for in the passage';
+  if (verdict.method === 'quote') return 'Checked against the quoted words';
   if (verdict.method === 'judge') {
     const sure = verdict.confidence != null ? ` · ${Math.round(verdict.confidence * 100)}% sure` : '';
-    return `The model read the passage against this sentence${sure}`;
+    return `Checked against the source passage${sure}`;
   }
-  return 'Matched on shared wording, not read for meaning';
+  return 'Matched by wording only';
 }
 
 /**

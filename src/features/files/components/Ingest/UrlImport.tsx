@@ -153,7 +153,7 @@ export const UrlImport: React.FC<UrlImportProps> = ({ onImport, onImportComplete
         <div className="min-w-0">
           <h2 className="font-sans text-md font-semibold tracking-[-0.02em] text-text-primary">Save a web page</h2>
           <p className="mt-0.5 text-sm leading-relaxed text-text-secondary">
-            Paste a link to archive a clean, offline-readable copy and index it for search and chat.
+            Save a clean offline copy for search and chat.
           </p>
         </div>
       </div>

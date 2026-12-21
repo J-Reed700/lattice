@@ -282,7 +282,7 @@ describe('VoiceSession', () => {
     const { session, failures, phases } = setup({ openMic: async () => { throw new MicError('denied'); } });
     await session.start();
     expect(failures[0][0]).toBe("Couldn't use the microphone");
-    expect(failures[0][1]).toMatch(/Privacy & security/);
+    expect(failures[0][1]).toMatch(/system privacy settings/);
     expect(last(phases)).toBe('off');
   });
 

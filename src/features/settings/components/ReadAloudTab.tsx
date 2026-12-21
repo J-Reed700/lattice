@@ -148,7 +148,7 @@ export function ReadAloudTab() {
     <>
       <PageHeader
         title="Voice"
-        description="On-device speech synthesis for reading aloud and Whisper transcription for voice input."
+        description="Local voices for reading aloud and microphone dictation."
       />
 
       <SettingsSection title="Voice model">
@@ -168,8 +168,8 @@ export function ReadAloudTab() {
               statusFetched={isFetchedAfterMount}
               refreshStatus={refetch}
               bytes={speech.downloadBytes}
-              removeConsequence="Read aloud stops working until you download this voice model again. The expanded voice pack also depends on it."
-              hint={`${formatBytes(speech.downloadBytes)} download, runs offline. ${speech.license} license.`}
+              removeConsequence="Read aloud stops working until you download this voice model again."
+              hint={`${formatBytes(speech.downloadBytes)} download · runs offline (${speech.license})`}
             />
             <DownloadRow
               modelId={speech.voicePack.modelId}
@@ -178,12 +178,12 @@ export function ReadAloudTab() {
               statusFetched={isFetchedAfterMount}
               refreshStatus={refetch}
               bytes={speech.voicePack.downloadBytes}
-              removeConsequence="Removes American English and British male voices; the default British female voices remain."
-              hint={`Adds American English and British male voices (${formatBytes(speech.voicePack.downloadBytes)} additional download; ${speech.modelName} is reused).`}
+              removeConsequence="Removes American English and British male voices; default voices remain."
+              hint={`American English and British male voices (${formatBytes(speech.voicePack.downloadBytes)} download).`}
             />
           </>
         ) : (
-          <SettingsRow label="Kokoro" hint="Checking on-device speech model availability.">
+          <SettingsRow label="Kokoro" hint="Checking voice model availability.">
             <span className="text-xs text-text-muted">Checking…</span>
           </SettingsRow>
         )}
@@ -191,7 +191,7 @@ export function ReadAloudTab() {
 
       <SettingsSection
         title="Speaking voice"
-        description="Quality grades (A–F) reflect the amount and clarity of each voice's training audio."
+        description="Grades (A–F) reflect voice clarity."
       >
         <div role="radiogroup" aria-label="Voice">
           {speech &&
@@ -286,7 +286,7 @@ export function ReadAloudTab() {
       <SettingsSection title="Pace">
         <SettingsRow
           label="Speed"
-          hint="How fast the voice reads. 1× is its natural pace."
+          hint="Default is 1×."
           htmlFor="speech-speed"
         >
           <div className="w-32">

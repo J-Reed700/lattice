@@ -289,8 +289,8 @@ export function ResetSettingsDialog({
       isOpen={isOpen}
       variant="warning"
       title="Reset all settings?"
-      message="This will restore all settings to their default values. Your documents will not be affected."
-      details="You may need to restart the application for all changes to take effect."
+      message="Restores all settings to defaults. Your documents won't be affected."
+      details="Restart Lattice if some changes don't apply right away."
       confirmLabel="Reset"
       onConfirm={onConfirm}
       onCancel={onCancel}

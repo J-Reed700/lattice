@@ -100,6 +100,14 @@ impl SearchModule {
         &self.search.hybrid_search_use_case
     }
 
+    /// Factory constructing the library's hybrid search orchestrator over
+    /// caller-supplied scoped stores without exposing `features::search`.
+    pub fn hybrid_search_factory(
+        &self,
+    ) -> Arc<dyn lattice_core::application::ports::hybrid_search::HybridSearchFactory> {
+        Arc::new(crate::features::search::trait_def::HybridSearchUseCaseFactory)
+    }
+
     /// The reranker the hybrid search orders its shortlist with.
     pub fn reranker(&self) -> &Arc<crate::features::search::engine::llama_reranker::LlamaReranker> {
         &self.search.reranker

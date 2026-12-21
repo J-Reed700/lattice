@@ -601,6 +601,14 @@ fn main() {
                 ]),
             )
             .plugin(
+                "hub",
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "hub_list_proposals",
+                    "hub_accept_proposal",
+                    "hub_reject_proposal",
+                ]),
+            )
+            .plugin(
                 "learning",
                 tauri_build::InlinedPlugin::new().commands(&[
                     "get_learning_plan",

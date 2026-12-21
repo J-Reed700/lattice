@@ -112,7 +112,7 @@
     "katex": "^0.18.10",
     "lowlight": "^3.3.0",
     "lucide-react": "^0.553.0",
-    "mammoth": "^1.11.0",
+    "mammoth": "^1.12.3",
     "mermaid": "11.17.2",
     "react": "^19.2.8",
     "react-day-picker": "^9.11.1",
@@ -176,6 +176,7 @@
     "readdir-glob": {
       "minimatch": "^11.0.13"
     },
-    "css-what": "^8.1.0"
+    "css-what": "^8.1.0",
+    "parse5": "^8.1.1"
   }
 }

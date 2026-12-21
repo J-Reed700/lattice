@@ -54,19 +54,22 @@ pub async fn build_job(
         Arc::new(move |text: &str| llm.count_tokens(text))
     };
 
-    Ok(Some(CompactionJob::with_slots(
-        runtime.conversation_memory(),
-        utility_llm,
-        count_tokens,
-        CompactionConfig {
-            summary_token_budget: summary_pool_for(&continuation_llm),
-            keep_recent_messages: keep_recent_messages
-                .unwrap_or(KEEP_RECENT_DEFAULT)
-                .max(KEEP_RECENT_MIN) as usize,
-            ..Default::default()
-        },
-        runtime.compaction_slots(),
-    )))
+    Ok(Some(
+        CompactionJob::with_slots(
+            runtime.conversation_memory(),
+            utility_llm,
+            count_tokens,
+            CompactionConfig {
+                summary_token_budget: summary_pool_for(&continuation_llm),
+                keep_recent_messages: keep_recent_messages
+                    .unwrap_or(KEEP_RECENT_DEFAULT)
+                    .max(KEEP_RECENT_MIN) as usize,
+                ..Default::default()
+            },
+            runtime.compaction_slots(),
+        )
+        .with_spoke_trigger(runtime.hub_spoke_trigger()),
+    ))
 }
 
 /// The summary pool for a model, from the same allocation the context

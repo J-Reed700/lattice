@@ -21,8 +21,8 @@ export function RelatedSourceOptions({ value, onChange, disabled }: Props) {
         <Checkbox
           checked={Boolean(value)}
           disabled={disabled}
-          label="These files belong to the same book, manual, or source"
-          description="Shared context helps search understand each passage. Spaces and collections control where you organize and use the files."
+          label="Group as one book, manual, or source"
+          description="Links chapters together so search keeps shared context."
           onCheckedChange={(checked) =>
             onChange(
               checked
@@ -108,7 +108,7 @@ export function RelatedSourceOptions({ value, onChange, disabled }: Props) {
               </Select>
             </div>
             <p className="text-xs text-text-muted">
-              PDF page boundaries are kept in both modes. Source text stays separate from your description so citations point to the file.
+              Citations always point to the original PDF pages.
             </p>
           </div>
         )}

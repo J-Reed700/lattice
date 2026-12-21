@@ -6,8 +6,8 @@ import { makeAppSettings } from '@/tests/fixtures/appSettings';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 describe('role descriptors', () => {
-  it('says what the Verifier audits in statements, not claims', () => {
-    expect(roleDescriptor('verifier').hint).toBe('Audits every statement of a lesson against its cited passages before it publishes.');
+  it('describes what the Verifier role checks concisely', () => {
+    expect(roleDescriptor('verifier').hint).toBe('Checks lessons against their cited sources.');
   });
 });
 

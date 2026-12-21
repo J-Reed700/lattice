@@ -59,6 +59,7 @@ impl BranchRepository {
         new_title: Option<&str>,
         mode: BranchMode<'_>,
     ) -> Result<(String, u32)> {
+        super::conversations::reject_internal_conversation(conversation_id)?;
         let mut tx = self
             .repository
             .db

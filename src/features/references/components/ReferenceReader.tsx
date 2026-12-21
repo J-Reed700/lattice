@@ -74,8 +74,8 @@ export function ReferenceReader({
         <EmptyState
           className="flex-1"
           icon={<Bookmark strokeWidth={1.65} />}
-          title="Your reference shelf."
-          description="Messages you bookmark in Chat and passages you save while reading collect here."
+          title="Saved references"
+          description="Bookmarked messages and saved passages appear here."
           asPageHeading
         />
       </main>

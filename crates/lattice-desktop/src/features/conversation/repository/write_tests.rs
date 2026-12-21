@@ -497,3 +497,84 @@ async fn internal_library_snapshots_conversation_is_hidden_and_immutable() {
             .unwrap();
     assert!(still_exists);
 }
+
+#[tokio::test]
+async fn hub_inbox_conversation_is_hidden_and_undeletable() {
+    let (_directory, pool, repo) = open().await;
+    let inbox = "hub_inbox:space_general";
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO conversations (id, title, space_id, created_at, updated_at) \
+             VALUES ('{inbox}', 'Memory Hub Inbox (space_general)', 'space_general', '2026-10-13T00:00:00Z', '2026-10-13T00:00:00Z')"
+        ),
+    )
+    .await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO conversation_memory_items (id, conversation_id, kind, label, created_at_sequence, changed_at_sequence, created_at, updated_at) \
+             VALUES ('mem-inbox-1', '{inbox}', 'user_fact', 'Owner prefers concise answers', 1, 1, '2026-10-13T00:00:00Z', '2026-10-13T00:00:00Z')"
+        ),
+    )
+    .await;
+    let real = repo.create("Visible Chat", None).await.unwrap();
+
+    let listed = repo.find_all(None, None).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, real.id);
+    assert_eq!(repo.count().await.unwrap(), 1);
+    assert!(repo.find_by_id(inbox).await.unwrap().is_none());
+    assert!(repo.find_aggregate_by_id(inbox).await.unwrap().is_none());
+    assert!(!repo.exists(inbox).await.unwrap());
+
+    let explorer = repo
+        .list_conversations_explorer(ListConversationsExplorerQueryDto {
+            space_id: None,
+            program_id: None,
+            query: None,
+            saved_only: None,
+            bookmarked_only: None,
+            pinned_only: None,
+            has_message_bookmarks: None,
+            include_archived: Some(true),
+            limit: Some(50),
+            offset: Some(0),
+        })
+        .await
+        .unwrap();
+    assert_eq!(explorer.conversations.len(), 1);
+    assert_eq!(explorer.conversations[0].id, real.id.to_string());
+
+    assert!(matches!(
+        repo.delete(inbox).await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        repo.update_title(inbox, "Renamed").await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        repo.move_conversation_to_space(MoveConversationToSpaceRequestDto {
+            conversation_id: inbox.into(),
+            space_id: "space_general".into(),
+        })
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let still_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?)")
+            .bind(inbox)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let memory_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_memory_items WHERE id = ?)")
+            .bind("mem-inbox-1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(still_exists);
+    assert!(memory_exists);
+}

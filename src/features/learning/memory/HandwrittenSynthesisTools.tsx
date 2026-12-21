@@ -448,7 +448,7 @@ export function HandwrittenSynthesisTools({
         {isOpen && (
           <div className="mt-3">
             <p className="mb-3 text-xs leading-5 text-text-secondary">
-              Write key takeaways down by hand instead of typing. Handwriting engages motor-perceptual memory and forces synthesis. Use a stylus, Apple Pencil, trackpad, or mouse.
+              Write key takeaways by hand with a stylus, Apple Pencil, trackpad, or mouse.
             </p>
 
             {/* Toolbar */}

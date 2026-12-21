@@ -45,8 +45,7 @@ export function RestoreSecretDialog({
         <DialogHeader>
           <DialogTitle>Unlock this backup</DialogTitle>
           <DialogDescription>
-            This backup was made on another computer, so Lattice needs the secret it was
-            encrypted with.
+            Enter the passphrase or 24-word recovery code for this backup.
           </DialogDescription>
         </DialogHeader>
 
@@ -128,8 +127,7 @@ export function PassphraseDialog({
             {hasPassphrase ? 'Change passphrase' : 'Set a passphrase'}
           </DialogTitle>
           <DialogDescription>
-            A passphrase is a shorter thing to remember than the 24-word recovery code. Lattice
-            cannot reset it — the recovery code is what gets you back in.
+            Easier to type than 24 words. Lattice cannot reset it; your recovery code always works.
           </DialogDescription>
         </DialogHeader>
 

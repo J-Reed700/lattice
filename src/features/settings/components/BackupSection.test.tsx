@@ -304,7 +304,7 @@ describe('BackupSection', () => {
 
     expect(screen.getByText('Restore this backup?')).toBeInTheDocument();
     expect(
-      screen.getByText(/This replaces your current library with the backup from Sep 6, 2026 at/),
+      screen.getByText(/Replaces your current library with the backup from Sep 6, 2026 at/),
     ).toBeInTheDocument();
 
     const confirmButton = screen.getByRole('button', { name: 'Restore' });
@@ -485,7 +485,7 @@ describe('BackupSection', () => {
 
       await user.click(await screen.findByRole('button', { name: 'Restore from file' }));
 
-      expect(await screen.findByText(/still only in iCloud Drive/)).toBeInTheDocument();
+      expect(await screen.findByText(/still in iCloud Drive/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     });
 
@@ -508,7 +508,7 @@ describe('BackupSection', () => {
       renderSection();
 
       expect(
-        await screen.findByText(/Your Lattice database itself is inside OneDrive/),
+        await screen.findByText(/Your Lattice data folder is inside OneDrive/),
       ).toBeInTheDocument();
     });
   });
@@ -580,7 +580,7 @@ describe('BackupSection', () => {
       mockRestoreArchive.mockResolvedValue({ ok: true, data: restoreResult({ outcome: 'not_hydrated', message: null }) });
       renderSection();
       await user.click(await screen.findByRole('button', { name: 'Restore from file' }));
-      expect(await screen.findByText(/hasn't been downloaded to this computer yet\. Download it in your cloud folder/)).toBeInTheDocument();
+      expect(await screen.findByText(/not downloaded yet\. Download it in your cloud folder/)).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(mockRestoreArchive).toHaveBeenCalledTimes(2));
       expect(mockRestoreArchive).toHaveBeenLastCalledWith(null);

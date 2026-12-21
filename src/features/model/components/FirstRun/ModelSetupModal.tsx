@@ -192,8 +192,8 @@ export function ModelSetupModal({
           <DialogTitle>Set up AI</DialogTitle>
           <DialogDescription>
             {useKey
-              ? 'Use your own API key for chats and courses. Nothing is downloaded.'
-              : 'Pick a chat model that fits this computer. Lattice adds an embedding model. Both download once and run on this machine.'}
+              ? 'Use your own API key — nothing is downloaded.'
+              : 'Pick a local chat model for this computer. A search model is included.'}
           </DialogDescription>
         </DialogHeader>
 

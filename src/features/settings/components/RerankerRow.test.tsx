@@ -68,7 +68,7 @@ afterEach(() => vi.useRealTimers());
 describe('RerankerRow', () => {
   it('shows the hint and a Remove button once the reranker is installed', async () => {
     setup({ rerankerStatus: async () => ({ ok: true, data: status(true) }) });
-    expect(await screen.findByText(/A cross-encoder rescores the shortlist/)).toBeInTheDocument();
+    expect(await screen.findByText(/Re-scores search results for better relevance/)).toBeInTheDocument();
     expect(await screen.findByText('Downloaded')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove the reranker' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Download/ })).toBeNull();
@@ -153,7 +153,7 @@ describe('RerankerRow', () => {
     const { api, user } = setup();
     const button = await downloadButton();
     await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.getByText(/not being reranked/)).toBeInTheDocument();
+    expect(screen.getByText(/Download once to improve search result ranking/)).toBeInTheDocument();
 
     await user.click(button);
     expect(api.downloadReranker).toHaveBeenCalledTimes(1);
@@ -175,7 +175,7 @@ describe('RerankerRow', () => {
   ])('follows a %s download from the shared list', async (state, text) => {
     setup({ downloads: async () => ({ ok: true, data: [listed(state)] }) });
     expect(await screen.findByRole('status', { name: 'Downloading the reranker' })).toHaveTextContent(text);
-    expect(screen.getByText('Reranking turns on when the download finishes.')).toBeInTheDocument();
+    expect(screen.getByText('Turns on automatically once downloaded.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Download/ })).toBeNull();
   });
 
@@ -193,7 +193,7 @@ describe('RerankerRow', () => {
 
   it('says why the last attempt failed, and offers the download again', async () => {
     setup({ downloads: async () => ({ ok: true, data: [listed('error', { error_message: 'Couldn’t reach the download host.' })] }) });
-    expect(await screen.findByText("Couldn't download the reranker: Couldn’t reach the download host.")).toBeInTheDocument();
+    expect(await screen.findByText('Download failed: Couldn’t reach the download host.')).toBeInTheDocument();
     expect(await downloadButton()).toBeInTheDocument();
   });
 
@@ -231,7 +231,7 @@ describe('RerankerRow', () => {
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     await waitFor(() => expect(useToastStore.getState().toasts.map((t) => t.title)).toContain('Already downloaded'));
-    expect(await screen.findByText(/A cross-encoder rescores the shortlist/)).toBeInTheDocument();
+    expect(await screen.findByText(/Re-scores search results for better relevance/)).toBeInTheDocument();
   });
 
   describe('finishing', () => {
@@ -248,7 +248,7 @@ describe('RerankerRow', () => {
       const { api } = setup({ downloads: async () => ({ ok: true, data: [finished(58)] }) });
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByRole('status', { name: 'Downloading the reranker' })).toHaveTextContent('Finishing…');
-      expect(screen.getByText('Reranking turns on when the download finishes.')).toBeInTheDocument();
+      expect(screen.getByText('Turns on automatically once downloaded.')).toBeInTheDocument();
 
       const before = vi.mocked(api.getRerankerStatus).mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });

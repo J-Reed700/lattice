@@ -261,17 +261,11 @@ export function EntryList({
               Conversations{entries.length > 0 ? <span className="tabular-nums text-text-muted">{entries.length}</span> : null}
             </h3>
             <NewConversationButton onNewEntry={onNewEntry}>
-              <IconButton label="Ask something in Chat, filed under this journal">
+              <IconButton label="Start a chat in this journal">
                 <Plus />
               </IconButton>
             </NewConversationButton>
           </div>
-          {/* An empty list explains itself below. */}
-          {entries.length > 0 ? (
-            <p className="px-4 pb-2 text-xs leading-snug text-text-muted">
-              Chats with your library, filed here. Pick one to read it beside your page.
-            </p>
-          ) : null}
           {/* Finding tools only once there is something to find. */}
           {entries.length > 0 || search.trim() || filter !== 'all' ? (
             <div className="space-y-2 px-4 pb-1">
@@ -290,7 +284,7 @@ export function EntryList({
         ) : entries.length === 0 ? (
           <div className="px-4 py-8">
             <p className="text-sm font-medium text-text-secondary">{search.trim() || filter !== 'all' ? 'No matching conversations' : 'No conversations yet'}</p>
-            <p className="mt-2 text-xs leading-relaxed text-text-tertiary">{search.trim() || filter !== 'all' ? 'Try another search or view them all.' : 'Ask your library a question in Chat and it is filed here, ready to read beside a page.'}</p>
+            <p className="mt-2 text-xs leading-relaxed text-text-tertiary">{search.trim() || filter !== 'all' ? 'Try another search or view them all.' : 'Conversations started from this journal appear here.'}</p>
             {search.trim() || filter !== 'all' ? (
               <Button
                 type="button"
