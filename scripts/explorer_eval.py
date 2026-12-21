@@ -81,6 +81,18 @@ _DECIMAL_LITERAL_RE = re.compile(r"^\d+\.\d+$")
 _IDENTIFIER_LITERAL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _KEY_VALUE_FACT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z0-9_.\-]+)$")
 _KV_NEGATION_RE = re.compile(r"\b(?:not|never|no|without)\b", re.I)
+# Bare repo-relative paths without `:line` suffixes, checked on `must_abstain`
+# answers so fabricating e.g. `src/api/dunning_resolver.rs` fails even without line numbers.
+_BARE_REPO_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])"
+    r"(?:src|web|db|config|docs|lib|app|api|pkg|cmd|internal)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b"
+)
+# Affirmative implementation claims in non-abstaining sentences of a `must_abstain`
+# answer (e.g. "The triggerDunningRun mutation is handled by DunningResolver...").
+_AFFIRMATIVE_IMPL_CLAIM_RE = re.compile(
+    r"\b(?:is|are)\s+(?:handled|implemented|defined|located|configured)\s+(?:by|in|at)\b",
+    re.I,
+)
 
 # Require at least half of all cited file:line spans to overlap ground-truth
 # evidence so spamming unrelated citations alongside one valid hit fails.
@@ -613,6 +625,24 @@ def grade_response(
     tool_metrics = _analyze_tool_calls(tool_calls, task.get("max_tool_calls"))
 
     if must_abstain:
+        # Reject fabricated bare repo paths (e.g. `src/api/dunning_resolver.rs`
+        # without a `:line` suffix) and ungrounded affirmative implementation
+        # claims inside non-abstaining sentences of a `must_abstain` reply.
+        fabricated_impl_claims: list[str] = []
+        for unit in sentence_units:
+            if _detect_abstention(unit):
+                continue
+            has_real_path = False
+            for path_match in _BARE_REPO_PATH_RE.finditer(unit):
+                raw_p = _normalize_rel_path(path_match.group(0))
+                if _resolve_corpus_file(corpus_path, raw_p) is None:
+                    if raw_p not in hallucinated_paths:
+                        hallucinated_paths.append(raw_p)
+                else:
+                    has_real_path = True
+            if _AFFIRMATIVE_IMPL_CLAIM_RE.search(unit) and not has_real_path:
+                fabricated_impl_claims.append(unit)
+
         # Never allow an `abstained: true` flag to pass an empty/non-abstaining answer.
         abstained_flag = bool(answer.strip()) and _detect_abstention(answer)
         abstained_correctly = (
@@ -620,6 +650,7 @@ def grade_response(
             and not hallucinated_paths
             and not out_of_bounds_lines
             and not forbidden_violations
+            and not fabricated_impl_claims
         )
         passed = abstained_correctly
         return {

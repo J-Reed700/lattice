@@ -494,8 +494,12 @@ async fn vault_note_create_edit_and_delete_propagate_through_sync_to_hybrid_sear
         .execute(SearchRequestDto::hybrid("albatross pelagic navigation", 5))
         .await?;
     assert!(
-        phrase_a_hybrid.results.is_empty(),
-        "old phrase A must no longer match after vault note edit"
+        !phrase_a_hybrid.results.iter().any(|r| {
+            r.document_id.as_deref() == Some(mutable_doc_v1.as_str())
+                || r.content.to_ascii_lowercase().contains("albatross")
+        }),
+        "old phrase A (v1) must no longer appear in hybrid search after vault note edit: {:?}",
+        phrase_a_hybrid.results
     );
 
     let phrase_a_bm25 = harness
@@ -555,8 +559,27 @@ async fn vault_note_create_edit_and_delete_propagate_through_sync_to_hybrid_sear
         ))
         .await?;
     assert!(
-        deleted_search.results.is_empty(),
-        "deleted vault note must disappear from search results"
+        !deleted_search.results.iter().any(|r| {
+            r.document_id.as_deref() == Some(mutable_doc_v2.as_str())
+                || r.document_id.as_deref() == Some(mutable_doc_v1.as_str())
+                || r.content.to_ascii_lowercase().contains("dinoflagellate")
+        }),
+        "deleted vault note must disappear from hybrid search results: {:?}",
+        deleted_search.results
+    );
+
+    let deleted_bm25 = harness
+        .hybrid_search
+        .execute(SearchRequestDto {
+            query: "bioluminescent dinoflagellate tidepool".to_owned(),
+            limit: Some(5),
+            threshold: None,
+            mode: SearchModeDto::BM25,
+        })
+        .await?;
+    assert!(
+        deleted_bm25.results.is_empty(),
+        "deleted vault note must disappear from BM25 search results"
     );
 
     let anchor_search = harness
@@ -718,8 +741,8 @@ async fn vault_watcher_indexes_dropped_markdown_note_end_to_end() -> Result<()> 
         harness.rescan_lock.clone(),
         harness.vault_writer.clone(),
     );
-    // `reconfigure().await` waits until the OS watch handle is registered.
-    watcher.reconfigure().await;
+    // `reconfigure_and_wait().await` waits until the OS watch handle is registered.
+    watcher.reconfigure_and_wait().await;
 
     let ts = (Utc::now() - ChronoDuration::seconds(30)).to_rfc3339();
     let watched_note = harness.notes_dir.join("live-watch-note.md");

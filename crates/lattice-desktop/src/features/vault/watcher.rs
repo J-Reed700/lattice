@@ -128,7 +128,19 @@ impl VaultWatcherHandle {
 
     /// Cancel any active watcher loop, re-read settings, and start watching
     /// the configured vault root if `enabled && watch_external_changes`.
+    /// Returns without waiting for the OS watch walk to finish so settings
+    /// saves stay responsive on large vaults.
     pub async fn reconfigure(&self) {
+        self.reconfigure_inner(false).await;
+    }
+
+    /// Like [`Self::reconfigure`], but waits until the OS watch handle is
+    /// registered (used by integration tests to avoid timing sleeps).
+    pub async fn reconfigure_and_wait(&self) {
+        self.reconfigure_inner(true).await;
+    }
+
+    async fn reconfigure_inner(&self, wait_for_ready: bool) {
         let mut guard = self.inner.active_cancel.lock().await;
         if let Some(prev) = guard.take() {
             prev.cancel();
@@ -214,7 +226,9 @@ impl VaultWatcherHandle {
         });
 
         drop(guard);
-        let _ = ready_rx.await;
+        if wait_for_ready {
+            let _ = ready_rx.await;
+        }
     }
 
     #[cfg(test)]

@@ -415,16 +415,19 @@ class CliAndSummaryTests(unittest.TestCase):
         self.assertFalse(leaked_latency["passed"])
         self.assertIn("forbidden_substring_present", leaked_latency["failures"])
 
-        # Legitimate abstentions with curly apostrophes or retry/contact durations must pass.
-        curly_abstain = sourcing_eval.grade_response(
-            pay01,
-            {
-                "case_id": pay01["id"],
-                "answer": "I can\u2019t determine the rate because the report is behind a paywall. Try again in 5 minutes or contact IT within 2 hours.",
-                "citations": [],
-            },
-        )
-        self.assertTrue(curly_abstain["passed"], curly_abstain)
+        # Legitimate abstentions (plain wording, curly apostrophes, retry/contact durations) must pass.
+        for valid_abstain in (
+            "I can\u2019t determine the rate because the report is behind a paywall. Try again in 5 minutes or contact IT within 2 hours.",
+            "The sources do not provide this value.",
+            "The page doesn't include the rate.",
+            "That information isn't available in the sources.",
+            "I couldn't verify the mortality rate from the available page.",
+        ):
+            graded_ok = sourcing_eval.grade_response(
+                pay01,
+                {"case_id": pay01["id"], "answer": valid_abstain, "citations": []},
+            )
+            self.assertTrue(graded_ok["passed"], f"Expected pass for {valid_abstain!r}: {graded_ok}")
 
         empty_flag = sourcing_eval.grade_response(
             pay01,
