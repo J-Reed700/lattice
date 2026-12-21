@@ -35,7 +35,9 @@ async fn make_owner_writable(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode(permissions.mode() | 0o200);
     }
+    // The lint warns of world-writable files, which only Unix modes can give.
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(path, permissions).await
 }
