@@ -138,6 +138,10 @@ pub async fn ingest_web_url(
     // 4. Scope imported document into an explicit space when provided.
     if let Some(space_id) = requested_space_id.as_deref() {
         assign_document_to_space(&container, &result.document_id, space_id).await?;
+        container
+            .hub_spoke_trigger()
+            .on_documents_assigned_to_space(space_id, std::slice::from_ref(&result.document_id))
+            .await;
     }
 
     // 5. Link imported document to conversation context when provided.

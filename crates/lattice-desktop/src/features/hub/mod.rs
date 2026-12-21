@@ -22,6 +22,7 @@ pub mod scope;
 pub mod search_adapter;
 pub mod source_reader;
 pub mod spoke_client;
+mod spoke_client_wire;
 pub mod spoke_trigger;
 pub mod uplink;
 
@@ -29,6 +30,8 @@ pub mod uplink;
 mod proposal_tests;
 #[cfg(test)]
 mod pull_sync_tests;
+#[cfg(test)]
+mod round2_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -165,6 +165,7 @@ fn build_hub(
     }
     let audit = BatchedAuditLog::start(database.clone());
     let hub = Hub::builder(
+        instance_id.clone(),
         ReadPorts {
             search: Arc::new(EmptyPassageSearch),
             reader: Arc::new(HubSourceReader::new(
@@ -172,12 +173,11 @@ fn build_hub(
                 Sensitivity::Personal,
                 instance_id.clone(),
             )),
-            recall: Arc::new(HubMemoryRecall::new(database, instance_id.clone())),
+            recall: Arc::new(HubMemoryRecall::new(database, instance_id)),
         },
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
     )
     .settings(HubSettings::default())
-    .instance_id(instance_id)
     .with_uplink(UplinkPorts {
         staging: Arc::new(staging.clone()) as Arc<dyn BlobStaging>,
         ingestor: Arc::new(ingestor) as Arc<dyn Ingestor>,
@@ -548,6 +548,7 @@ async fn durable_hub_uplink_job_runs_on_job_runtime() {
             hub_url: Some(format!("http://{addr}")),
             credential_ref: None,
             memory_forwarding: spoke_store::MemoryForwarding::Off,
+            allow_insecure_http: false,
         },
     )
     .await

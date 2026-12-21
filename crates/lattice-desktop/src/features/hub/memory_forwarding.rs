@@ -6,6 +6,7 @@ use crate::features::hub::scope::parse_timestamp;
 use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
 use crate::features::hub::uplink::SpokeTokenProvider;
 use async_trait::async_trait;
+use lattice_core::domain::conversation::memory::{effective_shareable_scope, ShareableMemoryScope};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{
@@ -13,24 +14,48 @@ use lattice_core::shared::runtime::jobs::{
     RecoveryPolicy,
 };
 use lattice_hub::domain::{
-    FactKind, FactScope, InstanceId, OperationId, ProposeRequest, Validity, VaultId,
+    FactKind, FactScope, InstanceId, MemoryId, OperationId, ProposeRequest, ReviseRequest,
+    RevisionAction, Validity, VaultId,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use std::sync::Arc;
 use url::Url;
+use uuid::Uuid;
 
 /// Durable job kind identifier registered on `JobRuntime`.
 pub const HUB_MEMORY_FORWARD_JOB_KIND: &str = "hub.memory_forward";
+
+/// Action carried by a `hub.memory_forward` job payload.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MemoryForwardAction {
+    /// Forward a newly committed local memory via `tools/call` `remember`.
+    #[default]
+    Remember,
+    /// Forward a correction, forget, or verification on a linked hub memory via
+    /// `tools/call` `revise`.
+    Revise {
+        target_remote_memory_id: String,
+        revision: RevisionAction,
+    },
+}
 
 /// Payload persisted in the `jobs` table for a single `hub.memory_forward` item.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryForwardJobPayload {
     pub memory_item_id: String,
+    #[serde(default)]
+    pub action: MemoryForwardAction,
+    /// Per-event idempotency nonce captured at enqueue time so job retries stay
+    /// idempotent while repeated `Verify`/`Forget` edits queue fresh hub proposals.
+    #[serde(default)]
+    pub revision_nonce: Option<String>,
 }
 
-/// Durable job handler forwarding spoke memories to the hub's `remember` tool.
+/// Durable job handler forwarding spoke memories to the hub's `remember` and
+/// `revise` tools.
 pub struct HubMemoryForwardJobHandler {
     database: Database,
     instance_id: InstanceId,
@@ -56,6 +81,163 @@ impl HubMemoryForwardJobHandler {
             kind: HUB_MEMORY_FORWARD_JOB_KIND.to_owned(),
             handler: self,
             config: JobKindConfig::new(RecoveryPolicy::Requeue).exclusive_per_subject(),
+        }
+    }
+
+    async fn run_remember(
+        &self,
+        context: &JobContext,
+        client: &SpokeHttpClient,
+        memory_item_id: &str,
+    ) -> Result<JobOutcome> {
+        let Some(item) =
+            spoke_store::load_memory_item_for_forwarding(&self.database, memory_item_id).await?
+        else {
+            return Ok(JobOutcome::Failed {
+                code: "memory_not_found".to_owned(),
+                message: format!("Memory item {memory_item_id} no longer exists"),
+            });
+        };
+        if item.forgotten || item.state != "active" {
+            return Ok(JobOutcome::Failed {
+                code: "memory_inactive".to_owned(),
+                message: "Inactive or forgotten memories are not forwarded to the hub".to_owned(),
+            });
+        }
+
+        let is_plain_space_chat =
+            item.explorer_root.is_none() && item.program_id.is_none() && item.review_id.is_none();
+        let shareable = effective_shareable_scope(
+            item.scope_kind.as_deref(),
+            item.scope_key.as_deref(),
+            &item.kind,
+            &item.conv_space_id,
+            is_plain_space_chat,
+        );
+        let scope = match shareable {
+            Some(ShareableMemoryScope::Personal) => FactScope::Personal,
+            Some(ShareableMemoryScope::Space(local_space_id)) => {
+                let mapped =
+                    spoke_store::resolve_remote_vault_id(&self.database, local_space_id).await?;
+                let vault = VaultId::new(mapped)
+                    .map_err(|err| AppError::InvalidInput(format!("Invalid vault id: {err}")))?;
+                FactScope::Space(vault)
+            }
+            None => {
+                return Ok(JobOutcome::Completed {
+                    result_ref: item.id,
+                    message: "Skipped private memory (not shared with hub)".to_owned(),
+                });
+            }
+        };
+
+        let kind = FactKind::from_str(&item.kind)
+            .map_err(|err| AppError::InvalidInput(format!("Invalid memory kind: {err}")))?;
+        let operation_id = deterministic_operation_id(&self.instance_id, &item.id)?;
+        let validity = Validity {
+            valid_from: item.valid_from.as_deref().and_then(parse_timestamp),
+            valid_until: item.valid_until.as_deref().and_then(parse_timestamp),
+            verified_at: item.verified_at.as_deref().and_then(parse_timestamp),
+        };
+        let req = ProposeRequest::new(
+            operation_id.clone(),
+            item.statement,
+            kind,
+            scope,
+            validity,
+            Vec::new(),
+        )
+        .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+
+        let Some(result) = context.until_cancelled(client.remember(&req)).await else {
+            return Ok(JobOutcome::Stopped);
+        };
+
+        match result {
+            Ok(outcome) => {
+                // Propagate persistence errors so `JobRuntime` retries (hub
+                // `remember` is idempotent on `operation_id`), ensuring
+                // `hub_forwarded_memories` is recorded for pull-sync dedup and
+                // subsequent `revise` forwarding.
+                spoke_store::record_forwarded_memory(
+                    &self.database,
+                    &item.id,
+                    operation_id.as_str(),
+                    outcome.memory_id.as_deref(),
+                )
+                .await?;
+                let result_ref = outcome
+                    .proposal_id
+                    .clone()
+                    .or(outcome.memory_id.clone())
+                    .unwrap_or_else(|| item.id.clone());
+                let message = format!(
+                    "Forwarded memory as {} (id={result_ref})",
+                    outcome.disposition
+                );
+                Ok(JobOutcome::Completed {
+                    result_ref,
+                    message,
+                })
+            }
+            Err(err) => Err(map_spoke_err(err)),
+        }
+    }
+
+    async fn run_revise(
+        &self,
+        context: &JobContext,
+        client: &SpokeHttpClient,
+        memory_item_id: &str,
+        target_remote_memory_id: String,
+        revision: RevisionAction,
+        revision_nonce: Option<&str>,
+    ) -> Result<JobOutcome> {
+        let is_correct = matches!(revision, RevisionAction::Correct { .. });
+        let operation_id = deterministic_revise_operation_id(
+            &self.instance_id,
+            memory_item_id,
+            &revision,
+            revision_nonce,
+        )?;
+        let target = MemoryId::new(target_remote_memory_id)
+            .map_err(|err| AppError::InvalidInput(format!("Invalid target memory id: {err}")))?;
+        let req = ReviseRequest::new(operation_id.clone(), target, revision, None, Vec::new())
+            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+
+        let Some(result) = context.until_cancelled(client.revise(&req)).await else {
+            return Ok(JobOutcome::Stopped);
+        };
+
+        match result {
+            Ok(outcome) => {
+                // Always record `operation_id` for `Correct` even when queued
+                // (`outcome.memory_id == None`) so accepting the proposal on
+                // the hub correlates back to `memory_item_id` instead of duplicating.
+                if is_correct || outcome.memory_id.is_some() {
+                    spoke_store::record_forwarded_memory(
+                        &self.database,
+                        memory_item_id,
+                        operation_id.as_str(),
+                        outcome.memory_id.as_deref(),
+                    )
+                    .await?;
+                }
+                let result_ref = outcome
+                    .proposal_id
+                    .clone()
+                    .or(outcome.memory_id.clone())
+                    .unwrap_or_else(|| memory_item_id.to_owned());
+                let message = format!(
+                    "Forwarded memory revision as {} (id={result_ref})",
+                    outcome.disposition
+                );
+                Ok(JobOutcome::Completed {
+                    result_ref,
+                    message,
+                })
+            }
+            Err(err) => Err(map_spoke_err(err)),
         }
     }
 }
@@ -89,96 +271,33 @@ impl JobHandler for HubMemoryForwardJobHandler {
         };
         let hub_url = Url::parse(hub_url_raw)
             .map_err(|err| AppError::InvalidInput(format!("Invalid configured hub URL: {err}")))?;
-
-        let Some(item) =
-            spoke_store::load_memory_item_for_forwarding(&self.database, &payload.memory_item_id)
-                .await?
-        else {
-            return Ok(JobOutcome::Failed {
-                code: "memory_not_found".to_owned(),
-                message: format!("Memory item {} no longer exists", payload.memory_item_id),
-            });
-        };
-        if item.forgotten || item.state != "active" {
-            return Ok(JobOutcome::Failed {
-                code: "memory_inactive".to_owned(),
-                message: "Inactive or forgotten memories are not forwarded to the hub".to_owned(),
-            });
-        }
-
-        let scope = match item.scope_kind.as_deref() {
-            Some("personal") => FactScope::Personal,
-            Some("space") => {
-                let key = item.scope_key.as_deref().unwrap_or(&item.conv_space_id);
-                let mapped = spoke_store::resolve_remote_vault_id(&self.database, key).await?;
-                let vault = VaultId::new(mapped)
-                    .map_err(|err| AppError::InvalidInput(format!("Invalid vault id: {err}")))?;
-                FactScope::Space(vault)
-            }
-            _ => {
-                return Ok(JobOutcome::Failed {
-                    code: "scope_not_forwardable".to_owned(),
-                    message: "Only personal and space-scoped memories are forwarded to the hub"
-                        .to_owned(),
-                });
-            }
-        };
-
-        let kind = FactKind::from_str(&item.kind)
-            .map_err(|err| AppError::InvalidInput(format!("Invalid memory kind: {err}")))?;
-        let operation_id = deterministic_operation_id(&self.instance_id, &item.id)?;
-        let validity = Validity {
-            valid_from: item.valid_from.as_deref().and_then(parse_timestamp),
-            valid_until: item.valid_until.as_deref().and_then(parse_timestamp),
-            verified_at: item.verified_at.as_deref().and_then(parse_timestamp),
-        };
-        let req = ProposeRequest::new(
-            operation_id.clone(),
-            item.statement,
-            kind,
-            scope,
-            validity,
-            Vec::new(),
-        )
-        .map_err(|err| AppError::InvalidInput(err.to_string()))?;
-
         let token = self
             .tokens
             .resolve(settings.credential_ref.as_deref())
             .await?;
-        let client = SpokeHttpClient::new(hub_url, token)
-            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        let client =
+            SpokeHttpClient::new_with_options(hub_url, token, settings.allow_insecure_http)
+                .map_err(|err| AppError::InvalidInput(err.to_string()))?;
 
-        let Some(result) = context.until_cancelled(client.remember(&req)).await else {
-            return Ok(JobOutcome::Stopped);
-        };
-
-        match result {
-            Ok(outcome) => {
-                // Propagate persistence errors so `JobRuntime` retries (hub
-                // `remember` is idempotent on `operation_id`), ensuring
-                // `hub_forwarded_memories` is recorded for pull-sync dedup.
-                spoke_store::record_forwarded_memory(
-                    &self.database,
-                    &item.id,
-                    operation_id.as_str(),
-                )
-                .await?;
-                let result_ref = outcome
-                    .proposal_id
-                    .clone()
-                    .or(outcome.memory_id.clone())
-                    .unwrap_or_else(|| item.id.clone());
-                let message = format!(
-                    "Forwarded memory as {} (id={result_ref})",
-                    outcome.disposition
-                );
-                Ok(JobOutcome::Completed {
-                    result_ref,
-                    message,
-                })
+        match payload.action {
+            MemoryForwardAction::Remember => {
+                self.run_remember(context, &client, &payload.memory_item_id)
+                    .await
             }
-            Err(err) => Err(map_spoke_err(err)),
+            MemoryForwardAction::Revise {
+                target_remote_memory_id,
+                revision,
+            } => {
+                self.run_revise(
+                    context,
+                    &client,
+                    &payload.memory_item_id,
+                    target_remote_memory_id,
+                    revision,
+                    payload.revision_nonce.as_deref(),
+                )
+                .await
+            }
         }
     }
 }
@@ -193,6 +312,39 @@ fn deterministic_operation_id(
     }
     let digest = hex::encode(Sha256::digest(raw.as_bytes()));
     OperationId::new(format!("spoke-mem:{digest}"))
+        .map_err(|err| AppError::InternalError(format!("Failed to build operation id: {err}")))
+}
+
+fn deterministic_revise_operation_id(
+    instance_id: &InstanceId,
+    memory_item_id: &str,
+    revision: &RevisionAction,
+    revision_nonce: Option<&str>,
+) -> Result<OperationId> {
+    let kind_tag = match revision {
+        RevisionAction::Correct { statement } => {
+            let h = hex::encode(Sha256::digest(statement.as_bytes()));
+            let short = h.get(..16).unwrap_or(h.as_str());
+            format!("correct:{short}")
+        }
+        RevisionAction::Forget => "forget".to_owned(),
+        RevisionAction::Verify => "verify".to_owned(),
+    };
+    let raw = match revision_nonce.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(nonce) => format!(
+            "spoke:{}:rev:{memory_item_id}:{kind_tag}:{nonce}",
+            instance_id.as_str()
+        ),
+        None => format!(
+            "spoke:{}:rev:{memory_item_id}:{kind_tag}",
+            instance_id.as_str()
+        ),
+    };
+    if let Ok(op) = OperationId::new(raw.clone()) {
+        return Ok(op);
+    }
+    let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+    OperationId::new(format!("spoke-rev:{digest}"))
         .map_err(|err| AppError::InternalError(format!("Failed to build operation id: {err}")))
 }
 
@@ -219,33 +371,99 @@ impl HubMemoryForwardingService {
     /// Enqueues `hub.memory_forward` only when running in `spoke` mode with
     /// `MemoryForwarding::ProposeToHub` and a configured hub URL.
     pub async fn enqueue_if_configured(&self, memory_item_id: &str) -> Result<Option<String>> {
-        let settings = spoke_store::load_spoke_settings(&self.database).await?;
-        if settings.role != SpokeRole::Spoke
-            || settings.memory_forwarding != MemoryForwarding::ProposeToHub
-            || settings.hub_url.is_none()
-        {
+        if !self.is_configured().await? {
             return Ok(None);
         }
         let job_id = self.enqueue(memory_item_id).await?;
         Ok(Some(job_id))
     }
 
-    /// Explicitly enqueues a `hub.memory_forward` job for `memory_item_id`.
+    /// Enqueues a `hub.memory_forward` `Revise` job only when running in `spoke`
+    /// mode with `MemoryForwarding::ProposeToHub` and a configured hub URL.
+    pub async fn enqueue_revise_if_configured(
+        &self,
+        memory_item_id: &str,
+        target_remote_memory_id: &str,
+        revision: RevisionAction,
+    ) -> Result<Option<String>> {
+        if !self.is_configured().await? {
+            return Ok(None);
+        }
+        let job_id = self
+            .enqueue_revise(memory_item_id, target_remote_memory_id, revision)
+            .await?;
+        Ok(Some(job_id))
+    }
+
+    /// Explicitly enqueues a `hub.memory_forward` `Remember` job for `memory_item_id`.
     pub async fn enqueue(&self, memory_item_id: &str) -> Result<String> {
         let payload = MemoryForwardJobPayload {
             memory_item_id: memory_item_id.to_owned(),
+            action: MemoryForwardAction::Remember,
+            revision_nonce: None,
         };
-        let requested = serde_json::to_value(&payload).map_err(|err| {
+        let operation_id = format!("hub.memory_forward:{memory_item_id}");
+        self.submit_payload(memory_item_id, &operation_id, &payload)
+            .await
+    }
+
+    /// Explicitly enqueues a `hub.memory_forward` `Revise` job for `memory_item_id`.
+    pub async fn enqueue_revise(
+        &self,
+        memory_item_id: &str,
+        target_remote_memory_id: &str,
+        revision: RevisionAction,
+    ) -> Result<String> {
+        let (action_tag, nonce) = match &revision {
+            RevisionAction::Correct { .. } => ("correct", memory_item_id.to_owned()),
+            RevisionAction::Forget => ("forget", Uuid::new_v4().to_string()),
+            RevisionAction::Verify => ("verify", Uuid::new_v4().to_string()),
+        };
+        let payload = MemoryForwardJobPayload {
+            memory_item_id: memory_item_id.to_owned(),
+            action: MemoryForwardAction::Revise {
+                target_remote_memory_id: target_remote_memory_id.to_owned(),
+                revision,
+            },
+            revision_nonce: Some(nonce.clone()),
+        };
+        let payload_hash = hex::encode(Sha256::digest(
+            serde_json::to_string(&payload)
+                .map_err(|err| {
+                    AppError::InternalError(format!("Failed to encode memory revise job: {err}"))
+                })?
+                .as_bytes(),
+        ));
+        let short_hash = payload_hash.get(..16).unwrap_or(payload_hash.as_str());
+        let operation_id =
+            format!("hub.memory_revise:{memory_item_id}:{action_tag}:{nonce}:{short_hash}");
+        self.submit_payload(memory_item_id, &operation_id, &payload)
+            .await
+    }
+
+    async fn is_configured(&self) -> Result<bool> {
+        let settings = spoke_store::load_spoke_settings(&self.database).await?;
+        Ok(settings.role == SpokeRole::Spoke
+            && settings.memory_forwarding == MemoryForwarding::ProposeToHub
+            && settings.hub_url.is_some())
+    }
+
+    async fn submit_payload(
+        &self,
+        subject_id: &str,
+        operation_id: &str,
+        payload: &MemoryForwardJobPayload,
+    ) -> Result<String> {
+        let requested = serde_json::to_value(payload).map_err(|err| {
             AppError::InternalError(format!("Failed to encode memory forward job: {err}"))
         })?;
         let payload_hash = hex::encode(Sha256::digest(requested.to_string().as_bytes()));
-        let operation_id = format!("hub.memory_forward:{memory_item_id}");
         let record = self
             .jobs
             .submit(&NewJob {
                 kind: HUB_MEMORY_FORWARD_JOB_KIND.to_owned(),
-                subject_id: Some(memory_item_id.to_owned()),
-                operation_id,
+                subject_id: Some(subject_id.to_owned()),
+                operation_id: operation_id.to_owned(),
                 payload_hash,
                 requested,
                 progress_total: 1,

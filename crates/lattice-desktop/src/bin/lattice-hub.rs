@@ -9,13 +9,17 @@
 //! - `client list [--data-dir <dir>]`
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
-use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
+use lattice::bootstrap::{
+    acquire_instance_lock, load_or_create_instance_id, mount_headless_hub,
+    try_acquire_instance_lock, InstanceLockAttempt, InstanceLockGuard,
+};
 use lattice::features::hub::pull_sync::HubPullSyncService;
 use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
 use lattice::features::settings::repository::SettingsRepository;
+use lattice::infrastructure::persistence::database::DatabaseConnection;
 use lattice::infrastructure::setup::database::{open_existing_database_no_migrate, setup_database};
 use lattice::infrastructure::storage::content_addressed_storage::ContentAddressedStorage;
 use lattice_core::application::ports::{ContentAddressedStoragePort, SettingsRepositoryPort};
@@ -69,6 +73,7 @@ struct PullSyncArgs {
     data_dir: Option<PathBuf>,
     token_file: Option<PathBuf>,
     disconnect: bool,
+    allow_insecure_http: bool,
 }
 
 struct UplinkArgs {
@@ -76,6 +81,7 @@ struct UplinkArgs {
     file: PathBuf,
     vault: Option<String>,
     token_file: Option<PathBuf>,
+    allow_insecure_http: bool,
 }
 
 struct ServeArgs {
@@ -178,11 +184,29 @@ async fn async_main() -> Result<(), String> {
     }
 }
 
+async fn open_admin_database(
+    data_dir: &Path,
+) -> Result<(Option<InstanceLockGuard>, DatabaseConnection), String> {
+    let db_path = data_dir.join("lattice.db");
+    match try_acquire_instance_lock(data_dir).map_err(|err| err.to_string())? {
+        InstanceLockAttempt::Acquired(guard) => {
+            let conn = setup_database(db_path)
+                .await
+                .map_err(|err| err.to_string())?;
+            Ok((Some(guard), conn))
+        }
+        InstanceLockAttempt::Busy(_) => {
+            let conn = open_existing_database_no_migrate(db_path)
+                .await
+                .map_err(|err| err.to_string())?;
+            Ok((None, conn))
+        }
+    }
+}
+
 async fn run_uplink_space(args: UplinkSpaceArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
     spoke_store::set_uplink_space_mapping(
         conn.database(),
         &args.space,
@@ -217,7 +241,8 @@ async fn run_pull_sync(args: PullSyncArgs) -> Result<(), String> {
 
     let cas = Arc::new(ContentAddressedStorage::new().map_err(|err| err.to_string())?)
         as Arc<dyn ContentAddressedStoragePort>;
-    let service = HubPullSyncService::new(conn.database().clone(), cas, &data_dir);
+    let service = HubPullSyncService::new(conn.database().clone(), cas, &data_dir)
+        .with_allow_insecure_http(args.allow_insecure_http);
     let state = service
         .run_pull_sync(hub_url, token, args.disconnect)
         .await
@@ -243,7 +268,8 @@ async fn run_uplink(args: UplinkArgs) -> Result<(), String> {
         .resolve(token_ref)
         .await
         .map_err(|err| err.to_string())?;
-    let client = SpokeHttpClient::new(hub_url, token).map_err(|err| err.to_string())?;
+    let client = SpokeHttpClient::new_with_options(hub_url, token, args.allow_insecure_http)
+        .map_err(|err| err.to_string())?;
 
     let filename_str = args
         .file
@@ -357,9 +383,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
 
 async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
 
     if let Some(ref token_file) = args.token_file {
         if token_file.exists() {
@@ -406,9 +430,7 @@ async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
 
 async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
 
     let revoked = grant_store::revoke_client(conn.database(), &args.id)
         .await
@@ -423,9 +445,7 @@ async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
 
 async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
 
     let clients = grant_store::list_clients(conn.database())
         .await
@@ -455,9 +475,7 @@ async fn run_proposals_list(
     cursor: Option<String>,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
 
     let page = proposal_store::list_proposals_page(
         conn.database(),
@@ -509,9 +527,7 @@ async fn run_proposals_decide(
     accept: bool,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (_lock, conn) = open_admin_database(&data_dir).await?;
 
     let decision = if accept {
         proposal_store::accept_proposal(conn.database(), &id).await
@@ -657,11 +673,19 @@ fn parse_uplink_space_args(mut iter: impl Iterator<Item = String>) -> Result<Com
     }))
 }
 
+fn allow_insecure_http_from_env() -> bool {
+    matches!(
+        std::env::var("LATTICE_HUB_ALLOW_INSECURE_HTTP").as_deref(),
+        Ok("1" | "true" | "TRUE" | "yes")
+    )
+}
+
 fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut hub_url = None;
     let mut file = None;
     let mut vault = None;
     let mut token_file = None;
+    let mut allow_insecure_http = allow_insecure_http_from_env();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -671,6 +695,7 @@ fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, 
             "--token-file" => {
                 token_file = Some(PathBuf::from(next_value(&mut iter, "--token-file")?))
             }
+            "--allow-insecure-http" => allow_insecure_http = true,
             other => return Err(format!("unknown uplink flag '{other}'")),
         }
     }
@@ -680,6 +705,7 @@ fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, 
         file: file.ok_or_else(|| "--file is required".to_owned())?,
         vault,
         token_file,
+        allow_insecure_http,
     }))
 }
 
@@ -688,6 +714,7 @@ fn parse_pull_sync_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
     let mut data_dir = None;
     let mut token_file = None;
     let mut disconnect = false;
+    let mut allow_insecure_http = allow_insecure_http_from_env();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -697,6 +724,7 @@ fn parse_pull_sync_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
                 token_file = Some(PathBuf::from(next_value(&mut iter, "--token-file")?))
             }
             "--disconnect" => disconnect = true,
+            "--allow-insecure-http" => allow_insecure_http = true,
             other => return Err(format!("unknown pull-sync flag '{other}'")),
         }
     }
@@ -706,6 +734,7 @@ fn parse_pull_sync_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
         data_dir,
         token_file,
         disconnect,
+        allow_insecure_http,
     }))
 }
 
@@ -894,6 +923,8 @@ fn print_usage() {
   lattice-hub uplink-space --space <local_id> [--remote-vault <hub_vault_id>]
                            --enable|--disable [--data-dir <path>]
   lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]
-  lattice-hub pull-sync --hub <url> [--data-dir <path>] [--token-file <path>] [--disconnect]"
+                     [--allow-insecure-http]
+  lattice-hub pull-sync --hub <url> [--data-dir <path>] [--token-file <path>] [--disconnect]
+                        [--allow-insecure-http]"
     );
 }

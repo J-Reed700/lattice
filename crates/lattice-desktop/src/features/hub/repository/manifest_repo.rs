@@ -127,11 +127,12 @@ pub async fn list_manifest_page(
         });
     }
 
-    let next = match (has_more, last_key) {
-        (true, Some((created_at, id))) => Some(encode_manifest_cursor(&created_at, &id)?),
-        _ => None,
-    };
-    Ok(ListPage::new(items, next))
+    let watermark = last_key
+        .as_ref()
+        .map(|(created_at, id)| encode_manifest_cursor(created_at, id))
+        .transpose()?;
+    let next = if has_more { watermark.clone() } else { None };
+    Ok(ListPage::new(items, next).with_watermark(watermark))
 }
 
 /// Resolves `(file_path, mime_type)` for a readable non-chat document matching

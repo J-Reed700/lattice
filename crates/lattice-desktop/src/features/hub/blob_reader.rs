@@ -3,9 +3,9 @@
 use crate::features::hub::repository::manifest_repo;
 use async_trait::async_trait;
 use lattice_core::shared::persistence::Database;
-use lattice_hub::domain::{BlobDownload, ContentDigest, HubError, HubResult, Sensitivity};
+use lattice_hub::domain::{ContentDigest, HubError, HubResult, Sensitivity};
 use lattice_hub::policy::EffectiveScope;
-use lattice_hub::ports::BlobReader;
+use lattice_hub::ports::{BlobDownload, BlobReader};
 use std::path::PathBuf;
 
 /// Opens readable document blobs under `EffectiveScope`, returning

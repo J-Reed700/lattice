@@ -11,6 +11,9 @@ use crate::features::hub::uplink::{
     EnvOrFileTokenProvider, HubUplinkJobHandler, SpokeTokenProvider,
 };
 use crate::features::hub::{mount_hub, HubConfig, HubHandle};
+use crate::infrastructure::storage::content_addressed_storage::{
+    ContentAddressedStorage, STALE_CAS_TMP_AGE,
+};
 use crate::interfaces::di::Container;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::InstanceId;
@@ -122,5 +125,43 @@ pub async fn mount_headless_hub(
     let handle = mount_hub(&container, config);
     register_hub_uplink_job(&container, instance_id, handle.shutdown_token.clone()).await;
 
+    // Reclaim orphaned `.tmp-*` CAS staging debris at startup and periodically
+    // while headless hub runs (supervised via `container.core.background()` and
+    // cancelled by `handle.shutdown_token` or background shutdown).
+    match ContentAddressedStorage::new() {
+        Ok(cas) => {
+            let cas = Arc::new(cas);
+            let background = Arc::clone(container.core.background());
+            let bg_token = background.token();
+            let shutdown = handle.shutdown_token.clone();
+            background.spawn(async move {
+                sweep_cas_tmp_once(&cas).await;
+                let mut interval = tokio::time::interval_at(
+                    tokio::time::Instant::now() + STALE_CAS_TMP_AGE,
+                    STALE_CAS_TMP_AGE,
+                );
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        () = shutdown.cancelled() => break,
+                        () = bg_token.cancelled() => break,
+                        _ = interval.tick() => sweep_cas_tmp_once(&cas).await,
+                    }
+                }
+            });
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Skipped headless CAS staging temp sweep");
+        }
+    }
+
     Ok(handle)
+}
+
+async fn sweep_cas_tmp_once(cas: &ContentAddressedStorage) {
+    match cas.sweep_stale_tmp_files(STALE_CAS_TMP_AGE).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "Swept stale CAS staging temp files"),
+        Err(error) => tracing::warn!(%error, "Failed to sweep stale CAS staging temp files"),
+    }
 }

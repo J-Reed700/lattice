@@ -953,11 +953,13 @@ async fn rebuild_required_conversations_excluded_from_hub_recall_and_sync() {
         .unwrap()
         .is_none());
 
+    let caller = ClientId::new("sync-test-caller").unwrap();
     let sync_feed = crate::features::hub::memory_sync_feed::SqlMemorySyncFeed::new(database);
-    let sync_page = lattice_hub::ports::MemorySyncFeed::list_memories(
+    let sync_page = lattice_hub::ports::MemorySyncFeed::list_memory_sync(
         &sync_feed,
         &lattice_hub::domain::MemorySyncQuery::new(VaultSelector::All),
         &scope,
+        &caller,
     )
     .await
     .unwrap();
@@ -1232,6 +1234,7 @@ async fn memory_sync_tombstones_never_leak_private_or_unauthorized_personal_item
     .await
     .unwrap();
 
+    let caller = ClientId::new("tomb-test-caller").unwrap();
     let feed = crate::features::hub::memory_sync_feed::SqlMemorySyncFeed::new(database);
     let query = lattice_hub::domain::MemorySyncQuery::new(VaultSelector::All);
 
@@ -1241,10 +1244,14 @@ async fn memory_sync_tombstones_never_leak_private_or_unauthorized_personal_item
         GrantableSensitivity::SENSITIVE,
         false,
     );
-    let gen_page =
-        lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_gen_no_pers)
-            .await
-            .unwrap();
+    let gen_page = lattice_hub::ports::MemorySyncFeed::list_memory_sync(
+        &feed,
+        &query,
+        &scope_gen_no_pers,
+        &caller,
+    )
+    .await
+    .unwrap();
     assert!(
         gen_page.items.is_empty(),
         "unexpected leak for Only(space_general) without personal: {:?}",
@@ -1257,9 +1264,10 @@ async fn memory_sync_tombstones_never_leak_private_or_unauthorized_personal_item
         GrantableSensitivity::SENSITIVE,
         false,
     );
-    let work_page = lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_work)
-        .await
-        .unwrap();
+    let work_page =
+        lattice_hub::ports::MemorySyncFeed::list_memory_sync(&feed, &query, &scope_work, &caller)
+            .await
+            .unwrap();
     assert_eq!(work_page.items.len(), 1);
     assert_eq!(work_page.items[0].id.as_str(), "space_forgotten");
     assert_eq!(
@@ -1273,10 +1281,14 @@ async fn memory_sync_tombstones_never_leak_private_or_unauthorized_personal_item
 
     // All with include_personal_memory = true sees both `pers_forgotten` and `space_forgotten`, NEVER private items.
     let scope_all_pers = recall_scope(VaultSelector::All, GrantableSensitivity::SENSITIVE, true);
-    let all_page =
-        lattice_hub::ports::MemorySyncFeed::list_memories(&feed, &query, &scope_all_pers)
-            .await
-            .unwrap();
+    let all_page = lattice_hub::ports::MemorySyncFeed::list_memory_sync(
+        &feed,
+        &query,
+        &scope_all_pers,
+        &caller,
+    )
+    .await
+    .unwrap();
     let mut ids: Vec<&str> = all_page.items.iter().map(|m| m.id.as_str()).collect();
     ids.sort();
     assert_eq!(ids, vec!["pers_forgotten", "space_forgotten"]);

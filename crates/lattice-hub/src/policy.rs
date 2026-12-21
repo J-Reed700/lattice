@@ -332,10 +332,12 @@ impl Policy {
                 }
                 let include_personal_memory =
                     grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
+                // Keep write scope pure (never pair write vaults with read_ceiling);
+                // callers resolve readable targets and provenance via `read_scope()`.
                 let scope = EffectiveScope {
                     vaults,
-                    read_ceiling: Some(ceiling),
-                    include_personal_memory,
+                    read_ceiling: None,
+                    include_personal_memory: false,
                 };
                 let read_scope = Some(EffectiveScope {
                     vaults: grant.read_vaults().clone(),

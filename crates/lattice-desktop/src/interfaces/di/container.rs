@@ -726,6 +726,42 @@ impl SwappableHubSpokeTrigger {
     }
 }
 
+#[async_trait::async_trait]
+impl lattice_core::application::ports::HubSpokeTriggerPort for SwappableHubSpokeTrigger {
+    async fn on_documents_assigned_to_space(&self, space_id: &str, document_ids: &[String]) {
+        self.current()
+            .on_documents_assigned_to_space(space_id, document_ids)
+            .await;
+    }
+
+    async fn on_memory_committed(&self, memory_item_id: &str) {
+        self.current().on_memory_committed(memory_item_id).await;
+    }
+
+    async fn on_memory_items_committed(&self, memory_item_ids: &[String]) {
+        self.current()
+            .on_memory_items_committed(memory_item_ids)
+            .await;
+    }
+
+    async fn on_memory_revised(
+        &self,
+        target_memory_id: &str,
+        kind: lattice_core::application::ports::MemoryRevisionForwardKind,
+        replacement_memory_id: Option<&str>,
+        replacement_text: Option<&str>,
+    ) {
+        self.current()
+            .on_memory_revised(
+                target_memory_id,
+                kind,
+                replacement_memory_id,
+                replacement_text,
+            )
+            .await;
+    }
+}
+
 struct SwappableEmbeddingStarter {
     inner:
         std::sync::RwLock<Arc<dyn crate::features::embedding::llama_cpp::EmbeddingServerStarter>>,

@@ -47,10 +47,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
 
-/// Above this many cached per-hash locks, drop the ones nobody is holding.
-/// A sweep touches every blob in the library, and a lock no task holds carries
-/// no state worth keeping.
+/// Drop unheld per-hash locks above this count after sweeps.
 const LOCK_CACHE_HIGH_WATER: usize = 256;
+
+/// Age before orphaned `.tmp-*` CAS staging files are swept (1h exceeds max
+/// local copy duration on slow/network disks while reclaiming crash debris).
+pub const STALE_CAS_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Content-addressed file storage implementation.
 ///
@@ -979,12 +981,13 @@ mod tests {
         fs::write(&fresh_tmp, b"in-flight").await.unwrap();
         fs::write(&normal_file, b"keep").await.unwrap();
 
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        // Rewrite fresh_tmp so it is newer than the threshold check.
-        fs::write(&fresh_tmp, b"in-flight-2").await.unwrap();
+        let stale_file = std::fs::File::open(&stale_tmp).unwrap();
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        stale_file.set_modified(past).unwrap();
+        drop(stale_file);
 
         let removed = storage
-            .sweep_stale_tmp_files(std::time::Duration::from_millis(15))
+            .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
             .await
             .unwrap();
         assert_eq!(removed, 1);

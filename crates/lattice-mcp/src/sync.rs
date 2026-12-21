@@ -10,9 +10,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use lattice_hub::domain::{
-    Cursor, FactScope, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery, Principal,
-    Provenance, Validity, VaultId, VaultSelector, VaultSummary, MAX_MANIFEST_LIMIT,
-    MAX_MEMORY_SYNC_LIMIT,
+    Cursor, FactScope, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery,
+    MemorySyncScopeSummary, Principal, Provenance, Validity, VaultId, VaultSelector, VaultSummary,
+    MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,6 +28,8 @@ pub struct WireManifestPage {
     pub items: Vec<WireManifestEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<String>,
 }
 
 /// Wire representation of a single document entry in a pull-sync manifest page.
@@ -74,6 +76,30 @@ pub struct WireMemorySyncPage {
     pub items: Vec<WireMemorySyncEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<String>,
+    pub scope_summary: WireMemorySyncScopeSummary,
+}
+
+/// Wire summary of the caller's effective memory-sync scope for safe pruning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireMemorySyncScopeSummary {
+    pub include_personal_memory: bool,
+    pub accessible_vaults: Vec<String>,
+}
+
+impl From<&MemorySyncScopeSummary> for WireMemorySyncScopeSummary {
+    fn from(summary: &MemorySyncScopeSummary) -> Self {
+        Self {
+            include_personal_memory: summary.include_personal_memory,
+            accessible_vaults: summary
+                .accessible_vaults
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
+        }
+    }
 }
 
 /// Wire representation of a single memory entry (including tombstones) in the sync feed.
@@ -209,6 +235,7 @@ pub(crate) async fn handle_sync_documents(
                 hub_instance_id: state.hub.instance_id().as_str().to_owned(),
                 items: page.items.iter().map(WireManifestEntry::from).collect(),
                 next_cursor: page.next.map(|c| c.into_inner()),
+                watermark: page.watermark.map(|c| c.into_inner()),
             };
             (StatusCode::OK, Json(wire)).into_response()
         }
@@ -234,7 +261,9 @@ pub(crate) async fn handle_sync_memories(
             let wire = WireMemorySyncPage {
                 hub_instance_id: state.hub.instance_id().as_str().to_owned(),
                 items: page.items.iter().map(WireMemorySyncEntry::from).collect(),
-                next_cursor: page.next.map(|c| c.into_inner()),
+                next_cursor: page.next_cursor.map(|c| c.into_inner()),
+                watermark: page.watermark.map(|c| c.into_inner()),
+                scope_summary: WireMemorySyncScopeSummary::from(&page.scope_summary),
             };
             (StatusCode::OK, Json(wire)).into_response()
         }

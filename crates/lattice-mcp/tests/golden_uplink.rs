@@ -15,9 +15,9 @@ use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use lattice_hub::domain::{
     AuditEntry, BlobPresence, ClientId, ContentDigest, Cursor, DocumentRef, Grant,
-    GrantableSensitivity, HubError, HubResult, ImportReceipt, ImportRequest, ListPage, MemoryFact,
-    MemoryId, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob,
-    TokenDigest, VaultId, VaultSelector,
+    GrantableSensitivity, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    MemoryFact, MemoryId, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef, SourceText,
+    StagedBlob, TokenDigest, VaultId, VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
@@ -254,6 +254,7 @@ impl UplinkHarness {
         );
 
         let mut builder = Hub::builder(
+            InstanceId::new("inst-hub").unwrap(),
             ReadPorts {
                 search: Arc::new(EmptySearch),
                 reader: Arc::new(EmptyReader),

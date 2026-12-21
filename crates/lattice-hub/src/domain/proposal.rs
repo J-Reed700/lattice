@@ -12,7 +12,9 @@ use super::records::{EvidenceRef, FactKind, FactScope, MemoryFact, Validity};
 
 /// Maximum UTF-8 byte length of a proposed or revised memory statement.
 ///
-/// Bound matches Lattice's memory ledger (`knowledge.rs`) statement limit.
+/// Bound dictated by protocol payload budgets and review-UI readability for
+/// untrusted MCP proposals (keeps individual queue cards bounded in memory and
+/// prompt context).
 pub const MAX_MEMORY_STATEMENT_BYTES: usize = 8_000;
 
 /// Maximum UTF-8 byte length of a revision reason string.
@@ -337,7 +339,9 @@ pub enum QueueReason {
     SensitiveFactKind,
     /// Proposals without cited evidence cannot bypass review.
     EmptyEvidence,
-    /// At least one cited source resolved to [`Trust::Untrusted`] (or was out of scope).
+    /// Cited evidence was not proven to carry [`Trust::Owner`] (only owner-trusted
+    /// evidence may bypass review on auto-accept grants; client-supplied imports
+    /// and out-of-scope/untrusted refs always queue).
     UntrustedEvidence,
     /// Caller's grant does not enable `auto_accept_pool_memory`.
     AutoAcceptDisabled,
@@ -405,7 +409,7 @@ impl AcceptanceRules {
         if req.evidence.is_empty() {
             return AcceptanceDecision::Queue(QueueReason::EmptyEvidence);
         }
-        if evidence_trust == Trust::Untrusted {
+        if evidence_trust != Trust::Owner {
             return AcceptanceDecision::Queue(QueueReason::UntrustedEvidence);
         }
         if !grant.auto_accept_pool_memory() {

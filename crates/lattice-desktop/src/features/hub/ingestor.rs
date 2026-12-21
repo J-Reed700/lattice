@@ -130,26 +130,37 @@ impl Ingestor for CasHubIngestor {
                 {
                     (existing_path, doc_size_bytes, None, false, None)
                 } else {
-                    let Some((doc_id, file_name, path_or_url)) =
-                        ingest_repo::find_existing_document_for_import(
-                            &self.database,
-                            &hex,
-                            target_vault_str,
-                            scope,
-                        )
-                        .await?
+                    let Some(existing) = ingest_repo::find_existing_document_for_import(
+                        &self.database,
+                        &hex,
+                        target_vault_str,
+                        scope,
+                    )
+                    .await?
                     else {
                         return Err(HubError::BlobNotFound);
                     };
+                    let indexing_queued = match (existing.needs_indexing, &self.indexer) {
+                        (true, Some(indexer)) if !existing.file_path.trim().is_empty() => {
+                            indexer
+                                .queue_indexing(
+                                    &existing.document_id,
+                                    Path::new(&existing.file_path),
+                                    target_vault_str,
+                                )
+                                .await
+                        }
+                        _ => false,
+                    };
                     return Ok(ImportReceipt {
                         document: DocumentRef {
-                            id: doc_id,
-                            title: file_name,
-                            path_or_url,
+                            id: existing.document_id,
+                            title: existing.file_name,
+                            path_or_url: existing.path_or_url,
                         },
                         vault: req.meta.target_vault,
                         already_existed: true,
-                        indexing_queued: false,
+                        indexing_queued,
                     });
                 }
             };
@@ -208,8 +219,11 @@ impl Ingestor for CasHubIngestor {
             }
         }
 
-        let indexing_queued = match (adopted.already_existed, &self.indexer) {
-            (false, Some(indexer)) => {
+        let indexing_queued = match (
+            !adopted.already_existed || adopted.needs_indexing,
+            &self.indexer,
+        ) {
+            (true, Some(indexer)) => {
                 indexer
                     .queue_indexing(&adopted.document_id, &library_path, target_vault_str)
                     .await

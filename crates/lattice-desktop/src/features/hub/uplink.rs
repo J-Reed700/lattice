@@ -203,8 +203,9 @@ impl JobHandler for HubUplinkJobHandler {
             .tokens
             .resolve(settings.credential_ref.as_deref())
             .await?;
-        let client = SpokeHttpClient::new(hub_url, token)
-            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        let client =
+            SpokeHttpClient::new_with_options(hub_url, token, settings.allow_insecure_http)
+                .map_err(|err| AppError::InvalidInput(err.to_string()))?;
 
         let file_path = PathBuf::from(&doc.file_path);
         let sha256 = match ContentDigest::from_str(&doc.checksum) {

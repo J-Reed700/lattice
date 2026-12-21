@@ -21,6 +21,13 @@ pub fn sensitivity_rank(sensitivity: Sensitivity) -> i64 {
     }
 }
 
+/// Fixed-width UTC RFC 3339 timestamp with millisecond precision (`...Z`),
+/// matching SQLite's `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` so TEXT cursor
+/// comparisons stay strictly chronological across mixed writers.
+pub fn now_utc_millis() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
 /// Parses a stored sensitivity label, failing closed with an internal error on
 /// unexpected values.
 pub fn parse_sensitivity(raw: &str) -> HubResult<Sensitivity> {

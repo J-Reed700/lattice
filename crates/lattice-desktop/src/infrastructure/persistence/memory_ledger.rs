@@ -11,12 +11,73 @@
 //! evidence, suppressions, revision bumps, and audit events commit atomically.
 
 use lattice_core::application::ports::llm_port::estimate_tokens;
-use lattice_core::domain::conversation::memory::compute_digest;
+use lattice_core::domain::conversation::memory::{
+    compute_digest, effective_shareable_scope, ShareableMemoryScope, MEMORY_SCHEMA_VERSION,
+};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::Row;
 use std::collections::BTreeSet;
 use uuid::Uuid;
+
+#[path = "memory_ledger_tombstones.rs"]
+mod memory_ledger_tombstones;
+use memory_ledger_tombstones::{delete_tombstone_tx, insert_tombstone_tx, load_scope_meta_tx};
+
+/// SQL `IN (...)` list matching [`lattice_core::domain::conversation::memory::SHARED_POOL_MEMORY_KINDS`].
+///
+/// Lives in the SQL persistence layer so `lattice-core::domain` stays pure.
+/// A unit test in this module enforces parity with `SHARED_POOL_MEMORY_KINDS`.
+pub const MEMORY_POOL_SHARED_KINDS_SQL: &str = "'user_fact','preference','goal'";
+
+/// SQL predicate restricting `NULL`-scoped memory inheritance to plain space
+/// chats (`explorer_root`, `program_id`, and `review_id` all `NULL`).
+pub const MEMORY_POOL_SPACE_CHAT_FILTER_SQL: &str =
+    "c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL";
+
+// Keep `MEMORY_STATE_READY_FILTER_SQL` locked to `MEMORY_SCHEMA_VERSION`.
+const _: () = assert!(MEMORY_SCHEMA_VERSION == 1);
+
+/// SQL predicate requiring a conversation's memory state to be ready at the
+/// current schema version (`MEMORY_SCHEMA_VERSION == 1`).
+pub const MEMORY_STATE_READY_FILTER_SQL: &str = "s.validity = 'ready' AND s.schema_version = 1";
+
+fn db_err(ctx: &'static str) -> impl FnOnce(sqlx::Error) -> AppError {
+    move |err| AppError::Database(format!("{ctx}: {err}"))
+}
+
+async fn bump_many_tx(
+    tx: &mut WriteTx,
+    convs: &[&str],
+    id: &str,
+    op: &str,
+    op_id: Option<&str>,
+    clear: bool,
+) -> Result<()> {
+    for c in convs.iter().copied().collect::<BTreeSet<_>>() {
+        bump_memory_state_tx(tx, c, op, op_id, &[id], clear).await?;
+    }
+    Ok(())
+}
+
+async fn ensure_attrs_row_tx(tx: &mut WriteTx, item_id: &str) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
+        .bind(item_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err("Failed to init memory attributes"))?;
+    Ok(())
+}
+
+async fn bump_item_updated_at_tx(tx: &mut WriteTx, item_id: &str, now: &str) -> Result<()> {
+    sqlx::query("UPDATE conversation_memory_items SET updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(item_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err("Failed to bump memory updated_at"))?;
+    Ok(())
+}
 
 /// Parameters for creating a new memory item backed by a synthetic `memoryNote`.
 pub struct RememberParams<'a> {
@@ -82,15 +143,13 @@ pub async fn allocate_message_sequence_tx(tx: &mut WriteTx, conv_id: &str) -> Re
     .bind(conv_id)
     .fetch_one(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to read max message sequence: {err}")))?;
+    .map_err(db_err("Failed to read max message sequence"))?;
     let current_next: i64 =
         sqlx::query_scalar("SELECT next_message_sequence FROM conversations WHERE id = ?")
             .bind(conv_id)
             .fetch_optional(&mut **tx)
             .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to read next_message_sequence: {err}"))
-            })?
+            .map_err(db_err("Failed to read next_message_sequence"))?
             .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conv_id}")))?;
     let next_seq = current_next.max(max_existing.saturating_add(1)).max(1);
     sqlx::query("UPDATE conversations SET next_message_sequence = ? WHERE id = ?")
@@ -98,9 +157,7 @@ pub async fn allocate_message_sequence_tx(tx: &mut WriteTx, conv_id: &str) -> Re
         .bind(conv_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| {
-            AppError::Database(format!("Failed to advance next_message_sequence: {err}"))
-        })?;
+        .map_err(db_err("Failed to advance next_message_sequence"))?;
     Ok(next_seq)
 }
 
@@ -132,7 +189,7 @@ pub async fn insert_memory_note_tx(
     .bind(&digest)
     .execute(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to insert memoryNote message: {err}")))?;
+    .map_err(db_err("Failed to insert memoryNote message"))?;
 
     sqlx::query(
         "UPDATE conversations \
@@ -144,7 +201,7 @@ pub async fn insert_memory_note_tx(
     .bind(conv_id)
     .execute(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to update conversation counts: {err}")))?;
+    .map_err(db_err("Failed to update conversation counts"))?;
 
     Ok((message_id, sequence))
 }
@@ -164,9 +221,7 @@ pub async fn find_existing_event_item_tx(
     .bind(event_operation_id)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|err| {
-        AppError::Database(format!("Failed to check memory event idempotency: {err}"))
-    })?;
+    .map_err(db_err("Failed to check memory event idempotency"))?;
     let Some(json) = raw else {
         return Ok(None);
     };
@@ -196,14 +251,14 @@ pub async fn bump_memory_state_tx(
     .bind(conv_id)
     .execute(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to bump memory revision: {err}")))?;
+    .map_err(db_err("Failed to bump memory revision"))?;
 
     if clear_summaries {
         sqlx::query("DELETE FROM conversation_summaries WHERE conversation_id = ?")
             .bind(conv_id)
             .execute(&mut **tx)
             .await
-            .map_err(|err| AppError::Database(format!("Failed to invalidate summary: {err}")))?;
+            .map_err(db_err("Failed to invalidate summary"))?;
     } else {
         sqlx::query(
             "UPDATE conversation_summaries \
@@ -214,7 +269,7 @@ pub async fn bump_memory_state_tx(
         .bind(conv_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Database(format!("Failed to advance summary revision: {err}")))?;
+        .map_err(db_err("Failed to advance summary revision"))?;
     }
 
     let op_id = match event_operation_id {
@@ -243,6 +298,109 @@ pub async fn bump_memory_state_tx(
     Ok(())
 }
 
+async fn insert_evidence_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    message_id: &str,
+    sequence: i64,
+    text: &str,
+) -> Result<()> {
+    let digest = compute_digest(text);
+    sqlx::query(
+        "INSERT INTO conversation_memory_evidence \
+            (item_id, ordinal, message_id, sequence, role, \
+             start_byte, end_byte, content_digest, purpose) \
+         VALUES (?, 0, ?, ?, 'user', 0, ?, ?, 'assertion')",
+    )
+    .bind(item_id)
+    .bind(message_id)
+    .bind(sequence)
+    .bind(i64::try_from(text.len()).unwrap_or(i64::MAX))
+    .bind(&digest)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to insert memory evidence: {err}")))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upsert_attrs_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    scope_kind: Option<&str>,
+    scope_key: Option<&str>,
+    valid_from: Option<&str>,
+    valid_until: Option<&str>,
+    verified_at: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO conversation_memory_attributes \
+            (item_id, scope_kind, scope_key, valid_from, valid_until, verified_at, forgotten) \
+         VALUES (?, ?, ?, ?, ?, ?, 0) \
+         ON CONFLICT(item_id) DO UPDATE SET \
+            scope_kind = excluded.scope_kind, scope_key = excluded.scope_key, \
+            valid_from = excluded.valid_from, valid_until = excluded.valid_until, \
+            verified_at = excluded.verified_at, forgotten = 0",
+    )
+    .bind(item_id)
+    .bind(scope_kind)
+    .bind(scope_key)
+    .bind(valid_from)
+    .bind(valid_until)
+    .bind(verified_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_err("Failed to upsert memory attributes"))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_item_with_evidence_tx(
+    tx: &mut WriteTx,
+    conv_id: &str,
+    kind: &str,
+    text: &str,
+    message_id: &str,
+    sequence: i64,
+    now: &str,
+    scope_kind: Option<&str>,
+    scope_key: Option<&str>,
+    valid_from: Option<&str>,
+    valid_until: Option<&str>,
+    verified_at: Option<&str>,
+) -> Result<String> {
+    let item_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, label, created_at_sequence, \
+             changed_at_sequence, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&item_id)
+    .bind(conv_id)
+    .bind(kind)
+    .bind(text)
+    .bind(sequence)
+    .bind(sequence)
+    .bind(now)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_err("Failed to insert memory item"))?;
+    insert_evidence_tx(tx, &item_id, message_id, sequence, text).await?;
+    upsert_attrs_tx(
+        tx,
+        &item_id,
+        scope_kind,
+        scope_key,
+        valid_from,
+        valid_until,
+        verified_at,
+    )
+    .await?;
+    Ok(item_id)
+}
+
 /// Inserts a new active memory item with exact text evidence and attributes.
 /// Returns the existing item ID if `params.event_operation_id` already ran.
 pub async fn remember_memory_tx(tx: &mut WriteTx, params: RememberParams<'_>) -> Result<String> {
@@ -253,63 +411,21 @@ pub async fn remember_memory_tx(tx: &mut WriteTx, params: RememberParams<'_>) ->
     }
     let (message_id, sequence) =
         insert_memory_note_tx(tx, params.conv_id, params.text, params.now).await?;
-    let item_id = Uuid::new_v4().to_string();
-    let digest = compute_digest(params.text);
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_items \
-            (id, conversation_id, kind, label, created_at_sequence, \
-             changed_at_sequence, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    let item_id = insert_item_with_evidence_tx(
+        tx,
+        params.conv_id,
+        params.kind,
+        params.text,
+        &message_id,
+        sequence,
+        params.now,
+        params.scope_kind,
+        params.scope_key,
+        params.valid_from,
+        params.valid_until,
+        params.verified_at,
     )
-    .bind(&item_id)
-    .bind(params.conv_id)
-    .bind(params.kind)
-    .bind(params.text)
-    .bind(sequence)
-    .bind(sequence)
-    .bind(params.now)
-    .bind(params.now)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to insert memory item: {err}")))?;
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_evidence \
-            (item_id, ordinal, message_id, sequence, role, \
-             start_byte, end_byte, content_digest, purpose) \
-         VALUES (?, 0, ?, ?, 'user', 0, ?, ?, 'assertion')",
-    )
-    .bind(&item_id)
-    .bind(&message_id)
-    .bind(sequence)
-    .bind(i64::try_from(params.text.len()).unwrap_or(i64::MAX))
-    .bind(&digest)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to insert memory evidence: {err}")))?;
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_attributes \
-            (item_id, scope_kind, scope_key, valid_from, valid_until, verified_at) \
-         VALUES (?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(item_id) DO UPDATE SET \
-            scope_kind = excluded.scope_kind, \
-            scope_key = excluded.scope_key, \
-            valid_from = excluded.valid_from, \
-            valid_until = excluded.valid_until, \
-            verified_at = excluded.verified_at",
-    )
-    .bind(&item_id)
-    .bind(params.scope_kind)
-    .bind(params.scope_key)
-    .bind(params.valid_from)
-    .bind(params.valid_until)
-    .bind(params.verified_at)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to insert memory attributes: {err}")))?;
-
+    .await?;
     bump_memory_state_tx(
         tx,
         params.conv_id,
@@ -340,7 +456,6 @@ pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> R
     let kind: String = row.get("kind");
     let existing_scope_kind: Option<String> = row.get("scope_kind");
     let existing_scope_key: Option<String> = row.get("scope_key");
-
     let (eff_scope_kind, eff_scope_key) =
         if params.keep_target_scope_if_none && params.scope_kind.is_none() {
             (
@@ -353,43 +468,21 @@ pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> R
 
     let (message_id, sequence) =
         insert_memory_note_tx(tx, params.write_conv_id, params.text, params.now).await?;
-    let new_id = Uuid::new_v4().to_string();
-    let digest = compute_digest(params.text);
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_items \
-            (id, conversation_id, kind, label, created_at_sequence, \
-             changed_at_sequence, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    let new_id = insert_item_with_evidence_tx(
+        tx,
+        params.write_conv_id,
+        &kind,
+        params.text,
+        &message_id,
+        sequence,
+        params.now,
+        eff_scope_kind,
+        eff_scope_key,
+        params.valid_from,
+        params.valid_until,
+        params.verified_at,
     )
-    .bind(&new_id)
-    .bind(params.write_conv_id)
-    .bind(&kind)
-    .bind(params.text)
-    .bind(sequence)
-    .bind(sequence)
-    .bind(params.now)
-    .bind(params.now)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to insert corrected memory item: {err}")))?;
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_evidence \
-            (item_id, ordinal, message_id, sequence, role, \
-             start_byte, end_byte, content_digest, purpose) \
-         VALUES (?, 0, ?, ?, 'user', 0, ?, ?, 'assertion')",
-    )
-    .bind(&new_id)
-    .bind(&message_id)
-    .bind(sequence)
-    .bind(i64::try_from(params.text.len()).unwrap_or(i64::MAX))
-    .bind(&digest)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| {
-        AppError::Database(format!("Failed to insert corrected memory evidence: {err}"))
-    })?;
+    .await?;
 
     sqlx::query(
         "UPDATE conversation_memory_items \
@@ -404,31 +497,6 @@ pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> R
     .execute(&mut **tx)
     .await
     .map_err(|err| AppError::Database(format!("Failed to supersede memory item: {err}")))?;
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_attributes \
-            (item_id, scope_kind, scope_key, valid_from, valid_until, verified_at) \
-         VALUES (?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(item_id) DO UPDATE SET \
-            scope_kind = excluded.scope_kind, \
-            scope_key = excluded.scope_key, \
-            valid_from = excluded.valid_from, \
-            valid_until = excluded.valid_until, \
-            verified_at = excluded.verified_at",
-    )
-    .bind(&new_id)
-    .bind(eff_scope_kind)
-    .bind(eff_scope_key)
-    .bind(params.valid_from)
-    .bind(params.valid_until)
-    .bind(params.verified_at)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| {
-        AppError::Database(format!(
-            "Failed to upsert corrected memory attributes: {err}"
-        ))
-    })?;
 
     let affected = [params.target_id, new_id.as_str()];
     let touched = BTreeSet::from([params.write_conv_id, params.target_owner_conv_id]);
@@ -464,60 +532,20 @@ pub async fn forget_memory_tx(
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
-    let meta = sqlx::query(
-        "SELECT a.scope_kind, a.scope_key, i.kind, c.space_id, \
-                c.explorer_root, c.program_id, c.review_id \
-         FROM conversation_memory_items i \
-         JOIN conversations c ON c.id = i.conversation_id \
-         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-         WHERE i.id = ?",
-    )
-    .bind(item_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to load memory scope before forget: {err}")))?
-    .ok_or_else(|| AppError::NotFound(format!("Memory item not found: {item_id}")))?;
-
-    let scope_kind: Option<String> = meta.get("scope_kind");
-    let scope_key: Option<String> = meta.get("scope_key");
-    let kind: String = meta.get("kind");
-    let space_id: String = meta.get("space_id");
-    let explorer_root: Option<String> = meta.get("explorer_root");
-    let program_id: Option<String> = meta.get("program_id");
-    let review_id: Option<String> = meta.get("review_id");
-
-    let tombstone_scope: Option<(&str, Option<&str>)> = match scope_kind.as_deref() {
-        Some("personal") => Some(("personal", None)),
-        Some("space") => scope_key.as_deref().map(|key| ("space", Some(key))),
-        None if matches!(kind.as_str(), "user_fact" | "preference" | "goal")
-            && explorer_root.is_none()
-            && program_id.is_none()
-            && review_id.is_none() =>
-        {
-            Some(("space", Some(space_id.as_str())))
+    let meta = load_scope_meta_tx(tx, item_id).await?;
+    if meta.forgotten == 0 {
+        if let Some(tb_scope) = effective_shareable_scope(
+            meta.scope_kind.as_deref(),
+            meta.scope_key.as_deref(),
+            &meta.kind,
+            &meta.space_id,
+            meta.is_plain_space_chat,
+        ) {
+            insert_tombstone_tx(tx, item_id, tb_scope, &meta.space_id, now).await?;
         }
-        _ => None,
-    };
-
-    if let Some((tb_kind, tb_key)) = tombstone_scope {
-        sqlx::query(
-            "INSERT OR REPLACE INTO hub_memory_tombstones (item_id, scope_kind, scope_key, forgotten_at) \
-             VALUES (?, ?, ?, ?)",
-        )
-        .bind(item_id)
-        .bind(tb_kind)
-        .bind(tb_key)
-        .bind(now)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to record memory tombstone: {err}")))?;
     }
 
-    sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
-        .bind(item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to init memory attributes: {err}")))?;
+    ensure_attrs_row_tx(tx, item_id).await?;
 
     let updated = sqlx::query(
         "UPDATE conversation_memory_items \
@@ -557,11 +585,15 @@ pub async fn forget_memory_tx(
     .await
     .map_err(|err| AppError::Database(format!("Failed to mark memory forgotten: {err}")))?;
 
-    let unique: BTreeSet<&str> = touch_conv_ids.iter().copied().collect();
-    for conv_id in unique {
-        bump_memory_state_tx(tx, conv_id, operation, event_operation_id, &[item_id], true).await?;
-    }
-    Ok(())
+    bump_many_tx(
+        tx,
+        touch_conv_ids,
+        item_id,
+        operation,
+        event_operation_id,
+        true,
+    )
+    .await
 }
 
 /// Restores a previously forgotten/resolved memory item back to active state,
@@ -598,65 +630,33 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
     .await
     .map_err(|err| AppError::Database(format!("Failed to lift memory suppression: {err}")))?;
 
-    if let Some(statement) = params.new_statement {
-        if statement != current_label {
-            let (message_id, sequence) =
-                insert_memory_note_tx(tx, params.conv_id, statement, params.now).await?;
-            let digest = compute_digest(statement);
-            sqlx::query(
-                "UPDATE conversation_memory_items \
-                 SET state = 'active', superseded_by = NULL, label = ?, \
-                     changed_at_sequence = ?, revision = revision + 1, updated_at = ? \
-                 WHERE id = ?",
-            )
-            .bind(statement)
-            .bind(sequence)
-            .bind(params.now)
-            .bind(params.item_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to reactivate memory item: {err}"))
-            })?;
-            sqlx::query(
-                "DELETE FROM conversation_memory_evidence WHERE item_id = ? AND purpose = 'assertion'",
-            )
-            .bind(params.item_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to replace reactivated evidence: {err}"))
-            })?;
-            sqlx::query(
-                "INSERT INTO conversation_memory_evidence \
-                    (item_id, ordinal, message_id, sequence, role, \
-                     start_byte, end_byte, content_digest, purpose) \
-                 VALUES (?, 0, ?, ?, 'user', 0, ?, ?, 'assertion')",
-            )
-            .bind(params.item_id)
-            .bind(&message_id)
-            .bind(sequence)
-            .bind(i64::try_from(statement.len()).unwrap_or(i64::MAX))
-            .bind(&digest)
-            .execute(&mut **tx)
-            .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to insert reactivated evidence: {err}"))
-            })?;
-        } else {
-            sqlx::query(
-                "UPDATE conversation_memory_items \
-                 SET state = 'active', superseded_by = NULL, revision = revision + 1, updated_at = ? \
-                 WHERE id = ?",
-            )
-            .bind(params.now)
-            .bind(params.item_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|err| {
-                AppError::Database(format!("Failed to reactivate memory item: {err}"))
-            })?;
-        }
+    let changed_statement = params.new_statement.filter(|s| *s != current_label);
+    if let Some(statement) = changed_statement {
+        let (message_id, sequence) =
+            insert_memory_note_tx(tx, params.conv_id, statement, params.now).await?;
+        sqlx::query(
+            "UPDATE conversation_memory_items \
+             SET state = 'active', superseded_by = NULL, label = ?, \
+                 changed_at_sequence = ?, revision = revision + 1, updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(statement)
+        .bind(sequence)
+        .bind(params.now)
+        .bind(params.item_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| AppError::Database(format!("Failed to reactivate memory item: {err}")))?;
+        sqlx::query(
+            "DELETE FROM conversation_memory_evidence WHERE item_id = ? AND purpose = 'assertion'",
+        )
+        .bind(params.item_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|err| {
+            AppError::Database(format!("Failed to replace reactivated evidence: {err}"))
+        })?;
+        insert_evidence_tx(tx, params.item_id, &message_id, sequence, statement).await?;
     } else {
         sqlx::query(
             "UPDATE conversation_memory_items \
@@ -675,34 +675,31 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
     } else {
         params.verified_at
     };
-
-    sqlx::query(
-        "INSERT INTO conversation_memory_attributes \
-            (item_id, scope_kind, scope_key, valid_from, valid_until, verified_at, forgotten) \
-         VALUES (?, ?, ?, ?, ?, ?, 0) \
-         ON CONFLICT(item_id) DO UPDATE SET \
-            scope_kind = excluded.scope_kind, \
-            scope_key = excluded.scope_key, \
-            valid_from = excluded.valid_from, \
-            valid_until = excluded.valid_until, \
-            verified_at = excluded.verified_at, \
-            forgotten = 0",
+    upsert_attrs_tx(
+        tx,
+        params.item_id,
+        params.scope_kind,
+        params.scope_key,
+        params.valid_from,
+        params.valid_until,
+        next_verified_at,
     )
-    .bind(params.item_id)
-    .bind(params.scope_kind)
-    .bind(params.scope_key)
-    .bind(params.valid_from)
-    .bind(params.valid_until)
-    .bind(next_verified_at)
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| AppError::Database(format!("Failed to restore memory attributes: {err}")))?;
+    .await?;
 
-    sqlx::query("DELETE FROM hub_memory_tombstones WHERE item_id = ?")
-        .bind(params.item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to clear memory tombstone: {err}")))?;
+    // Clear only the tombstone matching the reactivated scope so any earlier
+    // un-share tombstone for a different space stays intact for that space.
+    let reactivated_scope = match params.scope_kind {
+        Some("personal") => Some(ShareableMemoryScope::Personal),
+        Some("space") => params
+            .scope_key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(ShareableMemoryScope::Space),
+        _ => None,
+    };
+    if let Some(scope) = reactivated_scope {
+        delete_tombstone_tx(tx, params.item_id, scope).await?;
+    }
 
     bump_memory_state_tx(
         tx,
@@ -715,7 +712,8 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
     .await
 }
 
-/// Stamps `verified_at` on an existing item and bumps state on `touch_conv_ids`.
+/// Stamps `verified_at` on an existing item, advances `updated_at`, and bumps
+/// state on `touch_conv_ids`.
 pub async fn verify_memory_tx(
     tx: &mut WriteTx,
     item_id: &str,
@@ -724,47 +722,133 @@ pub async fn verify_memory_tx(
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
-        .bind(item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to init memory attributes: {err}")))?;
+    ensure_attrs_row_tx(tx, item_id).await?;
     sqlx::query("UPDATE conversation_memory_attributes SET verified_at = ? WHERE item_id = ?")
         .bind(now)
         .bind(item_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Database(format!("Failed to verify memory item: {err}")))?;
-    let unique: BTreeSet<&str> = touch_conv_ids.iter().copied().collect();
-    for conv_id in unique {
-        bump_memory_state_tx(
-            tx,
-            conv_id,
-            operation,
-            event_operation_id,
-            &[item_id],
-            false,
-        )
-        .await?;
-    }
-    Ok(())
+        .map_err(db_err("Failed to verify memory item"))?;
+    bump_item_updated_at_tx(tx, item_id, now).await?;
+    bump_many_tx(
+        tx,
+        touch_conv_ids,
+        item_id,
+        operation,
+        event_operation_id,
+        false,
+    )
+    .await
 }
 
-/// Updates an existing item's sharing scope and bumps state on `touch_conv_ids`.
+/// Marks an item `state = 'resolved'` (completed goal) without setting
+/// `forgotten = 1` or suppressing its assertion evidence spans.
+pub async fn resolve_memory_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    touch_conv_ids: &[&str],
+    now: &str,
+    operation: &str,
+    event_operation_id: Option<&str>,
+) -> Result<()> {
+    update_terminal_state_tx(
+        tx,
+        item_id,
+        "resolved",
+        touch_conv_ids,
+        now,
+        operation,
+        event_operation_id,
+    )
+    .await
+}
+
+/// Marks an item `state = 'superseded'` without setting `forgotten = 1` or
+/// suppressing its assertion evidence spans.
+pub async fn supersede_memory_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    touch_conv_ids: &[&str],
+    now: &str,
+    operation: &str,
+    event_operation_id: Option<&str>,
+) -> Result<()> {
+    update_terminal_state_tx(
+        tx,
+        item_id,
+        "superseded",
+        touch_conv_ids,
+        now,
+        operation,
+        event_operation_id,
+    )
+    .await
+}
+
+async fn update_terminal_state_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    state: &str,
+    touch_conv_ids: &[&str],
+    now: &str,
+    operation: &str,
+    event_operation_id: Option<&str>,
+) -> Result<()> {
+    let updated = sqlx::query(
+        "UPDATE conversation_memory_items \
+         SET state = ?, revision = revision + 1, updated_at = ? \
+         WHERE id = ?",
+    )
+    .bind(state)
+    .bind(now)
+    .bind(item_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to mark memory {state}: {err}")))?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!(
+            "Memory item not found: {item_id}"
+        )));
+    }
+    bump_many_tx(
+        tx,
+        touch_conv_ids,
+        item_id,
+        operation,
+        event_operation_id,
+        true,
+    )
+    .await
+}
+
+/// Updates an existing item's sharing scope, emitting a `hub_memory_tombstones`
+/// row if the item leaves a previously shareable scope (and clearing any
+/// matching tombstone for the new scope), advances `updated_at`, and bumps
+/// state on `touch_conv_ids`.
+#[allow(clippy::too_many_arguments)]
 pub async fn set_scope_tx(
     tx: &mut WriteTx,
     item_id: &str,
     scope_kind: Option<&str>,
     scope_key: Option<&str>,
     touch_conv_ids: &[&str],
+    now: &str,
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
-        .bind(item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to init memory attributes: {err}")))?;
+    let meta = load_scope_meta_tx(tx, item_id).await?;
+    if meta.forgotten == 0 {
+        let old = meta.scope_for(meta.scope_kind.as_deref(), meta.scope_key.as_deref());
+        let new = meta.scope_for(scope_kind, scope_key);
+        if let Some(old_s) = old.filter(|o| new != Some(*o)) {
+            insert_tombstone_tx(tx, item_id, old_s, &meta.space_id, now).await?;
+        }
+        if let Some(new_s) = new {
+            delete_tombstone_tx(tx, item_id, new_s).await?;
+        }
+    }
+
+    ensure_attrs_row_tx(tx, item_id).await?;
     sqlx::query(
         "UPDATE conversation_memory_attributes SET scope_kind = ?, scope_key = ? WHERE item_id = ?",
     )
@@ -773,37 +857,33 @@ pub async fn set_scope_tx(
     .bind(item_id)
     .execute(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to update memory scope: {err}")))?;
-    let unique: BTreeSet<&str> = touch_conv_ids.iter().copied().collect();
-    for conv_id in unique {
-        bump_memory_state_tx(
-            tx,
-            conv_id,
-            operation,
-            event_operation_id,
-            &[item_id],
-            false,
-        )
-        .await?;
-    }
-    Ok(())
+    .map_err(db_err("Failed to update memory scope"))?;
+    bump_item_updated_at_tx(tx, item_id, now).await?;
+    bump_many_tx(
+        tx,
+        touch_conv_ids,
+        item_id,
+        operation,
+        event_operation_id,
+        false,
+    )
+    .await
 }
 
-/// Updates an existing item's temporal validity bounds and bumps state on `touch_conv_ids`.
+/// Updates an existing item's temporal validity bounds, advances `updated_at`,
+/// and bumps state on `touch_conv_ids`.
+#[allow(clippy::too_many_arguments)]
 pub async fn set_dates_tx(
     tx: &mut WriteTx,
     item_id: &str,
     valid_from: Option<&str>,
     valid_until: Option<&str>,
     touch_conv_ids: &[&str],
+    now: &str,
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO conversation_memory_attributes(item_id) VALUES (?)")
-        .bind(item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|err| AppError::Database(format!("Failed to init memory attributes: {err}")))?;
+    ensure_attrs_row_tx(tx, item_id).await?;
     sqlx::query(
         "UPDATE conversation_memory_attributes SET valid_from = ?, valid_until = ? WHERE item_id = ?",
     )
@@ -812,18 +892,19 @@ pub async fn set_dates_tx(
     .bind(item_id)
     .execute(&mut **tx)
     .await
-    .map_err(|err| AppError::Database(format!("Failed to update memory dates: {err}")))?;
-    let unique: BTreeSet<&str> = touch_conv_ids.iter().copied().collect();
-    for conv_id in unique {
-        bump_memory_state_tx(
-            tx,
-            conv_id,
-            operation,
-            event_operation_id,
-            &[item_id],
-            false,
-        )
-        .await?;
-    }
-    Ok(())
+    .map_err(db_err("Failed to update memory dates"))?;
+    bump_item_updated_at_tx(tx, item_id, now).await?;
+    bump_many_tx(
+        tx,
+        touch_conv_ids,
+        item_id,
+        operation,
+        event_operation_id,
+        false,
+    )
+    .await
 }
+
+#[cfg(test)]
+#[path = "memory_ledger_tests.rs"]
+mod tests;

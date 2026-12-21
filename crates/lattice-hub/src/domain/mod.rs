@@ -24,8 +24,8 @@ pub use ids::{
 };
 pub use ingest::{
     BlobPresence, ImportFilename, ImportMeta, ImportReceipt, ImportRequest, InvalidFilenameError,
-    StagedBlob, BLOB_STREAM_BUFFER_BYTES, DEFAULT_MAX_BLOB_BYTES, DEFAULT_STAGING_QUOTA_BYTES,
-    DEFAULT_STAGING_TTL_SECS, DEFAULT_UPLOAD_TIMEOUT, MAX_FILENAME_BYTES,
+    StagedBlob, DEFAULT_MAX_BLOB_BYTES, DEFAULT_STAGING_QUOTA_BYTES, DEFAULT_UPLOAD_TIMEOUT,
+    MAX_FILENAME_BYTES,
 };
 pub use proposal::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, ParseProposalStateError, Proposal,
@@ -41,7 +41,7 @@ pub use records::{
     MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
 };
 pub use sync::{
-    BlobDownload, BlobStream, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery,
-    MemorySyncStatus, ParseMemorySyncStatusError, VaultSummary, DEFAULT_MANIFEST_LIMIT,
-    DEFAULT_MEMORY_SYNC_LIMIT, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
+    BlobDescriptor, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncPage, MemorySyncQuery,
+    MemorySyncScopeSummary, MemorySyncStatus, ParseMemorySyncStatusError, VaultSummary,
+    DEFAULT_MANIFEST_LIMIT, DEFAULT_MEMORY_SYNC_LIMIT, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };

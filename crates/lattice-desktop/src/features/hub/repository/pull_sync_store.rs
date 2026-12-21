@@ -2,9 +2,11 @@
 //! vault reconciliation, document deduplication/adoption, and the
 //! `hub_pulled_memories` relational idempotency ledger.
 
-pub use super::pull_sync_memory::{reconcile_memory_page, reconcile_memory_page_tx};
-use crate::features::hub::scope::sensitivity_rank;
-use chrono::Utc;
+pub use super::pull_sync_memory::{
+    reconcile_memory_page, reconcile_memory_page_tx, reconcile_scope_revocations,
+};
+use super::spoke_store;
+use crate::features::hub::scope::{now_utc_millis, sensitivity_rank};
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_hub::domain::{HubError, HubResult, Sensitivity, Trust};
 use sqlx::Row;
@@ -167,7 +169,7 @@ pub async fn begin_or_resume_sync(
     hub_url: &str,
     disconnect_on_complete: bool,
 ) -> HubResult<PullSyncState> {
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let mut tx = db
         .begin_write()
         .await
@@ -183,39 +185,59 @@ pub async fn begin_or_resume_sync(
     .await
     .map_err(|err| HubError::Internal(format!("failed to load sync state: {err}")))?;
 
-    let resume = existing.as_ref().is_some_and(|row| {
+    let same_hub = existing.as_ref().is_some_and(|row| {
         let prev_url: Option<String> = row.get("hub_url");
-        let prev_state: String = row.get("state");
-        prev_url.as_deref() == Some(hub_url) && matches!(prev_state.as_str(), "running" | "failed")
+        prev_url.as_deref() == Some(hub_url)
     });
 
-    let next_state = if let (true, Some(row)) = (resume, existing) {
-        // When permanently disconnecting, always re-scan BOTH documents and
-        // memories from the start so nothing added or modified on the hub since
-        // a prior failed attempt is missed before flipping `role = 'hub'`.
-        let (doc_cursor, docs_complete, memory_cursor, memories_complete) =
-            if disconnect_on_complete {
-                (None, false, None, false)
-            } else {
-                (
-                    row.get::<Option<String>, _>("doc_cursor"),
-                    row.get::<i64, _>("docs_complete") != 0,
-                    row.get::<Option<String>, _>("memory_cursor"),
-                    row.get::<i64, _>("memories_complete") != 0,
-                )
-            };
+    let next_state = if let (true, false, Some(row)) = (same_hub, disconnect_on_complete, existing)
+    {
+        let prev_state: String = row.get("state");
+        let is_resume = matches!(prev_state.as_str(), "running" | "failed");
+        let doc_cursor: Option<String> = row.get("doc_cursor");
+        let memory_cursor: Option<String> = row.get("memory_cursor");
+
+        // Resume interrupted passes in place; for completed passes on the same
+        // hub, keep both cursors as incremental watermarks and re-open both phases
+        // so only newly added/updated documents, memories, and tombstones transfer.
+        let (
+            docs_complete,
+            memories_complete,
+            docs_synced,
+            docs_deduped,
+            memories_synced,
+            memories_deduped,
+        ) = if is_resume {
+            (
+                row.get::<i64, _>("docs_complete") != 0,
+                row.get::<i64, _>("memories_complete") != 0,
+                u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
+                u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
+                u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
+                u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
+            )
+        } else {
+            (false, false, 0, 0, 0, 0)
+        };
+
         sqlx::query(
             "UPDATE hub_pull_sync_state \
              SET state = 'running', doc_cursor = ?, docs_complete = ?, \
                  memory_cursor = ?, memories_complete = ?, \
-                 disconnect_on_complete = ?, last_error = NULL, updated_at = ? \
+                 disconnect_on_complete = 0, \
+                 docs_synced = ?, docs_deduped = ?, \
+                 memories_synced = ?, memories_deduped = ?, \
+                 last_error = NULL, updated_at = ? \
              WHERE id = 1",
         )
         .bind(doc_cursor.as_deref())
         .bind(i64::from(docs_complete))
         .bind(memory_cursor.as_deref())
         .bind(i64::from(memories_complete))
-        .bind(i64::from(disconnect_on_complete))
+        .bind(i64::try_from(docs_synced).unwrap_or(i64::MAX))
+        .bind(i64::try_from(docs_deduped).unwrap_or(i64::MAX))
+        .bind(i64::try_from(memories_synced).unwrap_or(i64::MAX))
+        .bind(i64::try_from(memories_deduped).unwrap_or(i64::MAX))
         .bind(&now)
         .execute(&mut *tx)
         .await
@@ -229,11 +251,11 @@ pub async fn begin_or_resume_sync(
             docs_complete,
             memory_cursor,
             memories_complete,
-            disconnect_on_complete,
-            docs_synced: u64::try_from(row.get::<i64, _>("docs_synced")).unwrap_or(0),
-            docs_deduped: u64::try_from(row.get::<i64, _>("docs_deduped")).unwrap_or(0),
-            memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
-            memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
+            disconnect_on_complete: false,
+            docs_synced,
+            docs_deduped,
+            memories_synced,
+            memories_deduped,
             last_error: None,
         }
     } else {
@@ -282,7 +304,7 @@ pub async fn begin_or_resume_sync(
 /// Pins the remote `hub_instance_id` on the current sync pass, failing if the
 /// server identity changed mid-sync.
 pub async fn record_hub_instance_id(db: &Database, hub_instance_id: &str) -> HubResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let mut tx = db
         .begin_write()
         .await
@@ -326,23 +348,25 @@ pub async fn reconcile_vaults_tx(
     now: &str,
 ) -> HubResult<()> {
     for vault in vaults {
+        let local_space_id = spoke_store::resolve_local_space_id_tx(tx, &vault.id).await?;
         let incoming_rank = sensitivity_rank(vault.sensitivity);
         let existing_raw: Option<String> =
             sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
-                .bind(&vault.id)
+                .bind(&local_space_id)
                 .fetch_optional(&mut **tx)
                 .await
                 .map_err(|err| HubError::Internal(format!("failed to check local space: {err}")))?;
 
         match existing_raw {
             None => {
-                let unique_name = resolve_unique_space_name_tx(tx, &vault.name, &vault.id).await?;
+                let unique_name =
+                    resolve_unique_space_name_tx(tx, &vault.name, &local_space_id).await?;
                 sqlx::query(
                     "INSERT INTO conversation_spaces \
                         (id, name, sensitivity, created_at, updated_at) \
                      VALUES (?, ?, ?, ?, ?)",
                 )
-                .bind(&vault.id)
+                .bind(&local_space_id)
                 .bind(&unique_name)
                 .bind(vault.sensitivity.as_str())
                 .bind(now)
@@ -364,7 +388,7 @@ pub async fn reconcile_vaults_tx(
                     )
                     .bind(effective.as_str())
                     .bind(now)
-                    .bind(&vault.id)
+                    .bind(&local_space_id)
                     .execute(&mut **tx)
                     .await
                     .map_err(|err| {
@@ -374,14 +398,14 @@ pub async fn reconcile_vaults_tx(
             }
         }
         // Backfill `hub_uplink_spaces.remote_vault_id` only when unset so
-        // explicit user mappings (`X -> Y`) are never clobbered.
+        // explicit user mappings (`S -> V`) are never clobbered.
         sqlx::query(
             "UPDATE hub_uplink_spaces SET remote_vault_id = ?, updated_at = ? \
              WHERE space_id = ? AND (remote_vault_id IS NULL OR TRIM(remote_vault_id) = '')",
         )
         .bind(&vault.id)
         .bind(now)
-        .bind(&vault.id)
+        .bind(&local_space_id)
         .execute(&mut **tx)
         .await
         .map_err(|err| {
@@ -393,14 +417,14 @@ pub async fn reconcile_vaults_tx(
 
 /// Checks if a non-chat document with `sha256` already exists locally. If so,
 /// reconciles its vaults, memberships, and provenance atomically in one write
-/// tx and returns `Some((local_document_id, needs_indexing))` (zero network
-/// blob download). `needs_indexing` is `true` when `documents.status != 'indexed'`
-/// so a prior crash mid-index is retried automatically.
+/// tx and returns `Some((local_document_id, needs_indexing, primary_local_space_id))`
+/// (zero network blob download). `needs_indexing` is `true` when
+/// `documents.status != 'indexed'` so a prior crash mid-index is retried automatically.
 pub async fn reconcile_existing_document_by_sha(
     db: &Database,
     doc: &RemoteManifestDoc,
-) -> HubResult<Option<(String, bool)>> {
-    let now = Utc::now().to_rfc3339();
+) -> HubResult<Option<(String, bool, Option<String>)>> {
+    let now = now_utc_millis();
     let mut tx = db
         .begin_write()
         .await
@@ -425,25 +449,26 @@ pub async fn reconcile_existing_document_by_sha(
     let needs_indexing = status.as_deref() != Some("indexed");
 
     reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
-    link_document_vaults_and_provenance_tx(&mut tx, &local_id, doc).await?;
+    let primary_local_space =
+        link_document_vaults_and_provenance_tx(&mut tx, &local_id, doc).await?;
 
     tx.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit doc dedup tx: {err}")))?;
-    Ok(Some((local_id, needs_indexing)))
+    Ok(Some((local_id, needs_indexing, primary_local_space)))
 }
 
 /// Commits a newly downloaded document, its vault memberships (with monotonic
 /// sensitivity), and provenance in **one** SQLite write transaction.
 ///
 /// The caller must hold a `BlobLease` until this function returns. Returns
-/// `(local_document_id, was_inserted)` (`false` if a concurrent path inserted
-/// the same checksum first).
+/// `(local_document_id, was_inserted, primary_local_space_id)` (`false` if a
+/// concurrent path inserted the same checksum first).
 pub async fn commit_pulled_document(
     db: &Database,
     params: &CommitPulledDocumentParams,
-) -> HubResult<(String, bool)> {
-    let now = Utc::now().to_rfc3339();
+) -> HubResult<(String, bool, Option<String>)> {
+    let now = now_utc_millis();
     let doc = &params.doc;
     let size_i64 = i64::try_from(doc.size_bytes)
         .map_err(|_| HubError::Internal("document size overflows i64".into()))?;
@@ -477,9 +502,9 @@ pub async fn commit_pulled_document(
     .await
     .map_err(|err| HubError::Internal(format!("failed to recheck local document: {err}")))?;
 
-    let (local_id, inserted) = if let Some(id) = existing_id {
-        link_document_vaults_and_provenance_tx(&mut tx, &id, doc).await?;
-        (id, false)
+    let (local_id, inserted, primary_local_space) = if let Some(id) = existing_id {
+        let primary = link_document_vaults_and_provenance_tx(&mut tx, &id, doc).await?;
+        (id, false, primary)
     } else {
         sqlx::query(
             "INSERT INTO documents \
@@ -505,31 +530,37 @@ pub async fn commit_pulled_document(
         .await
         .map_err(|err| HubError::Internal(format!("failed to insert pulled document: {err}")))?;
 
-        link_document_vaults_and_provenance_tx(&mut tx, &params.local_document_id, doc).await?;
-        (params.local_document_id.clone(), true)
+        let primary =
+            link_document_vaults_and_provenance_tx(&mut tx, &params.local_document_id, doc).await?;
+        (params.local_document_id.clone(), true, primary)
     };
 
     tx.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit pulled doc tx: {err}")))?;
-    Ok((local_id, inserted))
+    Ok((local_id, inserted, primary_local_space))
 }
 
 async fn link_document_vaults_and_provenance_tx(
     tx: &mut WriteTx,
     local_document_id: &str,
     doc: &RemoteManifestDoc,
-) -> HubResult<()> {
+) -> HubResult<Option<String>> {
+    let mut primary_local_space: Option<String> = None;
     for vault in &doc.vaults {
+        let local_space_id = spoke_store::resolve_local_space_id_tx(tx, &vault.id).await?;
         sqlx::query(
             "INSERT OR IGNORE INTO document_space_memberships (document_id, space_id) \
              VALUES (?, ?)",
         )
         .bind(local_document_id)
-        .bind(&vault.id)
+        .bind(&local_space_id)
         .execute(&mut **tx)
         .await
         .map_err(|err| HubError::Internal(format!("failed to link pulled doc vault: {err}")))?;
+        if primary_local_space.is_none() {
+            primary_local_space = Some(local_space_id);
+        }
     }
 
     sqlx::query(
@@ -546,7 +577,7 @@ async fn link_document_vaults_and_provenance_tx(
     .await
     .map_err(|err| HubError::Internal(format!("failed to insert pulled doc provenance: {err}")))?;
 
-    Ok(())
+    Ok(primary_local_space)
 }
 
 /// Persists document manifest cursor progress and updated doc counters.
@@ -557,7 +588,7 @@ pub async fn save_doc_progress(
     docs_synced_delta: u64,
     docs_deduped_delta: u64,
 ) -> HubResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let synced_i64 = i64::try_from(docs_synced_delta).unwrap_or(i64::MAX);
     let deduped_i64 = i64::try_from(docs_deduped_delta).unwrap_or(i64::MAX);
 
@@ -567,7 +598,7 @@ pub async fn save_doc_progress(
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
     sqlx::query(
         "UPDATE hub_pull_sync_state \
-         SET doc_cursor = ?, docs_complete = ?, \
+         SET doc_cursor = COALESCE(?, doc_cursor), docs_complete = ?, \
              docs_synced = docs_synced + ?, docs_deduped = docs_deduped + ?, \
              updated_at = ? \
          WHERE id = 1",
@@ -639,7 +670,7 @@ pub async fn complete_sync_and_maybe_disconnect(
     db: &Database,
     disconnect_on_complete: bool,
 ) -> HubResult<PullSyncState> {
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let mut tx = db
         .begin_write()
         .await
@@ -712,7 +743,7 @@ pub async fn complete_sync_and_maybe_disconnect(
 /// Marks the active pull sync as `'failed'` while preserving cursors and
 /// keeping `hub_spoke_settings.role` untouched so safe resume is guaranteed.
 pub async fn mark_sync_failed(db: &Database, error_message: &str) -> HubResult<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let mut tx = db
         .begin_write()
         .await

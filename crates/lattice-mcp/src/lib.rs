@@ -21,6 +21,6 @@ pub use protocol::{router, MAX_JSONRPC_BODY_BYTES, SERVER_NAME, SERVER_VERSION};
 pub use security::{OriginHostPolicy, SecurityConfigError};
 pub use sync::{
     WireFactScope, WireManifestEntry, WireManifestPage, WireMemorySyncEntry, WireMemorySyncPage,
-    WireProvenance, WireValidity, WireVaultSummary,
+    WireMemorySyncScopeSummary, WireProvenance, WireValidity, WireVaultSummary,
 };
 pub use version::{ProtocolVersion, MCP_PROTOCOL_VERSION_HEADER};

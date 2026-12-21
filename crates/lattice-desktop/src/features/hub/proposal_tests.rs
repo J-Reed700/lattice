@@ -130,6 +130,7 @@ async fn register_client(database: &Database, name: &str, grant: &Grant) -> (Cli
 fn build_write_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedAuditLog) {
     let audit = BatchedAuditLog::start(database.clone());
     let hub = Hub::builder(
+        instance_id.clone(),
         ReadPorts {
             search: Arc::new(EmptyPassageSearch),
             reader: Arc::new(HubSourceReader::new(
@@ -142,7 +143,6 @@ fn build_write_hub(database: Database, instance_id: InstanceId) -> (Hub, Batched
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
     )
     .settings(HubSettings::default())
-    .instance_id(instance_id.clone())
     .with_memory_writes(MemoryWritePorts {
         queue: Arc::new(SqlReviewQueue::new(database.clone())),
         provenance: Arc::new(SqlProvenanceLookup::new(
@@ -659,6 +659,7 @@ async fn spoke_memory_forwarding_round_trips_through_proposal_queue_to_recall() 
             hub_url: Some(format!("http://{addr}")),
             credential_ref: None,
             memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
         },
     )
     .await

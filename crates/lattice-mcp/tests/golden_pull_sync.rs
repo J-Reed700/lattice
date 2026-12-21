@@ -15,16 +15,16 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use lattice_hub::domain::{
-    AuditEntry, BlobDownload, Capability, CapabilitySet, ClientId, ContentDigest, Cursor, FactKind,
-    FactScope, Grant, GrantableSensitivity, HubError, HubResult, ImportFilename, InstanceId,
-    ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery,
-    MemorySyncStatus, OperationId, Passage, PassageQuery, Provenance, RecallQuery, SearchPage,
-    SourceRef, SourceText, TokenDigest, Trust, Validity, VaultId, VaultSelector, VaultSummary,
-    MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
+    AuditEntry, Capability, CapabilitySet, ClientId, ContentDigest, Cursor, FactKind, FactScope,
+    Grant, GrantableSensitivity, HubError, HubResult, ImportFilename, InstanceId, ListPage,
+    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncPage,
+    MemorySyncQuery, MemorySyncScopeSummary, MemorySyncStatus, OperationId, Passage, PassageQuery,
+    Provenance, RecallQuery, SearchPage, SourceRef, SourceText, TokenDigest, Trust, Validity,
+    VaultId, VaultSelector, VaultSummary, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
-    AuditLog, BlobReader, DocumentManifest, GrantStore, MemoryRecall, MemorySyncFeed,
+    AuditLog, BlobDownload, BlobReader, DocumentManifest, GrantStore, MemoryRecall, MemorySyncFeed,
     PassageSearch, SourceReader,
 };
 use lattice_hub::{Hub, ReadPorts, SyncPorts};
@@ -119,21 +119,28 @@ impl DocumentManifest for FakeManifest {
         } else {
             None
         };
-        Ok(ListPage::new(items, next))
+        Ok(ListPage::new(items, next).with_watermark(Some(Cursor::new("wm-docs-1").unwrap())))
     }
 }
 
 struct FakeMemorySyncFeed {
     entries: Vec<MemorySyncEntry>,
+    seen_callers: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
 impl MemorySyncFeed for FakeMemorySyncFeed {
-    async fn list_memories(
+    async fn list_memory_sync(
         &self,
         query: &MemorySyncQuery,
         scope: &EffectiveScope,
-    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        caller: &ClientId,
+    ) -> HubResult<MemorySyncPage> {
+        self.seen_callers
+            .lock()
+            .unwrap()
+            .push(caller.as_str().to_owned());
+
         let filtered: Vec<MemorySyncEntry> = self
             .entries
             .iter()
@@ -147,18 +154,36 @@ impl MemorySyncFeed for FakeMemorySyncFeed {
         let start = match query.cursor.as_ref().map(Cursor::as_str) {
             None => 0,
             Some("mem-after-1") => 1,
+            Some("mem-after-2") => 2,
             Some(_) => return Err(HubError::InvalidCursor),
         };
 
         let remaining = filtered.get(start..).unwrap_or(&[]);
         let page_end = remaining.len().min(query.limit);
         let items = remaining.get(..page_end).unwrap_or(&[]).to_vec();
-        let next = if start + page_end < filtered.len() {
-            Some(Cursor::new("mem-after-1").unwrap())
+        let next_cursor = if start + page_end < filtered.len() {
+            let token = if start + page_end == 1 {
+                "mem-after-1"
+            } else {
+                "mem-after-2"
+            };
+            Some(Cursor::new(token).unwrap())
         } else {
             None
         };
-        Ok(ListPage::new(items, next))
+        let accessible_vaults = match scope.vaults() {
+            VaultSelector::All => vec![VaultId::new("work").unwrap()],
+            VaultSelector::Only(set) => set.iter().cloned().collect(),
+        };
+        Ok(MemorySyncPage {
+            items,
+            next_cursor,
+            watermark: Some(Cursor::new("wm-mem-1").unwrap()),
+            scope_summary: MemorySyncScopeSummary {
+                include_personal_memory: scope.include_personal_memory(),
+                accessible_vaults,
+            },
+        })
     }
 }
 
@@ -268,6 +293,7 @@ fn sample_memory(
 struct PullSyncHarness {
     app: axum::Router,
     grants: Arc<InMemoryGrants>,
+    seen_memory_callers: Arc<Mutex<Vec<String>>>,
     sync_token: String,
     sync_digest: TokenDigest,
     work_only_sync_token: String,
@@ -331,15 +357,16 @@ impl PullSyncHarness {
         let bad_mime_bytes = b"raw-bytes".to_vec();
         let bad_mime_digest = digest_of(&bad_mime_bytes);
 
+        let seen_memory_callers = Arc::new(Mutex::new(Vec::new()));
         let mut builder = Hub::builder(
+            InstanceId::new("inst-hub").unwrap(),
             ReadPorts {
                 search: Arc::new(EmptySearch),
                 reader: Arc::new(EmptyReader),
                 recall: Arc::new(EmptyRecall),
             },
             Arc::new(NoopAudit),
-        )
-        .instance_id(InstanceId::new("inst-hub").unwrap());
+        );
 
         if wired {
             let mut blobs = HashMap::new();
@@ -368,10 +395,19 @@ impl PullSyncHarness {
                     MemorySyncStatus::Forgotten,
                     None,
                 ),
+                sample_memory(
+                    "mem-3",
+                    FactScope::Space(VaultId::new("work").unwrap()),
+                    MemorySyncStatus::Resolved,
+                    None,
+                ),
             ];
             builder = builder.with_sync(SyncPorts {
                 manifest: Arc::new(FakeManifest { entries }),
-                memory_feed: Arc::new(FakeMemorySyncFeed { entries: memories }),
+                memory_feed: Arc::new(FakeMemorySyncFeed {
+                    entries: memories,
+                    seen_callers: Arc::clone(&seen_memory_callers),
+                }),
                 blobs: Arc::new(FakeBlobReader { blobs }),
             });
         }
@@ -383,6 +419,7 @@ impl PullSyncHarness {
         Self {
             app,
             grants,
+            seen_memory_callers,
             sync_token,
             sync_digest,
             work_only_sync_token,
@@ -572,6 +609,7 @@ async fn get_sync_documents_paginates_filters_and_requires_sync_cap() {
     assert_eq!(status, StatusCode::OK);
     let page1: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(page1["hubInstanceId"], "inst-hub");
+    assert_eq!(page1["watermark"], "wm-docs-1");
     assert_eq!(page1["items"].as_array().unwrap().len(), 1);
     assert_eq!(page1["items"][0]["documentId"], "doc-1");
     assert_eq!(page1["items"][0]["vaults"][0]["sensitivity"], "personal");
@@ -685,6 +723,12 @@ async fn get_sync_memories_paginates_tombstones_and_requires_sync_cap() {
     assert_eq!(status, StatusCode::OK);
     let page1: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(page1["hubInstanceId"], "inst-hub");
+    assert_eq!(page1["watermark"], "wm-mem-1");
+    assert_eq!(page1["scopeSummary"]["includePersonalMemory"], true);
+    assert_eq!(
+        page1["scopeSummary"]["accessibleVaults"],
+        serde_json::json!(["work"])
+    );
     assert_eq!(page1["items"].as_array().unwrap().len(), 1);
     let first = &page1["items"][0];
     assert_eq!(first["id"], "mem-1");
@@ -696,7 +740,7 @@ async fn get_sync_memories_paginates_tombstones_and_requires_sync_cap() {
     assert!(first["validity"]["verifiedAt"].is_string());
     let next_cursor = page1["nextCursor"].as_str().unwrap();
 
-    // Page 2 returns explicit forgotten personal tombstone and omits nextCursor.
+    // Page 2 returns explicit forgotten personal tombstone.
     let (status, _, body) = h
         .get(
             &format!("/v1/sync/memories?limit=1&cursor={next_cursor}"),
@@ -712,7 +756,27 @@ async fn get_sync_memories_paginates_tombstones_and_requires_sync_cap() {
     assert_eq!(second["status"], "forgotten");
     assert_eq!(second["scope"]["kind"], "personal");
     assert!(second["originOperationId"].is_null());
-    assert!(page2.get("nextCursor").is_none());
+    let next_cursor_2 = page2["nextCursor"].as_str().unwrap();
+
+    // Page 3 returns resolved status cleanly and omits nextCursor at EOF.
+    let (status, _, body) = h
+        .get(
+            &format!("/v1/sync/memories?limit=1&cursor={next_cursor_2}"),
+            "127.0.0.1:7420",
+            None,
+            Some(&h.sync_token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let page3: Value = serde_json::from_slice(&body).unwrap();
+    let third = &page3["items"][0];
+    assert_eq!(third["id"], "mem-3");
+    assert_eq!(third["status"], "resolved");
+    assert!(page3.get("nextCursor").is_none());
+
+    // Authenticated ClientId was forwarded into MemorySyncFeed on all 3 calls.
+    let callers = h.seen_memory_callers.lock().unwrap().clone();
+    assert_eq!(callers, vec!["sync-client", "sync-client", "sync-client"]);
 
     // Plain read_only (without Sync), write-only spoke, and forbidden vault -> 403.
     assert_eq!(

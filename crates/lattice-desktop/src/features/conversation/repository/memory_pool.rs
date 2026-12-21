@@ -2,7 +2,7 @@
 //! worked out here and nowhere else (design: `docs/design/2026-10-28-tutor.md`
 //! §3.4).
 use super::ConversationRepository;
-use lattice_core::domain::conversation::memory::{
+use crate::infrastructure::persistence::memory_ledger::{
     MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL,
 };
 use lattice_core::shared::error::{AppError, Result};

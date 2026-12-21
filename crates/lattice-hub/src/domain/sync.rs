@@ -30,10 +30,6 @@ pub const DEFAULT_MEMORY_SYNC_LIMIT: usize = 50;
 /// deterministically using [`Cursor`].
 pub const MAX_MEMORY_SYNC_LIMIT: usize = 200;
 
-/// Incrementally readable, `Send` byte stream for staged blob uploads and
-/// hub → local blob downloads.
-pub type BlobStream = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
-
 /// Vault metadata attached to a [`ManifestEntry`].
 ///
 /// Using [`GrantableSensitivity`] makes it unrepresentable for a `Restricted`
@@ -123,27 +119,18 @@ impl ManifestQuery {
     }
 }
 
-/// Streaming read handle returned by [`crate::ports::BlobReader::open_blob`].
-pub struct BlobDownload {
+/// Metadata-only streaming read handle returned by [`crate::ports::BlobReader::open_blob`].
+///
+/// The transport byte stream lives in [`crate::ports::BlobDownload`] so
+/// `domain/` stays free of `tokio::io::AsyncRead`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobDescriptor {
     /// Verified SHA-256 content digest.
     pub sha256: ContentDigest,
     /// Total byte length of the blob.
     pub size_bytes: u64,
     /// Optional MIME type from the referencing library document.
     pub mime_type: Option<String>,
-    /// Incremental byte stream (omitted from `Debug`).
-    pub stream: BlobStream,
-}
-
-impl fmt::Debug for BlobDownload {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BlobDownload")
-            .field("sha256", &self.sha256)
-            .field("size_bytes", &self.size_bytes)
-            .field("mime_type", &self.mime_type)
-            .field("stream", &"<stream>")
-            .finish()
-    }
 }
 
 /// Lifecycle status emitted in the explicit memory sync feed so spokes apply
@@ -155,6 +142,8 @@ pub enum MemorySyncStatus {
     Active,
     /// Explicitly forgotten/retracted on the hub.
     Forgotten,
+    /// Completed/resolved without being retracted (distinct from `Forgotten`).
+    Resolved,
     /// Replaced by a newer fact on the hub.
     Superseded,
 }
@@ -165,6 +154,7 @@ impl MemorySyncStatus {
         match self {
             Self::Active => "active",
             Self::Forgotten => "forgotten",
+            Self::Resolved => "resolved",
             Self::Superseded => "superseded",
         }
     }
@@ -188,14 +178,15 @@ impl FromStr for MemorySyncStatus {
         match s {
             "active" => Ok(Self::Active),
             "forgotten" => Ok(Self::Forgotten),
+            "resolved" => Ok(Self::Resolved),
             "superseded" => Ok(Self::Superseded),
             other => Err(ParseMemorySyncStatusError(other.to_owned())),
         }
     }
 }
 
-/// One memory fact entry (including explicit `forgotten`/`superseded`
-/// tombstones) emitted by [`crate::ports::MemorySyncFeed`].
+/// One memory fact entry (including explicit `forgotten`/`resolved`/`superseded`
+/// status) emitted by [`crate::ports::MemorySyncFeed`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemorySyncEntry {
     /// Stable hub ledger identifier.
@@ -217,6 +208,31 @@ pub struct MemorySyncEntry {
     pub created_at: DateTime<Utc>,
     /// Last modification timestamp on the hub.
     pub updated_at: DateTime<Utc>,
+}
+
+/// Summary of the caller's effective memory-sync scope returned alongside each
+/// [`MemorySyncPage`] so spokes can prune revoked local mirrors explicitly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemorySyncScopeSummary {
+    /// Whether global `personal`-scoped memories are currently permitted.
+    pub include_personal_memory: bool,
+    /// Currently accessible vault identifiers permitted by the caller's grant.
+    pub accessible_vaults: Vec<VaultId>,
+}
+
+/// Page returned by [`crate::ports::MemorySyncFeed::list_memory_sync`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemorySyncPage {
+    /// Memory entries in this deterministic `(updated_at, id)` page.
+    pub items: Vec<MemorySyncEntry>,
+    /// Continuation cursor when more entries remain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<Cursor>,
+    /// High-water cursor for incremental follow-up syncs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<Cursor>,
+    /// Effective scope snapshot for scope-revocation pruning on the spoke.
+    pub scope_summary: MemorySyncScopeSummary,
 }
 
 /// Parameters for deterministic `(updated_at, id)` memory sync pagination.

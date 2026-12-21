@@ -9,6 +9,19 @@ use sha2::{Digest, Sha384};
 use sqlx::migrate::Migrator;
 use std::collections::HashMap;
 
+fn embedded_migrator() -> Migrator {
+    sqlx::migrate!("./migrations")
+}
+
+/// Latest embedded non-down migration version bundled into this binary.
+pub fn latest_embedded_migration_version() -> Option<i64> {
+    embedded_migrator()
+        .iter()
+        .filter(|migration| !migration.migration_type.is_down_migration())
+        .map(|migration| migration.version)
+        .max()
+}
+
 /// Run all pending migrations from the migrations/ directory
 ///
 /// This function uses sqlx::migrate!() to automatically discover and run
@@ -18,7 +31,7 @@ use std::collections::HashMap;
 pub async fn run_migrations(db: &Database) -> Result<()> {
     tracing::info!("Starting database migrations...");
 
-    let migrator = sqlx::migrate!("./migrations");
+    let migrator = embedded_migrator();
     let mut tx = db.begin_write().await?;
     let reconciled = reconcile_line_endings(&mut tx, &migrator).await?;
     migrator

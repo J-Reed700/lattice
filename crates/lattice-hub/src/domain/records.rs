@@ -332,12 +332,27 @@ pub struct ListPage<T> {
     pub items: Vec<T>,
     /// Deterministic cursor for the next page, if more items remain.
     pub next: Option<Cursor>,
+    /// Optional high-water cursor emitted by sync feeds when reaching the end
+    /// of a pass so callers can resume incrementally from the latest committed
+    /// position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<Cursor>,
 }
 
 impl<T> ListPage<T> {
     /// Constructs a single page with an optional continuation cursor.
     pub fn new(items: Vec<T>, next: Option<Cursor>) -> Self {
-        Self { items, next }
+        Self {
+            items,
+            next,
+            watermark: None,
+        }
+    }
+
+    /// Attaches an optional high-water watermark cursor.
+    pub fn with_watermark(mut self, watermark: Option<Cursor>) -> Self {
+        self.watermark = watermark;
+        self
     }
 }
 

@@ -9,12 +9,6 @@ use serde::{Deserialize, Serialize};
 use super::ids::{ContentDigest, VaultId};
 use super::records::DocumentRef;
 
-/// Streaming chunk buffer size used when hashing and writing uploaded blobs.
-///
-/// Bound dictated by memory safety so large uploads stream incrementally with
-/// fixed heap overhead rather than loading the entire payload into RAM (§10).
-pub const BLOB_STREAM_BUFFER_BYTES: usize = 64 * 1024;
-
 /// Default maximum size of a single staged blob upload (256 MiB).
 ///
 /// Bound dictated by disk-exhaustion DoS protection on the hub server (§10).
@@ -25,12 +19,6 @@ pub const DEFAULT_MAX_BLOB_BYTES: u64 = 256 * 1024 * 1024;
 /// Bound dictated by disk-exhaustion DoS protection against unconsumed staged
 /// uploads accumulating on the hub server (§10).
 pub const DEFAULT_STAGING_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-
-/// Default retention window before unclaimed staged blobs and crashed `.part`
-/// files are swept (24 hours).
-///
-/// Bound dictated by staging disk reclamation (§8, §10).
-pub const DEFAULT_STAGING_TTL_SECS: u64 = 24 * 60 * 60;
 
 /// Default deadline for streaming blob uploads (10 minutes).
 ///

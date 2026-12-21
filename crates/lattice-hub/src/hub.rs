@@ -6,18 +6,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::domain::{
-    AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobDownload, BlobPresence, ClientId,
-    ContentDigest, Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest,
-    InstanceId, ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemorySyncEntry,
-    MemorySyncQuery, Passage, PassageQuery, Principal, ProposalReceipt, ProposeRequest,
-    RecallQuery, ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector,
-    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
+    AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest,
+    Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
+    PassageQuery, Principal, ProposalReceipt, ProposeRequest, RecallQuery, ReviseRequest,
+    SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector, DEFAULT_REQUEST_TIMEOUT,
+    DEFAULT_UPLOAD_TIMEOUT,
 };
 use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync};
 use crate::ports::{
-    AuditLog, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
-    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
-    SourceReader, SystemClock, UuidGenerator,
+    AuditLog, BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest,
+    IdGenerator, Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue, SourceReader, SystemClock, UuidGenerator,
 };
 use crate::use_cases::{
     DownloadBlob, ImportDocument, ListManifest, ListMemorySync, ProposeMemory, ReadSource,
@@ -105,12 +105,6 @@ impl HubBuilder {
     /// Sets runtime deadlines (defaults to [`HubSettings::default`]).
     pub fn settings(mut self, settings: HubSettings) -> Self {
         self.settings = settings;
-        self
-    }
-
-    /// Sets the stable hub [`InstanceId`] stamped into server-side provenance.
-    pub fn instance_id(mut self, instance_id: InstanceId) -> Self {
-        self.instance_id = instance_id;
         self
     }
 
@@ -204,13 +198,18 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Starts building a [`Hub`] from required read ports and audit sink.
-    pub fn builder(read: ReadPorts, audit: Arc<dyn AuditLog>) -> HubBuilder {
+    /// Starts building a [`Hub`] from its explicit stable [`InstanceId`],
+    /// required read ports, and audit sink.
+    pub fn builder(
+        instance_id: InstanceId,
+        read: ReadPorts,
+        audit: Arc<dyn AuditLog>,
+    ) -> HubBuilder {
         HubBuilder {
             read,
             audit,
             settings: HubSettings::default(),
-            instance_id: default_hub_instance(),
+            instance_id,
             clock: Arc::new(SystemClock),
             id_gen: Arc::new(UuidGenerator),
             uplink: None,
@@ -437,14 +436,14 @@ impl Hub {
         .await
     }
 
-    /// Lists readable memory entries (including explicit `forgotten`/`superseded`
-    /// tombstones) for deterministic hub → local pull sync (requires
+    /// Lists readable memory entries (including explicit `forgotten`/`resolved`/
+    /// `superseded` status) for deterministic hub → local pull sync (requires
     /// [`crate::domain::Capability::Sync`]).
     pub async fn list_memory_sync(
         &self,
         who: &Principal,
         query: MemorySyncQuery,
-    ) -> HubResult<ListPage<MemorySyncEntry>> {
+    ) -> HubResult<MemorySyncPage> {
         let wanted = query.vaults.clone();
         let sync = self.sync.clone();
         self.guarded_with_timeout::<Sync, _, _>(
@@ -671,8 +670,4 @@ impl Drop for CancelAuditGuard {
 
 fn elapsed_ms(started_at: Instant) -> u64 {
     u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-fn default_hub_instance() -> InstanceId {
-    InstanceId::new("hub").unwrap_or_else(|_| crate::generate_instance_id())
 }
