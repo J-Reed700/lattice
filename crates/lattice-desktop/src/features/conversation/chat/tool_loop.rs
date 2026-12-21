@@ -22,9 +22,7 @@ mod written_calls;
 use crate::features::conversation::chat::ports::ChatRuntime;
 use lattice_core::application::contracts::settings::ToolOutputSettingsDto;
 use lattice_core::application::contracts::sources::SourceDto;
-use lattice_core::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, ThinkingMode,
-};
+use lattice_core::application::ports::llm_port::{CompletionInput, ThinkingMode};
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::legacy;
@@ -309,7 +307,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             calls.set_window_chars(window.chars());
             if tokens > window.tokens() {
                 if let Some(shed_ids) = limits::shed(
-                    request_input(&mut native_request),
+                    legacy::says(&mut native_request).input,
                     planned_len,
                     window.chars_in(tokens - window.tokens()),
                     &mut calls,
@@ -385,7 +383,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         {
             let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
             let masked = observation_masker.mask_oldest_batch(
-                request_input(&mut native_request),
+                legacy::says(&mut native_request).input,
                 planned_len,
                 window.chars(),
                 in_flight,
@@ -588,7 +586,9 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         // The model's turn goes back in the provider's own shape — its
         // tool calls, and any signed or opaque reasoning, included — so
         // the results below answer calls the provider recognises.
-        request_input(&mut native_request).append(&mut response.replay);
+        legacy::says(&mut native_request)
+            .input
+            .append(&mut response.replay);
         let tool_calls = response
             .tool_calls
             .into_iter()
@@ -698,11 +698,12 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         emitter.discard_round_partial();
         // Where this round's results start, for pairing each call with its
         // exact appended ToolResult fingerprint so paginated reads stay progress.
-        let results_from = native_request.input().len();
+        let round_input = legacy::says(&mut native_request).input;
+        let results_from = round_input.len();
         match calls
             .run_round(
                 &tool_calls,
-                request_input(&mut native_request),
+                round_input,
                 &mut timings,
                 sources,
                 retrieval_trace,
@@ -715,18 +716,18 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 }
                 warn!(%error, "The turn ran out of time running its tools; answering from what they found");
                 final_round::answer_open_calls(
-                    request_input(&mut native_request),
+                    round_input,
                     tool_calls.iter().map(|call| call.id.as_str()),
                     final_round::OUT_OF_TIME_RESULT,
                 );
                 forced = Some(LastRound::OutOfTime);
             }
             Ok(observations) if forced.is_none() => {
-                let appended = native_request
-                    .input()
-                    .get(results_from..)
-                    .unwrap_or_default();
-                match stagnation.record_round(&observations, appended) {
+                let action = stagnation.record_round(
+                    &observations,
+                    round_input.get(results_from..).unwrap_or_default(),
+                );
+                match action {
                     LoopAction::Continue => {}
                     LoopAction::Steer(notice) => {
                         warn!(
@@ -734,10 +735,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                             tool = %notice.tool,
                             "Tool loop stagnation warning; injecting mid-loop steering hint"
                         );
-                        final_round::say_last(
-                            request_input(&mut native_request),
-                            &notice.message,
-                        );
+                        final_round::say_last(round_input, &notice.message);
                     }
                     LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences }) => {
                         warn!(
@@ -836,11 +834,6 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 /// with a deadline of its own.
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
-
-/// Mutable access to the in-flight request transcript via one central seam.
-fn request_input(request: &mut CompletionRequest) -> &mut Vec<CompletionInput> {
-    legacy::says(request).input
-}
 
 /// The same, when the model kept making a call that brought back the same
 /// result.

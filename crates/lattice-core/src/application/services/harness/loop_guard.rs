@@ -36,10 +36,8 @@ pub const DEFAULT_WARN_AT: usize = 2;
 /// Outcome of a single executed tool call (used by cross-turn work summaries).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolOutcome {
-    /// Tool succeeded and returned substantive output.
+    /// Tool succeeded.
     Progress,
-    /// Tool succeeded with zero matches/items.
-    Empty,
     /// Tool execution failed, was malformed, or returned an error.
     Failed,
 }
@@ -138,9 +136,10 @@ pub struct LoopGuard {
     counts: HashMap<(CallSignature, u64), usize>,
     /// Pairs that have already triggered a mid-loop steering hint.
     warned: HashSet<(CallSignature, u64)>,
-    /// Mapping from `result_id` to its counted `(CallSignature, fingerprint)`
-    /// key so masking or shedding specific results forgets ONLY those entries.
-    by_result_id: HashMap<String, (CallSignature, u64)>,
+    /// Mapping from `result_id` to all counted `(CallSignature, fingerprint)`
+    /// entries recorded under that ID, so masking or shedding specific results
+    /// forgets ONLY those entries even if a provider reuses a tool-call ID.
+    by_result_id: HashMap<String, Vec<(CallSignature, u64)>>,
 }
 
 impl Default for LoopGuard {
@@ -190,7 +189,9 @@ impl LoopGuard {
             let seen_count = *count;
             if !call.result_id.is_empty() {
                 self.by_result_id
-                    .insert(call.result_id.to_owned(), key.clone());
+                    .entry(call.result_id.to_owned())
+                    .or_default()
+                    .push(key.clone());
             }
             if seen_count == 1 {
                 all_repeats = false;
@@ -241,17 +242,19 @@ impl LoopGuard {
 
     /// Forget ONLY the specific `masked_ids` whose tool results were masked or
     /// shed out of the prompt, leaving repeat counts for all unmasked results
-    /// intact.
+    /// intact (including when a provider reused a tool-call ID across rounds).
     pub fn on_results_masked(&mut self, masked_ids: &HashSet<String>) {
         for id in masked_ids {
-            if let Some(key) = self.by_result_id.remove(id) {
-                if let Some(count) = self.counts.get_mut(&key) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        self.counts.remove(&key);
+            if let Some(keys) = self.by_result_id.remove(id) {
+                for key in keys {
+                    if let Some(count) = self.counts.get_mut(&key) {
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            self.counts.remove(&key);
+                        }
                     }
+                    self.warned.remove(&key);
                 }
-                self.warned.remove(&key);
             }
         }
     }
@@ -457,6 +460,35 @@ mod tests {
                 tool: "search_tool".into(),
                 occurrences: SAME_RESULT_LIMIT,
             })
+        );
+    }
+
+    #[test]
+    fn duplicate_provider_result_ids_forget_all_entries_when_masked() {
+        let mut guard = LoopGuard::default();
+        let first = json!({"path": "first.rs"});
+        let second = json!({"path": "second.rs"});
+
+        // Provider reuses the same call ID "call_1" on two different calls.
+        assert_eq!(
+            guard.record_round(&[obs("call_1", "read_file", &first, "first body")]),
+            LoopAction::Continue
+        );
+        assert_eq!(
+            guard.record_round(&[obs("call_1", "read_file", &second, "second body")]),
+            LoopAction::Continue
+        );
+
+        // Masking "call_1" forgets BOTH recorded entries so re-reading the
+        // masked first file starts fresh instead of steering as a repeat.
+        guard.on_results_masked(&HashSet::from(["call_1".to_owned()]));
+        assert_eq!(
+            guard.record_round(&[obs("call_2", "read_file", &first, "first body")]),
+            LoopAction::Continue
+        );
+        assert_eq!(
+            guard.record_round(&[obs("call_3", "read_file", &second, "second body")]),
+            LoopAction::Continue
         );
     }
 

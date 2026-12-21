@@ -142,6 +142,9 @@ struct Pending<'a> {
     name: String,
     tool: String,
     arguments: serde_json::Value,
+    /// Pre-read freshness token from the active `TurnSource` (when reading a
+    /// live mutable folder), used to invalidate cached reads on external edits.
+    read_freshness: Option<String>,
     /// The characters its result may take.
     allowance: usize,
     step: StepGuard<'a>,
@@ -389,7 +392,14 @@ impl<'a> ToolCalls<'a> {
             );
         }
         let call_arguments = &called.arguments;
-        if let Some(hit) = self.memo.check_read(tool, call_arguments) {
+        let read_freshness = self
+            .scope
+            .source
+            .and_then(|source| source.read_freshness(tool, call_arguments));
+        if let Some(hit) = self
+            .memo
+            .check_read(tool, call_arguments, read_freshness.as_deref())
+        {
             info!(
                 requested_function = call.name.as_str(),
                 resolved_function = tool,
@@ -495,6 +505,7 @@ impl<'a> ToolCalls<'a> {
             name: call.name.clone(),
             tool: tool.to_string(),
             arguments,
+            read_freshness,
             allowance,
             step,
         }))
@@ -664,6 +675,7 @@ impl<'a> ToolCalls<'a> {
             name,
             tool,
             arguments,
+            read_freshness,
             allowance,
             step,
         } = pending;
@@ -792,8 +804,13 @@ impl<'a> ToolCalls<'a> {
                 })
             });
         if result.success {
-            self.memo
-                .record_success(&id, tool, &arguments, read.as_ref());
+            self.memo.record_success(
+                &id,
+                tool,
+                &arguments,
+                read_freshness.as_deref(),
+                read.as_ref(),
+            );
         } else {
             self.memo
                 .record_failure(tool, &arguments, result.error_message.as_deref());
