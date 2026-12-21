@@ -107,6 +107,39 @@ impl HubMemoryForwardJobHandler {
             });
         };
         if item.forgotten || item.state != "active" {
+            // If this item was ALREADY forwarded to the hub before a transient
+            // retry (e.g., forgotten while the initial `remember` was in flight
+            // and the follow-up withdrawal failed transiently), complete the
+            // pending withdrawal / revise-forget instead of abandoning it!
+            if let Some(target) =
+                spoke_store::lookup_forwarded_target(&self.database, &item.id).await?
+            {
+                return match target {
+                    spoke_store::ForwardedTarget::PendingProposal(proposal_id) => {
+                        Box::pin(self.run_revise_pending(
+                            context,
+                            client,
+                            &item.id,
+                            item.id.clone(),
+                            proposal_id,
+                            RevisionAction::Forget,
+                            None,
+                        ))
+                        .await
+                    }
+                    spoke_store::ForwardedTarget::RemoteMemory(remote_id) => {
+                        self.run_revise(
+                            context,
+                            client,
+                            &item.id,
+                            remote_id,
+                            RevisionAction::Forget,
+                            None,
+                        )
+                        .await
+                    }
+                };
+            }
             return Ok(JobOutcome::Failed {
                 code: "memory_inactive".to_owned(),
                 message: "Inactive or forgotten memories are not forwarded to the hub".to_owned(),
@@ -308,8 +341,11 @@ impl HubMemoryForwardJobHandler {
 
         let outcome = match result {
             Ok(outcome) => outcome,
-            Err(SpokeError::HttpStatus { status: 404, .. }) => {
-                // Proposal no longer exists on the hub (e.g., deleted or pruned).
+            Err(SpokeError::NotFound(_)) => {
+                // Hub explicitly confirmed the proposal no longer exists
+                // (`{"code":"not_found"}`); an older hub lacking the route
+                // returns `SpokeError::HttpStatus { status: 404 }` and fails
+                // cleanly instead of silently dropping the revision.
                 if matches!(revision, RevisionAction::Correct { .. }) {
                     return self.run_remember(context, client, memory_item_id).await;
                 }

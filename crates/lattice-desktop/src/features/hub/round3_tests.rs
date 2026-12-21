@@ -853,10 +853,10 @@ async fn forget_and_correct_while_hub_proposal_pending_withdraws_or_revises_clea
         .withdraw_proposal(&p2)
         .await
         .expect_err("other client must not withdraw spoke-a's proposal");
-    assert!(matches!(
-        other_err,
-        SpokeError::HttpStatus { status: 404, .. }
-    ));
+    assert!(
+        matches!(other_err, SpokeError::NotFound(_)),
+        "expected domain NotFound, got {other_err:?}"
+    );
 
     // (a) Forget `m1` while `p1` is still pending -> withdraws `p1` to `rejected`.
     {
@@ -1152,4 +1152,444 @@ async fn open_existing_database_no_migrate_refuses_missing_db_without_creating_i
         !missing_db.exists(),
         "admin DB open must never create a database on a missing path"
     );
+}
+
+#[tokio::test]
+async fn sync_seq_handles_mixed_timestamp_formats_restricted_removal_and_ungranted_sensitivity_drop(
+) {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+    let hub_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_tmp_dir = tempfile::tempdir().unwrap();
+
+    seed_space(&hub_pool, "v_a", "Alpha", "personal").await;
+    seed_space(&hub_pool, "v_restricted", "Secret", "restricted").await;
+    seed_space(&hub_pool, "v_ungranted", "Other", "restricted").await;
+
+    // Seed 1 visible doc + 2 hidden docs + 1 hidden personal memory BEFORE Sync 1.
+    let _sha_init = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_init",
+        "init.txt",
+        b"initial doc",
+        Some("v_a"),
+        "2026-12-21T08:40:00.000Z",
+    )
+    .await;
+    let sha_unrestricted = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_unrestricted",
+        "unrestricted.txt",
+        b"was restricted",
+        Some("v_a"),
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO document_space_memberships (document_id, space_id) \
+         VALUES ('doc_unrestricted', 'v_restricted')",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    let sha_ungranted_drop = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_ungranted_drop",
+        "ungranted.txt",
+        b"was in restricted ungranted space",
+        Some("v_a"),
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO document_space_memberships (document_id, space_id) \
+         VALUES ('doc_ungranted_drop', 'v_ungranted')",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    seed_memory(
+        &hub_pool,
+        "c_ungranted",
+        "v_ungranted",
+        "mem_p_src",
+        "preference",
+        "Personal fact from initially restricted space",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+
+    // Grant ONLY `v_a` + `include_personal_memory = true` (does NOT include `v_ungranted`).
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::only([VaultId::new("v_a").unwrap()]))
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .capabilities(CapabilitySet::single(Capability::Sync))
+        .build()
+        .unwrap();
+    let client = grant_store::create_client(&hub_db, "spoke-seq", &grant)
+        .await
+        .unwrap();
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-seq").await;
+    let spoke_cas = Arc::new(ContentAddressedStorage::with_root(
+        spoke_cas_dir.path().to_path_buf(),
+    )) as Arc<dyn ContentAddressedStoragePort>;
+    let sync = HubPullSyncService::new(spoke_db.clone(), spoke_cas, spoke_tmp_dir.path());
+
+    // Sync 1: only `doc_init` is visible.
+    let s1 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(s1.docs_synced, 1);
+    assert_eq!(s1.memories_synced, 0);
+
+    // 1. Mixed timestamp format on same day (indexing completion writes space format
+    //    `2026-12-21 08:41:00` which sorts lexicographically BEFORE `2026-12-21T08:40:00.000Z`).
+    let sha_indexed = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_indexed",
+        "indexed.txt",
+        b"uploaded then indexed",
+        Some("v_a"),
+        "2026-12-21T08:40:00.000Z",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE documents SET status = 'indexed', updated_at = '2026-12-21 08:41:00' \
+         WHERE id = 'doc_indexed'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    // 2. Remove `doc_unrestricted` from `v_restricted`.
+    sqlx::query(
+        "DELETE FROM document_space_memberships \
+         WHERE document_id = 'doc_unrestricted' AND space_id = 'v_restricted'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    // 3. Lower sensitivity of UNGRANTED space `v_ungranted` -> exposes BOTH
+    //    `doc_ungranted_drop` AND personal memory `mem_p_src` without changing
+    //    the client's grant or accessible_vaults!
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = 'personal' WHERE id = 'v_ungranted'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    // Sync 2 (incremental, zero grant changes): `sync_seq` picks up ALL 3 docs + `mem_p_src`!
+    let s2 = sync
+        .run_pull_sync(hub_url, Zeroizing::new(client.token), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        s2.docs_synced, 3,
+        "all 3 newly visible/indexed docs must sync incrementally via sync_seq"
+    );
+    assert_eq!(
+        s2.memories_synced, 1,
+        "personal memory exposed by source-space sensitivity drop must sync via sync_seq"
+    );
+
+    for sha in [&sha_indexed, &sha_unrestricted, &sha_ungranted_drop] {
+        let found: Option<String> =
+            sqlx::query_scalar("SELECT id FROM documents WHERE checksum = ?")
+                .bind(sha)
+                .fetch_optional(&spoke_pool)
+                .await
+                .unwrap();
+        assert!(found.is_some(), "expected document with sha {sha}");
+    }
+
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn locally_corrected_hub_copy_never_resurrects_after_hub_forget_and_reactivation() {
+    let (spoke_pool, spoke_db) = test_db().await;
+    seed_space(&spoke_pool, "sp_c", "Space C", "personal").await;
+
+    // 1. Pull active hub memory `hub_c1`.
+    let active_v1 = pull_sync_store::RemoteMemorySyncEntry {
+        id: "hub_c1".into(),
+        statement: "Original hub claim".into(),
+        kind: "user_fact".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_c".into()),
+        status: "active".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: "2026-12-01T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-corr", &[active_v1], None, true)
+        .await
+        .unwrap();
+
+    let (local_id, conv_id): (String, String) = sqlx::query_as(
+        "SELECT p.local_memory_id, i.conversation_id \
+         FROM hub_pulled_memories p \
+         JOIN conversation_memory_items i ON i.id = p.local_memory_id \
+         WHERE p.remote_memory_id = 'hub_c1'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+
+    // 2. User locally corrects `local_id` -> `local_id` becomes `state = 'superseded'`.
+    {
+        let mut tx = spoke_db.begin_write().await.unwrap();
+        let _ = memory_ledger::correct_memory_tx(
+            &mut tx,
+            CorrectParams {
+                write_conv_id: &conv_id,
+                target_id: &local_id,
+                target_owner_conv_id: &conv_id,
+                text: "User corrected claim",
+                scope_kind: None,
+                scope_key: None,
+                keep_target_scope_if_none: true,
+                valid_from: None,
+                valid_until: None,
+                verified_at: None,
+                now: "2026-12-02T00:00:00.000Z",
+                operation: "user_correct",
+                event_operation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 3. Hub forgets `hub_c1`: local superseded copy gets forgotten, but
+    //    `tombstoned_by_hub` MUST stay `0` so it cannot resurrect later!
+    let hub_forget = pull_sync_store::RemoteMemorySyncEntry {
+        id: "hub_c1".into(),
+        statement: String::new(),
+        kind: "user_fact".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_c".into()),
+        status: "forgotten".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: "2026-12-03T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-corr", &[hub_forget], None, true)
+        .await
+        .unwrap();
+
+    let (forgotten_after_tb, tb_flag): (i64, i64) = sqlx::query_as(
+        "SELECT a.forgotten, p.tombstoned_by_hub \
+         FROM conversation_memory_attributes a \
+         JOIN hub_pulled_memories p ON p.local_memory_id = a.item_id \
+         WHERE p.remote_memory_id = 'hub_c1'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(forgotten_after_tb, 1);
+    assert_eq!(
+        tb_flag, 0,
+        "forgetting a locally superseded copy must NOT set tombstoned_by_hub=1"
+    );
+
+    // 4. Hub re-grants / reactivates `hub_c1`: MUST NOT resurrect beside correction!
+    let hub_reactivate = pull_sync_store::RemoteMemorySyncEntry {
+        id: "hub_c1".into(),
+        statement: "Original hub claim".into(),
+        kind: "user_fact".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_c".into()),
+        status: "active".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: "2026-12-04T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-corr", &[hub_reactivate], None, true)
+        .await
+        .unwrap();
+
+    let still_forgotten: i64 = sqlx::query_scalar(
+        "SELECT forgotten FROM conversation_memory_attributes WHERE item_id = ?",
+    )
+    .bind(&local_id)
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        still_forgotten, 1,
+        "locally corrected memory must stay forgotten after hub forget + re-grant/reactivation"
+    );
+}
+
+#[tokio::test]
+async fn in_flight_remember_retry_withdraws_pending_proposal_and_plain_404_is_not_not_found() {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+    seed_space(&hub_pool, "sp_r", "Retry", "personal").await;
+    seed_space(&spoke_pool, "sp_r", "Retry", "personal").await;
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .write_vaults(VaultSelector::all())
+        .capabilities(CapabilitySet::from_iter([
+            Capability::Recall,
+            Capability::Propose,
+            Capability::Revise,
+        ]))
+        .build()
+        .unwrap();
+    let client = grant_store::create_client(&hub_db, "spoke-retry", &grant)
+        .await
+        .unwrap();
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-retry").await;
+
+    // 1. Seed a pending proposal directly via the spoke client, record it in
+    //    `hub_forwarded_memories`, and forget the local item (simulating a
+    //    transient failure mid-in-flight-withdrawal before retry).
+    seed_memory(
+        &spoke_pool,
+        "c_r",
+        "sp_r",
+        "m_retry",
+        "user_fact",
+        "Forgotten during in-flight remember",
+        Some("space"),
+        Some("sp_r"),
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    let spoke_http =
+        SpokeHttpClient::new(hub_url.clone(), Zeroizing::new(client.token.clone())).unwrap();
+    let req = lattice_hub::domain::ProposeRequest::new(
+        lattice_hub::domain::OperationId::new("op_in_flight_1").unwrap(),
+        "Forgotten during in-flight remember",
+        lattice_hub::domain::FactKind::UserFact,
+        lattice_hub::domain::FactScope::Space(VaultId::new("sp_r").unwrap()),
+        lattice_hub::domain::Validity::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let outcome = spoke_http.remember(&req).await.unwrap();
+    let prop_id = outcome.proposal_id.expect("user_fact must queue");
+    spoke_store::record_forwarded_memory(
+        &spoke_db,
+        "m_retry",
+        "op_in_flight_1",
+        Some(&prop_id),
+        None,
+    )
+    .await
+    .unwrap();
+    {
+        let mut tx = spoke_db.begin_write().await.unwrap();
+        memory_ledger::forget_memory_tx(
+            &mut tx,
+            "m_retry",
+            &["c_r"],
+            "2026-12-02T00:00:00.000Z",
+            "user_forget",
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // Retry the `Remember` job on `JobRuntime`: MUST withdraw `prop_id` instead
+    // of stopping at `memory_inactive`!
+    spoke_store::save_spoke_settings(
+        &spoke_db,
+        &spoke_store::SpokeSettings {
+            role: spoke_store::SpokeRole::Spoke,
+            hub_url: Some(hub_url.to_string()),
+            credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
+        },
+    )
+    .await
+    .unwrap();
+    let jobs = JobRuntime::with_poll_interval(spoke_db.clone(), Duration::from_millis(20));
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        spoke_db.clone(),
+        InstanceId::new("spoke-retry-inst").unwrap(),
+        Arc::new(StaticToken(Zeroizing::new(client.token.clone()))),
+    ));
+    let reg = handler.registration();
+    jobs.register(&reg.kind, reg.handler, reg.config)
+        .await
+        .unwrap();
+    let trigger = JobRuntimeSpokeTrigger::new(spoke_db.clone(), Arc::clone(&jobs));
+    trigger.on_memory_committed("m_retry").await;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let state: String = sqlx::query_scalar("SELECT state FROM hub_proposals WHERE id = ?")
+                .bind(&prop_id)
+                .fetch_one(&hub_pool)
+                .await
+                .unwrap();
+            if state == "rejected" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("retried Remember job for already-forwarded forgotten memory must withdraw proposal");
+
+    jobs.close();
+    jobs.drain().await;
+    server.abort();
+    audit.shutdown().await;
+
+    // 2. Plain 404 (older hub without `DELETE /v1/proposals/{id}`) MUST return
+    //    `SpokeError::HttpStatus { status: 404 }`, NOT `SpokeError::NotFound`.
+    let old_hub = Router::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let old_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, old_hub).await;
+    });
+    let old_client = SpokeHttpClient::new(
+        Url::parse(&format!("http://{addr}")).unwrap(),
+        Zeroizing::new("tok".to_owned()),
+    )
+    .unwrap();
+    let err = old_client
+        .withdraw_proposal("prop_old")
+        .await
+        .expect_err("older hub lacking route must return 404 error");
+    assert!(
+        matches!(err, SpokeError::HttpStatus { status: 404, .. }),
+        "plain 404 without structured not_found code must stay HttpStatus(404), got {err:?}"
+    );
+    old_server.abort();
 }

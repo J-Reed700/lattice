@@ -135,10 +135,49 @@ impl HubPullSyncService {
         disconnect_on_complete: bool,
     ) -> HubResult<PullSyncState> {
         let mut hub_instance_id = state.hub_instance_id.clone();
-        let started_with_cursors = state.doc_cursor.is_some() || state.memory_cursor.is_some();
         let mut scope_restarted = false;
 
         loop {
+            // Capture the caller's scope snapshot BEFORE Phase 1 runs so any
+            // grant change before OR during this sync pass resets cursors cleanly
+            // instead of silently saving an end-of-pass fingerprint.
+            let start_probe = client
+                .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
+                .await
+                .map_err(map_spoke_to_hub_err)?;
+            pull_sync_store::record_hub_instance_id(&self.database, &start_probe.hub_instance_id)
+                .await?;
+            if let Some(ref prev) = hub_instance_id {
+                if prev != &start_probe.hub_instance_id {
+                    return Err(HubError::InvalidQuery(format!(
+                        "hub instance identity changed mid-sync (expected {prev}, got {})",
+                        start_probe.hub_instance_id
+                    )));
+                }
+            } else {
+                hub_instance_id = Some(start_probe.hub_instance_id.clone());
+            }
+
+            let start_fp = compute_scope_fingerprint(&start_probe.scope_summary);
+            if state.last_scope_fingerprint.as_deref() != Some(start_fp.as_str()) {
+                let should_reset = (state.doc_cursor.is_some() || state.memory_cursor.is_some())
+                    && !scope_restarted;
+                pull_sync_store::update_scope_fingerprint_and_maybe_reset(
+                    &self.database,
+                    &start_fp,
+                    should_reset,
+                )
+                .await?;
+                state.last_scope_fingerprint = Some(start_fp.clone());
+                if should_reset {
+                    scope_restarted = true;
+                    state.doc_cursor = None;
+                    state.docs_complete = false;
+                    state.memory_cursor = None;
+                    state.memories_complete = false;
+                }
+            }
+
             // Phase 1: document manifest + conditional blob downloads.
             while !state.docs_complete {
                 let page = client
@@ -154,8 +193,6 @@ impl HubPullSyncService {
                     }
                 }
 
-                pull_sync_store::record_hub_instance_id(&self.database, &page.hub_instance_id)
-                    .await?;
                 if let Some(ref prev) = hub_instance_id {
                     if prev != &page.hub_instance_id {
                         return Err(HubError::InvalidQuery(format!(
@@ -163,8 +200,6 @@ impl HubPullSyncService {
                             page.hub_instance_id
                         )));
                     }
-                } else {
-                    hub_instance_id = Some(page.hub_instance_id.clone());
                 }
 
                 let mut synced_delta: u64 = 0;
@@ -194,20 +229,9 @@ impl HubPullSyncService {
                 state.docs_complete = complete;
             }
 
-            // Guarantee we have the hub's stable identity before keying `hub_pulled_memories`.
-            let resolved_instance_id = match hub_instance_id.clone() {
-                Some(id) => id,
-                None => {
-                    let probe = client
-                        .fetch_manifest_page(None, 1)
-                        .await
-                        .map_err(map_spoke_to_hub_err)?;
-                    pull_sync_store::record_hub_instance_id(&self.database, &probe.hub_instance_id)
-                        .await?;
-                    hub_instance_id = Some(probe.hub_instance_id.clone());
-                    probe.hub_instance_id
-                }
-            };
+            let resolved_instance_id = hub_instance_id
+                .clone()
+                .unwrap_or_else(|| start_probe.hub_instance_id.clone());
 
             // Phase 2: tombstone-capable memory sync feed (`GET /v1/sync/memories`).
             // Ledger updates (including explicit `forgotten`/`resolved`/`superseded`
@@ -253,50 +277,30 @@ impl HubPullSyncService {
                 state.memories_complete = complete;
             }
 
-            // If a resumed pass already finished Phase 2 earlier, probe one page
-            // to obtain the latest `scope_summary` so scope changes and
-            // revocations are never skipped on resume.
-            let scope_summary = match last_scope_summary {
-                Some(summary) => summary,
-                None => {
-                    let probe = client
-                        .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
-                        .await
-                        .map_err(map_spoke_to_hub_err)?;
-                    if probe.hub_instance_id != resolved_instance_id {
-                        return Err(HubError::InvalidQuery(format!(
-                            "hub instance identity changed during scope check (expected {resolved_instance_id}, got {})",
-                            probe.hub_instance_id
-                        )));
-                    }
-                    probe.scope_summary
-                }
-            };
-
-            let current_fp = compute_scope_fingerprint(&scope_summary);
-            if state.last_scope_fingerprint.as_deref() != Some(current_fp.as_str()) {
-                let should_reset = started_with_cursors && !scope_restarted;
+            let end_scope_summary = last_scope_summary.unwrap_or(start_probe.scope_summary);
+            let end_fp = compute_scope_fingerprint(&end_scope_summary);
+            if end_fp != start_fp && !scope_restarted {
+                // Scope changed mid-pass: reset cursors and re-scan so items
+                // exposed mid-pass are never skipped.
                 pull_sync_store::update_scope_fingerprint_and_maybe_reset(
                     &self.database,
-                    &current_fp,
-                    should_reset,
+                    &end_fp,
+                    true,
                 )
                 .await?;
-                state.last_scope_fingerprint = Some(current_fp);
-                if should_reset {
-                    scope_restarted = true;
-                    state.doc_cursor = None;
-                    state.docs_complete = false;
-                    state.memory_cursor = None;
-                    state.memories_complete = false;
-                    continue;
-                }
+                state.last_scope_fingerprint = Some(end_fp);
+                scope_restarted = true;
+                state.doc_cursor = None;
+                state.docs_complete = false;
+                state.memory_cursor = None;
+                state.memories_complete = false;
+                continue;
             }
 
             pull_sync_store::reconcile_scope_revocations(
                 &self.database,
                 &resolved_instance_id,
-                &scope_summary,
+                &end_scope_summary,
             )
             .await?;
             break;

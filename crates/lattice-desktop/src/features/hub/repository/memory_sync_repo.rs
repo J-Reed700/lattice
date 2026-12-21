@@ -21,7 +21,7 @@
 use super::memory_repo::{push_memory_scope, push_vault_membership};
 use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
 use crate::features::hub::scope::{
-    decode_recall_cursor, encode_recall_cursor, parse_timestamp, sensitivity_rank,
+    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_timestamp, sensitivity_rank,
 };
 use crate::infrastructure::persistence::memory_ledger::MEMORY_STATE_READY_FILTER_SQL;
 use chrono::Utc;
@@ -72,7 +72,7 @@ pub async fn list_memory_sync_entries(
         "SELECT feed.id, feed.kind, feed.label, feed.state, feed.created_at, feed.updated_at, \
                 feed.scope_kind, feed.scope_key, feed.valid_from, feed.valid_until, \
                 feed.verified_at, feed.is_tombstone, feed.conv_space_id, \
-                feed.origin_client_id, feed.origin_operation_id \
+                feed.origin_client_id, feed.origin_operation_id, feed.sync_seq \
          FROM ( \
              SELECT i.id AS id, i.kind AS kind, i.label AS label, i.state AS state, \
                     i.created_at AS created_at, i.updated_at AS updated_at, \
@@ -80,7 +80,8 @@ pub async fn list_memory_sync_entries(
                     a.valid_from AS valid_from, a.valid_until AS valid_until, \
                     a.verified_at AS verified_at, 0 AS is_tombstone, \
                     c.space_id AS conv_space_id, \
-                    o.client_id AS origin_client_id, o.operation_id AS origin_operation_id \
+                    o.client_id AS origin_client_id, o.operation_id AS origin_operation_id, \
+                    i.sync_seq AS sync_seq \
              FROM conversation_memory_items i \
              JOIN conversations c ON c.id = i.conversation_id \
              LEFT JOIN conversation_memory_state s ON s.conversation_id = i.conversation_id \
@@ -109,13 +110,14 @@ pub async fn list_memory_sync_entries(
                 NULL AS valid_from, NULL AS valid_until, NULL AS verified_at, \
                 1 AS is_tombstone, ht.scope_key AS conv_space_id, \
                 ht.origin_client_id AS origin_client_id, \
-                ht.origin_operation_id AS origin_operation_id \
+                ht.origin_operation_id AS origin_operation_id, \
+                ht.sync_seq AS sync_seq \
          FROM ( \
              SELECT t.item_id, t.scope_kind, t.scope_key, t.origin_client_id, \
-                    t.origin_operation_id, t.tombstoned_at, \
+                    t.origin_operation_id, t.tombstoned_at, t.sync_seq, \
                     ROW_NUMBER() OVER ( \
                         PARTITION BY t.item_id \
-                        ORDER BY t.tombstoned_at DESC, t.scope_kind DESC, t.scope_key DESC \
+                        ORDER BY t.sync_seq DESC, t.tombstoned_at DESC, t.scope_kind DESC, t.scope_key DESC \
                     ) AS rn \
              FROM hub_memory_tombstones t \
              LEFT JOIN conversation_spaces cs_ht \
@@ -158,18 +160,18 @@ pub async fn list_memory_sync_entries(
     qb.push(") ) AS feed WHERE 1 = 1");
 
     if let Some(ref cursor) = q.cursor {
-        let (after_updated_at, after_id) = decode_recall_cursor(cursor)?;
-        qb.push(" AND (feed.updated_at > ");
-        qb.push_bind(after_updated_at.clone());
-        qb.push(" OR (feed.updated_at = ");
-        qb.push_bind(after_updated_at);
+        let (after_sync_seq, after_id) = decode_sync_seq_cursor(cursor)?;
+        qb.push(" AND (feed.sync_seq > ");
+        qb.push_bind(after_sync_seq);
+        qb.push(" OR (feed.sync_seq = ");
+        qb.push_bind(after_sync_seq);
         qb.push(" AND feed.id > ");
         qb.push_bind(after_id);
         qb.push("))");
     }
 
     let fetch = q.limit.saturating_add(1) as i64;
-    qb.push(" ORDER BY feed.updated_at ASC, feed.id ASC LIMIT ");
+    qb.push(" ORDER BY feed.sync_seq ASC, feed.id ASC LIMIT ");
     qb.push_bind(fetch);
 
     let mut read = db
@@ -190,11 +192,11 @@ pub async fn list_memory_sync_entries(
         rows.truncate(q.limit);
     }
 
-    let mut last_key: Option<(String, String)> = None;
+    let mut last_key: Option<(i64, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
     let mut total_statement_bytes: usize = 0;
     for row in rows {
-        let updated_at: String = row.get("updated_at");
+        let sync_seq: i64 = row.get("sync_seq");
         let id_raw: String = row.get("id");
         let entry = row_to_sync_entry(row, caller)?;
         let next_bytes = total_statement_bytes.saturating_add(entry.statement.len());
@@ -203,13 +205,13 @@ pub async fn list_memory_sync_entries(
             break;
         }
         total_statement_bytes = next_bytes;
-        last_key = Some((updated_at, id_raw));
+        last_key = Some((sync_seq, id_raw));
         items.push(entry);
     }
 
     let watermark = last_key
         .as_ref()
-        .map(|(updated_at, id)| encode_recall_cursor(updated_at, id))
+        .map(|(sync_seq, id)| encode_sync_seq_cursor(*sync_seq, id))
         .transpose()?;
     let next_cursor = if has_more { watermark.clone() } else { None };
 
