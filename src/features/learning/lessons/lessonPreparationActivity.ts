@@ -10,17 +10,17 @@ import type {
 export type PreparationPhase = { title: string; detail: string; next: string; group: number };
 
 export const PREPARATION_PHASES: Record<LearningGenerationPhase, PreparationPhase> = {
-  references: { title: 'Preparing reference material', detail: 'Loading saved sources and building the searchable passages used to check this lesson.', next: 'Write or restore the lesson draft.', group: 0 },
-  writing: { title: 'Building the lesson draft', detail: 'Writing explanations, examples, practice activities and assessments using the saved references.', next: 'Review the teaching and independently check assessment answers.', group: 1 },
-  review: { title: 'Reviewing teaching and assessments', detail: 'Checking the explanations, citations and answer keys. Problems found here may send a section back for revision.', next: 'Identify factual statements and check that every section is covered.', group: 2 },
-  inventory: { title: 'Identifying factual statements', detail: 'Extracting the statements made by explanations, examples and assessments so each can be checked against evidence.', next: 'Audit the inventory for missed statements and lost context.', group: 3 },
-  coverage: { title: 'Checking every section is covered', detail: 'Comparing the statement inventory with the original lesson. Missing statements and important conditions must be accounted for.', next: 'Run supported examples, then check statements against references.', group: 3 },
-  examples: { title: 'Checking worked examples', detail: 'Running examples where a supported runtime is available and recording what could and could not be executed.', next: 'Check factual statements against the current reference collection.', group: 3 },
-  evidence: { title: 'Verifying factual statements', detail: 'Comparing each statement with saved evidence and checking for unresolved questions. Each completed comparison is saved independently.', next: 'Research or repair unresolved statements. Publish only when all required checks pass.', group: 4 },
-  research: { title: 'Researching unresolved statements', detail: 'Searching for relevant, authoritative references, saving complete pages and checking whether they resolve the evidence gaps.', next: 'Review newly retrieved evidence and reuse unchanged checks; revise affected sections if needed.', group: 4 },
-  repair: { title: 'Repairing the draft', detail: 'Revising affected sections using the recorded problems and evidence. Each repaired section is saved before work continues.', next: 'Review and verify the revised lesson. Unchanged checks can be reused.', group: 4 },
-  questions: { title: 'Writing quiz questions', detail: 'Writing practice questions from the verified lesson. Each question and its answer key is checked before it is kept; a question that fails a check is left out.', next: 'Save the lesson and its quiz questions.', group: 5 },
-  publishing: { title: 'Saving the verified lesson', detail: 'Confirming the lesson and sources still match the verification report, then making the finished material available.', next: 'The prepared lesson opens for study.', group: 5 },
+  references: { title: 'Preparing reference material', detail: 'Loading saved sources for this lesson.', next: 'Write the lesson draft.', group: 0 },
+  writing: { title: 'Building the lesson draft', detail: 'Writing explanations, examples, and practice activities.', next: 'Review explanations and answers.', group: 1 },
+  review: { title: 'Reviewing teaching and assessments', detail: 'Checking explanations, citations, and answer keys.', next: 'Check factual statements.', group: 2 },
+  inventory: { title: 'Identifying factual statements', detail: 'Listing claims to check against your sources.', next: 'Check section coverage.', group: 3 },
+  coverage: { title: 'Checking every section is covered', detail: 'Confirming all sections and key points are checked.', next: 'Run examples and verify claims.', group: 3 },
+  examples: { title: 'Checking worked examples', detail: 'Running code examples where supported.', next: 'Verify claims against references.', group: 3 },
+  evidence: { title: 'Verifying factual statements', detail: 'Checking each claim against saved sources.', next: 'Resolve any gaps before publishing.', group: 4 },
+  research: { title: 'Researching unresolved statements', detail: 'Finding authoritative references for remaining gaps.', next: 'Review new sources and revise if needed.', group: 4 },
+  repair: { title: 'Repairing the draft', detail: 'Revising sections using the review findings.', next: 'Re-verify the updated lesson.', group: 4 },
+  questions: { title: 'Writing quiz questions', detail: 'Creating and checking practice questions.', next: 'Save the lesson and quiz.', group: 5 },
+  publishing: { title: 'Saving the verified lesson', detail: 'Finalizing the lesson for study.', next: 'Opens for study.', group: 5 },
 };
 
 /**

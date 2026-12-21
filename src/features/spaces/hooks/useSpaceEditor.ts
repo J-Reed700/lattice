@@ -127,8 +127,7 @@ export function useSpaceEditor() {
     setSpaceDeepResearchDefault(next);
     if (next) {
       toast.warning('Space Deep Research default enabled', {
-        message:
-          'New turns in this space may take significantly longer because deep research performs recursive retrieval.',
+        message: 'Replies in this space will run multiple search rounds and take longer.',
         duration: 5000,
       });
     }

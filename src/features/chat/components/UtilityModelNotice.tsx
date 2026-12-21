@@ -19,15 +19,15 @@ export function UtilityModelNotice() {
   if (isLoading || settings.isPending || llm?.utilityModel) return null;
   let message: string;
   if (error || settings.error || readiness.error) {
-    message = 'Utility model availability could not be checked.';
+    message = 'Helper model availability could not be checked.';
   } else if (!utility) {
-    message = 'No downloaded utility model is available for use. Document search uses basic query planning. Download or select a utility model to enable AI query planning.';
+    message = 'Using basic document search. Add a helper model for smarter search.';
   } else if (utility.backend === 'ollama' || readiness.data === true) {
     return null;
   } else if (readiness.isPending) {
     return null;
   } else {
-    message = `The selected utility model (${utility.model_name}) is not fully downloaded or its file is missing. Document search uses basic query planning until it is available.`;
+    message = `${utility.model_name} is missing or incomplete. Using basic document search.`;
   }
 
   if (dismissedMessage === message) return null;

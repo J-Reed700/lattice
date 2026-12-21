@@ -178,7 +178,7 @@ export function SynthesisProgress() {
             {view.kind === 'saved' ? (
               <p className="flex items-start gap-2 wrap-break-word text-sm"><StatusIcon className={iconClass} aria-hidden="true" /><span className="min-w-0">Saved to <strong className="font-medium">{view.saved.noteTitle || 'your journal'}</strong>.</span></p>
             ) : view.kind === 'ready' ? (
-              <p className="text-sm">Finished while you were away. Save it to the page it was started for.</p>
+              <p className="text-sm">Finished while you were away. Ready to save.</p>
             ) : (
               <ol aria-label="Synthesis stages" className="space-y-2">
                 {stages.map((stage, index) => {
@@ -203,9 +203,9 @@ export function SynthesisProgress() {
               </div>
             )}
             {running && <p className="mt-3 text-xs leading-relaxed text-text-secondary">
-              {view.kind === 'saving' ? 'Saving the finished synthesis and its sources.'
-                : elapsed >= 60_000 ? 'Still working. Larger conversations and local models can take several minutes.'
-                  : 'This can take a few minutes. You can keep using Lattice, or close it: the synthesis carries on when it opens again.'}
+              {view.kind === 'saving' ? 'Saving to your journal…'
+                : elapsed >= 60_000 ? 'Still working — larger chats can take a few minutes.'
+                  : 'You can keep working or close Lattice; this resumes automatically.'}
             </p>}
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-border-subtle px-4 py-3">

@@ -217,7 +217,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
           </div>
 
           <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-            Mix up different sub-topics, decks, or problem types during a single study session rather than blocking hours for one topic. This forces your brain to constantly identify and differentiate concepts.
+            Mix cards from multiple decks in one session instead of studying one topic at a time.
           </p>
 
           {/* Deck Selection & Options */}

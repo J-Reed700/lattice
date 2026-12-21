@@ -58,18 +58,16 @@ export function OffDeviceBackup({
           role="status"
           className="border-b border-border-subtle py-3 text-sm text-warning-fg"
         >
-          Your Lattice database itself is inside {archive.dataDirCloudProvider}. A synced folder
-          can corrupt an open database. Move Lattice&apos;s data folder out of it and use off-device
-          backup instead — that writes one finished file at a time, which is safe to sync.
+          Your Lattice data folder is inside {archive.dataDirCloudProvider}, which can corrupt an
+          open database. Move it out and use off-device backup instead.
         </div>
       ) : null}
 
       {!archive.configured ? (
         <div className="border-b border-border-subtle py-3">
           <p className="text-sm text-text-secondary">
-            Lattice can write one encrypted file of your whole library to a folder you choose — a
-            cloud folder, a NAS, or a USB stick. Setup gives you a 24-word recovery code, which is
-            the only way back in if you forget the passphrase. Lattice cannot reset it.
+            Save encrypted backups to a cloud folder, NAS, or USB drive. Setup creates a 24-word
+            recovery code that Lattice cannot reset.
           </p>
           <Button type="button" variant="outline" onClick={onSetUp} className="mt-3">
             Set up encrypted backup

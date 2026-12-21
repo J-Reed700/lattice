@@ -23,15 +23,15 @@ export function describeReranker(
     return undefined;
   }
   if (phase === 'ready') {
-    return 'A cross-encoder rescores the shortlist before the answer is written.';
+    return 'Re-scores search results for better relevance.';
   }
   if (phase === 'live' || phase === 'finishing') {
-    return 'Reranking turns on when the download finishes.';
+    return 'Turns on automatically once downloaded.';
   }
   if (download?.state === 'Failed') {
     return download.error_message
-      ? `Couldn't download the reranker: ${download.error_message}`
-      : "Couldn't download the reranker.";
+      ? `Download failed: ${download.error_message}`
+      : 'Download failed.';
   }
-  return 'Not downloaded yet, so results are not being reranked. A one-time download turns it on.';
+  return 'Download once to improve search result ranking.';
 }

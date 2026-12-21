@@ -214,7 +214,7 @@ describe('the reranker row', () => {
     renderSearchTab();
 
     expect(await screen.findByRole('button', { name: /Download \(639 MB\)/ })).toBeInTheDocument();
-    expect(screen.getByText(/not being reranked/)).toBeInTheDocument();
+    expect(screen.getByText(/Download once to improve search result ranking/)).toBeInTheDocument();
   });
 
   it('stops offering the download once the model is installed', async () => {
@@ -225,7 +225,7 @@ describe('the reranker row', () => {
 
     renderSearchTab();
 
-    await screen.findByText(/A cross-encoder rescores the shortlist/);
+    await screen.findByText(/Re-scores search results for better relevance/);
     expect(screen.queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
   });
 
@@ -256,7 +256,7 @@ describe('the reranker row', () => {
     await waitFor(() => expect(downloadReranker).toHaveBeenCalledTimes(1));
     expect(VaultAPI.updateSettings).not.toHaveBeenCalled();
     expect(await screen.findByRole('status', { name: 'Downloading the reranker' })).toHaveTextContent('Downloading… 10%');
-    expect(screen.getByText('Reranking turns on when the download finishes.')).toBeInTheDocument();
+    expect(screen.getByText('Turns on automatically once downloaded.')).toBeInTheDocument();
   });
 });
 
@@ -274,18 +274,18 @@ describe('describeReranker', () => {
 
   it('reports a failed latest download when idle', () => {
     expect(describeReranker({ ...status, installed: false }, 'idle', failed)).toBe(
-      "Couldn't download the reranker: network unreachable"
+      'Download failed: network unreachable'
     );
   });
 
   it('tells a missing model from a working one', () => {
-    expect(describeReranker({ ...status, installed: false }, 'idle')).toMatch(/not being reranked/);
-    expect(describeReranker({ ...status, installed: true }, 'ready')).toMatch(/rescores the shortlist/);
-    expect(describeReranker({ ...status, installed: true }, 'ready', failed)).toMatch(/rescores the shortlist/);
+    expect(describeReranker({ ...status, installed: false }, 'idle')).toMatch(/improve search result ranking/);
+    expect(describeReranker({ ...status, installed: true }, 'ready')).toMatch(/Re-scores search results/);
+    expect(describeReranker({ ...status, installed: true }, 'ready', failed)).toMatch(/Re-scores search results/);
   });
 
   it('says it is downloading while live or finishing', () => {
-    const text = 'Reranking turns on when the download finishes.';
+    const text = 'Turns on automatically once downloaded.';
     expect(describeReranker({ ...status, installed: false }, 'live', failed)).toBe(text);
     expect(describeReranker({ ...status, installed: false }, 'finishing')).toBe(text);
   });

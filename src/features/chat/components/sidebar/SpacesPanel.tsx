@@ -437,7 +437,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                             onCheckedChange={(checked) => setSpaceKbDefault(() => checked)}
                           />
                         </div>
-                        <div className="flex items-center justify-between gap-2" title="Answer strictly from retrieved sources; no general knowledge">
+                        <div className="flex items-center justify-between gap-2" title="Answer only from your sources">
                           <span className="text-xs text-text-secondary">Sources only</span>
                           <Switch
                             aria-label="Sources only"

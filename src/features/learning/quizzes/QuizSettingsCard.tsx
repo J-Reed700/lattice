@@ -61,7 +61,7 @@ export function QuizSettingsCard({ programId, settings, onClose }: { programId: 
         checked={draft.writtenAnswers}
         onCheckedChange={(checked) => setDraft((current) => ({ ...current, writtenAnswers: checked }))}
         label="Include written answers (graded by your model)"
-        description="Off leaves out written explanations and the model check of near-miss short answers. Every grade still says why."
+        description="Turn off to skip open-ended questions and AI grading."
       />
     </div>
     {update.error && <p role="alert" className="mt-3 text-sm text-danger-fg">{update.error.message}</p>}

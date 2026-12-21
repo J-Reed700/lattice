@@ -62,8 +62,8 @@ import {
  */
 function hydrationMessage(provider: string | null): string {
   return provider
-    ? `That archive is still only in ${provider} — it hasn't been downloaded to this computer yet. Open the folder to download it, then try again.`
-    : "That archive hasn't been downloaded to this computer yet. Download it in your cloud folder, then try again.";
+    ? `This archive is still in ${provider}. Download it locally, then try again.`
+    : 'This archive is not downloaded yet. Download it in your cloud folder, then try again.';
 }
 
 export function BackupSection() {
@@ -456,8 +456,8 @@ export function BackupSection() {
       <ConfirmDialog
         isOpen={pendingRestore !== null}
         title="Restore this backup?"
-        message={`This replaces your current library with the backup from ${restoreDate}.`}
-        details="Everything indexed since then is lost. Lattice has to be quit and reopened afterwards — it can't reconnect to the restored database on its own."
+        message={`Replaces your current library with the backup from ${restoreDate}.`}
+        details="Changes since then will be lost. Quit and reopen Lattice after restoring."
         variant="danger"
         confirmLabel="Restore"
         requireConfirmation="restore"
@@ -468,8 +468,8 @@ export function BackupSection() {
       <ConfirmDialog
         isOpen={confirmingTurnOff}
         title="Turn off off-device backup?"
-        message="Lattice stops writing archives to your folder."
-        details="The archives already there stay where they are, and your recovery code still opens them. You can turn this back on without setting up a new code."
+        message="Stops writing new archives to your folder."
+        details="Existing archives stay untouched and your recovery code still opens them."
         variant="warning"
         confirmLabel="Turn off"
         onConfirm={() =>

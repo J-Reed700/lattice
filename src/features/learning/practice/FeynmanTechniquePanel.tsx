@@ -133,9 +133,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
               Teach it from memory, then check it
             </h3>
             <p className="mt-1.5 text-xs leading-5 text-text-secondary">
-              Explain the concept out loud or in writing, in everyday language, as if teaching a complete beginner, without
-              looking at the lesson. Then compare with the lesson: what you left out or got wrong is what to study next, and
-              explaining it again from memory after a day is what makes it last.
+              Explain the concept in plain words from memory, then check what you missed against the lesson.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -281,7 +279,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                   &ldquo;Speak out loud&rdquo; test
                 </span>
                 <span className="block text-xs text-text-muted">
-                  I read my explanation out loud to hear where I stumbled or hesitated. Stumbling out loud reveals where your mental model is still fuzzy.
+                  I read my explanation aloud to spot unclear parts.
                 </span>
               </div>
             </label>
@@ -383,7 +381,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                 <RotateCcw size={13} aria-hidden="true" /> Explain it again from memory
               </button>
               <span className="text-xs leading-4 text-text-muted">
-                Close the lesson and fill your gaps from memory. Explaining it once more tomorrow, before you look, is what makes it last.
+                Close the lesson and fill your gaps from memory.
               </span>
             </div>
           </>
@@ -394,8 +392,8 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
       <section className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3.5">
           <div>
-            <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Diagnostic Checks</h4>
-            <p className="text-xs text-text-muted">Real-time heuristics testing clarity, density, and jargon.</p>
+            <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Clarity checks</h4>
+            <p className="text-xs text-text-muted">Live checks for jargon, long sentences, and copied wording.</p>
           </div>
           <div>
             <span
