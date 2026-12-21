@@ -242,9 +242,8 @@ npm run contracts:check
 - In inner fix loops, run targeted tests (`cargo test --locked -p <crate> --lib <filter>`)
   and reserve `cargo clippy --workspace --all-targets -- -D warnings` for the
   final sweep or CI.
-- On a single serialized runner with 12+ cores and 32+ GB RAM, `CARGO_BUILD_JOBS=4`
-  is safe; drop to `CARGO_BUILD_JOBS=2` under memory pressure or alongside other
-  heavy tasks.
+- Keep build concurrency bounded (`CARGO_BUILD_JOBS=2`, `-j 2 -- --test-threads=2`)
+  to avoid thermal throttling or memory pressure on developer laptops.
 - Pair `bash scripts/check-repository-barrier.sh` with
   `bash scripts/check-rust-layer-boundaries.sh` whenever touching feature or
   repository code.
