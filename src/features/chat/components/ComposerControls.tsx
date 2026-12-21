@@ -92,7 +92,7 @@ export function ComposerControls({
           <ToolRow
             icon={ShieldCheck}
             label="Sources only"
-            description="Answer strictly from retrieved sources; no general knowledge"
+            description="Answer only from your sources"
             checked={Boolean(toolPreferences.strictSources)}
             onToggle={onToggleStrictSources}
           />

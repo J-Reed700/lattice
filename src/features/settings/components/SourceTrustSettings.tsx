@@ -104,7 +104,7 @@ export function SourceTrustSettings() {
 
       <SettingsSection
         title="Your site overrides"
-        description="A site override says who the publisher is; only a site trusted for a subject can be primary for it."
+        description="Custom trust levels you've set for specific sites."
       >
         {overrides.isLoading && (
           <p role="status" className="py-3 text-sm text-text-muted">
@@ -168,7 +168,7 @@ export function SourceTrustSettings() {
 
       <SettingsSection
         title="Bars in force"
-        description="Which level of source is enough alone for each kind of statement. Your verdicts move a bar in either direction once the evidence is strong enough."
+        description="Minimum source trust required per statement type. Adjusts based on your feedback."
       >
         {calibration.isLoading && (
           <p role="status" className="py-3 text-sm text-text-muted">
@@ -245,7 +245,7 @@ export function SourceTrustSettings() {
 
       <SettingsSection
         title="Checker reliability"
-        description="How often the local checker was wrong on statements you labeled, per checker model."
+        description="How often the checker matched your reviews, by model."
       >
         <div className="space-y-2 py-3">
           {checker.isLoading && (
@@ -278,7 +278,7 @@ export function SourceTrustSettings() {
           <div>
             <div>Advanced policy &amp; evaluation</div>
             <p className="mt-0.5 text-xs font-normal text-text-muted">
-              Calibration rule parameters and labeled dataset export for provenance evaluation.
+              Trust rule thresholds and labeled data export.
             </p>
           </div>
           <ChevronRight
@@ -290,7 +290,7 @@ export function SourceTrustSettings() {
           {calibration.data && (
             <SettingsSection
               title="Policy"
-              description="The stated parameters these rules compare against, and where each comes from."
+              description="Thresholds used by trust rules."
             >
               <dl className="divide-y divide-border-subtle text-sm">
                 {calibration.data.parameters.map((parameter) => (
@@ -309,7 +309,7 @@ export function SourceTrustSettings() {
 
           <SettingsSection
             title="Evaluation"
-            description="Export your overrides as labeled examples for the provenance benchmark."
+            description="Export your site overrides as labeled data."
           >
             <div className="py-3">
               <Button

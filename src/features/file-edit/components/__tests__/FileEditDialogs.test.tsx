@@ -72,7 +72,7 @@ describe('the conflict dialog', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'This file changed on disk' });
     expect(within(dialog).getByText(/main\.rs/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/nothing has been saved/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/nothing was saved/i)).toBeInTheDocument();
     for (const name of [/^Compare/, /^Keep mine/, /^Use the disk version/, /^Cancel$/]) {
       expect(within(dialog).getByRole('button', { name })).toBeInTheDocument();
     }

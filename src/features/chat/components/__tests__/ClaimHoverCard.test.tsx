@@ -22,7 +22,7 @@ describe('ClaimHoverCard', () => {
     });
     expect(screen.getByText('Not checked')).toBeInTheDocument();
     expect(screen.queryByText('Not found in the cited passage')).not.toBeInTheDocument();
-    expect(screen.getByText(/gave no usable answer/)).toBeInTheDocument();
+    expect(screen.getByText(/Couldn’t check this sentence/)).toBeInTheDocument();
   });
 
   it('says a missing quotation was looked for, and why it was marked', () => {
@@ -34,8 +34,8 @@ describe('ClaimHoverCard', () => {
       reason: 'The words in quotation marks are not in the passage this cites.',
     });
     expect(screen.getByText('Not found in the cited passage')).toBeInTheDocument();
-    expect(screen.getByText('The quoted words were looked for in the passage')).toBeInTheDocument();
-    expect(screen.queryByText(/shared wording/)).not.toBeInTheDocument();
+    expect(screen.getByText('Checked against the quoted words')).toBeInTheDocument();
+    expect(screen.queryByText(/by wording only/)).not.toBeInTheDocument();
     expect(screen.getByText(/not in the passage this cites/)).toBeInTheDocument();
   });
 
@@ -47,7 +47,7 @@ describe('ClaimHoverCard', () => {
       method: 'lexical',
       unverifiedReason: 'no_text',
     });
-    expect(screen.getByText(/no saved text/)).toBeInTheDocument();
+    expect(screen.getByText(/no saved text/i)).toBeInTheDocument();
   });
 
   it('gives the judge\'s probability when it has one', () => {

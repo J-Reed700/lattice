@@ -430,8 +430,7 @@ export function ConversationLinkedDocumentsPanel({
                 {document.attachedToConversation ? (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-subtle bg-surface-raised px-2 py-1.5">
                     <p className="text-xs text-[hsl(var(--text-muted))]">
-                      Attached to this chat. Not in your library, and deleted with this
-                      conversation.
+                      Attached to this chat only; deleted with it.
                     </p>
                     <button
                       type="button"
@@ -502,7 +501,7 @@ export function ConversationLinkedDocumentsPanel({
                 <div>
                   <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">Web sources</p>
                   <p className="mt-0.5 text-xs text-[hsl(var(--text-muted))]">
-                    URLs cited in this conversation. Ingest to include them in search.
+                    Cited links. Index to include in search.
                   </p>
                 </div>
                 {pendingWebSources.length > 0 && (

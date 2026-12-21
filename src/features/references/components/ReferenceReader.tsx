@@ -76,11 +76,10 @@ export function ReferenceReader({
               <Bookmark className="h-4 w-4" strokeWidth={1.65} />
             </span>
             <h1 className="mt-4 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">
-              Your reference shelf.
+              Saved references
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-              Messages you bookmark in Chat and passages you save while reading
-              collect here.
+              Bookmarked messages and saved passages appear here.
             </p>
           </div>
         </div>

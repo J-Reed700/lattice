@@ -43,9 +43,9 @@ describe('Course index notice', () => {
     expect(describeCourseIndex({ state: 'ready', mode: 'hybrid' })).toBeNull();
     expect(describeCourseIndex(null)).toBeNull();
     expect(describeIndexingMeanwhile(indexing())).toBe(
-      'Search covers the whole course by its words and sharpens as passages embed; lesson preparation and verification wait until it finishes.',
+      'Keyword search works now; lessons start once indexing finishes.',
     );
-    expect(describeIndexingMeanwhile(indexing({ waitingTurn: true }))).toMatch(/^Another course’s references are indexing first, and this course starts when they finish\. Search covers/);
+    expect(describeIndexingMeanwhile(indexing({ waitingTurn: true }))).toMatch(/^Queued behind another course\. Keyword search/);
   });
 
   it('shows a bar of the passages embedded, their counts and the time left at the measured pace', async () => {
@@ -54,7 +54,7 @@ describe('Course index notice', () => {
     expect(notice).toHaveTextContent('Indexing this course’s references');
     expect(notice).toHaveTextContent('about 11 min left');
     expect(notice).toHaveTextContent('4,210 of 13,457 passages');
-    expect(notice).toHaveTextContent('lesson preparation and verification wait until it finishes');
+    expect(notice).toHaveTextContent('lessons start once indexing finishes');
     const bar = screen.getByRole('progressbar', { name: 'Passages embedded' });
     expect(bar).toHaveAttribute('aria-valuenow', '4210');
     expect(bar).toHaveAttribute('aria-valuemax', '13457');
@@ -84,7 +84,7 @@ describe('Course index notice', () => {
     const notice = await screen.findByRole('status', { name: 'Course index' });
     expect(notice).toHaveTextContent('Waiting to index this course’s references');
     expect(notice).toHaveTextContent('0 of 13,457 passages');
-    expect(notice).toHaveTextContent('Another course’s references are indexing first, and this course starts when they finish.');
+    expect(notice).toHaveTextContent('Queued behind another course.');
     expect(notice).not.toHaveTextContent(/measuring speed|left/);
   });
 

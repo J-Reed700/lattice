@@ -134,7 +134,7 @@ describe('ModelPickerPopover', () => {
     models.current = [];
     await open();
 
-    expect(screen.getByText(/No models available/)).toBeInTheDocument();
+    expect(screen.getByText(/No models yet/)).toBeInTheDocument();
   });
 
   it('shows configured llama.cpp and local model without unconfigured Ollama server row', async () => {

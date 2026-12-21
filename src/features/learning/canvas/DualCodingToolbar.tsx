@@ -144,7 +144,7 @@ export function DualCodingToolbar({
           Dual Coding &amp; Visualization rationale
         </summary>
         <p className="mt-1 text-text-muted">
-          Pair dense text or abstract numbers with charts, diagrams, or mental imagery. Visual information is processed and stored in long-term memory far more effectively than raw text alone.
+          Pair key concepts with sketches or diagrams to make them easier to recall.
         </p>
       </details>
 
@@ -231,14 +231,14 @@ export function DualCodingToolbar({
                 ))
               ) : (
                 <p className="text-xs text-text-muted">
-                  No lesson text blocks attached to this canvas. You can sketch ideas freely using the dual coding templates.
+                  No lesson blocks attached. Sketch freely or pick a template.
                 </p>
               )}
             </div>
           ) : (
             <div className="space-y-3">
               <p className="text-xs text-text-secondary">
-                This diagram is automatically generated from the lesson&apos;s conceptual hierarchy. Copy the Mermaid syntax to embed it into your personal Notebook or notes.
+                Generated from this lesson&apos;s outline. Copy the Mermaid code to use in your notes.
               </p>
               <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface p-3">
                 <MermaidFigure source={mermaidSource}>

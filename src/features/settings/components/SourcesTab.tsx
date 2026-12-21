@@ -169,7 +169,7 @@ export function SourcesTab() {
         <AddressField
           id="searxngUrl"
           label="Server address"
-          hint="Your own instance, on this computer, your network or the web, with its JSON output turned on. Lattice sends it nothing until you set one, and asks that address for nothing but searches."
+          hint="Self-hosted SearXNG URL with JSON output enabled."
           saved={sourcing.searxngUrl}
           placeholder="https://search.example.org"
           field="searxngUrl"
@@ -186,14 +186,7 @@ export function SourcesTab() {
         <AddressField
           id="sourcingContact"
           label="Your email or web address"
-          hint={
-            <>
-              Crossref and Unpaywall ask callers to say who they are and give them a faster,
-              politer pool. Your contact is sent to them with each lookup, and added to the
-              agent string Lattice sends the other services it asks. Off by default: without an
-              email address, Unpaywall stays off and Crossref is asked anonymously.
-            </>
-          }
+          hint="Optional. Sent to Crossref and Unpaywall for faster academic lookups."
           saved={sourcing.contact}
           placeholder="you@example.org"
           field="contact"
@@ -224,7 +217,7 @@ export function SourcesTab() {
           {reach === 'archive' ? (
             <SettingsRow
               label="Read pages from the Internet Archive"
-              hint="When a page will not load, ask archive.org for a saved copy; also allows dated reads. Sends the page's address to the Internet Archive."
+              hint="Fall back to saved copies on archive.org when a page won't load."
             >
               <Switch
                 className={SWITCH_CLASS}

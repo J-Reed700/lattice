@@ -60,7 +60,7 @@ function SettingsForm({ settings, detectedDefault, onClose }: FormProps) {
       />
       <Textarea
         label="Generated files"
-        helperText="One pattern per line, written as in a .gitignore. Matching files count as generated, on top of lockfiles, minified files and vendored code."
+        helperText="One .gitignore pattern per line (lockfiles, minified, and vendored files are already included)."
         value={globs}
         rows={5}
         placeholder={'src/lib/bindings.ts\ncrates/**/.sqlx/**'}

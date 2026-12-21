@@ -42,8 +42,7 @@ export function JournalEmptyState({
           Start a journal.
         </h1>
         <p className="text-sm text-text-tertiary">
-          A journal is a notebook of your own thinking. Conversations attached to it
-          become entries you can return to.
+          Write notes and keep related conversations alongside them.
         </p>
         <Button
           type="button"

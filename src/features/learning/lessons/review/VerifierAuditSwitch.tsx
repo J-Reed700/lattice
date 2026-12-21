@@ -48,7 +48,7 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
           <h3 className="flex items-center gap-2 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary"><ShieldCheck size={18} className="text-accent" aria-hidden="true" />Audit lessons with your Verifier</h3>
           <p id={helpId} className="mt-2 max-w-2xl text-xs leading-5 text-text-secondary">
             {data.destination
-              ? `Before a lesson becomes ready, its full text, its statements and the exact cited passages are sent to ${data.destination} for a second check. A disputed statement waits for your review; the audit never edits the lesson.`
+              ? `Sends each lesson and its cited passages to ${data.destination} for a second check before publishing. Disputed statements wait for your review.`
               : 'No Verifier model is set. Choose one in Settings → Models & Roles.'}
           </p>
         </div>

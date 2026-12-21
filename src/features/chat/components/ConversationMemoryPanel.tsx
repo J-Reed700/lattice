@@ -70,9 +70,8 @@ function describeStatus(details: ConversationMemoryDetailsDto): {
   if (!details.featureEnabled) {
     return {
       tone: 'off',
-      heading: 'Bounded memory is off',
-      body:
-        'Nothing below is being sent to the model. This is a record of what extraction found; none of it reaches a prompt. Turn it on in Settings → Models & AI → Tuning.',
+      heading: 'Memory is off',
+      body: 'Saved items aren’t used in replies. Turn on in Settings → Models & AI → Tuning.',
     };
   }
 
@@ -80,31 +79,28 @@ function describeStatus(details: ConversationMemoryDetailsDto): {
     case 'ready':
       return {
         tone: 'active',
-        heading: 'Source-backed memory in use',
-        body:
-          'Required items below are added to every prompt in this conversation. Extraction is a model step, so treat this as what it noticed, not everything you said.',
+        heading: 'Memory active',
+        body: 'Required items are included in every reply.',
       };
     case 'rebuild_required':
       return {
         tone: 'waiting',
         heading: 'Rebuilding',
-        body:
-          'Memory is not being added to prompts right now. This is temporary and clears itself the next time this conversation is processed.',
+        body: 'Temporarily paused — not included in replies until updating finishes.',
       };
     case 'unsupported_schema':
       return {
         tone: 'blocked',
-        heading: 'Written by a newer version of Lattice',
-        body:
-          'This memory layout cannot be read by this build, so nothing is being added to prompts. Update the app to read it.',
+        heading: 'Created by a newer version of Lattice',
+        body: 'Update the app to use this conversation’s memory.',
       };
     default:
       // An unknown mode is still not a working one — say so rather than
       // guessing, or a future state silently reads as "ready".
       return {
         tone: 'blocked',
-        heading: 'Memory state not recognized',
-        body: `This build does not recognize the state "${details.mode}", so nothing is being added to prompts.`,
+        heading: 'Memory unavailable',
+        body: `Unrecognized memory state ("${details.mode}"). Update the app to use it.`,
       };
   }
 }
@@ -138,7 +134,7 @@ function MemoryEvidence({ quote, onOpenSource, isUnreachable }: MemoryEvidencePr
     return (
       <li className="mt-2" data-testid="memory-evidence-missing">
         <p className="text-xs italic text-text-muted">
-          Source no longer available — that message was edited or deleted.
+          Source message was edited or deleted.
         </p>
         <p className="mt-0.5 text-xxs uppercase tracking-wide text-text-tertiary">{attribution}</p>
       </li>
@@ -168,8 +164,7 @@ function MemoryEvidence({ quote, onOpenSource, isUnreachable }: MemoryEvidencePr
           role="status"
           data-testid="memory-evidence-unreachable"
         >
-          Couldn&apos;t find message {quote.sequence} in the thread on screen. It may not be loaded
-          yet, or it is no longer there.
+          Couldn&apos;t find message {quote.sequence} — it may not be loaded or was removed.
         </p>
       )}
     </li>
@@ -195,11 +190,11 @@ function MemoryItem({ item, onOpenSource, unreachableMessageId }: MemoryItemProp
         </span>
         {item.isMandatory ? (
           <span className="rounded bg-[hsl(var(--accent)/0.14)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-[hsl(var(--accent))]">
-            In every prompt
+            Always included
           </span>
         ) : (
           <span className="rounded bg-[hsl(var(--text-primary)/0.04)] px-1.5 py-0.5 text-xxs uppercase tracking-wide text-text-tertiary">
-            Only when relevant
+            When relevant
           </span>
         )}
         {item.review === 'ambiguous' && (
@@ -333,8 +328,7 @@ export function ConversationMemoryPanel({
               </h2>
             </DialogTitle>
             <DialogDescription className="mt-1 text-xs leading-relaxed text-text-muted" asChild><p>
-              Read-only. There is no editor here on purpose: an item you could
-              type would be a requirement with nothing behind it.
+              Notes and quoted messages remembered from this conversation.
             </p></DialogDescription>
           </div>
           <button
@@ -383,7 +377,7 @@ export function ConversationMemoryPanel({
               <dl className="mt-4 grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-[hsl(var(--border-subtle))] p-2.5">
                   <dt className="text-xxs uppercase tracking-wide text-text-tertiary">
-                    Required (every prompt)
+                    Always included
                   </dt>
                   <dd className="mt-0.5 text-ui font-medium text-text-primary">
                     {details.activeMandatoryCount}
@@ -391,7 +385,7 @@ export function ConversationMemoryPanel({
                 </div>
                 <div className="rounded-lg border border-[hsl(var(--border-subtle))] p-2.5">
                   <dt className="text-xxs uppercase tracking-wide text-text-tertiary">
-                    Optional (when relevant)
+                    When relevant
                   </dt>
                   <dd className="mt-0.5 text-ui font-medium text-text-primary">
                     {details.activeOptionalCount}
@@ -399,7 +393,7 @@ export function ConversationMemoryPanel({
                 </div>
                 <div className="rounded-lg border border-[hsl(var(--border-subtle))] p-2.5">
                   <dt className="text-xxs uppercase tracking-wide text-text-tertiary">
-                    Needs your attention
+                    Needs attention
                   </dt>
                   <dd className="mt-0.5 text-ui font-medium text-text-primary">
                     {details.conflictCount}
@@ -407,27 +401,23 @@ export function ConversationMemoryPanel({
                 </div>
                 <div className="rounded-lg border border-[hsl(var(--border-subtle))] p-2.5">
                   <dt className="text-xxs uppercase tracking-wide text-text-tertiary">
-                    Processed through message
+                    Reviewed through message
                   </dt>
                   <dd className="mt-0.5 text-ui font-medium text-text-primary">
                     {details.processedThroughSequence}
-                  </dd>
-                  <dd className="mt-0.5 text-xxs leading-relaxed text-text-muted">
-                    Everything up to here was submitted for extraction — not a
-                    claim that every fact in it was noticed.
                   </dd>
                 </div>
               </dl>
 
               {details.lastErrorCode && (
                 <p className="mt-3 text-xs text-[hsl(var(--warning-fg))]" role="status">
-                  Last extraction error: <code>{details.lastErrorCode}</code>
+                  Last update error: <code>{details.lastErrorCode}</code>
                 </p>
               )}
 
               <section className="mt-4">
                 <h3 className="text-xxs uppercase tracking-wide text-text-tertiary">
-                  Working summary — generated, and can be wrong
+                  Working summary (generated)
                 </h3>
                 {details.summary ? (
                   <p className="mt-1.5 text-ui leading-relaxed text-text-secondary">
@@ -444,14 +434,9 @@ export function ConversationMemoryPanel({
                 <h3 className="text-xxs uppercase tracking-wide text-text-tertiary">
                   Items
                 </h3>
-                <p className="mt-1 text-xs leading-relaxed text-text-muted">
-                  The line in plain type under each label is generated for
-                  scanning. The indented quotations come from the original messages;
-                  each names its author and source.
-                </p>
                 {details.items.length === 0 ? (
                   <p className="mt-2 text-xs italic text-text-muted">
-                    Nothing has been recorded for this conversation.
+                    Nothing recorded yet.
                   </p>
                 ) : (
                   <ul className="mt-2 flex list-none flex-col gap-2">
@@ -469,12 +454,12 @@ export function ConversationMemoryPanel({
 
               <section className="mt-5 border-t border-[hsl(var(--border-subtle))] pt-4">
                 <h3 className="text-xxs uppercase tracking-wide text-text-tertiary">
-                  Superseded and resolved
+                  Earlier versions
                 </h3>
                 {includeHistory ? (
                   details.history.length === 0 ? (
                     <p className="mt-1.5 text-xs italic text-text-muted">
-                      Nothing has been superseded or resolved yet.
+                      No earlier versions.
                     </p>
                   ) : (
                     <ul className="mt-2 flex list-none flex-col gap-2">
@@ -489,30 +474,15 @@ export function ConversationMemoryPanel({
                     </ul>
                   )
                 ) : (
-                  <>
-                    <p className="mt-1 text-xs leading-relaxed text-text-muted">
-                      Older items that were replaced or closed out. Not in any
-                      prompt.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setIncludeHistory(true)}
-                      className="pressable mt-2 inline-flex h-7 items-center rounded-md border border-[hsl(var(--border-default))] px-2.5 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.05)]"
-                    >
-                      Show earlier versions
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => setIncludeHistory(true)}
+                    className="pressable mt-2 inline-flex h-7 items-center rounded-md border border-[hsl(var(--border-default))] px-2.5 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.05)]"
+                  >
+                    Show earlier versions
+                  </button>
                 )}
               </section>
-
-              <p className="mt-5 text-xxs leading-relaxed text-text-tertiary">
-                Schema {details.schemaVersion} · memory revision{' '}
-                {details.memoryRevision} · transcript revision{' '}
-                {details.transcriptRevision}
-                {details.extractorModelIdentity
-                  ? ` · extracted by ${details.extractorModelIdentity}`
-                  : ''}
-              </p>
             </>
           )}
         </div>

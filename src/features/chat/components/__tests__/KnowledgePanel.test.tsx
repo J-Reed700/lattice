@@ -58,7 +58,7 @@ describe('saved knowledge controls', () => {
   });
   it('leaves the sharing, dates and check of a foreign shared item to its source',async()=>{
     setup([{...fact,conversationId:'other',availabilityReason:'Shared with this space'}]);
-    await screen.findByText(/Open its source conversation to change its sharing, dates or check\./);
+    await screen.findByText(/Open its source conversation to change sharing or dates\./);
     expect(screen.queryByRole('button',{name:'Mark checked'})).not.toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Forget saved item'})).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Correct'})).toBeInTheDocument();
