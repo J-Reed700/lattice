@@ -365,7 +365,7 @@ impl PassRun {
         if !quote_refused.is_empty() {
             let repaired = self
                 .repair_quote_refusals(&here, quote_refused, &mut delta)
-                .await?;
+                .await;
             drafts.extend(repaired);
         }
         self.forget(&last);
@@ -449,21 +449,40 @@ impl PassRun {
     /// Gives the model one bounded repair pass for findings that anchored
     /// cleanly on valid lines but were refused solely by `check_quotes`,
     /// mirroring interactive `propose_comment`'s refusal-and-retry loop.
+    /// A failed or cancelled repair call never discards already-validated
+    /// drafts; any unrepaired findings are counted as refused instead.
     async fn repair_quote_refusals(
         &self,
         here: &[&str],
         refused: Vec<QuoteRefusal>,
         delta: &mut PassSummary,
-    ) -> Result<Vec<Prepared>> {
+    ) -> Vec<Prepared> {
         let sizes: Vec<usize> = refused.iter().map(QuoteRefusal::size).collect();
         let mut waiting = refused.into_iter();
         let mut repaired = Vec::new();
         for count in plan::verify_batches(&sizes, self.budget) {
             let batch: Vec<QuoteRefusal> = waiting.by_ref().take(count).collect();
             let question = prompt::repair(&self.title, self.round, &batch);
-            let answer = self
+            let answer = match self
                 .ask(prompt::REPAIR_SYSTEM, &question, reply::findings, delta)
-                .await?;
+                .await
+            {
+                Ok(answer) => answer,
+                Err(error) => {
+                    tracing::warn!(
+                        review_id = %self.review,
+                        error = %error,
+                        "Quote-repair pass failed; keeping already-validated drafts and counting unrepaired findings as refused"
+                    );
+                    for item in &batch {
+                        delta.refuse(&item.summary_reason());
+                    }
+                    for item in waiting {
+                        delta.refuse(&item.summary_reason());
+                    }
+                    break;
+                }
+            };
             let Some(items) = answer else {
                 for item in &batch {
                     delta.refuse(&item.summary_reason());
@@ -521,7 +540,7 @@ impl PassRun {
             }
             repaired.extend(batch_kept);
         }
-        Ok(repaired)
+        repaired
     }
 
     /// One comment through the checks, with the reason it fails them.

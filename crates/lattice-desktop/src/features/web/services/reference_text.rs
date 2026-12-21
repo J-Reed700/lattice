@@ -14,8 +14,10 @@ fn invalid_depth() -> AppError {
 }
 
 fn is_hidden(element: ElementRef<'_>) -> bool {
-    html_filter::is_non_content_element(element)
-        || matches!(element.value().name(), "header" | "button")
+    let name = element.value().name();
+    html_filter::is_hidden_or_non_content(element)
+        || html_filter::is_chrome_landmark(name)
+        || matches!(name, "header" | "button")
 }
 
 fn is_block(name: &str) -> bool {

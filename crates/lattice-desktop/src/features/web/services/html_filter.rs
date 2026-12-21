@@ -6,9 +6,9 @@
 
 use scraper::ElementRef;
 
-const NON_CONTENT_TAGS: &[&str] = &[
-    "script", "style", "noscript", "template", "svg", "iframe", "nav", "footer", "aside",
-];
+const NON_CONTENT_TAGS: &[&str] = &["script", "style", "noscript", "template", "svg", "iframe"];
+
+const CHROME_LANDMARK_TAGS: &[&str] = &["nav", "footer", "aside"];
 
 const BOILERPLATE_ROLES: &[&str] = &["banner", "complementary", "contentinfo", "navigation"];
 
@@ -25,6 +25,9 @@ const BOILERPLATE_TOKENS: &[&str] = &[
 ];
 
 /// Whether an inline CSS `style` attribute hides its element from human readers.
+///
+/// Intentionally excludes `opacity: 0` so SSR pages with entrance animations
+/// (for example Framer Motion `initial={{ opacity: 0 }}`) are not stripped.
 pub(crate) fn has_hidden_style(style: &str) -> bool {
     for decl in style.split(';') {
         let Some((raw_prop, raw_val)) = decl.split_once(':') else {
@@ -39,13 +42,22 @@ pub(crate) fn has_hidden_style(style: &str) -> bool {
             .to_owned();
         if (prop == "display" && val == "none")
             || (prop == "visibility" && val == "hidden")
-            || (prop == "opacity" && matches!(val.as_str(), "0" | "0.0" | "0%"))
             || (prop == "font-size" && matches!(val.as_str(), "0" | "0px" | "0em" | "0rem"))
         {
             return true;
         }
     }
     false
+}
+
+/// Whether `name` is a page-chrome landmark (`nav`, `footer`, `aside`).
+///
+/// Callers decide how aggressively to filter these: reference extraction skips
+/// them outright, while chat reads skip their list/table chrome but keep
+/// paragraphs and headings (such as `<aside>` documentation callouts and
+/// article `<footer>` bylines).
+pub(crate) fn is_chrome_landmark(name: &str) -> bool {
+    CHROME_LANDMARK_TAGS.contains(&name)
 }
 
 /// Whether `element` is marked as boilerplate chrome via `role`, `class`, or `id`.
@@ -74,8 +86,10 @@ pub(crate) fn is_boilerplate_container(element: ElementRef<'_>) -> bool {
     false
 }
 
-/// Whether `element` is non-content, hidden from human readers, or page chrome.
-pub(crate) fn is_non_content_element(element: ElementRef<'_>) -> bool {
+/// Whether `element` is non-content, hidden from human readers, or explicit
+/// boilerplate chrome (excluding semantic landmarks like `<aside>`/`<footer>`
+/// whose handling differs between chat and reference extraction).
+pub(crate) fn is_hidden_or_non_content(element: ElementRef<'_>) -> bool {
     let value = element.value();
     if NON_CONTENT_TAGS.contains(&value.name()) {
         return true;
@@ -112,7 +126,7 @@ fn collect_visible_parts(element: ElementRef<'_>, out: &mut Vec<String>) {
         if let Some(text) = child.value().as_text() {
             out.push(text.to_string());
         } else if let Some(child_el) = ElementRef::wrap(child) {
-            if !is_non_content_element(child_el) {
+            if !is_hidden_or_non_content(child_el) {
                 collect_visible_parts(child_el, out);
             }
         }

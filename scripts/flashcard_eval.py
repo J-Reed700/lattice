@@ -16,6 +16,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_common
+
 DEFAULT_DATASET = (
     Path(__file__).resolve().parents[1]
     / "evals"
@@ -612,7 +615,39 @@ def grade_deck(
         prompt_token_sets.append(prompt_toks)
         full_token_sets.append(_content_tokens(f"{prompt_plain} {answer_text}"))
 
-        if format_valid and grounded:
+        # Atomicity: in a multi-card deck (target_count >= 2), no single card
+        # should dump half or more of the source passage into its prompt or
+        # answer, nor combine to reach the full passage length. For Q&A/quiz,
+        # also reject verbatim passage slices copied straight out of the source
+        # (a raw passage sentence as prompt, or multi-sentence verbatim paste
+        # as answer).
+        passage_words = len(passage.split())
+        prompt_words = len(prompt_plain.split())
+        answer_words = len(answer_text.split())
+        passage_norm = _normalize(passage)
+        prompt_norm = _normalize(prompt_plain)
+        answer_norm = _normalize(answer_text)
+        too_broad = target_count >= 2 and (
+            prompt_words * 2 >= passage_words
+            or answer_words * 2 >= passage_words
+            or prompt_words + answer_words >= passage_words
+        )
+        verbatim_prompt_slice = (
+            expected_format != "cloze"
+            and bool(prompt_norm)
+            and prompt_norm in passage_norm
+        )
+        verbatim_multi_sentence_answer = (
+            expected_format != "cloze"
+            and bool(answer_norm)
+            and answer_norm in passage_norm
+            and len(re.findall(r"[.!?](?:\s+|$)", answer_text.strip())) >= 2
+        )
+        atomic = not (
+            too_broad or verbatim_prompt_slice or verbatim_multi_sentence_answer
+        )
+
+        if format_valid and grounded and atomic:
             valid_grounded_blobs.append((_normalize(full_text), full_toks))
 
         card_reports.append(
@@ -626,6 +661,7 @@ def grade_deck(
                 "ungrounded_flags": ungrounded_flags,
                 "standalone": standalone,
                 "context_leak_matches": context_leaks,
+                "atomic": atomic,
             }
         )
 
@@ -690,8 +726,12 @@ def grade_deck(
         + 0.15 * non_duplication_rate
         + 0.20 * concept_coverage
     )
+    count_met = total_cards >= target_count
+    all_atomic = all(c["atomic"] for c in card_reports)
     passed = (
         total_cards > 0
+        and count_met
+        and all_atomic
         and schema_valid_rate == 1.0
         and grounding_rate == 1.0
         and standalone_rate == 1.0
@@ -705,7 +745,7 @@ def grade_deck(
         "format": expected_format,
         "target_count": target_count,
         "card_count": total_cards,
-        "count_met": total_cards >= target_count,
+        "count_met": count_met,
         "schema_valid_rate": round(schema_valid_rate, 4),
         "grounding_rate": round(grounding_rate, 4),
         "standalone_rate": round(standalone_rate, 4),
@@ -721,34 +761,23 @@ def grade_deck(
 
 
 def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as handle:
-        for line_no, raw_line in enumerate(handle, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line_no}: each JSONL row must be an object")
-            rows.append(row)
-    return rows
+    return eval_common.load_jsonl_records(path)
 
 
 def grade_results(
     dataset: dict[str, Any], rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
+    expected_ids = [src["id"] for src in dataset["sources"]]
     sources_by_id = {src["id"]: src for src in dataset["sources"]}
+    aligned = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("source_id", "id"), label="source_id"
+    )
     graded: list[dict[str, Any]] = []
-    for idx, row in enumerate(rows):
-        source_id = row.get("source_id") or row.get("id")
-        if source_id not in sources_by_id:
-            raise ValueError(f"Row {idx} references unknown source_id {source_id!r}")
+    for source_id in expected_ids:
+        row = aligned[source_id]
         cards = row.get("cards")
         if not isinstance(cards, list):
-            raise ValueError(f"Row {idx} ({source_id!r}) 'cards' must be a list")
+            raise ValueError(f"Row {source_id!r} 'cards' must be a list")
         graded.append(grade_deck(sources_by_id[source_id], cards))
     return graded
 
@@ -837,7 +866,9 @@ def _cmd_grade(args: argparse.Namespace) -> int:
 
 def _cmd_summary(args: argparse.Namespace) -> int:
     results_path = Path(args.results)
-    raw = results_path.read_text(encoding="utf-8").strip()
+    dataset = validate_dataset(args.dataset)
+    expected_ids = [src["id"] for src in dataset["sources"]]
+    raw = results_path.read_text(encoding="utf-8-sig").strip()
     graded: list[dict[str, Any]]
     parsed: Any = None
     if raw:
@@ -846,12 +877,12 @@ def _cmd_summary(args: argparse.Namespace) -> int:
         except json.JSONDecodeError:
             parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("decks"), list):
-        graded = parsed["decks"]
+        graded = eval_common.align_report_rows(
+            parsed["decks"], expected_ids, id_keys=("source_id", "id"), label="source_id"
+        )
     elif isinstance(parsed, dict):
-        dataset = validate_dataset(args.dataset)
         graded = grade_results(dataset, [parsed])
     else:
-        dataset = validate_dataset(args.dataset)
         rows = load_results_jsonl(results_path)
         graded = grade_results(dataset, rows)
     summary = summarize_graded(graded)

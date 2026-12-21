@@ -91,13 +91,7 @@ indexing_slicing = "deny"      # Deny array indexing without bounds check
 missing_errors_doc = "allow"
 
 [profile.dev]
-# Keep file:line backtraces for workspace crates without full DWARF variable
-# tables, and strip debug info from third-party dependencies so dev/test links
-# stay fast and target/ stays lean across macOS, Linux, and Windows.
-debug = "line-tables-only"
-
-[profile.dev.package."*"]
-debug = 0
+split-debuginfo = "unpacked"
 
 # Model downloads and embedding-generation identities stream SHA-256 over
 # multi-gigabyte artifacts. Leaving the hashing crate unoptimized makes a

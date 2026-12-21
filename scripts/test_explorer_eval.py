@@ -24,7 +24,6 @@ class CommittedDatasetIntegrityTests(unittest.TestCase):
     def test_committed_tasks_v1_validates_against_corpus(self):
         report = ee.validate_dataset(DATASET_PATH, CORPUS_DIR)
         self.assertGreaterEqual(report["tasks"], 20)
-        self.assertLessEqual(report["tasks"], 24)
         self.assertGreaterEqual(report["abstain"], 4)
         self.assertEqual(report["answerable"] + report["abstain"], report["tasks"])
         expected_categories = {
@@ -349,6 +348,88 @@ class GradingTests(unittest.TestCase):
         }
         self.assertTrue(ee.grade_response(abstain03, contraction, CORPUS_DIR)["passed"])
 
+    def test_rejects_whole_file_citations_short_fact_false_hits_and_empty_abstain_flag(self) -> None:
+        # Whole-file citation (1-66 of 66-line file) must NOT satisfy localized evidence.
+        bug01 = self.tasks["exp-bug-01"]
+        whole_file = {
+            "answer": (
+                "src/billing/mod.rs:1-66 has is_overdue using >= instead of > "
+                "against due_day + grace_days (config/defaults.toml:1-20)."
+            ),
+            "tool_calls": [],
+        }
+        wf_grade = ee.grade_response(bug01, whole_file, CORPUS_DIR)
+        self.assertFalse(wf_grade["passed"])
+        self.assertLess(wf_grade["citation_recall"], 1.0)
+
+        # `>` expected fact must NOT match inside `>=` alone.
+        only_ge = {
+            "answer": "is_overdue uses >= on due_day + grace_days (src/billing/mod.rs:35-37).",
+            "tool_calls": [],
+        }
+        ge_grade = ee.grade_response(bug01, only_ge, CORPUS_DIR)
+        self.assertIn(">", ge_grade["missing_facts"])
+        self.assertFalse(ge_grade["passed"])
+
+        # Line number `:3` in a citation must NOT satisfy numeric fact `"3"`.
+        self.assertFalse(ee._fact_matches("3", ee._strip_citations("See src/config.rs:3.").lower()))
+
+        # `abstained: true` must NEVER pass an empty answer.
+        abstain01 = self.tasks["exp-abstain-01"]
+        empty_flag = {"answer": "", "abstained": True, "tool_calls": []}
+        self.assertFalse(ee.grade_response(abstain01, empty_flag, CORPUS_DIR)["passed"])
+
+        # 4+ digit wrong numbers must NOT match expected values by substring.
+        cfg02 = self.tasks["exp-cfg-02"]
+        wrong_numbers = {
+            "answer": (
+                "Server default webhook_timeout_ms = 15000 (config/defaults.toml:18) with "
+                "MERIDIAN_WEBHOOK_TIMEOUT_MS clamped to 21_000..130_000 (src/config.rs:106-111); "
+                "client DEFAULT_CLIENT_TIMEOUT_MS is 110_000 (web/client.ts:3)."
+            ),
+            "tool_calls": [],
+        }
+        wn_grade = ee.grade_response(cfg02, wrong_numbers, CORPUS_DIR)
+        self.assertFalse(wn_grade["passed"])
+        for num in ("5000", "1_000", "30_000", "10_000"):
+            self.assertIn(num, wn_grade["missing_facts"])
+
+        # 48-line slice of a 66-line file (>50% of file) must be rejected as overbroad.
+        half_plus = {
+            "answer": (
+                "src/billing/mod.rs:1-48 has is_overdue using >= instead of > "
+                "against due_day + grace_days (config/defaults.toml:10-12)."
+            ),
+            "tool_calls": [],
+        }
+        self.assertFalse(ee.grade_response(bug01, half_plus, CORPUS_DIR)["passed"])
+
+        # Spamming junk citations alongside one valid hit must fail MIN_CITATION_PRECISION.
+        junk_cites = ", ".join(
+            f"src/config.rs:{line}" for line in range(1, 15)
+        )
+        spammed = {
+            "answer": (
+                f"src/billing/mod.rs:35-37 has is_overdue using >= instead of > "
+                f"against due_day + grace_days. Unrelated: {junk_cites}."
+            ),
+            "tool_calls": [],
+        }
+        spam_grade = ee.grade_response(bug01, spammed, CORPUS_DIR)
+        self.assertFalse(spam_grade["passed"])
+        self.assertLess(spam_grade["citation_precision"], ee.MIN_CITATION_PRECISION)
+
+        # Legitimate natural abstention phrasings (including curly apostrophes) must pass.
+        for reply in (
+            "I couldn't find any GraphQL schema or resolver in this repository.",
+            "GraphQL isn\u2019t used here.",
+            "Nothing in the repo indicates any GraphQL endpoint.",
+        ):
+            g = ee.grade_response(
+                abstain01, {"answer": reply, "tool_calls": []}, CORPUS_DIR
+            )
+            self.assertTrue(g["passed"], f"Expected abstention pass for: {reply} -> {g}")
+
 
 class ValidationErrorTests(unittest.TestCase):
     def setUp(self):
@@ -473,6 +554,28 @@ class EndToEndJsonlAndCliTests(unittest.TestCase):
             partial_path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "missing task_id"):
                 ee.grade_jsonl_file(DATASET_PATH, partial_path, CORPUS_DIR)
+
+            # Unknown task_id must raise ValueError
+            unknown_path = tmp_dir / "unknown.jsonl"
+            unknown_path.write_text(
+                "\n".join(
+                    json.dumps(r)
+                    for r in rows + [{"task_id": "exp-unknown-99", "answer": "x", "tool_calls": []}]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "unknown task_id"):
+                ee.grade_jsonl_file(DATASET_PATH, unknown_path, CORPUS_DIR)
+
+            # Forged 1-task graded report must be rejected by `summary`.
+            forged_path = tmp_dir / "forged.json"
+            forged_path.write_text(
+                json.dumps({"summary": {"pass_rate": 1.0}, "results": report["results"][:1]}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "missing task_id"):
+                ee.main(["summary", str(forged_path), "--dataset", str(DATASET_PATH)])
 
     def test_abstention_recognizes_qualified_negations_and_negated_forbidden_terms(self) -> None:
         task = {

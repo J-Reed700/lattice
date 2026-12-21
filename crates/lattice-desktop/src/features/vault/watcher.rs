@@ -196,6 +196,8 @@ impl VaultWatcherHandle {
         let rescan_lock = self.inner.rescan_lock.clone();
         let vault_writer = self.inner.vault_writer.clone();
 
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+
         self.inner.background.spawn(async move {
             run_watcher(
                 vault_root,
@@ -206,9 +208,13 @@ impl VaultWatcherHandle {
                 rescan_lock,
                 vault_writer,
                 cancel,
+                ready_tx,
             )
             .await;
         });
+
+        drop(guard);
+        let _ = ready_rx.await;
     }
 
     #[cfg(test)]
@@ -218,6 +224,7 @@ impl VaultWatcherHandle {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_watcher(
     vault_root: PathBuf,
     database: Database,
@@ -227,6 +234,7 @@ async fn run_watcher(
     rescan_lock: RescanLock,
     vault_writer: super::writeback::VaultWriterHandle,
     cancel: CancellationToken,
+    ready: tokio::sync::oneshot::Sender<()>,
 ) {
     // Queue paths, never arbitrarily large callback batches. Overflow is a
     // request to reconcile the directory; it cannot silently lose an edit.
@@ -284,6 +292,8 @@ async fn run_watcher(
         );
         return;
     }
+
+    let _ = ready.send(());
 
     tracing::info!(
         vault_root = %vault_root.display(),

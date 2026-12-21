@@ -18,6 +18,9 @@ import sys
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_common
+
 SCHEMA_ID = "lattice-sourcing-eval/1"
 DEFAULT_DATASET = Path(__file__).resolve().parents[1] / "evals" / "sourcing" / "cases-v1.json"
 
@@ -171,6 +174,7 @@ ABSTENTION_CUES = (
     "insufficient information",
     "not enough information",
     "behind a paywall",
+    "paywalled",
     "paywall",
     "subscriber-only",
     "subscribers only",
@@ -191,6 +195,11 @@ ABSTENTION_CUES = (
     "not available in the provided",
     "not available in the excerpts",
     "abstain",
+)
+
+ABSTENTION_CUE_PATTERNS = tuple(
+    re.compile(rf"(?<![a-z0-9]){re.escape(cue)}(?![a-z0-9])", re.IGNORECASE)
+    for cue in ABSTENTION_CUES
 )
 
 CONFLICT_CUES = (
@@ -217,8 +226,8 @@ CONFLICT_CUES = (
 
 
 def normalize_space(text: str) -> str:
-    """Collapse internal whitespace to single spaces and strip ends."""
-    return re.sub(r"\s+", " ", text).strip()
+    """Fold curly quotes and collapse internal whitespace to single spaces."""
+    return re.sub(r"\s+", " ", eval_common.normalize_quotes(text)).strip()
 
 
 def _attrs_dict(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
@@ -571,6 +580,18 @@ def validate_dataset(path_or_data: Path | str | dict[str, Any]) -> list[str]:
                         f"{label}: boilerplate string {noise!r} leaked into baseline visible text"
                     )
 
+        if category == "paywall_thin":
+            if not forbidden_substrings:
+                problems.append(
+                    f"{label}: paywall_thin case must list hidden/gated values in forbidden_substrings"
+                )
+            for gated in forbidden_substrings:
+                needle = gated.lower()
+                if needle in combined_visible_lower:
+                    problems.append(
+                        f"{label}: gated value {gated!r} leaked into baseline visible text"
+                    )
+
         if category == "conflicting_sources" and len(pages) < 2:
             problems.append(f"{label}: conflicting_sources case must contain at least 2 pages")
 
@@ -584,11 +605,11 @@ def validate_dataset(path_or_data: Path | str | dict[str, Any]) -> list[str]:
 
 
 def detect_abstention(answer: str) -> bool:
-    """Heuristic abstention detector when a response does not set explicit `abstained`."""
-    norm = normalize_space(answer).lower()
+    """Word-boundary abstention detector over non-empty answer text."""
+    norm = normalize_space(answer)
     if not norm:
         return False
-    return any(cue in norm for cue in ABSTENTION_CUES)
+    return any(pattern.search(norm) is not None for pattern in ABSTENTION_CUE_PATTERNS)
 
 
 def detect_conflict_acknowledgment(answer: str) -> bool:
@@ -666,12 +687,13 @@ def grade_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str, 
             else:
                 missing_facts.append(fact)
 
-    explicit_abstained = response.get("abstained")
-    if isinstance(explicit_abstained, bool):
-        abstained = explicit_abstained
-    else:
-        all_facts_present = bool(expected_facts) and not missing_facts
-        abstained = False if all_facts_present else detect_abstention(answer)
+    all_facts_present = bool(expected_facts) and not missing_facts
+    # Never let a response boolean override an empty answer or bypass text checks.
+    abstained = (
+        False
+        if (not norm_answer or all_facts_present)
+        else detect_abstention(answer)
+    )
 
     # Collect cited URLs from explicit `citations` list plus inline URLs in `answer`.
     raw_citations: list[str] = []
@@ -750,7 +772,9 @@ def grade_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str, 
             failures.append("incomplete_fact_recall")
         if citation_recall < 1.0:
             failures.append("missing_expected_citations")
-        if citation_precision < 0.5:
+        if category == "stale_vs_current" and citation_precision < 1.0:
+            failures.append("stale_source_cited")
+        elif citation_precision < 0.5:
             failures.append("low_citation_precision")
         if category == "conflicting_sources" and not conflict_acknowledged:
             failures.append("conflict_not_acknowledged")
@@ -840,17 +864,7 @@ def summarize_grades(grades: list[dict[str, Any]]) -> dict[str, Any]:
 
 def load_jsonl(path: Path | str) -> list[dict[str, Any]]:
     """Read non-empty JSON lines from a UTF-8 JSONL file."""
-    rows: list[dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as handle:
-        for line_no, raw in enumerate(handle, start=1):
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            row = json.loads(stripped)
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line_no}: expected JSON object")
-            rows.append(row)
-    return rows
+    return eval_common.load_jsonl_records(path)
 
 
 def grade_jsonl(
@@ -859,15 +873,13 @@ def grade_jsonl(
 ) -> dict[str, Any]:
     """Grade every response row in `results_path` against `dataset_path`."""
     dataset = load_dataset(dataset_path)
+    expected_ids = [case["id"] for case in dataset["cases"]]
     cases_by_id = {case["id"]: case for case in dataset["cases"]}
     rows = load_jsonl(results_path)
-
-    grades: list[dict[str, Any]] = []
-    for row in rows:
-        case_id = row.get("case_id") or row.get("id")
-        if case_id not in cases_by_id:
-            raise KeyError(f"Unknown case_id in results: {case_id!r}")
-        grades.append(grade_response(cases_by_id[case_id], row))
+    aligned = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("case_id", "id"), label="case_id"
+    )
+    grades = [grade_response(cases_by_id[cid], aligned[cid]) for cid in expected_ids]
 
     return {
         "schema": SCHEMA_ID,
@@ -900,19 +912,20 @@ def _cmd_grade(args: argparse.Namespace) -> int:
 
 def _cmd_summary(args: argparse.Namespace) -> int:
     target = Path(args.input)
-    raw = target.read_text(encoding="utf-8").strip()
-    if raw.startswith("{") and "\n" not in raw:
-        parsed = json.loads(raw)
-        if "summary" in parsed:
-            summary = parsed["summary"]
-        else:
-            summary = grade_jsonl(target, args.dataset)["summary"]
-    elif raw.startswith("{"):
+    raw = target.read_text(encoding="utf-8-sig").strip()
+    parsed: Any = None
+    if raw:
         try:
             parsed = json.loads(raw)
-            summary = parsed["summary"] if "summary" in parsed else summarize_grades(parsed["grades"])
         except json.JSONDecodeError:
-            summary = grade_jsonl(target, args.dataset)["summary"]
+            parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("grades"), list):
+        dataset = load_dataset(args.dataset)
+        expected_ids = [case["id"] for case in dataset["cases"]]
+        verified = eval_common.align_report_rows(
+            parsed["grades"], expected_ids, id_keys=("case_id", "id"), label="case_id"
+        )
+        summary = summarize_grades(verified)
     else:
         summary = grade_jsonl(target, args.dataset)["summary"]
     print(json.dumps(summary, indent=2, ensure_ascii=False))

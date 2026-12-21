@@ -17,6 +17,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_common
+
 DEFAULT_DATASET = (
     Path(__file__).resolve().parents[1] / "evals" / "journals" / "entries-v1.json"
 )
@@ -53,19 +56,45 @@ REVERSAL_CUE_PATTERNS = [
         r"old\s+plan|prior\s+plan|reason\s+for\s+change|decision\s+history|stale)\b",
         re.IGNORECASE,
     ),
-    re.compile(
-        r"\b(?:resolved|fixed|completed|closed|cleared|signed\s+off|restored|"
-        r"eliminated|mitigated|remediated)\b",
-        re.IGNORECASE,
-    ),
     re.compile(r"(?:->|→)"),
 ]
+
+# Resolution verbs only excuse a superseded mention when they appear in the
+# same clause as the mention (not in an unrelated clause of the same sentence).
+RESOLUTION_CUE_RE = re.compile(
+    r"\b(?:resolved|fixed|completed|closed|cleared|signed\s+off|restored|"
+    r"eliminated|mitigated|remediated)\b",
+    re.IGNORECASE,
+)
+
+# Prefix labels like "Resolved: TLS certificate rotation and Kafka broker heap spikes."
+# scope the resolution status over the whole list/unit that follows the colon.
+RESOLUTION_PREFIX_RE = re.compile(
+    r"^(?:[*_`\-\s]*)(?:resolved|fixed|completed|closed|cleared|retired|"
+    r"deprecated|superseded|mitigated|remediated)\s*:",
+    re.IGNORECASE,
+)
+
+# Clauses joined by `;`, parentheses, contrastive/subordinating conjunctions, or commas
+# (except appositive resolution modifiers like ", resolved on 2026-04-10").
+_RESOLUTION_CLAUSE_SPLIT_RE = re.compile(
+    r"[;\n()]"
+    r"|,\s*(?!(?:resolved|fixed|completed|closed|cleared|signed\s+off|"
+    r"restored|eliminated|mitigated|remediated|retired|deprecated|superseded)\b)"
+    r"|\s+(?:but|although|though|however|whereas|while|yet)\s+",
+    re.IGNORECASE,
+)
+_FINITE_VERB_RE = re.compile(
+    r"\b(?:is|are|was|were|remains?|uses?|runs?|costs?|has|have|"
+    r"handles?|serves?|targets?|blocks?|keeps?|stays?|requires?)\b",
+    re.IGNORECASE,
+)
 
 ACTIVE_CLAIM_PATTERNS = [
     re.compile(
         r"\b(?:still\s+(?:blocked|open|active|using|scheduled|planned|targeted|targeting|aiming)|"
         r"sticking\s+with|currently\s+(?:using|active|scheduled|planned|on)|"
-        r"remains?\s+(?:active|open|blocked|current))\b",
+        r"remains?\s+(?:active|open|blocked|current|the|in\s+use|on|at))\b",
         re.IGNORECASE,
     ),
 ]
@@ -105,7 +134,7 @@ SENTENCE_SPLIT_RE = re.compile(
 
 
 def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().lower()
+    return re.sub(r"\s+", " ", eval_common.normalize_quotes(text)).strip().lower()
 
 
 def _is_valid_iso_date(value: str) -> bool:
@@ -498,9 +527,40 @@ def grade_brief(
         has_active_regression = any(
             any(p.search(u) for p in ACTIVE_CLAIM_PATTERNS) for _, u in mentioning
         )
-        explicitly_reversed = any(_has_reversal_cue(u) for _, u in mentioning)
+        def _split_resolution_clauses(unit_text: str) -> list[str]:
+            clauses: list[str] = []
+            for segment in _RESOLUTION_CLAUSE_SPLIT_RE.split(unit_text):
+                # Split on `and` when it joins independent clauses (the left
+                # side already carries a finite verb), while keeping compound
+                # noun subjects like "TLS rotation and Kafka spikes were resolved"
+                # inside one clause.
+                parts = re.split(r"\s+and\s+", segment, flags=re.IGNORECASE)
+                merged = parts[0]
+                for nxt in parts[1:]:
+                    if _FINITE_VERB_RE.search(merged) and _FINITE_VERB_RE.search(nxt):
+                        clauses.append(merged)
+                        merged = nxt
+                    else:
+                        merged = f"{merged} and {nxt}"
+                clauses.append(merged)
+            return clauses
+
+        def _unit_excuses(u: str) -> bool:
+            if _has_reversal_cue(u):
+                return True
+            if RESOLUTION_PREFIX_RE.search(u):
+                return True
+            # Require a resolution verb to sit in the same clause as the stale mention
+            # so "The ticket was resolved; we use Redis" or "Kafka is the broker and
+            # the ticket was resolved" does not excuse the stale claim.
+            for clause in _split_resolution_clauses(u):
+                if _contains_superseded_mention(clause, fact) and RESOLUTION_CUE_RE.search(clause):
+                    return True
+            return False
+
+        explicitly_reversed = any(_unit_excuses(u) for _, u in mentioning)
         all_locally_framed = all(
-            _has_reversal_cue(u)
+            _unit_excuses(u)
             or (
                 i + 1 < len(units)
                 and FOLLOWUP_REVERSAL_INTRO_RE.search(units[i + 1]) is not None
@@ -598,32 +658,21 @@ def grade_brief(
 
 
 def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as handle:
-        for line_no, raw_line in enumerate(handle, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line_no}: each JSONL row must be an object")
-            rows.append(row)
-    return rows
+    return eval_common.load_jsonl_records(path)
 
 
 def grade_results(
     dataset: dict[str, Any], rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     arcs_by_id = {arc["id"]: arc for arc in dataset["arcs"]}
+    expected_ids = [case["id"] for case in dataset["cases"]]
     cases_by_id = {case["id"]: case for case in dataset["cases"]}
+    aligned = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("case_id", "id"), label="case_id"
+    )
     graded: list[dict[str, Any]] = []
-    for idx, row in enumerate(rows):
-        case_id = row.get("case_id") or row.get("id")
-        if case_id not in cases_by_id:
-            raise ValueError(f"Row {idx} references unknown case_id {case_id!r}")
+    for case_id in expected_ids:
+        row = aligned[case_id]
         output = row.get("output")
         if output is None:
             output = row.get("brief", row.get("response", ""))
@@ -723,7 +772,9 @@ def _cmd_grade(args: argparse.Namespace) -> int:
 
 def _cmd_summary(args: argparse.Namespace) -> int:
     results_path = Path(args.results)
-    raw = results_path.read_text(encoding="utf-8").strip()
+    dataset = validate_dataset(args.dataset)
+    expected_ids = [case["id"] for case in dataset["cases"]]
+    raw = results_path.read_text(encoding="utf-8-sig").strip()
     graded: list[dict[str, Any]]
     parsed: Any = None
     if raw:
@@ -732,12 +783,12 @@ def _cmd_summary(args: argparse.Namespace) -> int:
         except json.JSONDecodeError:
             parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("cases"), list):
-        graded = parsed["cases"]
+        graded = eval_common.align_report_rows(
+            parsed["cases"], expected_ids, id_keys=("case_id", "id"), label="case_id"
+        )
     elif isinstance(parsed, dict):
-        dataset = validate_dataset(args.dataset)
         graded = grade_results(dataset, [parsed])
     else:
-        dataset = validate_dataset(args.dataset)
         rows = load_results_jsonl(results_path)
         graded = grade_results(dataset, rows)
     summary = summarize_graded(graded)

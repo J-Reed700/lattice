@@ -66,17 +66,27 @@ fn is_read_block(name: &str) -> bool {
 }
 
 /// Whether a block sits inside another read block (whose text already holds
-/// its own) or is hidden/non-content page chrome (e.g. `display:none`,
-/// `nav`, `footer`, `aside`, cookie banners, ad slots).
+/// its own), is hidden/boilerplate chrome, or is a list or table row of the
+/// page's chrome: a menu is a `nav` of list items, and a footer's links are
+/// one too. Paragraphs and headings inside `nav`, `footer`, and `aside` (such
+/// as documentation callouts and article bylines) stay readable unless
+/// explicitly hidden or marked as boilerplate chrome.
 fn is_skipped_or_nested(element: scraper::ElementRef<'_>) -> bool {
-    if html_filter::is_non_content_element(element) {
+    if html_filter::is_hidden_or_non_content(element) {
         return true;
     }
+    let structural = !matches!(
+        element.value().name(),
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+    );
     element
         .ancestors()
         .filter_map(scraper::ElementRef::wrap)
         .any(|ancestor| {
-            is_read_block(ancestor.value().name()) || html_filter::is_non_content_element(ancestor)
+            let name = ancestor.value().name();
+            is_read_block(name)
+                || html_filter::is_hidden_or_non_content(ancestor)
+                || (structural && html_filter::is_chrome_landmark(name))
         })
 }
 
@@ -88,7 +98,7 @@ fn block_text(element: scraper::ElementRef<'_>) -> String {
         "tr" => element
             .children()
             .filter_map(scraper::ElementRef::wrap)
-            .filter(|cell| !html_filter::is_non_content_element(*cell))
+            .filter(|cell| !html_filter::is_hidden_or_non_content(*cell))
             .map(|cell| html_filter::collect_visible_text(cell, false))
             .filter(|cell| !cell.is_empty())
             .collect::<Vec<_>>()

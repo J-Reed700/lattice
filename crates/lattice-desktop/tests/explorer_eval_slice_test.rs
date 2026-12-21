@@ -227,7 +227,9 @@ async fn explorer_tools_discover_and_read_every_eval_evidence_span() -> Result<(
                 16_000,
             )?;
             ensure!(
-                search_out.contains(&ev.path),
+                !search_out.starts_with("No matches")
+                    && search_out.contains(&ev.path)
+                    && search_out.contains(&ev.snippet),
                 "task {} search_files for {:?} in {} missed:\n{}",
                 task.id,
                 ev.snippet,

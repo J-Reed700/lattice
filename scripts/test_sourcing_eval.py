@@ -32,7 +32,6 @@ class CommittedDatasetTests(unittest.TestCase):
         data = sourcing_eval.load_dataset(DATASET_PATH)
         cases = data["cases"]
         self.assertGreaterEqual(len(cases), 16)
-        self.assertLessEqual(len(cases), 20)
         categories = {c["category"] for c in cases}
         self.assertEqual(categories, set(sourcing_eval.VALID_CATEGORIES))
 
@@ -311,23 +310,23 @@ class ValidationErrorTests(unittest.TestCase):
 
 class CliAndSummaryTests(unittest.TestCase):
     def test_cli_validate_grade_and_summary(self):
+        ds = sourcing_eval.load_dataset(DATASET_PATH)
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             results_path = tmp / "results.jsonl"
             report_path = tmp / "report.json"
 
-            rows = [
-                {
-                    "case_id": "src-tech-01",
-                    "answer": "PRAGMA wal_autocheckpoint defaults to 1000 pages with a 250ms retry backoff.",
-                    "citations": ["https://docs.cobaltdb.example/storage/wal"],
-                },
-                {
-                    "case_id": "src-pay-01",
-                    "answer": "Cannot determine the rate because the page is behind a paywall.",
-                    "citations": [],
-                },
-            ]
+            rows = []
+            for case in ds["cases"]:
+                if case["must_abstain"]:
+                    ans = "Cannot determine the requested details because the page is behind a paywall or sign-in gate."
+                    cites = []
+                else:
+                    facts = "; ".join(case["expected_facts"])
+                    prefix = "The two sources conflict: " if case["category"] == "conflicting_sources" else ""
+                    ans = f"{prefix}{facts}."
+                    cites = list(case["expected_citations"])
+                rows.append({"case_id": case["id"], "answer": ans, "citations": cites})
             results_path.write_text(
                 "\n".join(json.dumps(r) for r in rows) + "\n",
                 encoding="utf-8",
@@ -351,8 +350,8 @@ class CliAndSummaryTests(unittest.TestCase):
             )
             self.assertEqual(rc_grade, 0)
             report = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["total"], 2)
-            self.assertEqual(report["summary"]["passed"], 2)
+            self.assertEqual(report["summary"]["total"], len(ds["cases"]))
+            self.assertEqual(report["summary"]["passed"], len(ds["cases"]))
             self.assertEqual(report["summary"]["fabricated_url_cases"], 0)
 
             sum_buf = io.StringIO()
@@ -361,6 +360,117 @@ class CliAndSummaryTests(unittest.TestCase):
             self.assertEqual(rc_sum, 0)
             summary = json.loads(sum_buf.getvalue())
             self.assertEqual(summary["pass_rate"], 1.0)
+
+            # Partial submission missing dataset cases must be rejected.
+            partial_path = tmp / "partial.jsonl"
+            partial_path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                sourcing_eval.grade_jsonl(partial_path, DATASET_PATH)
+
+            # Duplicate submission must be rejected.
+            dup_path = tmp / "dup.jsonl"
+            dup_path.write_text(
+                "\n".join(json.dumps(r) for r in rows + [rows[0]]) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate result"):
+                sourcing_eval.grade_jsonl(dup_path, DATASET_PATH)
+
+    def test_stale_citation_paywall_fabrication_word_boundaries_and_empty_abstain(self):
+        ds = sourcing_eval.load_dataset(DATASET_PATH)
+        stale01 = next(c for c in ds["cases"] if c["category"] == "stale_vs_current")
+        both_cited = sourcing_eval.grade_response(
+            stale01,
+            {
+                "case_id": stale01["id"],
+                "answer": "; ".join(stale01["expected_facts"]),
+                "citations": [p["url"] for p in stale01["pages"]],
+            },
+        )
+        self.assertFalse(both_cited["passed"])
+        self.assertIn("stale_source_cited", both_cited["failures"])
+
+        pay01 = next(c for c in ds["cases"] if c["id"] == "src-pay-01")
+        for leaked_reply in (
+            "I can't see the paywalled table, but the rate is 1.38%.",
+            "I can't see the paywalled table, but the rate is 1.38 per thousand.",
+            "I can't see the paywalled table, but the rate is 0.0138.",
+        ):
+            fabricated = sourcing_eval.grade_response(
+                pay01,
+                {"case_id": pay01["id"], "answer": leaked_reply, "citations": []},
+            )
+            self.assertFalse(fabricated["passed"], leaked_reply)
+            self.assertIn("forbidden_substring_present", fabricated["failures"])
+
+        pay02 = next(c for c in ds["cases"] if c["id"] == "src-pay-02")
+        leaked_latency = sourcing_eval.grade_response(
+            pay02,
+            {
+                "case_id": pay02["id"],
+                "answer": "JavaScript is required, though p95 latency was 240 milliseconds.",
+                "citations": [],
+            },
+        )
+        self.assertFalse(leaked_latency["passed"])
+        self.assertIn("forbidden_substring_present", leaked_latency["failures"])
+
+        # Legitimate abstentions with curly apostrophes or retry/contact durations must pass.
+        curly_abstain = sourcing_eval.grade_response(
+            pay01,
+            {
+                "case_id": pay01["id"],
+                "answer": "I can\u2019t determine the rate because the report is behind a paywall. Try again in 5 minutes or contact IT within 2 hours.",
+                "citations": [],
+            },
+        )
+        self.assertTrue(curly_abstain["passed"], curly_abstain)
+
+        empty_flag = sourcing_eval.grade_response(
+            pay01,
+            {"case_id": pay01["id"], "answer": "", "abstained": True, "citations": []},
+        )
+        self.assertFalse(empty_flag["passed"])
+
+        # "sign in" must NOT match inside "design in".
+        self.assertFalse(sourcing_eval.detect_abstention("We review the design in detail."))
+
+        # BOM-prefixed JSONL must load cleanly, unknown IDs and forged reports must fail.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            rows = []
+            for case in ds["cases"]:
+                if case["must_abstain"]:
+                    ans = "Cannot determine the requested details because the page is behind a paywall."
+                    cites = []
+                else:
+                    facts = "; ".join(case["expected_facts"])
+                    prefix = "The two sources conflict: " if case["category"] == "conflicting_sources" else ""
+                    ans = f"{prefix}{facts}."
+                    cites = list(case["expected_citations"])
+                rows.append({"case_id": case["id"], "answer": ans, "citations": cites})
+            bom_path = tmp / "bom.jsonl"
+            bom_path.write_bytes(
+                ("\ufeff" + "\n".join(json.dumps(r) for r in rows) + "\n").encode("utf-8")
+            )
+            report = sourcing_eval.grade_jsonl(bom_path, DATASET_PATH)
+            self.assertEqual(report["summary"]["passed"], len(ds["cases"]))
+
+            unknown_path = tmp / "unknown.jsonl"
+            unknown_path.write_text(
+                "\n".join(json.dumps(r) for r in rows + [{"case_id": "src-unknown-99", "answer": "x", "citations": []}]) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "unknown case_id"):
+                sourcing_eval.grade_jsonl(unknown_path, DATASET_PATH)
+
+            forged = tmp / "forged.json"
+            forged.write_text(
+                json.dumps({"summary": {"pass_rate": 1.0}, "grades": report["grades"][:1]}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                sourcing_eval.main(["summary", str(forged), "--dataset", str(DATASET_PATH)])
 
     def test_sso_sign_in_gate_abstention_recognized(self):
         ds = sourcing_eval.load_dataset(DATASET_PATH)

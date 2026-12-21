@@ -46,10 +46,12 @@ impl Asked {
     }
 }
 
+type FakeScript = Box<dyn Fn(&Asked) -> Result<String> + Send + Sync>;
+
 /// A model that answers from a script, after a pause when it is slow, and
 /// remembers what it was asked.
 pub(super) struct FakeModel {
-    script: Box<dyn Fn(&Asked) -> String + Send + Sync>,
+    script: FakeScript,
     delay: Duration,
     asked: Mutex<Vec<Asked>>,
 }
@@ -59,12 +61,20 @@ impl FakeModel {
         Self::slow(script, Duration::ZERO)
     }
 
+    fn try_new(script: impl Fn(&Asked) -> Result<String> + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            script: Box::new(script),
+            delay: Duration::ZERO,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
     fn slow(
         script: impl Fn(&Asked) -> String + Send + Sync + 'static,
         delay: Duration,
     ) -> Arc<Self> {
         Arc::new(Self {
-            script: Box::new(script),
+            script: Box::new(move |ask| Ok(script(ask))),
             delay,
             asked: Mutex::new(Vec::new()),
         })
@@ -106,7 +116,7 @@ impl LLMPort for FakeModel {
         }
         let reply = (self.script)(&ask);
         self.asked.lock().push(ask);
-        Ok(CompletionResponse::from_text(reply))
+        reply.map(CompletionResponse::from_text)
     }
 
     fn model_name(&self) -> &str {
@@ -971,6 +981,46 @@ async fn a_quote_refused_comment_dropped_during_repair_is_still_refused_and_neve
     assert!(
         job.progress_message.contains("invented_call()"),
         "{}",
+        job.progress_message
+    );
+}
+
+#[tokio::test]
+async fn a_failed_repair_call_preserves_already_valid_drafts_and_refuses_unrepaired_comments() {
+    let model = FakeModel::try_new(|ask| {
+        if ask.system.contains("revise review comments") {
+            return Err(AppError::Network("repair call failed".into()));
+        }
+        let comments: Vec<String> = files_asked(&ask.question)
+            .iter()
+            .flat_map(|path| {
+                let n = path.trim_start_matches('f').trim_end_matches(".rs");
+                [
+                    format!(
+                        r#"{{"path": "{path}", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "`let x = {n};` is unused."}}"#
+                    ),
+                    format!(
+                        r#"{{"path": "{path}", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "Replace with `missing_helper()`."}}"#
+                    ),
+                ]
+            })
+            .collect();
+        Ok(format!("[{}]", comments.join(",")))
+    });
+    let run = running(12, model).await;
+
+    let answer = run.start(false).await;
+    let job = run.finished(answer.job_id.as_deref().unwrap()).await;
+
+    assert_eq!(job.status, JobStatus::Completed, "{job:?}");
+    assert_eq!(
+        run.drafts().await.len(),
+        12,
+        "already-valid drafts must survive a failed repair call: {job:?}"
+    );
+    assert!(
+        job.progress_message.contains("12 comments were refused"),
+        "unrepaired findings must still be counted as refused: {}",
         job.progress_message
     );
 }

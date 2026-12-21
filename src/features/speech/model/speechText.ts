@@ -21,7 +21,7 @@ const CODE_LIKE = /[{}();=<>[\]]|=>|::/;
 const TIME = /\b(\d{1,2}):(\d{2})\b/g;
 
 const ABBREVIATIONS = new Set([
-  'e.g', 'i.e', 'etc', 'vs', 'cf', 'al', 'dr', 'mr', 'mrs', 'ms', 'prof', 'fig', 'approx', 'st', 'no', 'ph.d',
+  'e.g', 'i.e', 'etc', 'vs', 'cf', 'al', 'dr', 'mr', 'mrs', 'ms', 'prof', 'fig', 'approx', 'st', 'ph.d',
 ]);
 
 /** Ends a line that reads as its own sentence with a full stop, so speech pauses there. */
@@ -113,8 +113,9 @@ export function speakableText(markdown: string): string {
 }
 
 /** Whether the full stop ending `before` closes a sentence rather than an abbreviation or initial. */
-function closesSentence(before: string): boolean {
+function closesSentence(before: string, after: string): boolean {
   const word = /([A-Za-z.]+)$/.exec(before)?.[1]?.toLowerCase() ?? '';
+  if (word === 'no' && /^\s+\d/.test(after)) return false;
   return !(ABBREVIATIONS.has(word) || /^(?:[a-z]\.)*[a-z]$/.test(word));
 }
 
@@ -125,8 +126,8 @@ export function sentences(text: string): string[] {
     let start = 0;
     for (const match of paragraph.matchAll(/([.!?…]+)(["'”’)\]]*)(?=\s|$)/g)) {
       const marks = match[1];
-      if (marks === '.' && !closesSentence(paragraph.slice(0, match.index))) continue;
       const end = match.index + match[0].length;
+      if (marks === '.' && !closesSentence(paragraph.slice(0, match.index), paragraph.slice(end))) continue;
       const sentence = paragraph.slice(start, end).trim();
       if (sentence) result.push(sentence);
       start = end;

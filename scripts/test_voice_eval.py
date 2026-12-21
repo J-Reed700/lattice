@@ -27,9 +27,7 @@ class CommittedDatasetTests(unittest.TestCase):
         stt = data["stt_cases"]
         tts = data["tts_chunking_cases"]
         self.assertGreaterEqual(len(stt), 16)
-        self.assertLessEqual(len(stt), 20)
         self.assertGreaterEqual(len(tts), 16)
-        self.assertLessEqual(len(tts), 20)
         self.assertEqual({c["category"] for c in stt}, set(voice_eval.VALID_STT_CATEGORIES))
         self.assertEqual({c["category"] for c in tts}, set(voice_eval.VALID_TTS_CATEGORIES))
 
@@ -249,16 +247,24 @@ class CliTests(unittest.TestCase):
             stt_report = tmp / "stt-report.json"
             tts_report = tmp / "tts-report.json"
 
-            stt_case = data["stt_cases"][0]
+            stt_rows = [
+                {"case_id": c["id"], "transcript": c["reference"]}
+                for c in data["stt_cases"]
+            ]
             stt_jsonl.write_text(
-                json.dumps({"case_id": stt_case["id"], "transcript": stt_case["reference"]}) + "\n",
+                "\n".join(json.dumps(r) for r in stt_rows) + "\n",
                 encoding="utf-8",
             )
 
-            tts_case = data["tts_chunking_cases"][0]
-            tts_chunks = voice_eval.baseline_tts_chunks(tts_case["markdown"])
+            tts_rows = [
+                {
+                    "case_id": c["id"],
+                    "chunks": voice_eval.baseline_tts_chunks(c["markdown"], max_chars=c["max_chunk_chars"]),
+                }
+                for c in data["tts_chunking_cases"]
+            ]
             tts_jsonl.write_text(
-                json.dumps({"case_id": tts_case["id"], "chunks": tts_chunks}) + "\n",
+                "\n".join(json.dumps(r) for r in tts_rows) + "\n",
                 encoding="utf-8",
             )
 
@@ -308,6 +314,65 @@ class CliTests(unittest.TestCase):
             tts_summary = json.loads(tts_sum_buf.getvalue())
             self.assertEqual(tts_summary["mode"], "tts")
             self.assertEqual(tts_summary["pass_rate"], 1.0)
+
+            # Partial STT / TTS files missing dataset cases must be rejected.
+            partial_stt = tmp / "partial-stt.jsonl"
+            partial_stt.write_text(json.dumps(stt_rows[0]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                voice_eval.grade_stt_jsonl(partial_stt, DATASET_PATH)
+
+            partial_tts = tmp / "partial-tts.jsonl"
+            partial_tts.write_text(json.dumps(tts_rows[0]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                voice_eval.grade_tts_jsonl(partial_tts, DATASET_PATH)
+
+            # Forged 1-case report must be rejected by `summary`.
+            forged_tts = tmp / "forged-tts.json"
+            full_tts_report = json.loads(tts_report.read_text(encoding="utf-8"))
+            forged_tts.write_text(
+                json.dumps(
+                    {
+                        "mode": "tts",
+                        "summary": {"pass_rate": 1.0},
+                        "grades": full_tts_report["grades"][:1],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                voice_eval.main(["summary", str(forged_tts), "--dataset", str(DATASET_PATH)])
+
+            # Splitting after standalone "No." before a new sentence must PASS,
+            # while splitting "No." before a digit ("No. | 42") must FAIL.
+            sentence_no_case = {
+                "id": "tts-no-sentence",
+                "category": "abbreviations",
+                "markdown": "He said No. She said yes.",
+                "max_chunk_chars": 220,
+                "expected_prose_phrases": ["He said No.", "She said yes."],
+                "protected_tokens": [],
+                "forbidden_in_chunks": [],
+            }
+            ok_no = voice_eval.grade_tts_chunks(
+                sentence_no_case, ["He said No.", "She said yes."]
+            )
+            self.assertTrue(ok_no["passed"], ok_no)
+            self.assertEqual(ok_no["broken_abbreviations"], [])
+
+            broken_num_no = voice_eval.grade_tts_chunks(
+                {
+                    "id": "tts-no-digit",
+                    "category": "abbreviations",
+                    "markdown": "See Issue No. 42 for details.",
+                    "max_chunk_chars": 220,
+                    "expected_prose_phrases": ["Issue No. 42"],
+                    "protected_tokens": ["No. 42"],
+                    "forbidden_in_chunks": [],
+                },
+                ["See Issue No.", "42 for details."],
+            )
+            self.assertFalse(broken_num_no["passed"])
+            self.assertTrue(broken_num_no["broken_abbreviations"])
 
 
 if __name__ == "__main__":

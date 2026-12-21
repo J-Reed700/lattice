@@ -65,6 +65,7 @@ pub struct ArchiveService {
     /// pop the file picker at them a second time. Cleared once the restore
     /// actually completes.
     restore_source: Mutex<Option<PathBuf>>,
+    argon2_params: Argon2Params,
 }
 
 impl ArchiveService {
@@ -83,7 +84,16 @@ impl ArchiveService {
             db_dir,
             pending: Mutex::new(None),
             restore_source: Mutex::new(None),
+            argon2_params: Argon2Params::default(),
         }
+    }
+
+    /// Override the Argon2id parameters used when wrapping a passphrase slot.
+    /// Production keeps `Argon2Params::default()`; integration tests can pass
+    /// `Argon2Params::for_tests()` so repeated setup/restore checks stay fast.
+    pub fn with_argon2_params(mut self, params: Argon2Params) -> Self {
+        self.argon2_params = params;
+        self
     }
 
     pub fn app_data_dir(&self) -> &Path {
@@ -272,7 +282,7 @@ impl ArchiveService {
                 &pending.master,
                 passphrase.as_deref(),
                 &pending.recovery,
-                Argon2Params::default(),
+                self.argon2_params,
             )
             .map_err(AppError::from)?;
             self.key_store.store(&pending.master)?;
@@ -328,7 +338,7 @@ impl ArchiveService {
                     &mut config.envelope,
                     &master,
                     &passphrase,
-                    Argon2Params::default(),
+                    self.argon2_params,
                 )
                 .map_err(AppError::from)?;
                 info!("backup passphrase set");

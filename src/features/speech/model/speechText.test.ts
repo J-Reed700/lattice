@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { sentences, speakableText, speechChunks } from './speechText';
@@ -44,6 +46,17 @@ describe('sentences', () => {
       'Yes.',
     ]);
   });
+
+  it('treats No. as an abbreviation only when followed by a digit', () => {
+    expect(sentences("The short answer is no. It won't work.")).toEqual([
+      'The short answer is no.',
+      "It won't work.",
+    ]);
+    expect(sentences('See issue No. 42 for details. Then continue.')).toEqual([
+      'See issue No. 42 for details.',
+      'Then continue.',
+    ]);
+  });
 });
 
 describe('speechChunks', () => {
@@ -62,5 +75,46 @@ describe('speechChunks', () => {
 
   it('has nothing to say for an answer that is only code', () => {
     expect(speechChunks('```\nprint(1)\n```')).toEqual([]);
+  });
+
+  it('satisfies every TTS chunking case in evals/voice/cases-v1.json directly', () => {
+    const datasetPath = resolve(process.cwd(), 'evals/voice/cases-v1.json');
+    const dataset = JSON.parse(readFileSync(datasetPath, 'utf-8')) as {
+      tts_chunking_cases: Array<{
+        id: string;
+        markdown: string;
+        max_chunk_chars: number;
+        expected_prose_phrases: string[];
+        protected_tokens: string[];
+        forbidden_in_chunks: string[];
+        expect_empty: boolean;
+      }>;
+    };
+    expect(dataset.tts_chunking_cases.length).toBeGreaterThan(0);
+
+    for (const tc of dataset.tts_chunking_cases) {
+      const chunks = speechChunks(tc.markdown, { max: tc.max_chunk_chars });
+      if (tc.expect_empty) {
+        expect(chunks, `${tc.id} should produce no chunks`).toEqual([]);
+        continue;
+      }
+      expect(chunks.length, `${tc.id} should produce chunks`).toBeGreaterThan(0);
+      for (const chunk of chunks) {
+        expect(chunk.length, `${tc.id} chunk exceeds max_chunk_chars`).toBeLessThanOrEqual(tc.max_chunk_chars);
+      }
+      const joined = chunks.join(' ').toLowerCase();
+      for (const phrase of tc.expected_prose_phrases) {
+        expect(joined, `${tc.id} missing phrase ${phrase}`).toContain(phrase.toLowerCase());
+      }
+      for (const token of tc.protected_tokens) {
+        expect(
+          chunks.some((c) => c.toLowerCase().includes(token.toLowerCase())),
+          `${tc.id} split protected token ${token}`,
+        ).toBe(true);
+      }
+      for (const forbidden of tc.forbidden_in_chunks) {
+        expect(joined, `${tc.id} leaked forbidden token ${forbidden}`).not.toContain(forbidden.toLowerCase());
+      }
+    }
   });
 });
