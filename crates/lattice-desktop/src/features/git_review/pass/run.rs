@@ -13,7 +13,7 @@
 //! model has been asked a second time whether each draft is true of the lines
 //! it points at. A draft that fails either is not written.
 
-use super::draft::{self, Prepared};
+use super::draft::{self, Prepared, PreparedOutcome, QuoteRefusal};
 use super::plan::{self, Grouper, Piece};
 use super::prompt;
 use super::reply::{self, Finding, Unreadable};
@@ -23,7 +23,7 @@ use crate::features::git_review::lens_prompts;
 use crate::features::git_review::repository;
 use crate::features::git_review::service::GitReviewService;
 use crate::features::git_review::unified;
-use lattice_core::application::contracts::git_review::FileChangeDto;
+use lattice_core::application::contracts::git_review::{FileChangeDto, SideDto};
 use lattice_core::application::ports::llm_port::InferencePriority;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::completion_input::{complete_text, TextCall};
@@ -359,7 +359,15 @@ impl PassRun {
             return Ok(self.settled(finished, delta));
         };
 
-        let drafts = self.checked(&unit, answer, &mut delta);
+        let mut here: Vec<&str> = unit.iter().map(|piece| piece.path.as_str()).collect();
+        here.dedup();
+        let (mut drafts, quote_refused) = self.checked(&here, answer, &mut delta);
+        if !quote_refused.is_empty() {
+            let repaired = self
+                .repair_quote_refusals(&here, quote_refused, &mut delta)
+                .await;
+            drafts.extend(repaired);
+        }
         self.forget(&last);
         let existing = self.service.discussions(&self.review, None).await?;
         let mut fresh: Vec<Prepared> = Vec::new();
@@ -410,16 +418,17 @@ impl PassRun {
     }
 
     /// What the model's comments are once each has passed its checks: the
-    /// drafts that can be written, and a count of those that cannot.
+    /// drafts that can be written, any comments that anchored cleanly but
+    /// failed only the verbatim quote check (eligible for one repair call), and
+    /// a count of those refused outright.
     fn checked(
         &self,
-        unit: &[Piece],
+        here: &[&str],
         answer: Vec<std::result::Result<Finding, String>>,
         delta: &mut PassSummary,
-    ) -> Vec<Prepared> {
-        let mut here: Vec<&str> = unit.iter().map(|piece| piece.path.as_str()).collect();
-        here.dedup();
+    ) -> (Vec<Prepared>, Vec<QuoteRefusal>) {
         let mut drafts = Vec::new();
+        let mut quote_refused = Vec::new();
         for item in answer {
             let finding = match item {
                 Ok(finding) => finding,
@@ -428,26 +437,125 @@ impl PassRun {
                     continue;
                 }
             };
-            match self.check(&here, &finding) {
-                Ok(draft) => drafts.push(draft),
+            match self.check(here, &finding) {
+                Ok(PreparedOutcome::Ready(draft)) => drafts.push(draft),
+                Ok(PreparedOutcome::QuoteRefused(refusal)) => quote_refused.push(refusal),
                 Err(why) => delta.refuse(&why),
             }
         }
-        drafts
+        (drafts, quote_refused)
+    }
+
+    /// Gives the model one bounded repair pass for findings that anchored
+    /// cleanly on valid lines but were refused solely by `check_quotes`,
+    /// mirroring interactive `propose_comment`'s refusal-and-retry loop.
+    /// A failed or cancelled repair call never discards already-validated
+    /// drafts; any unrepaired findings are counted as refused instead.
+    async fn repair_quote_refusals(
+        &self,
+        here: &[&str],
+        refused: Vec<QuoteRefusal>,
+        delta: &mut PassSummary,
+    ) -> Vec<Prepared> {
+        let sizes: Vec<usize> = refused.iter().map(QuoteRefusal::size).collect();
+        let mut waiting = refused.into_iter();
+        let mut repaired = Vec::new();
+        for count in plan::verify_batches(&sizes, self.budget) {
+            let batch: Vec<QuoteRefusal> = waiting.by_ref().take(count).collect();
+            let question = prompt::repair(&self.title, self.round, &batch);
+            let answer = match self
+                .ask(prompt::REPAIR_SYSTEM, &question, reply::findings, delta)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(error) => {
+                    tracing::warn!(
+                        review_id = %self.review,
+                        error = %error,
+                        "Quote-repair pass failed; keeping already-validated drafts and counting unrepaired findings as refused"
+                    );
+                    for item in &batch {
+                        delta.refuse(&item.summary_reason());
+                    }
+                    for item in waiting {
+                        delta.refuse(&item.summary_reason());
+                    }
+                    break;
+                }
+            };
+            let Some(items) = answer else {
+                for item in &batch {
+                    delta.refuse(&item.summary_reason());
+                }
+                continue;
+            };
+            let returned = items.len();
+            let mut batch_kept: Vec<Prepared> = Vec::new();
+            for item in items {
+                let finding = match item {
+                    Ok(finding) => finding,
+                    Err(why) => {
+                        delta.refuse(&format!("a comment was dropped because {why}"));
+                        continue;
+                    }
+                };
+                match self.check(here, &finding) {
+                    Ok(PreparedOutcome::Ready(draft)) => batch_kept.push(draft),
+                    Ok(PreparedOutcome::QuoteRefused(still_refused)) => {
+                        delta.refuse(&still_refused.summary_reason());
+                    }
+                    Err(why) => delta.refuse(&why),
+                }
+            }
+            let omitted = batch.len().saturating_sub(returned);
+            if omitted > 0 {
+                let mut matched_kept: HashSet<usize> = HashSet::new();
+                let mut accounted = 0usize;
+                for item in &batch {
+                    if accounted >= omitted {
+                        break;
+                    }
+                    let side = SideDto::from(item.finding.side);
+                    let hit = batch_kept.iter().enumerate().position(|(idx, draft)| {
+                        !matched_kept.contains(&idx)
+                            && draft.place.path == item.path
+                            && draft.place.side == side
+                            && draft.place.start_line <= item.finding.last
+                            && draft
+                                .place
+                                .start_line
+                                .saturating_add(draft.place.line_count.saturating_sub(1))
+                                >= item.finding.first
+                    });
+                    if let Some(idx) = hit {
+                        matched_kept.insert(idx);
+                    } else {
+                        delta.refuse(&item.summary_reason());
+                        accounted = accounted.saturating_add(1);
+                    }
+                }
+                for item in batch.iter().take(omitted.saturating_sub(accounted)) {
+                    delta.refuse(&item.summary_reason());
+                }
+            }
+            repaired.extend(batch_kept);
+        }
+        repaired
     }
 
     /// One comment through the checks, with the reason it fails them.
-    fn check(&self, here: &[&str], finding: &Finding) -> std::result::Result<Prepared, String> {
+    fn check(
+        &self,
+        here: &[&str],
+        finding: &Finding,
+    ) -> std::result::Result<PreparedOutcome, String> {
         let path = match (&finding.path, here) {
-            (Some(path), _) => path.as_str(),
+            (Some(raw), _) => resolve_unit_path(raw, here).ok_or_else(|| {
+                format!("a comment named {raw}, which was not among the files it was asked about")
+            })?,
             (None, [only]) => *only,
             (None, _) => return Err("a comment did not say which file it is about".to_owned()),
         };
-        if !here.contains(&path) {
-            return Err(format!(
-                "a comment named {path}, which was not among the files it was asked about"
-            ));
-        }
         let versions = self
             .versions
             .get(path)
@@ -457,7 +565,7 @@ impl PassRun {
             format!("a comment named the {word} version of {path}, which has none")
         })?;
         let repo_path = RepoPath::parse(path).map_err(|error| error.to_string())?;
-        draft::prepare(&self.snapshot, &repo_path, finding, version)
+        draft::prepare_checked(&self.snapshot, &repo_path, finding, version)
             .map_err(|error| format!("{path}: {error}"))
     }
 
@@ -578,5 +686,179 @@ fn label(file: &FileChangeDto) -> String {
     match (file.added, file.removed) {
         (Some(added), Some(removed)) => format!("{} {name} +{added} −{removed}", kind.letter()),
         _ => format!("{} {name}", kind.letter()),
+    }
+}
+
+/// Resolves a model-emitted `path` against the exact files in this review unit.
+///
+/// Exact matches always win. When a model echoes the section heading format
+/// produced by [`label`] (e.g. `M service-agreement.md`,
+/// `M src/a.rs +12 −3 (rust)`, `R old.rs → new.rs`, or wrapped in backticks /
+/// leading `./`), normalizes those header artifacts only when the resulting
+/// path matches an exact entry in `here`.
+fn resolve_unit_path<'a>(raw: &str, here: &[&'a str]) -> Option<&'a str> {
+    let find = |candidate: &str| here.iter().copied().find(|&path| path == candidate);
+    if let Some(exact) = find(raw) {
+        return Some(exact);
+    }
+
+    let mut candidate = strip_wrapping(raw.trim());
+    if let Some(matched) = find(candidate) {
+        return Some(matched);
+    }
+
+    if let Some(stripped) = strip_status_prefix(candidate) {
+        candidate = stripped;
+        if let Some(matched) = find(candidate) {
+            return Some(matched);
+        }
+    }
+
+    if let Some(without_dot) = candidate.strip_prefix("./") {
+        candidate = without_dot;
+        if let Some(matched) = find(candidate) {
+            return Some(matched);
+        }
+    }
+
+    if let Some(stripped) = strip_language_tag(candidate) {
+        candidate = stripped;
+        if let Some(matched) = find(candidate) {
+            return Some(matched);
+        }
+    }
+
+    if let Some(stripped) = strip_diff_stat(candidate) {
+        candidate = stripped;
+        if let Some(matched) = find(candidate) {
+            return Some(matched);
+        }
+    }
+
+    if let Some((_, target)) = candidate
+        .rsplit_once(" → ")
+        .or_else(|| candidate.rsplit_once(" -> "))
+    {
+        let target = strip_wrapping(target.trim());
+        if let Some(matched) = find(target) {
+            return Some(matched);
+        }
+        if let Some(without_dot) = target.strip_prefix("./") {
+            if let Some(matched) = find(without_dot) {
+                return Some(matched);
+            }
+        }
+    }
+
+    None
+}
+
+fn strip_wrapping(mut text: &str) -> &str {
+    loop {
+        let next = text
+            .strip_prefix('`')
+            .and_then(|s| s.strip_suffix('`'))
+            .or_else(|| text.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .or_else(|| text.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+        match next {
+            Some(inner) => text = inner.trim(),
+            None => return text,
+        }
+    }
+}
+
+fn strip_language_tag(text: &str) -> Option<&str> {
+    let without_close = text.strip_suffix(')')?;
+    let (base, tag) = without_close.rsplit_once(" (")?;
+    if tag.is_empty() || tag.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(base.trim_end())
+}
+
+fn strip_diff_stat(text: &str) -> Option<&str> {
+    let (prefix, removed) = text.rsplit_once(" −").or_else(|| text.rsplit_once(" -"))?;
+    if removed.is_empty() || !removed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (base, added) = prefix.rsplit_once(" +")?;
+    if added.is_empty() || !added.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(base.trim_end())
+}
+
+fn strip_status_prefix(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let first = *bytes.first()?;
+    if matches!(first, b'M' | b'A' | b'D' | b'R' | b'C' | b'T' | b'U' | b'?')
+        && bytes.get(1) == Some(&b' ')
+    {
+        Some(text.get(2..)?.trim_start())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod path_resolution_tests {
+    use super::resolve_unit_path;
+
+    #[test]
+    fn resolves_exact_and_heading_formatted_paths() {
+        let here = [
+            "service-agreement.md",
+            "src/a.rs",
+            "src/new.rs",
+            "docs/foo (copy).md",
+            "docs/spec (draft)",
+        ];
+
+        assert_eq!(
+            resolve_unit_path("service-agreement.md", &here),
+            Some("service-agreement.md")
+        );
+        assert_eq!(
+            resolve_unit_path("M service-agreement.md", &here),
+            Some("service-agreement.md")
+        );
+        assert_eq!(
+            resolve_unit_path("M src/a.rs +12 −3", &here),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            resolve_unit_path("A src/a.rs +12 -3 (rust)", &here),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            resolve_unit_path("R src/old.rs → src/new.rs +4 −2 (rust)", &here),
+            Some("src/new.rs")
+        );
+        assert_eq!(
+            resolve_unit_path("R src/old.rs -> ./src/new.rs", &here),
+            Some("src/new.rs")
+        );
+        assert_eq!(resolve_unit_path("`./src/a.rs`", &here), Some("src/a.rs"));
+        assert_eq!(
+            resolve_unit_path("docs/foo (copy).md", &here),
+            Some("docs/foo (copy).md")
+        );
+        assert_eq!(
+            resolve_unit_path("M docs/spec (draft)", &here),
+            Some("docs/spec (draft)")
+        );
+    }
+
+    #[test]
+    fn refuses_paths_not_in_unit_and_prefers_exact_matches() {
+        let here = ["M literal.md", "literal.md", "src/a.rs"];
+
+        assert_eq!(
+            resolve_unit_path("M literal.md", &here),
+            Some("M literal.md")
+        );
+        assert_eq!(resolve_unit_path("M other.md", &here), None);
+        assert_eq!(resolve_unit_path("src/other.rs", &here), None);
+        assert_eq!(resolve_unit_path("R src/a.rs → src/other.rs", &here), None);
     }
 }

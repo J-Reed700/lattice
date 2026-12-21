@@ -257,6 +257,27 @@ fn generate_title(message: &str) -> String {
 }
 
 #[cfg(test)]
-pub(in crate::features::conversation) mod test_runtime;
+pub(crate) async fn run_eval_turn(
+    container: &dyn ChatRuntime,
+    message: String,
+    tool_preferences: Option<ToolPreferences>,
+) -> Result<ChatResponse> {
+    let sink: ChatEventSink = Arc::new(|_| Ok(()));
+    turn::run_turn(
+        container,
+        None,
+        message,
+        tool_preferences,
+        None,
+        None,
+        turn::MessageAttachments::default(),
+        None,
+        sink,
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) mod test_runtime;
 #[cfg(test)]
 mod tests;

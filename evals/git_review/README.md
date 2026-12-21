@@ -18,6 +18,9 @@ change, not on a schedule.
   "language": "python",
   "about": "a feature that adds two queries",
   "title": "Search and restock history",
+  "mode": "git",
+  "lens": "auto",
+  "rubric": null,
   "base": [{ "path": "inventory.py", "text": "…" }],
   "head": [{ "path": "inventory.py", "text": "…" }],
   "defects": [
@@ -27,22 +30,41 @@ change, not on a schedule.
 }
 ```
 
-- `base` and `head` are every file of the repository before and after, so a file in one and not the other is added or
-  deleted. The runner commits both and reviews `head` against `base` as a branch review would.
+- `base` and `head` are every file before and after, so a file in one and not the other is added or deleted (for a
+  standalone document review, `base` is `[]`). The pass eval runner commits both and reviews `head` against `base`; the
+  non-Git lens integration suite (`crates/lattice-desktop/tests/review_lenses_eval_test.rs`) additionally executes sets
+  `11`–`16` through the real `Document`, `DocumentComparison`, and `FolderBaseline` review pipelines.
+- Optional fields `mode`, `lens`, and `rubric` configure non-Git review sources and domain lenses:
+  - `mode`: `git` (default when omitted), `document`, `document_comparison`, `folder_baseline`, or `folder_comparison`
+    (`ReviewSourceKind`).
+  - `lens`: `auto` (default when omitted), `general`, `code`, `editorial`, `research`, `contract`, or `custom`
+    (`ReviewLensKind`).
+  - `rubric`: custom review checklist text (required when `lens` is `custom`).
 - A defect names the lines of the **new** version it is on (both included), the kind of comment it deserves
   (`must_fix`, `question`, `comment`, `nit`, `praise`) and the pattern of the code-review drills' catalogue it is an
   instance of (`crates/lattice-core/src/domain/learning/drills/catalogue/patterns.rs`, from the 2026-11-04 design),
-  which is where the seeds come from: a drill's key already holds an exact span, a pattern and a severity (critical and
-  major are `must_fix`, minor is `comment`, nit is `nit`).
+  which covers both code and prose/passage defect families (`fidelity.*`, `scope.*`, `reasoning.*`, `definition.*`,
+  `consistency.*`).
 - A set with no defects plants nothing. It is how precision is measured: every draft on it is a false alarm.
 
-The sets mix languages (Python, TypeScript, Go, Rust, shell, SQL, Java) and kinds of change (a feature that adds code, a
-change of three files with one secret among harmless edits, a refactor and a rename that plant nothing). No prompt or check
-of the pass names a language or a project, and the sets are not to be used to tune one to them: add a set, in a language
-the pass has not seen, before adding a rule.
+Sets `01`–`10` cover Git code diffs across Python, TypeScript, Go, Rust, shell, SQL, and Java (including two clean
+refactor/rename controls). Sets `11`–`16` extend coverage to non-Git Review modes, Lenses, and Custom Rubrics:
 
-The data is checked by `the_sets_plant_defects_in_the_change_and_mix_languages_and_kinds_of_change` (every span is inside
-its file and on a line the change touched, every pattern is in the catalogue, at least six languages and two clean sets).
+| Set | Mode | Lens | Purpose |
+|---|---|---|---|
+| `11-prose-contract-redline.json` | `document_comparison` | `contract` | SaaS MSA redline with SLA contradiction, notice-period mismatch, and uncapped liability carveout (3 defects). |
+| `12-prose-policy-clean.json` | `document_comparison` | `editorial` | Clean-control clarity/formatting revision to an incident response policy (0 defects; false-positive control). |
+| `13-document-architecture-rfc.json` | `document` | `auto` (`editorial`) | Standalone RFC (`base: []`) with capacity mismatch, unauthenticated webhook, and rollback contradiction (3 defects). |
+| `14-folder-baseline-migration.json` | `folder_baseline` | `auto` (`general`) | Multi-file mixed folder (`.toml`, `.sql`, `.md`) testing `Auto` → `General` (non-Git) vs explicit `Code` override (3 defects). |
+| `15-rubric-security-checklist.json` | `document_comparison` | `custom` | API handler evaluated against an explicit custom security rubric with PII logging, missing audit log, and an ignored style nit (2 defects). |
+| `16-prose-handbook-contradiction.json` | `document_comparison` | `editorial` | Expense handbook revision with cross-paragraph numeric and deadline contradictions (3 defects). |
+
+No prompt or check of the pass names a language or a project, and the sets are not to be used to tune one to them: add a
+set, in a language or document domain the pass has not seen, before adding a rule.
+
+The data is checked by `the_sets_plant_defects_in_the_change_and_mix_languages_and_kinds_of_change` in `pass_eval.rs` and
+by `crates/lattice-desktop/tests/review_lenses_eval_test.rs` (schema/span/pattern integrity, non-Git review execution,
+lens resolution, and custom rubric prompt-injection fencing).
 
 ## What is scored
 

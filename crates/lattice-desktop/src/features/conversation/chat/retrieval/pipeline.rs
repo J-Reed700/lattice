@@ -379,9 +379,17 @@ pub(super) async fn run_retrieval_pipeline(
     outcome
 }
 
-/// Below this many characters of extracted text a page is not an article (a
-/// cookie wall, a paywall stub or navigation), and the snippet says as much.
+/// Minimum prompt budget worth opening a web page for; below this floor the
+/// turn answers from search snippets rather than clipping a page to a fragment.
 const MIN_USEFUL_PAGE_CHARS: usize = 400;
+
+/// Minimum extracted visible characters for a fetched web page to count as
+/// readable content rather than a short paywall notice ("Subscribe to continue
+/// reading…"), login gate, or empty JS shell. A standard search snippet carries
+/// ~240 characters, so keeping this floor at 250 prevents thin paywall stubs
+/// from displacing real search results while preserving concise multi-paragraph
+/// technical docs (250–399 chars) that exceed a snippet.
+const MIN_EXTRACTED_PAGE_CHARS: usize = 250;
 
 /// One web result's page, as much of it as the prompt had room for.
 struct FetchedPage {

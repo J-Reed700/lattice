@@ -49,7 +49,7 @@ Formatting rules:
 - Open Questions and Risks: bullets with impact noted briefly.
 - Evidence Map: markdown table with columns `Claim`, `Supporting entries`, `Confidence`.
 - After a sentence that rests on bullets of the chunk syntheses, cite them by their handles in square brackets; cite only bullets shown.
-- Keep every name, date, figure and limit the chunk syntheses state; cut repetition, not detail.
+- Keep every name, exact date (YYYY-MM-DD when shown), figure and limit the chunk syntheses state; cut repetition, not detail.
 - If data is missing in a section, write `None identified.`
 
 === schema ===

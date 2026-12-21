@@ -642,6 +642,8 @@ pub async fn retry_journal_synthesis_impl(
 }
 
 #[cfg(test)]
+mod eval_tests;
+#[cfg(test)]
 mod job_tests;
 #[cfg(test)]
 mod notes_tests;

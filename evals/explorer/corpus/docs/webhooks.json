@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "signature_header": "X-Meridian-Signature-256",
+  "signature_scheme": "sha256=<hex>",
+  "timestamp_tolerance_secs": 300,
+  "events": [
+    {
+      "name": "invoice.created",
+      "description": "Emitted when a new open invoice is persisted."
+    },
+    {
+      "name": "invoice.overdue",
+      "description": "Emitted when an invoice passes its effective grace period and enters dunning."
+    },
+    {
+      "name": "payout.settled",
+      "description": "Emitted after a balanced settlement journal entry is committed."
+    },
+    {
+      "name": "dunning.dead_lettered",
+      "description": "Emitted when a dunning job stops retrying and moves to dead_letter."
+    }
+  ]
+}

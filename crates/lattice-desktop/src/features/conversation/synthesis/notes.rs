@@ -418,7 +418,7 @@ impl Answered for MapNotes {
         lines.extend([
             "Rules:".to_string(),
             "- Write concise but information-dense bullets (not generic summaries).".to_string(),
-            "- Include concrete values when present (counts, ranges, timing, limits, caveats)."
+            "- Include concrete values when present (counts, ranges, exact YYYY-MM-DD dates when shown, timing, limits, caveats)."
                 .to_string(),
             "- In Evidence Notes, map each important claim to one or more supporting entry titles."
                 .to_string(),
@@ -648,7 +648,7 @@ impl Answered for WriteBrief {
             "- Evidence Map: markdown table with columns `Claim`, `Supporting entries`, `Confidence`."
                 .to_string(),
             "- After a sentence that rests on bullets of the chunk syntheses, cite them by their handles in square brackets; cite only bullets shown.".to_string(),
-            "- Keep every name, date, figure and limit the chunk syntheses state; cut repetition, not detail.".to_string(),
+            "- Keep every name, exact date (YYYY-MM-DD when shown), figure and limit the chunk syntheses state; cut repetition, not detail.".to_string(),
             "- If data is missing in a section, write `None identified.`".to_string(),
         ];
         Ok(Says::new(BRIEF_FORM, lines.join("\n")))
@@ -744,17 +744,54 @@ pub(super) async fn write_brief(
 
 fn numbered(pieces: &[Piece], chunks: &[Vec<Note>]) -> String {
     let mut text = String::new();
+    let mut stripped_ref = false;
     for piece in pieces {
         match piece {
-            Piece::Text(words) => text.push_str(words),
+            Piece::Text(words) => {
+                if stripped_ref {
+                    stripped_ref = false;
+                    let starts_tight = words.chars().next().is_some_and(|ch| {
+                        matches!(
+                            ch,
+                            '.' | ','
+                                | ';'
+                                | ':'
+                                | '!'
+                                | '?'
+                                | ')'
+                                | ']'
+                                | '\n'
+                                | '\r'
+                                | ' '
+                                | '\t'
+                        )
+                    });
+                    if starts_tight {
+                        while text.ends_with([' ', '\t']) {
+                            text.pop();
+                        }
+                    }
+                }
+                text.push_str(words);
+            }
             Piece::Reference(reference) => {
                 let at = serde_json::from_value::<(usize, usize)>(reference.reference.clone());
+                let mut emitted = false;
                 if let Some(note) = at.ok().and_then(|at| note_at(chunks, at)) {
                     for id in &note.sources {
                         text.push_str(&format!("[{id}]"));
+                        emitted = true;
                     }
                 }
+                if !emitted {
+                    stripped_ref = true;
+                }
             }
+        }
+    }
+    if stripped_ref {
+        while text.ends_with([' ', '\t']) {
+            text.pop();
         }
     }
     text

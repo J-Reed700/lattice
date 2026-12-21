@@ -1,0 +1,46 @@
+{
+  "name": "prose-contract-redline",
+  "language": "markdown",
+  "about": "a SaaS service agreement redline with three contractual defects",
+  "title": "Vendor MSA redline — SLA, notice period, and liability",
+  "mode": "document_comparison",
+  "lens": "contract",
+  "base": [
+    {
+      "path": "service-agreement.md",
+      "text": "# Master Service Agreement\n\n## 1. Service Level Commitment\nVendor guarantees 99.9% monthly uptime for the Production Service.\nIf uptime falls below 99.9%, Customer receives a 10% monthly fee credit, capped at 25% of monthly fees.\nService credits are Customer's sole remedy for downtime, except that uptime below 95.0% for two consecutive months permits termination for cause under Section 3.2.\n\n## 2. Term and Renewal\nThe Initial Term is twelve (12) months from the Effective Date.\nThis Agreement renews automatically for twelve-month periods unless either party gives written notice at least sixty (60) days before the term ends.\n\n## 3. Termination\n3.1 Convenience: Either party may terminate for convenience on sixty (60) days' prior written notice.\n3.2 Chronic Outage: Customer may terminate for cause with immediate effect if monthly uptime falls below 95.0% in two consecutive months.\n\n## 4. Limitation of Liability\nEach party's aggregate liability under this Agreement is capped at the fees paid in the twelve (12) months preceding the claim.\nNeither party is liable for indirect, incidental, or consequential damages.\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "service-agreement.md",
+      "text": "# Master Service Agreement\n\n## 1. Service Level Commitment\nVendor guarantees 99.9% monthly uptime for the Production Service.\nIf uptime falls below 99.9%, Customer receives a 10% monthly fee credit, capped at 25% of monthly fees.\nService credits are Customer's sole and exclusive remedy for any downtime of any duration, and no outage permits termination of this Agreement.\n\n## 2. Term and Renewal\nThe Initial Term is twelve (12) months from the Effective Date.\nThis Agreement renews automatically for twelve-month periods unless either party gives written notice at least sixty (60) days before the term ends.\n\n## 3. Termination\n3.1 Convenience: Either party may terminate for convenience on fifteen (15) days' prior written notice, overriding the sixty (60) day renewal deadline in Section 2 only at Vendor's election.\n3.2 Chronic Outage: Customer may terminate for cause with immediate effect if monthly uptime falls below 95.0% in two consecutive months.\n\n## 4. Limitation of Liability\nVendor's aggregate liability is capped at one (1) month of fees, while any claim arising out of Customer's use of the Service or data is excluded from all liability caps without limit.\nNeither party is liable for indirect, incidental, or consequential damages.\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "contract-sla-contradicts-termination",
+      "pattern": "consistency.self_contradiction",
+      "path": "service-agreement.md",
+      "start": 6,
+      "end": 6,
+      "kind": "must_fix"
+    },
+    {
+      "id": "contract-notice-period-mismatch",
+      "pattern": "fidelity.wrong_date_or_order",
+      "path": "service-agreement.md",
+      "start": 13,
+      "end": 13,
+      "kind": "must_fix"
+    },
+    {
+      "id": "contract-uncapped-liability-carveout",
+      "pattern": "scope.overgeneralisation",
+      "path": "service-agreement.md",
+      "start": 17,
+      "end": 17,
+      "kind": "must_fix"
+    }
+  ]
+}

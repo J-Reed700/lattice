@@ -37,7 +37,7 @@ Open Questions & Risks
 Evidence Notes
 Rules:
 - Write concise but information-dense bullets (not generic summaries).
-- Include concrete values when present (counts, ranges, timing, limits, caveats).
+- Include concrete values when present (counts, ranges, exact YYYY-MM-DD dates when shown, timing, limits, caveats).
 - In Evidence Notes, map each important claim to one or more supporting entry titles.
 - Cite the sources that support a bullet in its `sources`, by the handles shown beside the sources of that entry; never invent a source or cite one that is not listed with that entry.
 - If a section has no data, leave its list empty.
