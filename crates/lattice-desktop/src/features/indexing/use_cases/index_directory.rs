@@ -253,6 +253,9 @@ impl ExcludePattern {
 }
 
 fn is_excluded(root: &Path, entry: &walkdir::DirEntry, patterns: &[ExcludePattern]) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
     let (Ok(rel_path), Some(name)) = (entry.path().strip_prefix(root), entry.file_name().to_str())
     else {
         return false;
