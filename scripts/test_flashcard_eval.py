@@ -535,6 +535,29 @@ class CliEndToEndTests(unittest.TestCase):
             self.assertFalse(sliced_grade["passed"])
             self.assertTrue(any(not c["atomic"] for c in sliced_grade["cards"]))
 
+            # Term-and-definition cards ("level-triggered", "EPOLLET") must PASS atomicity.
+            epoll_src = next(s for s in ds["sources"] if s["id"] == "sys-epoll-modes")
+            term_def_cards = [
+                {
+                    "format": "qa",
+                    "question": "level-triggered",
+                    "answer": "epoll_wait continues to report a file descriptor as ready whenever unread bytes remain in the kernel receive buffer.",
+                },
+                {
+                    "format": "qa",
+                    "question": "EPOLLET",
+                    "answer": "Edge-triggered mode notifies the application only when new data arrives or a state transition occurs.",
+                },
+                {
+                    "format": "qa",
+                    "question": "EAGAIN / EWOULDBLOCK drain loop",
+                    "answer": "Configure the file descriptor as non-blocking and drain it in a loop until read returns EAGAIN or EWOULDBLOCK.",
+                },
+            ]
+            term_def_grade = fe.grade_deck(epoll_src, term_def_cards)
+            self.assertTrue(term_def_grade["passed"], term_def_grade)
+            self.assertTrue(all(c["atomic"] for c in term_def_grade["cards"]))
+
 
 if __name__ == "__main__":
     unittest.main()

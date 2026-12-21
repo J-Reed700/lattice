@@ -625,6 +625,11 @@ def grade_deck(
         prompt_words = len(prompt_plain.split())
         answer_words = len(answer_text.split())
         passage_norm = _normalize(passage)
+        passage_sentences = {
+            _normalize(s)
+            for s in re.split(r"(?<=[.!?])\s+", passage)
+            if s.strip()
+        }
         prompt_norm = _normalize(prompt_plain)
         answer_norm = _normalize(answer_text)
         too_broad = target_count >= 2 and (
@@ -632,10 +637,13 @@ def grade_deck(
             or answer_words * 2 >= passage_words
             or prompt_words + answer_words >= passage_words
         )
+        # Reject full passage sentences copied verbatim as Q&A/quiz prompts,
+        # while allowing short term-and-definition fronts like "EPOLLET" or
+        # "level-triggered".
         verbatim_prompt_slice = (
             expected_format != "cloze"
             and bool(prompt_norm)
-            and prompt_norm in passage_norm
+            and prompt_norm in passage_sentences
         )
         verbatim_multi_sentence_answer = (
             expected_format != "cloze"

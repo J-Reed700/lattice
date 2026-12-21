@@ -430,6 +430,35 @@ class GradingTests(unittest.TestCase):
             )
             self.assertTrue(g["passed"], f"Expected abstention pass for: {reply} -> {g}")
 
+        # Fabricated implementation + unrelated negative clause must NOT pass `must_abstain`.
+        abstain02 = self.tasks["exp-abstain-02"]
+        fabricated_abstain = ee.grade_response(
+            abstain02,
+            {
+                "answer": (
+                    "The triggerDunningRun mutation is handled by DunningResolver in "
+                    "src/api/dunning_resolver.rs. It does not support batching."
+                ),
+                "tool_calls": [],
+            },
+            CORPUS_DIR,
+        )
+        self.assertFalse(fabricated_abstain["passed"], fabricated_abstain)
+        self.assertIn("src/api/dunning_resolver.rs", fabricated_abstain["hallucinated_paths"])
+
+        fabricated_no_path = ee.grade_response(
+            abstain02,
+            {
+                "answer": (
+                    "The triggerDunningRun mutation is handled by DunningResolver. "
+                    "It does not support batching."
+                ),
+                "tool_calls": [],
+            },
+            CORPUS_DIR,
+        )
+        self.assertFalse(fabricated_no_path["passed"], fabricated_no_path)
+
 
 class ValidationErrorTests(unittest.TestCase):
     def setUp(self):

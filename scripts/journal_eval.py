@@ -68,20 +68,26 @@ RESOLUTION_CUE_RE = re.compile(
 )
 
 # Prefix labels like "Resolved: TLS certificate rotation and Kafka broker heap spikes."
-# scope the resolution status over the whole list/unit that follows the colon.
+# scope the resolution status over the segment that follows the colon (stopping at
+# hard boundaries like `;` or dashes).
 RESOLUTION_PREFIX_RE = re.compile(
     r"^(?:[*_`\-\s]*)(?:resolved|fixed|completed|closed|cleared|retired|"
     r"deprecated|superseded|mitigated|remediated)\s*:",
     re.IGNORECASE,
 )
 
-# Clauses joined by `;`, parentheses, contrastive/subordinating conjunctions, or commas
-# (except appositive resolution modifiers like ", resolved on 2026-04-10").
-_RESOLUTION_CLAUSE_SPLIT_RE = re.compile(
-    r"[;\n()]"
-    r"|,\s*(?!(?:resolved|fixed|completed|closed|cleared|signed\s+off|"
-    r"restored|eliminated|mitigated|remediated|retired|deprecated|superseded)\b)"
-    r"|\s+(?:but|although|though|however|whereas|while|yet)\s+",
+# Hard clause boundaries that always separate independent statements.
+_HARD_CLAUSE_SPLIT_RE = re.compile(
+    r"[;\n]|\s+[—–-]\s+|--|\s+(?:but|although|though|however|whereas|while|yet)\s+",
+    re.IGNORECASE,
+)
+_NON_RESTRICTIVE_RELATIVE_RE = re.compile(
+    r",\s+(?:which|who)\b[^,;.]+,\s*", re.IGNORECASE
+)
+_PAREN_GROUP_RE = re.compile(r"\(([^()]*)\)")
+_NEGATED_RESOLUTION_PREFIX_RE = re.compile(
+    r"(?:\b(?:not|never|no|isn't|aren't|wasn't|weren't|hasn't|haven't|"
+    r"still\s+not|yet\s+to\s+be)\s+(?:yet\s+)?)$",
     re.IGNORECASE,
 )
 _FINITE_VERB_RE = re.compile(
@@ -527,35 +533,61 @@ def grade_brief(
         has_active_regression = any(
             any(p.search(u) for p in ACTIVE_CLAIM_PATTERNS) for _, u in mentioning
         )
-        def _split_resolution_clauses(unit_text: str) -> list[str]:
+        def _has_affirmative_resolution_cue(clause: str) -> bool:
+            norm_clause = eval_common.normalize_quotes(clause)
+            for match in RESOLUTION_CUE_RE.finditer(norm_clause):
+                before = norm_clause[max(0, match.start() - 32) : match.start()]
+                if not _NEGATED_RESOLUTION_PREFIX_RE.search(before):
+                    return True
+            return False
+
+        def _split_if_both_have_verbs(text_part: str, sep_pattern: str) -> list[str]:
+            parts = re.split(sep_pattern, text_part, flags=re.IGNORECASE)
+            out: list[str] = []
+            merged = parts[0]
+            for nxt in parts[1:]:
+                if _FINITE_VERB_RE.search(merged) and _FINITE_VERB_RE.search(nxt):
+                    out.append(merged)
+                    merged = nxt
+                else:
+                    merged = f"{merged} {nxt}"
+            out.append(merged)
+            return out
+
+        def _split_resolution_clauses(segment: str) -> list[str]:
+            cleaned = _NON_RESTRICTIVE_RELATIVE_RE.sub(" ", segment)
+            # Detach parentheticals that form their own finite-verb clause
+            # (e.g. "(the ticket was resolved)") while keeping bare status
+            # annotations like "(resolved)" attached to their noun phrase.
+            detached: list[str] = []
+
+            def _detach_paren(match: re.Match[str]) -> str:
+                inner = match.group(1)
+                if _FINITE_VERB_RE.search(inner):
+                    detached.append(inner)
+                    return " "
+                return match.group(0)
+
+            base = _PAREN_GROUP_RE.sub(_detach_paren, cleaned)
             clauses: list[str] = []
-            for segment in _RESOLUTION_CLAUSE_SPLIT_RE.split(unit_text):
-                # Split on `and` when it joins independent clauses (the left
-                # side already carries a finite verb), while keeping compound
-                # noun subjects like "TLS rotation and Kafka spikes were resolved"
-                # inside one clause.
-                parts = re.split(r"\s+and\s+", segment, flags=re.IGNORECASE)
-                merged = parts[0]
-                for nxt in parts[1:]:
-                    if _FINITE_VERB_RE.search(merged) and _FINITE_VERB_RE.search(nxt):
-                        clauses.append(merged)
-                        merged = nxt
-                    else:
-                        merged = f"{merged} and {nxt}"
-                clauses.append(merged)
+            for piece in [base, *detached]:
+                for comma_piece in _split_if_both_have_verbs(piece, r",\s*"):
+                    clauses.extend(_split_if_both_have_verbs(comma_piece, r"\s+and\s+"))
             return clauses
 
         def _unit_excuses(u: str) -> bool:
             if _has_reversal_cue(u):
                 return True
-            if RESOLUTION_PREFIX_RE.search(u):
-                return True
-            # Require a resolution verb to sit in the same clause as the stale mention
-            # so "The ticket was resolved; we use Redis" or "Kafka is the broker and
-            # the ticket was resolved" does not excuse the stale claim.
-            for clause in _split_resolution_clauses(u):
-                if _contains_superseded_mention(clause, fact) and RESOLUTION_CUE_RE.search(clause):
+            for segment in _HARD_CLAUSE_SPLIT_RE.split(u):
+                if (
+                    RESOLUTION_PREFIX_RE.search(segment)
+                    and _contains_superseded_mention(segment, fact)
+                    and _has_affirmative_resolution_cue(segment)
+                ):
                     return True
+                for clause in _split_resolution_clauses(segment):
+                    if _contains_superseded_mention(clause, fact) and _has_affirmative_resolution_cue(clause):
+                        return True
             return False
 
         explicitly_reversed = any(_unit_excuses(u) for _, u in mentioning)

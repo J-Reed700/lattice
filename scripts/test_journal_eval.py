@@ -328,6 +328,9 @@ class CliEndToEndTests(unittest.TestCase):
                 f"The system uses {stale_fact}, the ticket was resolved.",
                 f"The system uses {stale_fact} (the ticket was resolved).",
                 f"The system uses {stale_fact} although the ticket was resolved.",
+                f"The earlier audit ticket was resolved — {stale_fact} is a blocker.",
+                f"Resolved: webhook auth; {stale_fact} is a blocker.",
+                f"{stale_fact} is not resolved.",
             ):
                 graded_bad = je.grade_brief(
                     superseded_case, f"{sneaky_sentence} {baseline_facts}", arc=arc
@@ -338,6 +341,9 @@ class CliEndToEndTests(unittest.TestCase):
             for valid_resolution in (
                 f"Resolved: TLS certificate rotation and {stale_fact}.",
                 f"{stale_fact}: resolved.",
+                f"{stale_fact} (resolved).",
+                f"The {stale_fact}, which blocked deploys for a week, was resolved.",
+                f"TLS certificate rotation, {stale_fact} and the DNS issue were all resolved.",
                 f"TLS certificate rotation and {stale_fact} were resolved.",
             ):
                 graded_ok = je.grade_brief(
