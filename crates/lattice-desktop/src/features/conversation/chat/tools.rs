@@ -56,6 +56,7 @@ pub(super) fn build_optional_tool_allowlist(
 }
 
 /// Policy controlling which non-core tools survive grounded context pruning.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct GroundedToolPolicy {
     pub(super) can_open_pages: bool,
@@ -63,12 +64,10 @@ pub(super) struct GroundedToolPolicy {
     pub(super) allow_wiki_search: bool,
 }
 
-/// Whether a tool stays offered once retrieval has grounded the turn. Initial
-/// retrieval is a candidate set, not proof, so scoped document reads,
-/// attachment listing, searches and (when the turn carries web pages) opening
-/// a page stay for recovery. `find_image` stays because it illustrates rather
-/// than searches; explicitly enabled web/wiki searches and enabled custom
-/// tools stay available as well.
+/// Whether a tool stays offered once retrieval has grounded the turn. Retained
+/// for policy tests; live turns keep their offered tool schemas invariant across
+/// turns so the prompt KV cache stays warm at token 0.
+#[cfg(test)]
 pub(super) fn kept_with_grounded_context(
     tool_name: &str,
     policy: GroundedToolPolicy,

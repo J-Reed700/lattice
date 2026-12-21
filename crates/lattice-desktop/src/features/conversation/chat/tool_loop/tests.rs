@@ -279,10 +279,11 @@ fn the_window_follows_the_rate_the_turn_measured() {
     assert_eq!(window.chars_in(1_000), 1_200);
 }
 
-/// Shedding frees the newest results first, leaves a note in each one's
-/// place, and frees nothing once every result is a note.
+/// Shedding frees the oldest results first, preserves the newest results,
+/// leaves a note in each shed result's place, and frees nothing once every
+/// result is a note.
 #[test]
-fn shedding_frees_the_newest_results_first_and_then_nothing() {
+fn shedding_frees_the_oldest_results_first_and_then_nothing() {
     let result = |id: &str| CompletionInput::ToolResult {
         id: id.into(),
         output: id.repeat(2_000),
@@ -295,11 +296,11 @@ fn shedding_frees_the_newest_results_first_and_then_nothing() {
         result("a"),
         result("b"),
     ];
-    let shed = room::shed_newest_results(&mut input, 1, 100);
-    assert_eq!(shed, std::collections::HashSet::from(["b".to_string()]));
-    let shed = room::shed_newest_results(&mut input, 1, 100_000);
+    let shed = room::shed_oldest_results(&mut input, 1, 100);
     assert_eq!(shed, std::collections::HashSet::from(["a".to_string()]));
-    assert!(room::shed_newest_results(&mut input, 1, 100).is_empty());
+    let shed = room::shed_oldest_results(&mut input, 1, 100_000);
+    assert_eq!(shed, std::collections::HashSet::from(["b".to_string()]));
+    assert!(room::shed_oldest_results(&mut input, 1, 100).is_empty());
     assert!(input.iter().skip(1).all(|item| matches!(
         item,
         CompletionInput::ToolResult { output, .. } if output == room::SHED_RESULT

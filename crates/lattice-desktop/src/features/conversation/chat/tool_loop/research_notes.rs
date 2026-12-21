@@ -47,6 +47,13 @@ pub(super) const CONDENSE_INSTRUCTION: &str = "Your context window is nearly ful
 /// condensing recognises the notes as results.
 pub(super) const NOTES_HEADER: &str = "Research notes so far. These condense the tool results you gathered earlier in this turn, to make room in your context window. Every citation label in them still refers to the same source. Continue the research from them, or answer if they are enough.";
 
+/// Synthetic assistant bridge spliced before `NOTES_HEADER` when the message
+/// preceding `loop_start` is a `user` message, preserving strict
+/// `user -> assistant -> user` role alternation for chat templates that refuse
+/// consecutive `user` turns.
+const CONDENSED_ACK: &str =
+    "I have gathered tool results for this question and condensed them into the research notes below.";
+
 /// Written under a result of which the model kept nothing.
 const NOTHING_KEPT: &str = "Nothing here bears on the question.";
 
@@ -503,13 +510,23 @@ pub(super) async fn condense(
             _ => None,
         })
         .collect();
-    legacy::says(request).input.splice(
-        span,
-        [CompletionInput::Message {
-            role: "user".into(),
-            content: message,
-        }],
-    );
+    let precedes_user = span
+        .start
+        .checked_sub(1)
+        .and_then(|idx| request.input().get(idx))
+        .is_some_and(CompletionInput::is_user);
+    let mut replacement = Vec::with_capacity(2);
+    if precedes_user {
+        replacement.push(CompletionInput::Message {
+            role: "assistant".into(),
+            content: CONDENSED_ACK.into(),
+        });
+    }
+    replacement.push(CompletionInput::Message {
+        role: "user".into(),
+        content: message,
+    });
+    legacy::says(request).input.splice(span, replacement);
     labels.notes = held;
     info!(
         chars_before,

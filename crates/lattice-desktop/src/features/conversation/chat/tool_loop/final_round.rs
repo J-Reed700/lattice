@@ -187,6 +187,13 @@ pub(super) fn wrote_only_calls(response: &CompletionResponse) -> bool {
     written_call_start(text).is_some_and(|start| text[..start].trim().is_empty())
 }
 
+/// Whether a last-round reply attempted forbidden tool calls — either native
+/// `tool_calls` (even accompanied by brief preamble text like "Let me inspect
+/// the parser.") or a written-only tool call in text.
+pub(super) fn has_forbidden_calls(response: &CompletionResponse) -> bool {
+    !response.tool_calls.is_empty() || wrote_only_calls(response)
+}
+
 /// How tool calls look when a model writes them as text: Qwen and Hermes
 /// `<tool_call>`, the XML `<function=` form, Mistral's `[TOOL_CALLS]`, and
 /// the `<|tool_call` special-token spelling.

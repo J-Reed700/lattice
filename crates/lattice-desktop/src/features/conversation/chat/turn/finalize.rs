@@ -24,6 +24,7 @@ pub(super) async fn finalize_turn(
         mut tokens,
         memory_usage,
         summary_refold,
+        work_summary,
     } = generated;
     turn.names.save().await?;
     tracing::info!(
@@ -114,6 +115,7 @@ pub(super) async fn finalize_turn(
             retrieval_trace,
             turn_record: Some(turn_record),
             summary_refold,
+            work_summary,
         },
     )
     .await?;

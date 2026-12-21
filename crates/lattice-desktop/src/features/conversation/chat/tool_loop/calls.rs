@@ -12,6 +12,7 @@ use super::document_evidence::DocumentEvidence;
 use super::document_progress::DocumentProgress;
 use super::images::{self, FIND_IMAGE};
 use super::research_notes::Labels;
+use super::stagnation::{RoundCallObservation, ToolOutcome};
 use super::tool_sources::{collect_tool_sources, passage_sources, render_with_citations};
 use super::{
     chars_in_flight, elapsed_ms, scoped_document_tools, tool_result_allowance, RequestedCall,
@@ -38,8 +39,13 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
+use lattice_core::application::services::harness::loop_guard::is_empty_search_output;
+use lattice_core::application::services::harness::read_dedup::ReadDedupCache;
+use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::model_contract::kept::TurnNames;
-use lattice_core::application::services::tool_handles::{CallView, SourceResult, ToolHandles};
+use lattice_core::application::services::tool_handles::{
+    CallView, SourceResult, ToolHandles, READ_MORE,
+};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::http::url_identity::identity;
 use std::collections::HashSet;
@@ -146,15 +152,22 @@ pub(super) struct ToolCalls<'a> {
     condensed_pages: HashSet<String>,
     /// Where each result's labelled sources' own text stands, for the notes.
     labels: Labels,
+    /// Read deduplication cache for Explorer and Git Review tools.
+    read_dedup: ReadDedupCache,
+    /// Compact cross-turn working-state summary persisted for `"continue"`.
+    work_summary: TurnWorkSummary,
 }
 
 /// A call, decided before anything runs.
 enum Planned<'a> {
     /// Answered without running: malformed, unavailable, a page that already
-    /// failed, or one already read.
+    /// failed, one already read, or a read-dedup cache hit.
     Answered {
         id: String,
+        tool: String,
+        arguments: serde_json::Value,
         output: String,
+        outcome: ToolOutcome,
     },
     Run(Pending<'a>),
 }
@@ -171,11 +184,13 @@ struct Pending<'a> {
 }
 
 impl Planned<'_> {
-    /// Window room this call may still fill once it is answered.
-    fn reserved_chars(&self) -> usize {
+    /// Actual characters consumed by an immediately answered call; pending
+    /// parallel runs share the remaining window room fairly rather than
+    /// pessimistically starving later calls in the same batch.
+    fn immediate_chars(&self) -> usize {
         match self {
             Self::Answered { output, .. } => output.chars().count(),
-            Self::Run(pending) => pending.allowance,
+            Self::Run(_) => 0,
         }
     }
 }
@@ -205,21 +220,61 @@ pub(super) async fn run_tool_bounded<T>(
 /// Where the batch of calls that starts at `start` ends. A call that may not run
 /// alongside others is a batch of its own; a second read of the same page waits
 /// for the first, so memory answers it as it would one call at a time.
+#[cfg(test)]
 fn batch_end(calls: &[RequestedCall], start: usize, source: Option<&TurnSource>) -> usize {
+    batch_end_with_handles(calls, start, source, None)
+}
+
+/// Batch boundary resolver that also permits independent `read_more`
+/// continuations targeting read-only tools to execute concurrently.
+fn batch_end_with_handles(
+    calls: &[RequestedCall],
+    start: usize,
+    source: Option<&TurnSource>,
+    handles: Option<&ToolHandles>,
+) -> usize {
+    let can_parallelize = |call: &RequestedCall| -> Option<(String, Option<String>)> {
+        let canonical = canonical_tool_name(&call.name);
+        if runs_alongside(canonical, source) {
+            let page = page_read_target(canonical, &call.arguments).map(identity);
+            return Some((canonical.to_owned(), page));
+        }
+        if canonical == READ_MORE {
+            let called = handles?.read_call(READ_MORE, &call.arguments).ok()?;
+            let underlying = canonical_tool_name(&called.tool);
+            if runs_alongside(underlying, source) {
+                let page = page_read_target(underlying, &called.arguments).map(identity);
+                return Some((underlying.to_owned(), page));
+            }
+        }
+        None
+    };
+
     match calls.get(start) {
-        Some(first) if runs_alongside(canonical_tool_name(&first.name), source) => {}
+        Some(first) if can_parallelize(first).is_some() => {}
         _ => return start + 1,
     }
     let mut pages = HashSet::new();
+    let mut read_more_handles = HashSet::new();
     let mut end = start;
     while let Some(call) = calls.get(end) {
-        let tool = canonical_tool_name(&call.name);
-        if !runs_alongside(tool, source) {
+        let Some((_, page)) = can_parallelize(call) else {
             break;
-        }
-        if let Some(url) = page_read_target(tool, &call.arguments) {
-            if !pages.insert(identity(url)) {
+        };
+        if let Some(url) = page {
+            if !pages.insert(url) {
                 break;
+            }
+        }
+        if canonical_tool_name(&call.name) == READ_MORE {
+            if let Some(handle) = call
+                .arguments
+                .get("handle")
+                .and_then(serde_json::Value::as_str)
+            {
+                if !read_more_handles.insert(handle.trim().to_owned()) {
+                    break;
+                }
             }
         }
         end += 1;
@@ -250,11 +305,14 @@ impl<'a> ToolCalls<'a> {
             pages_in_results: Vec::new(),
             condensed_pages: HashSet::new(),
             labels: Labels::default(),
+            read_dedup: ReadDedupCache::new(),
+            work_summary: TurnWorkSummary::new(),
         }
     }
 
     /// Run one round's calls and append their results to `input`, in the
-    /// order the model asked for them.
+    /// order the model asked for them, returning observed outcomes for the
+    /// orthogonal [`StagnationGuard`](super::stagnation::StagnationGuard).
     pub(super) async fn run_round(
         &mut self,
         calls: &[RequestedCall],
@@ -262,25 +320,39 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
         sources: &mut Vec<SourceDto>,
         retrieval_trace: &mut Option<RetrievalTraceDto>,
-    ) -> Result<()> {
+    ) -> Result<Vec<RoundCallObservation>> {
         // Wall time, not the sum of each call's: calls overlap, and a resumed
         // turn's deadline is worked out from this.
         let started = Instant::now();
+        let mut observations = Vec::with_capacity(calls.len());
         let mut start = 0;
         while start < calls.len() {
-            let end = batch_end(calls, start, self.scope.source);
+            let end = batch_end_with_handles(calls, start, self.scope.source, Some(&self.handles));
             let planned = self.prepare(calls, start..end, input, timings)?;
             let outcomes = self.execute(&planned).await?;
             for (plan, outcome) in planned.into_iter().zip(outcomes) {
-                self.settle(plan, outcome, input, timings, sources, retrieval_trace)
+                let obs = self
+                    .settle(plan, outcome, input, timings, sources, retrieval_trace)
                     .await?;
+                observations.push(obs);
             }
             start = end;
         }
         timings.tool_execution_ms = timings
             .tool_execution_ms
             .saturating_add(elapsed_ms(started));
-        Ok(())
+        Ok(observations)
+    }
+
+    /// Record why the turn stopped early on the cross-turn work summary.
+    pub(super) fn set_stop_reason(&mut self, reason: &str) {
+        self.work_summary.set_stop_reason(reason);
+    }
+
+    /// Take the accumulated cross-turn work summary if any tool work was recorded.
+    pub(super) fn take_work_summary(&mut self) -> Option<TurnWorkSummary> {
+        let summary = std::mem::take(&mut self.work_summary);
+        (!summary.is_empty()).then_some(summary)
     }
 
     /// The window as this turn's latest count of its prompt puts it.
@@ -293,6 +365,7 @@ impl<'a> ToolCalls<'a> {
     /// read again rather than told the text is above.
     pub(super) fn results_condensed(&mut self, result_ids: &HashSet<String>) {
         self.labels.forget(result_ids);
+        self.read_dedup.invalidate_results(result_ids);
         let condensed = &mut self.condensed_pages;
         self.pages_in_results.retain(|(page, result_id)| {
             let gone = result_ids.contains(result_id);
@@ -316,15 +389,19 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
     ) -> Result<Vec<Planned<'a>>> {
         let mut planned = Vec::with_capacity(batch.len());
-        // What this batch's earlier calls may still add, counted at their
-        // full allowance since none has come back yet.
-        let mut reserved = 0;
-        for (index, call) in calls.iter().enumerate().take(batch.end).skip(batch.start) {
+        // Share remaining window room fairly across every call in the parallel
+        // batch rather than subtracting worst-case allowances sequentially
+        // (which starved calls 3-4 in a 4-way batch). Immediate `Answered`
+        // outputs still account for their exact character size.
+        let remaining_in_round = calls.len().saturating_sub(batch.start);
+        let mut immediate_used = 0usize;
+        for call in calls.iter().take(batch.end).skip(batch.start) {
             if self.scope.cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            let plan = self.prepare_call(call, input, reserved, calls.len() - index, timings)?;
-            reserved += plan.reserved_chars();
+            let plan =
+                self.prepare_call(call, input, immediate_used, remaining_in_round, timings)?;
+            immediate_used = immediate_used.saturating_add(plan.immediate_chars());
             planned.push(plan);
         }
         Ok(planned)
@@ -339,17 +416,22 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
     ) -> Result<Planned<'a>> {
         timings.tool_call_count = timings.tool_call_count.saturating_add(1);
-        // What is left of the window, shared between the calls this round still has
-        // to answer.
+        // What is left of the window, shared fairly across the batch.
         let allowance = tool_result_allowance(
             self.scope.window_chars,
             chars_in_flight(input) + self.scope.tool_schema_chars + reserved,
             calls_left,
         );
-        let answered = |output: String| {
+        let answered = |tool_name: &str,
+                        arguments: serde_json::Value,
+                        output: String,
+                        outcome: ToolOutcome| {
             Ok(Planned::Answered {
                 id: call.id.clone(),
+                tool: tool_name.to_owned(),
+                arguments,
                 output,
+                outcome,
             })
         };
         // A call the model wrote but that cannot be run is answered with why,
@@ -369,7 +451,12 @@ impl<'a> ToolCalls<'a> {
                 None,
                 Some(call.name.clone()),
             );
-            return answered(problem);
+            return answered(
+                &call.name,
+                call.arguments.clone(),
+                problem,
+                ToolOutcome::Failed,
+            );
         }
         let tool = canonical_tool_name(call.name.as_str());
         if !is_tool_allowed(tool, self.scope.tools) {
@@ -379,11 +466,16 @@ impl<'a> ToolCalls<'a> {
                 available_tools = available_tool_names(self.scope.tools).join(", "),
                 "Skipping unavailable tool requested by LLM"
             );
-            return answered(format!(
-                "There is no tool named \"{}\" in this turn. The tools you can call are: {}.",
-                call.name,
-                available_tool_names(self.scope.tools).join(", ")
-            ));
+            return answered(
+                tool,
+                call.arguments.clone(),
+                format!(
+                    "There is no tool named \"{}\" in this turn. The tools you can call are: {}.",
+                    call.name,
+                    available_tool_names(self.scope.tools).join(", ")
+                ),
+                ToolOutcome::Failed,
+            );
         }
         // The names the model wrote become the app's own arguments here, and
         // nothing the app owns is taken from the model.
@@ -391,17 +483,36 @@ impl<'a> ToolCalls<'a> {
             Ok(called) => called,
             Err(problem) => {
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
-                return answered(problem.0);
+                return answered(tool, call.arguments.clone(), problem.0, ToolOutcome::Failed);
             }
         };
         let tool = called.tool.as_str();
         if !is_tool_allowed(tool, self.scope.tools) {
-            return answered(format!(
-                "That result's tool, {tool}, is not available in this turn. The tools you can call are: {}.",
-                available_tool_names(self.scope.tools).join(", ")
-            ));
+            return answered(
+                tool,
+                called.arguments.clone(),
+                format!(
+                    "That result's tool, {tool}, is not available in this turn. The tools you can call are: {}.",
+                    available_tool_names(self.scope.tools).join(", ")
+                ),
+                ToolOutcome::Failed,
+            );
         }
         let call_arguments = &called.arguments;
+        if let Some(hit) = self.read_dedup.check(tool, call_arguments) {
+            info!(
+                requested_function = call.name.as_str(),
+                resolved_function = tool,
+                "Answered a duplicate Explorer/Review read from this turn's read dedup cache"
+            );
+            timings.tool_success_count = timings.tool_success_count.saturating_add(1);
+            return answered(
+                tool,
+                call_arguments.clone(),
+                hit.notice,
+                ToolOutcome::Succeeded,
+            );
+        }
         let mut reread_from = None;
         if let Some(url) = page_read_target(tool, call_arguments) {
             // A URL this turn already failed on is answered from memory rather than
@@ -418,7 +529,7 @@ impl<'a> ToolCalls<'a> {
                     "Not retried: {url} already failed this turn ({reason}). Use a different source.",
                 );
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
-                return answered(notice);
+                return answered(tool, call_arguments.clone(), notice, ToolOutcome::Failed);
             }
             // A page whose result was condensed into notes is not "above"
             // any more: it is read again, from the conversation's archive.
@@ -448,7 +559,12 @@ impl<'a> ToolCalls<'a> {
                     );
                     timings.tool_success_count = timings.tool_success_count.saturating_add(1);
                     let view = CallView::new(tool, call_arguments, &self.handles);
-                    return answered(recalled_page_notice(url, &recall, &view)?);
+                    return answered(
+                        tool,
+                        call_arguments.clone(),
+                        recalled_page_notice(url, &recall, &view)?,
+                        ToolOutcome::Succeeded,
+                    );
                 }
                 None => {}
             }
@@ -548,11 +664,7 @@ impl<'a> ToolCalls<'a> {
     async fn execute_one(&self, pending: &Pending<'_>) -> Result<FunctionResult> {
         let scope = &self.scope;
         let tool = pending.tool.as_str();
-        let call = FunctionCall::new(
-            uuid::Uuid::new_v4().to_string(),
-            tool,
-            pending.arguments.clone(),
-        );
+        let call = FunctionCall::new(pending.id.clone(), tool, pending.arguments.clone());
         if let Some(source) = scope.source.filter(|source| source.owns_tool(tool)) {
             // Cut to the same allowance as every other result, at a line
             // boundary, with a note saying where to read on.
@@ -627,11 +739,25 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
         sources: &mut Vec<SourceDto>,
         retrieval_trace: &mut Option<RetrievalTraceDto>,
-    ) -> Result<()> {
+    ) -> Result<RoundCallObservation> {
         let pending = match plan {
-            Planned::Answered { id, output } => {
+            Planned::Answered {
+                id,
+                tool,
+                arguments,
+                output,
+                outcome,
+            } => {
+                if outcome == ToolOutcome::Failed {
+                    self.work_summary
+                        .record_call(&tool, &arguments, outcome, Some(&output));
+                }
                 input.push(CompletionInput::ToolResult { id, output });
-                return Ok(());
+                return Ok(RoundCallObservation {
+                    tool,
+                    arguments,
+                    outcome,
+                });
             }
             Planned::Run(pending) => pending,
         };
@@ -654,11 +780,13 @@ impl<'a> ToolCalls<'a> {
             allowance,
             step,
         } = pending;
-        let tool = tool.as_str();
+        let tool_name = tool;
+        let tool = tool_name.as_str();
         let result = match executed {
             Ok(result) => result,
             Err(error) => {
-                step.failed(Some(error.to_string()));
+                let error_text = error.to_string();
+                step.failed(Some(error_text.clone()));
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
                 warn!(
                     requested_function = name.as_str(),
@@ -666,14 +794,24 @@ impl<'a> ToolCalls<'a> {
                     error = %error,
                     "Tool call failed"
                 );
+                self.work_summary.record_call(
+                    tool,
+                    &arguments,
+                    ToolOutcome::Failed,
+                    Some(&error_text),
+                );
                 input.push(CompletionInput::ToolResult {
                     id,
                     output: format!("Tool failed: {error}"),
                 });
                 if let Some(url) = page_read_target(tool, &arguments) {
-                    self.fetch_memory.record_failure(url, &error.to_string());
+                    self.fetch_memory.record_failure(url, &error_text);
                 }
-                return Ok(());
+                return Ok(RoundCallObservation {
+                    tool: tool_name,
+                    arguments,
+                    outcome: ToolOutcome::Failed,
+                });
             }
         };
         // What a turn source's tool read is decoded before its step is
@@ -770,6 +908,31 @@ impl<'a> ToolCalls<'a> {
                     matches!(item, CompletionInput::ToolResult { output, .. } if output == excerpt)
                 })
             });
+        let observed_outcome = if !result.success {
+            ToolOutcome::Failed
+        } else if is_empty_search_output(tool, &rendered.text) {
+            ToolOutcome::Empty
+        } else {
+            ToolOutcome::Succeeded
+        };
+        if result.success {
+            let covered_end_line = read.as_ref().and_then(|src| {
+                src.read_on
+                    .as_ref()
+                    .and_then(|resume| resume.arguments.get("start_line"))
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|next| u32::try_from(next).ok())
+                    .map(|next| next.saturating_sub(1))
+            });
+            self.read_dedup
+                .record(&id, tool, &arguments, covered_end_line);
+        }
+        self.work_summary.record_call(
+            tool,
+            &arguments,
+            observed_outcome,
+            result.error_message.as_deref(),
+        );
         self.labels.keep(&id, rendered.passages, rendered.legend);
         input.push(CompletionInput::ToolResult {
             id: id.clone(),
@@ -838,7 +1001,11 @@ impl<'a> ToolCalls<'a> {
             success = result.success,
             "Tool call executed"
         );
-        Ok(())
+        Ok(RoundCallObservation {
+            tool: tool_name,
+            arguments,
+            outcome: observed_outcome,
+        })
     }
 }
 

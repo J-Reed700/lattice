@@ -69,22 +69,23 @@ pub(super) fn recover(
     Ok(next)
 }
 
-/// Shed the newest results to free about `excess` characters, and forget the
-/// pages they carried: a repeat request for one is read again, not told it is
-/// above. Whether anything was shed.
+/// Shed the oldest results first to free about `excess` characters while
+/// keeping the newest (most relevant) results intact, and forget the pages
+/// they carried so a repeat request for one is read again. Whether anything
+/// was shed.
 pub(super) fn shed(
     input: &mut [CompletionInput],
     loop_start: usize,
     excess: usize,
     calls: &mut ToolCalls<'_>,
 ) -> bool {
-    let shed = room::shed_newest_results(input, loop_start, excess);
+    let shed = room::shed_oldest_results(input, loop_start, excess);
     if shed.is_empty() {
         return false;
     }
     warn!(
         results = shed.len(),
-        excess, "The prompt no longer fit the window; shed its newest results to answer"
+        excess, "The prompt no longer fit the window; shed its oldest results to answer"
     );
     calls.results_condensed(&shed);
     true

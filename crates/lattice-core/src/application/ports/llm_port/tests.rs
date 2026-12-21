@@ -55,7 +55,7 @@ fn token_estimates_round_up_and_character_budgets_err_short() {
 }
 
 #[test]
-fn a_pinned_policy_overrides_the_request_and_per_request_holds_tool_rounds_off() {
+fn a_pinned_policy_overrides_the_request_and_interleaved_tool_thinking_is_allowed() {
     let tool = ToolDefinition {
         name: "search".into(),
         description: "Search".into(),
@@ -71,7 +71,27 @@ fn a_pinned_policy_overrides_the_request_and_per_request_holds_tool_rounds_off()
     let per_request = ThinkingPolicy::PerRequest;
     assert_eq!(per_request.mode_for(&plain), ThinkingMode::Off);
     assert_eq!(per_request.mode_for(&thinking), ThinkingMode::On);
-    assert_eq!(per_request.mode_for(&tool_round), ThinkingMode::Off);
+    assert_eq!(per_request.mode_for(&tool_round), ThinkingMode::On);
+    assert_eq!(
+        ThinkingPolicy::AnswerOnly.mode_for(&tool_round),
+        ThinkingMode::Off
+    );
+    assert_eq!(
+        ThinkingPolicy::AnswerOnly.mode_for(&thinking),
+        ThinkingMode::On
+    );
+    assert_eq!(
+        per_request.mode_for_model("Qwen3.5-9B-Q4_K_M.gguf", &tool_round),
+        ThinkingMode::Off
+    );
+    assert_eq!(
+        per_request.mode_for_model("Qwen3.8-27B-Q4_K_M.gguf", &tool_round),
+        ThinkingMode::On
+    );
+    assert_eq!(
+        per_request.mode_for_model("Glimmer-1.5-30B", &tool_round),
+        ThinkingMode::On
+    );
     assert_eq!(ThinkingPolicy::AlwaysOn.mode_for(&plain), ThinkingMode::On);
     assert_eq!(
         ThinkingPolicy::AlwaysOn.mode_for(&tool_round),

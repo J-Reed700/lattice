@@ -94,10 +94,10 @@ async fn a_round_still_writing_at_the_deadline_is_asked_for_the_answer() {
     assert_eq!(last_text(&requests[1]), OUT_OF_TIME_INSTRUCTION);
 }
 
-/// A prompt the window refuses sheds its newest result, not the turn: the
-/// round is asked again as the answering one, with the older result kept.
+/// A prompt the window refuses sheds its oldest result first, not the turn:
+/// the round is asked again as the answering one, with the newer result kept.
 #[tokio::test]
-async fn a_refused_prompt_sheds_its_newest_result_and_answers() {
+async fn a_refused_prompt_sheds_its_oldest_result_and_answers() {
     let model = Model::new([
         Scripted::Reply(reads(&[PAGE_A, PAGE_B])),
         Scripted::Refuse(ROOMY + 1_000),
@@ -120,11 +120,11 @@ async fn a_refused_prompt_sheds_its_newest_result_and_answers() {
     assert_eq!(requests.len(), 3);
     let answer = &requests[2];
     assert_eq!(results_mentioning(answer, SHED_RESULT).len(), 1);
+    assert!(results_mentioning(answer, &format!("Text of {PAGE_A}")).is_empty());
     assert_eq!(
-        results_mentioning(answer, &format!("Text of {PAGE_A}")).len(),
+        results_mentioning(answer, &format!("Text of {PAGE_B}")).len(),
         1
     );
-    assert!(results_mentioning(answer, &format!("Text of {PAGE_B}")).is_empty());
     assert!(
         last_text(answer).ends_with(WINDOW_FULL_INSTRUCTION),
         "{}",

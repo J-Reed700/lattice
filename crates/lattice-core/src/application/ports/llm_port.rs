@@ -412,13 +412,12 @@ impl SamplingOverride {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingMode {
-    /// Answer directly. Every request that can call tools stays here: Qwen
-    /// 3.5 9B writes its tool calls inside the thinking block, where the
-    /// tool-call grammar ends generation (llama.cpp #20837). A provider that
-    /// grades reasoning still applies an explicit `reasoning_effort` level.
+    /// Answer directly. A provider that grades reasoning still applies an
+    /// explicit `reasoning_effort` level.
     #[default]
     Off,
-    /// Think first. Only for requests that offer no callable tools.
+    /// Think first (including turn-scoped interleaved thinking across tool
+    /// rounds on models whose template supports it).
     On,
 }
 
@@ -426,15 +425,37 @@ pub enum ThinkingMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPolicy {
-    /// Each request's [`ThinkingMode`], held off while tools can be called.
+    /// Each request's [`ThinkingMode`], including interleaved thinking on tool
+    /// rounds when the request asks for it.
     #[default]
     PerRequest,
+    /// Each request's [`ThinkingMode`], held off while tools can be called.
+    /// Scoped narrowly for models whose tool-call grammar conflicts with
+    /// thinking blocks (notably Qwen 3.5 9B under llama.cpp #20837).
+    AnswerOnly,
     /// Every request thinks, tool rounds and utility calls included. For a
     /// model whose output breaks with thinking off: Laguna XS 2.1 repeats one
     /// special token until the output limit.
     AlwaysOn,
     /// No request thinks.
     AlwaysOff,
+}
+
+/// Whether `model_name` identifies legacy Qwen 3.5 9B, whose chat template
+/// writes tool calls inside the thinking block where llama.cpp's tool grammar
+/// ends generation (llama.cpp #20837). Newer and larger models (Qwen 3.5 27B,
+/// Qwen 3.6, Qwen 3.8, Glimmer 1.5, Flash-Next, etc.) support interleaved
+/// thinking across tool rounds and must NOT be throttled by this workaround.
+pub fn is_legacy_tool_thinking_bug_model(model_name: &str) -> bool {
+    let lower = model_name.to_ascii_lowercase();
+    let is_qwen35 =
+        lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5");
+    if !is_qwen35 {
+        return false;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == "9b")
 }
 
 impl ThinkingPolicy {
@@ -446,29 +467,40 @@ impl ThinkingPolicy {
         }
     }
 
-    /// The mode `request` is sent with. Per request, a round that can still
-    /// call tools never thinks: Qwen 3.5 9B writes its calls inside the
-    /// thinking block, where the tool-call grammar ends generation
-    /// (llama.cpp #20837).
+    /// The mode `request` is sent with under this policy.
     pub fn mode_for(self, request: &CompletionRequest) -> ThinkingMode {
         match self {
             Self::AlwaysOn => ThinkingMode::On,
             Self::AlwaysOff => ThinkingMode::Off,
-            Self::PerRequest
+            Self::PerRequest => request.thinking,
+            Self::AnswerOnly
                 if request.thinking == ThinkingMode::On && !request.may_call_tools() =>
             {
                 ThinkingMode::On
             }
-            Self::PerRequest => ThinkingMode::Off,
+            Self::AnswerOnly => ThinkingMode::Off,
+        }
+    }
+
+    /// The mode `request` is sent with for `model_name`, applying the narrow
+    /// [`Self::AnswerOnly`] workaround only to legacy Qwen 3.5 9B when the
+    /// policy is [`Self::PerRequest`].
+    pub fn mode_for_model(self, model_name: &str, request: &CompletionRequest) -> ThinkingMode {
+        if matches!(self, Self::PerRequest) && is_legacy_tool_thinking_bug_model(model_name) {
+            Self::AnswerOnly.mode_for(request)
+        } else {
+            self.mode_for(request)
         }
     }
 }
 
 impl ThinkingMode {
-    /// The mode for one answering round: thinking only when the user asked
-    /// for it and nothing in `request` can be called this round.
-    pub fn for_answer(answer_thinking: bool, request: &CompletionRequest) -> Self {
-        if answer_thinking && !request.may_call_tools() {
+    /// The mode for one turn round when the user enabled thinking. Modern
+    /// reasoning models use turn-scoped interleaved thinking across tool
+    /// rounds; legacy Qwen 3.5 9B is held off on tool rounds by
+    /// [`ThinkingPolicy::mode_for_model`].
+    pub fn for_answer(answer_thinking: bool, _request: &CompletionRequest) -> Self {
+        if answer_thinking {
             Self::On
         } else {
             Self::Off

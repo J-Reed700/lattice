@@ -716,10 +716,11 @@ async fn the_last_round_keeps_the_tools_and_forbids_calling_them() {
         .all(|request| request.thinking == ThinkingMode::Off));
 }
 
-/// A thinking answer gets no tools: with calls forbidden, a thinking model
-/// writes its call as text.
+/// A thinking answer keeps tools in the prompt with `tool_choice: none` so the
+/// KV prefix cache stays warm into the answering round, while interleaved
+/// thinking runs across tool rounds too.
 #[tokio::test]
-async fn a_thinking_answer_is_asked_for_without_tools() {
+async fn a_thinking_answer_keeps_tools_with_tool_choice_none() {
     let model = Model::new([
         search("s1", "bridge opening"),
         CompletionResponse::from_text("It opened in 1932 [1]."),
@@ -743,9 +744,17 @@ async fn a_thinking_answer_is_asked_for_without_tools() {
     assert_eq!(run.outcome.unwrap().response, "It opened in 1932 [1].");
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].thinking, ThinkingMode::Off, "a tool round");
-    assert!(requests[1].tools().is_empty());
-    assert_eq!(requests[1].tool_choice(), None);
+    assert_eq!(
+        requests[0].thinking,
+        ThinkingMode::On,
+        "interleaved thinking enabled on tool rounds"
+    );
+    assert_eq!(
+        json_of(&requests[1].tools()),
+        json_of(&requests[0].tools()),
+        "tools stay in prefix for KV-cache reuse"
+    );
+    assert_eq!(requests[1].tool_choice(), Some(ToolChoice::None));
     assert_eq!(requests[1].thinking, ThinkingMode::On);
     assert!(last_text(&requests[1]).ends_with(OUT_OF_ROUNDS_INSTRUCTION));
 }
@@ -1183,18 +1192,18 @@ async fn a_page_condensed_away_is_read_again_when_asked_for() {
     assert_eq!(reads, 2);
 }
 
-/// Notes that save nothing are refused, and the full-window ending is still
-/// there behind them. Rounds are left over, so the window is what ends it.
+/// Notes that save nothing are refused, and when the 2 recent un-maskable
+/// rounds fill the window, the full-window ending is still there behind them.
+/// Rounds are left over, so the window is what ends it.
 #[tokio::test]
 async fn when_condensing_saves_nothing_a_full_window_still_ends_the_research() {
     let web = Web::with_pages_of(30_000);
     let model = Model::keeping_everything([
-        // Each read takes half of what is left, at least the floor, so
-        // the window fills on the fourth.
-        reads(&[PAGE_A]),
-        reads(&[PAGE_B]),
-        reads(&[PAGE_C]),
-        reads(&[PAGE_D]),
+        // Two 2-page rounds fill the window while staying within the 2 recent
+        // rounds kept verbatim by ObservationMasker, so neither masking nor
+        // refused condensation frees room.
+        reads(&[PAGE_A, PAGE_B]),
+        reads(&[PAGE_C, PAGE_D]),
         CompletionResponse::from_text("It opened in 1932 [1]."),
     ]);
     let run = run(
@@ -1223,10 +1232,8 @@ async fn when_condensing_saves_nothing_a_full_window_still_ends_the_research() {
 async fn an_answer_cut_short_by_a_full_window_names_the_window() {
     let web = Web::with_pages_of(30_000);
     let model = Model::keeping_everything([
-        reads(&[PAGE_A]),
-        reads(&[PAGE_B]),
-        reads(&[PAGE_C]),
-        reads(&[PAGE_D]),
+        reads(&[PAGE_A, PAGE_B]),
+        reads(&[PAGE_C, PAGE_D]),
         CompletionResponse::from_text(
             "It opened in 1932 [1].\n<tool_call>\n<function=fetch_url_content>",
         ),
@@ -1244,6 +1251,44 @@ async fn an_answer_cut_short_by_a_full_window_names_the_window() {
     assert_eq!(
         run.outcome.unwrap().response,
         format!("It opened in 1932 [1].{WINDOW_FULL_NOTE}")
+    );
+}
+
+/// Discrete-watermark observation masking collapses aged tool results beyond
+/// the newest 2 rounds so a 4-round investigation stays inside its window
+/// without hitting `WindowFull`.
+#[tokio::test]
+async fn observation_masking_prevents_window_full_across_four_rounds() {
+    let web = Web::with_pages_of(30_000);
+    let model = Model::keeping_everything([
+        reads(&[PAGE_A]),
+        reads(&[PAGE_B]),
+        reads(&[PAGE_C]),
+        reads(&[PAGE_D]),
+        CompletionResponse::from_text("It opened in 1932 [1]."),
+    ]);
+    let run = run(
+        &model,
+        &web,
+        &[tool("fetch_url_content")],
+        ONE_PAGE_WINDOW,
+        10,
+        "observation-masking-four-rounds",
+    )
+    .await;
+
+    assert_eq!(run.outcome.unwrap().response, "It opened in 1932 [1].");
+    let requests = model.requests();
+    let last = requests.last().unwrap();
+    assert!(!last_text(last).contains(WINDOW_FULL_INSTRUCTION));
+    assert!(!last_text(last).contains(OUT_OF_ROUNDS_INSTRUCTION));
+    assert!(
+        !results_mentioning(last, "[Masked earlier result of fetch_url_content").is_empty(),
+        "older rounds should be masked into compact 1-line stubs"
+    );
+    assert!(
+        !results_mentioning(last, &format!("Text of {PAGE_D}")).is_empty(),
+        "the newest round stays verbatim"
     );
 }
 
