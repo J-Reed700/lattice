@@ -1,6 +1,6 @@
 //! USearch vector index adapter.
 //!
-//! A production-grade, SIMD-accelerated HNSW index with built-in persistence.
+//! SIMD-accelerated HNSW index with on-disk persistence.
 //! It implements core's `VectorSearchPort` and `SearchServiceTrait`; the
 //! search feature decides when to open, rebuild and certify it (see
 //! `features::search::engine::vector_search`).

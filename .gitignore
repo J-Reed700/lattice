@@ -5,7 +5,6 @@ __pycache__/
 *.so
 .Python
 build/
-!/scripts/build/
 develop-eggs/
 dist/
 /downloads/
@@ -84,13 +83,13 @@ models/
 # Local working notes and generated reports
 /.audit/
 /.claude/
+/AGENTS.md
 /lattice/
 /artifacts/
 /crashes/
 /archive/crashes/
 /docs/*_20??-??-??.md
 /scratchpad/
-/build-logs/
 /e2e-results/
 /playwright-report/
 /blob-report/

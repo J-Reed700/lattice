@@ -205,7 +205,7 @@ fn temp_path_for(path: &Path) -> PathBuf {
 }
 
 /// Ensure `path`'s parent directory exists before staging a temporary file.
-pub(super) fn ensure_parent_dir(path: &Path) -> Result<()> {
+fn ensure_parent_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
             AppError::FileStorage(format!(
@@ -220,7 +220,7 @@ pub(super) fn ensure_parent_dir(path: &Path) -> Result<()> {
 /// Fsync `file` (which must be open on `temp`), drop its handle, atomically
 /// rename `temp` over `target`, and sync `target`'s parent directory. Cleans up
 /// `temp` if any step fails.
-pub(super) fn sync_and_commit_temp(file: std::fs::File, temp: &Path, target: &Path) -> Result<()> {
+fn sync_and_commit_temp(file: std::fs::File, temp: &Path, target: &Path) -> Result<()> {
     if let Err(e) = file.sync_all() {
         drop(file);
         let _ = std::fs::remove_file(temp);

@@ -11,6 +11,10 @@ pub(super) use lattice_core::application::services::harness::loop_guard::{
 };
 use serde_json::Value;
 
+/// How many times one call may bring back the same result before a round
+/// made of nothing but such repeats ends the research.
+pub(super) const SAME_RESULT_LIMIT: usize = 3;
+
 /// One executed tool call and its observed outcome for [`StagnationGuard`].
 #[derive(Debug, Clone)]
 pub(super) struct RoundCallObservation {
@@ -42,8 +46,7 @@ impl StagnationGuard {
     }
 
     /// Notify the guard that earlier tool results were condensed into research
-    /// notes. Preserves error/empty streaks and decays prior call counts
-    /// gently instead of wiping state.
+    /// notes.
     pub(super) fn on_condensation(&mut self) {
         self.inner.on_condensation();
     }

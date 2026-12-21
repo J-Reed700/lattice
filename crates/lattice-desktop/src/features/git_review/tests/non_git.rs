@@ -584,7 +584,7 @@ async fn saved_lenses_crud_and_review_set_lens_persist() {
 fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
     let default_budget = plan::system_budget_chars(32_768, 4.0);
 
-    // Auto + Code preserves the battle-tested code prompts verbatim.
+    // Auto + Code preserves the default code prompts verbatim.
     assert_eq!(
         lens_prompts::pass_review_system(
             &ReviewLens::default(),
@@ -614,8 +614,8 @@ fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
     )
     .is_none());
 
-    // Auto + Mixed in a Git review (e.g. src/lib.rs + README.md) ALSO preserves
-    // the battle-tested code prompts verbatim.
+    // Auto + Mixed in a Git review (e.g. src/lib.rs + README.md) also preserves
+    // the default code prompts verbatim.
     assert_eq!(
         lens_prompts::pass_review_system(
             &ReviewLens::default(),

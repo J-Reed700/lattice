@@ -1,8 +1,4 @@
-/**
- * File Browser Type Definitions
- *
- * Comprehensive type system for the file browser feature
- */
+/** Types for the library file browser view. */
 
 import type { CustomCollectionDto, DocumentMetadataDto } from '../lib/bindings';
 

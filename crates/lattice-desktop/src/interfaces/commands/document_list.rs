@@ -1,35 +1,4 @@
-//! Document List Command
-//!
-//! Thin command controller for listing all indexed documents with metadata.
-//!
-//! # Commands
-//!
-//! - `list_all_documents` - Query all indexed documents from documents table
-//!
-//! # Database Schema
-//!
-//! Queries the `documents` table:
-//!
-//! ```sql
-//! CREATE TABLE documents (
-//!     id TEXT PRIMARY KEY,
-//!     file_name TEXT NOT NULL,
-//!     file_path TEXT NOT NULL,
-//!     file_type TEXT,
-//!     mime_type TEXT NOT NULL,
-//!     category TEXT NOT NULL,
-//!     language TEXT NOT NULL,
-//!     modified_at TEXT NOT NULL,
-//!     indexed_at TEXT NOT NULL,
-//!     word_count INTEGER NOT NULL DEFAULT 0,
-//!     -- ... other fields
-//! );
-//! ```
-//!
-//! # Architecture
-//!
-//! Pure delegation pattern - command delegates directly to DocumentRepository
-//! via RepositoryPort trait. No rate limiting or audit logging needed for read operations.
+//! Tauri command for listing indexed documents with metadata.
 
 use crate::features::stats::type_bucket::type_bucket;
 use crate::interfaces::di::Container;

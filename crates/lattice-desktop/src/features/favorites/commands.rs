@@ -1,39 +1,4 @@
-//! Favorites/Bookmarks Management Commands
-//!
-//! Thin command controllers for managing user's favorite documents following modern patterns.
-//! Provides persistent document bookmarking with idempotent operations,
-//! and efficient enum-based dispatch pattern.
-//!
-//! # Commands (5 total)
-//!
-//! - `favorite_operation` - Unified dispatcher (add/remove/getAll/check)
-//! - `add_favorite` - Add document to favorites
-//! - `remove_favorite` - Remove document from favorites
-//! - `get_favorites` - Retrieve all favorites with metadata
-//! - `is_favorite` - Check if document is favorited
-//!
-//! # Features
-//!
-//! - **Persistent Storage**: SQLite-backed favorites table
-//! - **Idempotent Operations**: Safe to add/remove multiple times
-//! - **Metadata Enrichment**: Favorites include document name, path, type, timestamp
-//! - **Order Preservation**: Favorites ordered by most recently added
-//!
-//! # Database Schema
-//!
-//! ```sql
-//! CREATE TABLE favorites (
-//!     id TEXT PRIMARY KEY,
-//!     document_id TEXT NOT NULL REFERENCES documents(id),
-//!     added_at TEXT NOT NULL DEFAULT (datetime('now')),
-//!     UNIQUE(document_id)
-//! );
-//! ```
-//!
-//! # Architecture
-//!
-//! Commands delegate directly to SQLite with internal helper functions for
-//! idempotent operations and data enrichment via document JOIN queries.
+//! Tauri commands for adding, removing, and querying favorited documents.
 
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::FavoritesRepositoryPort;

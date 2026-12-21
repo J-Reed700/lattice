@@ -1,34 +1,4 @@
-//! LLM Function Calling Commands
-//!
-//! Thin command controllers for LLM function calling operations following DDD pattern.
-//! Enables LLMs to call registered functions (search, web access, etc.) with comprehensive
-//! input validation and audit logging.
-//!
-//! # Commands (3 total)
-//!
-//! - `list_available_functions` - Get all registered tool definitions
-//! - `execute_function` - Execute LLM function call with security checks
-//! - `get_function_stats` - Get function registry usage statistics
-//!
-//! # Function Registry
-//!
-//! Available functions for LLM use:
-//! - **semantic_search**: Vector similarity search across documents
-//! - **get_document**: Retrieve specific document by ID
-//! - **list_documents**: List available documents
-//! - **web_search**: Search the web
-//! - **fetch_url_content**: Fetch content from URL
-//!
-//! # Security Features
-//!
-//! - **Input Validation**: Function names and arguments validated
-//! - **Audit Logging**: All executions logged with success/failure
-//!
-//! # Architecture
-//!
-//! Commands delegate to:
-//! - `FunctionRegistry` - Function metadata and tool definitions
-//! - `FunctionExecutor` - Function execution with validation
+//! Tauri commands for listing, executing, and inspecting LLM tool definitions.
 
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};

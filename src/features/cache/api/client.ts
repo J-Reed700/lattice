@@ -12,12 +12,7 @@ export const cacheApi = {
   clearSearchCache: async (): Promise<ApiResult<null>> =>
     apiCall('clear_search_cache'),
 
-  /**
-   * Clears all caches (search, embeddings, etc.).
-   * Comprehensive cache clear for troubleshooting or memory management.
-   *
-   * @returns Void on success
-   */
+  /** Clears all in-memory caches (search results, embeddings, etc.). */
   clearCache: async (): Promise<ApiResult<null>> =>
     apiCall('clear_cache'),
 

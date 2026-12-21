@@ -138,15 +138,7 @@ impl ApiError {
     }
 }
 
-/// Comprehensive error code enumeration for API responses.
-///
-/// These codes allow the frontend to handle errors programmatically without
-/// parsing error messages. Each code maps to a specific error category.
-///
-/// # Serialization
-///
-/// Error codes serialize to SCREAMING_SNAKE_CASE for consistency with typical
-/// API conventions.
+/// Machine-readable error codes for IPC responses (serialized as `SCREAMING_SNAKE_CASE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {

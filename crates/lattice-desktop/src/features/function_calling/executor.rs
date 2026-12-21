@@ -1,12 +1,4 @@
-//! Function executor service
-//!
-//! Routes and executes function calls from LLMs to appropriate handlers.
-//!
-//! # Architecture
-//!
-//! - **Router**: Routes function calls by name to handlers
-//! - **Security**: Rate limiting, input validation, audit logging
-//! - **Error Handling**: Comprehensive error handling with user-friendly messages
+//! Validates tool-call arguments against their JSON Schema and dispatches them to handlers.
 
 mod custom_tools;
 mod dispatch;

@@ -2,8 +2,8 @@
 //!
 //! Resolves [`ReviewLensKind::Auto`] via [`ReviewLens::effective_kind`] against
 //! the reviewed files' [`ContentKind`]:
-//! - `Code`: preserves the battle-tested code review prompt (`REVIEW_SYSTEM` /
-//!   `VERIFY_SYSTEM`) with zero regression for source-code reviews.
+//! - `Code`: uses the default code review prompt (`REVIEW_SYSTEM` /
+//!   `VERIFY_SYSTEM`) unchanged for source-code reviews.
 //! - `Editorial`: prose clarity, structure, argument strength, pacing,
 //!   conciseness, consistency, and tone.
 //! - `Research`: claims vs evidence, methodology rigor, unstated assumptions,

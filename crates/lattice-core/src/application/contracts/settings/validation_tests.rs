@@ -110,3 +110,62 @@ fn nan_float_settings_are_rejected() {
     assert!(llm_errors.iter().any(|m| m.contains("top_p")));
     assert!(llm_errors.iter().any(|m| m.contains("repeat_penalty")));
 }
+
+#[test]
+fn nan_single_hit_ratio_factor_is_rejected() {
+    let mut settings = SettingsDto::default();
+    settings
+        .search
+        .retrieval_tuning
+        .doc_support_single_hit_ratio_factor = f32::NAN;
+
+    let result = settings.validate();
+
+    assert!(!result.valid);
+    let search_errors = result.errors.get("search").expect("search errors");
+    assert!(search_errors
+        .iter()
+        .any(|m| m.contains("doc support ratio factors")));
+}
+
+#[test]
+fn infinite_float_settings_are_rejected() {
+    let mut repeat_penalty = SettingsDto::default();
+    repeat_penalty.llm.repeat_penalty = f32::INFINITY;
+    let repeat_result = repeat_penalty.validate();
+    assert!(!repeat_result.valid);
+    assert!(repeat_result
+        .errors
+        .get("llm")
+        .expect("llm errors")
+        .iter()
+        .any(|m| m.contains("repeat_penalty")));
+
+    let mut multi_hit = SettingsDto::default();
+    multi_hit
+        .search
+        .retrieval_tuning
+        .doc_support_multi_hit_ratio_factor = f32::INFINITY;
+    let multi_result = multi_hit.validate();
+    assert!(!multi_result.valid);
+    assert!(multi_result
+        .errors
+        .get("search")
+        .expect("search errors")
+        .iter()
+        .any(|m| m.contains("doc support ratio factors")));
+
+    let mut single_hit = SettingsDto::default();
+    single_hit
+        .search
+        .retrieval_tuning
+        .doc_support_single_hit_ratio_factor = f32::INFINITY;
+    let single_result = single_hit.validate();
+    assert!(!single_result.valid);
+    assert!(single_result
+        .errors
+        .get("search")
+        .expect("search errors")
+        .iter()
+        .any(|m| m.contains("doc support ratio factors")));
+}

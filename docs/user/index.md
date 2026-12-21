@@ -34,7 +34,7 @@ learning programs with flashcards.
 ## Getting Help
 
 1. Check the [FAQ](faq.md) and the [Troubleshooting](troubleshooting.md) guide.
-2. Look at **Settings > Logs**, which shows recent log messages you can search
+2. Look at **Settings → System → Logs**, which shows recent log messages you can search
    and filter by severity.
 3. Report a problem on [GitHub Issues](https://github.com/J-Reed700/lattice/issues)
    with your operating system, what you did, what happened, and any relevant

@@ -280,7 +280,6 @@ pub async fn latest_folder_baseline_files(
 
 /// Every file of the round numbered `sequence` (1-based) in `review`, in tree
 /// order; `None` when the review has no such round.
-#[allow(dead_code)]
 pub async fn snapshot_files_by_sequence(
     db: &Database,
     review: &ReviewId,
