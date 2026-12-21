@@ -283,7 +283,7 @@ export function ToolsTab() {
     <>
       <PageHeader
         title="Tools"
-        description="Add custom JSON HTTP endpoints that conversations can call alongside built-in search."
+        description="Add JSON HTTP endpoints that conversations can call alongside Lattice's own search."
         actions={
           <Button
             type="button"
@@ -505,7 +505,7 @@ export function ToolsTab() {
           })
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-4">
+        <div className="flex items-center justify-end gap-2 py-3">
           <Button
             type="button"
             variant="ghost"

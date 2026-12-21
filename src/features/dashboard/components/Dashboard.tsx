@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import {
+  ArrowRight,
   Bookmark,
   BookOpenCheck,
   Combine,
@@ -292,7 +293,10 @@ export const Dashboard = () => {
                       {truncate(todayEntry.lastMessagePreview, 240)}
                     </p>
                   ) : null}
-                  <div className="mt-3 text-xs font-semibold text-accent">Continue writing →</div>
+                  <div className="mt-3 flex items-center gap-1 text-xs font-semibold text-accent">
+                    Continue writing
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-fast group-hover:translate-x-0.5" strokeWidth={1.75} aria-hidden="true" />
+                  </div>
                 </button>
               ) : (
                 <div className="rounded-xl border border-border-subtle bg-surface p-1.5 shadow-sm">

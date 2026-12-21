@@ -108,7 +108,7 @@ export function LogsTab() {
     <>
       <PageHeader
         title="Logs"
-        meta="Local diagnostics · Latest 300 from each source"
+        description="Local diagnostics. The latest 300 entries from each source."
         actions={
           <>
             <Button

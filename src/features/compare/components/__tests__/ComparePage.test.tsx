@@ -118,7 +118,8 @@ describe('ComparePage', () => {
     });
     expect(screen.getByText('randomised controlled trial')).toBeInTheDocument();
     expect(screen.getByText('not stated')).toBeInTheDocument();
-    expect(screen.getByText('2 documents · 1 column')).toBeInTheDocument();
+    expect(screen.getByText('2 documents')).toBeInTheDocument();
+    expect(screen.getByText('1 column')).toBeInTheDocument();
   });
 
   it('re-running with the same columns asks again instead of doing nothing', async () => {

@@ -283,6 +283,8 @@ export const TreeView = ({
                 <CorpusRow
                   doc={row.doc}
                   indent={row.depth * INDENT_PX}
+                  // The folders above the row already say where a local file is.
+                  showLocation={Boolean(row.doc.web) || isContentAddressedImportPath(row.doc.filePath)}
                   isSelected={selectedDocumentIds.has(row.doc.id)}
                   selectionActive={selectionActive}
                   onClick={(event) => handleDocClick(row.doc, event)}

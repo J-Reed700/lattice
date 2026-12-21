@@ -310,7 +310,7 @@ describe('Learning Studio course generation persistence and rehydration', () => 
     await user.type(await screen.findByLabelText('Your goal'), 'Understand compilers');
     await user.click(screen.getByRole('button', { name: 'Create outline' }));
 
-    const backButton = screen.getByRole('button', { name: '← Back to programs' });
+    const backButton = screen.getByRole('button', { name: 'All programs' });
     expect(backButton).toBeEnabled();
     await user.click(backButton);
 
@@ -370,7 +370,7 @@ describe('Learning Studio course generation persistence and rehydration', () => 
     });
     await user.click(screen.getByRole('button', { name: 'Create outline' }));
 
-    await user.click(screen.getByRole('button', { name: '← Back to programs' }));
+    await user.click(screen.getByRole('button', { name: 'All programs' }));
     expect(
       await screen.findByRole('region', { name: 'Course generation in progress' }),
     ).toBeVisible();
@@ -485,7 +485,7 @@ describe('Learning Studio course generation persistence and rehydration', () => 
     });
 
     // Leave builder to library so builderFocused is false, then open /studio?builder=1 from global activity.
-    await user.click(screen.getByRole('button', { name: '← Back to programs' }));
+    await user.click(screen.getByRole('button', { name: 'All programs' }));
     expect(
       await screen.findByRole('region', { name: 'Course generation in progress' }),
     ).toBeVisible();

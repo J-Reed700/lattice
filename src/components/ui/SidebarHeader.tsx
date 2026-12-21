@@ -48,7 +48,7 @@ export function SidebarSearch({ value, onChange, placeholder, className }: Sideb
       placeholder={placeholder}
       aria-label={placeholder}
       className={cn(
-        'h-8 w-full rounded-lg border border-transparent bg-[hsl(var(--text-primary)/0.055)] px-2.5 text-ui text-text-primary placeholder:text-text-muted outline-hidden transition-[background-color,border-color,box-shadow] duration-fast hover:bg-[hsl(var(--text-primary)/0.08)] focus:border-accent/60 focus:bg-surface focus-visible:ring-2 focus-visible:ring-ring',
+        'h-8 w-full rounded-lg border border-border-subtle bg-surface px-2.5 text-ui text-text-primary placeholder:text-text-muted outline-hidden transition-[background-color,border-color,box-shadow] duration-fast hover:border-border-default focus:border-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
         className,
       )}
     />

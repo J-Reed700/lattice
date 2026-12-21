@@ -38,8 +38,10 @@ const PAGE_VARIANTS = {
 const PAGE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
 
 const PageLoading = () => (
-  <div className="flex h-full items-center justify-center">
-    <p className="text-sm text-text-muted">Loading…</p>
+  // Held back 200 ms: a page's chunk is on disk and usually beats it, and a
+  // word that flashes past reads as a glitch.
+  <div role="status" className="flex h-full items-center justify-center">
+    <p className="animate-in fade-in-0 fill-mode-backwards delay-200 duration-150 text-sm text-text-muted">Loading…</p>
   </div>
 );
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { Folder, FolderOpen, FolderTree } from 'lucide-react';
 
+import { Skeleton } from '@/components/Skeleton/Skeleton';
 import { Button, PageHeader } from '@/components/ui';
 import {
   CORPUS_PROVIDER,
@@ -9,7 +10,6 @@ import {
   useCorpusSourcesQuery,
   type CorpusSourceDto,
 } from '@/features/corpus';
-import { cn } from '@/lib/utils';
 
 import { YourFolders } from './ExplorerFolders';
 import { useExplorerFolders, type ExplorerFolder } from '../hooks/useExplorerFolders';
@@ -23,6 +23,28 @@ export interface ExplorerStartProps {
   onOpen: (_folder: Pick<ExplorerFolder, 'root' | 'name'>) => void;
 }
 
+/** Two folder cards' worth of placeholder, in the grid the real ones use. */
+function FolderCardsSkeleton() {
+  return (
+    <div role="status" aria-label="Loading your folders" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {[0, 1].map((card) => (
+        <div key={card} className="rounded-xl border border-border-subtle bg-surface p-4">
+          <div className="flex items-start gap-3">
+            <Skeleton width={36} height={36} className="shrink-0" />
+            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+              <Skeleton width="45%" height={14} />
+              <Skeleton width="70%" height={11} />
+            </div>
+          </div>
+          <div className="mt-3 border-t border-border-subtle pt-2.5">
+            <Skeleton width={110} height={20} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Explorer start screen: editorial PageHeader with a calm `--action` primary
  * "Choose a folder" CTA and a structured 2-column grid of indexed folder
@@ -32,8 +54,6 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
   const list = useExplorerFolders();
   const corpusSourcesQuery = useCorpusSourcesQuery();
   const hasFolders = (list.folders?.length ?? 0) > 0;
-  // Held back for the moment the list takes, so the page does not jump from
-  // one layout to the other.
   const loading = list.folders === null && list.error === null;
   const recent = list.folders?.find((folder) => folder.exists)?.root;
   const busy = opening !== null;
@@ -92,18 +112,13 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
   );
 
   const showLibrarySection = librarySources.length > 0 || hasLibraryWarning;
-  const hasAnySection = hasFolders || showLibrarySection;
 
   return (
     <div
       aria-busy={loading || undefined}
-      className={cn(
-        'flex flex-1 justify-center overflow-y-auto bg-bg px-6',
-        hasAnySection ? 'py-10' : 'items-center py-10',
-        loading && 'invisible'
-      )}
+      className="flex flex-1 justify-center overflow-y-auto bg-bg px-6 py-10"
     >
-      <div className={cn('w-full', hasAnySection ? 'max-w-[960px]' : 'max-w-[640px]')}>
+      <div className="w-full max-w-[960px]">
         <PageHeader
           title="Folder Explorer"
           description="Browse, preview, and chat inside a single folder of documents, notes, or code. Lattice stays inside the folder you pick."
@@ -119,7 +134,22 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
           }
         />
 
-        {!hasFolders && (
+        {loading && <FolderCardsSkeleton />}
+
+        {!loading && list.error && !hasFolders && (
+          <div role="alert" className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface px-4 py-3">
+            <p className="min-w-0 wrap-break-word text-sm text-danger-fg">Your folders couldn&apos;t be listed: {list.error}</p>
+            <button
+              type="button"
+              onClick={() => void list.reload()}
+              className="shrink-0 text-sm font-medium text-text-primary underline underline-offset-2 hover:opacity-80"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {!loading && !hasFolders && (
           <div className="rounded-xl border border-border-subtle bg-surface p-6">
             <div className="flex items-start gap-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
@@ -146,7 +176,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
 
         {showLibrarySection && (
           <section aria-labelledby="explorer-library-folders" className="mt-8">
-            <div className="flex items-baseline justify-between gap-3 px-0.5">
+            <div className="flex items-baseline justify-between gap-3">
               <h2
                 id="explorer-library-folders"
                 className="text-xxs font-medium uppercase tracking-[.08em] text-text-muted"
@@ -234,15 +264,9 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
         )}
 
         {hasFolders && (
-          <p className="mt-4 px-0.5 text-xs leading-5 text-text-muted">
+          <p className="mt-4 text-xs leading-5 text-text-muted">
             Each folder&apos;s index lives in Lattice&apos;s data, not in the folder. Delete index frees the space; the next open
             builds it again.
-          </p>
-        )}
-
-        {list.error && !hasFolders && (
-          <p role="alert" className="mt-6 text-xs text-danger-fg">
-            Your folders couldn&apos;t be listed: {list.error}
           </p>
         )}
       </div>

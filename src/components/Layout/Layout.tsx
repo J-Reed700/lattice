@@ -6,6 +6,7 @@ import {
   BookOpenCheck,
   Command,
   FileCheck2,
+  FilePlus2,
   FolderTree,
   Home,
   Layers3,
@@ -14,7 +15,6 @@ import {
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   Search,
   Settings,
 } from 'lucide-react';
@@ -88,7 +88,7 @@ const IMPORT_NAV: NavItem = {
   view: 'ingest',
   label: 'Import',
   shortcut: '⌘I',
-  icon: <Plus className={ICON_CLASS} strokeWidth={STROKE} />,
+  icon: <FilePlus2 className={ICON_CLASS} strokeWidth={STROKE} />,
 };
 
 const SETTINGS_NAV: NavItem = {
@@ -123,7 +123,7 @@ function NavButton({ item, isActive, onClick, compact }: NavButtonProps) {
           aria-label={item.label}
           aria-current={isActive ? 'page' : undefined}
           className={cn(
-            'group relative flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2.5 transition-colors duration-fast',
+            'group relative flex h-8 w-full shrink-0 items-center justify-center gap-2.5 rounded-lg px-2.5 transition-colors duration-fast',
             !compact && 'xl:justify-start',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
             isActive ? 'text-text-primary' : 'text-text-tertiary hover:text-text-primary',

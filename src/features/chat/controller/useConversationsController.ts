@@ -192,6 +192,7 @@ export function useConversationsController(): ConversationsState {
     queryClient, conversations, invalidateLists, addRequestedId, lifecycle,
   });
 
+  const conversationsUnavailable = conversationsQuery.isError && conversationsQuery.data === undefined;
   const queryError = conversationsQuery.error ?? spacesQuery.error ?? messagesQuery.error ?? bookmarksQuery.error;
   const [dismissedQueryError, setDismissedQueryError] = useState<unknown>(null);
   const visibleQueryError = queryError && queryError !== dismissedQueryError ? queryError : null;
@@ -212,6 +213,7 @@ export function useConversationsController(): ConversationsState {
     messageBookmarkMap,
     activeConversationId: ui.activeConversationId,
     isLoading: conversationsQuery.isLoading || messagesQuery.isLoading,
+    conversationsUnavailable,
     isLoadingBookmarks: bookmarksQuery.isLoading,
     inFlightGenerations: ui.inFlightGenerations,
     error: ui.error ?? visibleQueryError?.message ?? null,
@@ -268,6 +270,7 @@ export function useConversationsController(): ConversationsState {
   }), [
     addConversationWebSource, bookmarkMessage, bookmarksQuery.isLoading, cancelCompaction, cancelGeneration,
     clearVisibleError, compactConversation, continueInNewConversation, conversations, conversationsQuery.isLoading,
+    conversationsUnavailable,
     createConversation, deleteConversation, dismissFailedMessage, setConversationModelChoice,
     deleteMessage, documentSpaceMembershipsByDocumentId, linkedDocumentsByConversationId,
     loadConversationLinkedDocuments, loadConversationWebSources, loadConversations,

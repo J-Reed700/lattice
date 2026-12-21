@@ -249,7 +249,7 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
     <section className="studio-programs" aria-labelledby="studio-programs-title">
       <div className="studio-collection-heading">
         <h2 id="studio-programs-title">Your programs</h2>
-        <span>{programs?.length ?? 0} {programs?.length === 1 ? 'course' : 'courses'}</span>
+        {programs && !loading && !error && <span>{programs.length} {programs.length === 1 ? 'course' : 'courses'}</span>}
       </div>
       {loading ? <div role="status" aria-label="Loading your programs" className="studio-library-skeleton"><span className="sr-only">Loading your programs…</span>{[0, 1, 2].map((row) => <div key={row} className="studio-library-skeleton-row"><Skeleton width={40} height={50} /><div><Skeleton width={`${65 - row * 12}%`} height={16} /><Skeleton width="85%" height={11} className="mt-3" /><Skeleton width="40%" height={10} className="mt-2" /></div></div>)}</div>
         : error ? <div role="alert" className="studio-library-empty"><h3>Programs are unavailable</h3><p>{error}</p><Button variant="outline" type="button" onClick={onRetry}>Retry</Button></div>

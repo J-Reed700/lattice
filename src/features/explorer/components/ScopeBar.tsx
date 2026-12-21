@@ -63,10 +63,10 @@ export function ScopeBar({
       )}
       {onToggleTree && divider}
       <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted @max-xl:hidden" strokeWidth={1.75} aria-hidden="true" />
-      <p className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-ui" title={root.root}>
-        <span className="min-w-0 truncate font-medium text-text-primary @2xl:max-w-[16rem] @2xl:shrink-0">{root.name}</span>
+      <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-ui" title={root.root}>
+        <h1 className="min-w-0 truncate font-medium text-text-primary @2xl:max-w-[16rem] @2xl:shrink-0">{root.name}</h1>
         <span className="hidden min-w-0 flex-1 truncate text-xs text-text-muted @2xl:inline">{root.root}</span>
-      </p>
+      </div>
       {indexStatus && (
         <>
           <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />

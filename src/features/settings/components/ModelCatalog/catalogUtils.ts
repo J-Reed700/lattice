@@ -14,7 +14,7 @@ import { modelQuantization } from './quantization';
  * flush with the controls it follows and with the text it sits beside.
  */
 export const CATALOG_TEXT_BUTTON_CLASS =
-  'inline-flex h-8 shrink-0 items-center text-sm text-text-secondary transition-colors duration-fast hover:text-text-primary';
+  'inline-flex h-8 shrink-0 items-center text-sm font-medium text-accent underline-offset-2 transition-colors duration-fast hover:underline focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 /** "LLM" is the backend's word. The user's word is "Chat". */
 export const CATEGORY_LABELS: Record<ModelCategory, string> = {

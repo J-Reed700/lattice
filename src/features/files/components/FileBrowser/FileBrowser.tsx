@@ -67,7 +67,7 @@ import { NeighborhoodPanel } from '../Neighborhood';
 
 export function FileBrowser() {
   const api = useApi();
-  const { documents, filteredDocuments, refreshFiles, collections: customCollections, collectionsError, refreshCollections } = useLibraryDocumentsQuery();
+  const { documents, filteredDocuments, isLoading: isLoadingDocuments, error: documentsError, refreshFiles, collections: customCollections, collectionsError, refreshCollections } = useLibraryDocumentsQuery();
   const viewMode = useFileBrowserStore(state => state.viewMode);
   const setViewMode = useFileBrowserStore(state => state.setViewMode);
   const selectedDocumentIds = useFileBrowserStore(state => state.selectedDocumentIds);
@@ -224,8 +224,10 @@ export function FileBrowser() {
     hasRunThemes,
     handleFindThemes,
   } = useLibraryThemes({ documents, scope, setScope });
+  const documentsLoaded = documents.length > 0 || (!isLoadingDocuments && !documentsError);
   const { sourceCounts, identity, headerMeta, scopeName } = useLibraryReadout({
     documents,
+    documentsLoaded,
     customCollections,
     scope,
     filterBySource,
@@ -451,7 +453,7 @@ export function FileBrowser() {
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
             isContentSearchLoading={!isCorpusScope && isContentSearchLoading}
-            sourceCounts={sourceCounts}
+            sourceCounts={documentsLoaded ? sourceCounts : null}
             filterBySource={filterBySource}
             onFilterBySourceChange={setFilterBySource}
             sortField={sortField}

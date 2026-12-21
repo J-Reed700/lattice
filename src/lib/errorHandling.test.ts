@@ -21,13 +21,17 @@ describe('parseApiError', () => {
 
   it('wraps Tauri rejections and renderer exceptions as UNKNOWN', () => {
     expect(parseApiError('plugin search not found')).toEqual({ code: 'UNKNOWN', message: 'plugin search not found' });
-    const thrown = parseApiError(new Error('boom'));
-    expect(thrown).toMatchObject({ code: 'UNKNOWN', message: 'boom' });
-    expect(typeof thrown.details).toBe('string');
+    expect(parseApiError(new Error('boom'))).toEqual({ code: 'UNKNOWN', message: 'boom', details: null });
   });
 });
 
 describe('describeFailure', () => {
+  it('never shows a stack trace to the user', () => {
+    const details = parseApiError(new Error('boom'));
+    expect(describeFailure({ ok: false, error: details.message, details })).toBe('boom');
+    expect(learnerError(new Error('boom')).raw).toBe('boom');
+  });
+
   it('follows a generic message with the backend detail', () => {
     expect(describeFailure({
       ok: false,

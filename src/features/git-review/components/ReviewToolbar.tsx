@@ -46,6 +46,9 @@ export interface ReviewToolbarProps {
   onRefresh: () => void;
   /** The review was deleted from the menu: leave the page that showed it. */
   onDeleted: () => void;
+  /** The file list is beside the columns. In a narrow window the page may hold it back for the chat. */
+  fileListShown: boolean;
+  onToggleFileList: () => void;
   /** The chat column is shown. With `onToggleChat`, the toolbar has a button for it; without, none. */
   chatOpen?: boolean;
   onToggleChat?: () => void;
@@ -124,6 +127,8 @@ export function ReviewToolbar({
   refreshing,
   onRefresh,
   onDeleted,
+  fileListShown,
+  onToggleFileList,
   chatOpen = false,
   onToggleChat,
   onReviewWithAi,
@@ -141,8 +146,6 @@ export function ReviewToolbar({
   const drafts = useDiscussions(review.id, null, drafting);
   const acceptDrafts = useAcceptDrafts();
   const draftIds = draftIdsOf(drafts.data ?? []);
-  const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
-  const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
   const [peeking, setPeeking] = useState(false);
   const [reviewDialog, setReviewDialog] = useState<ReviewDialog | null>(null);
   const [presetDialog, setPresetDialog] = useState<PresetDialog | null>(null);
@@ -211,7 +214,7 @@ export function ReviewToolbar({
 
   const rowOne = (
     <div className="flex min-h-10 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1">
-      <IconButton label="File list" active={fileRailOpen} onClick={toggleFileRail}>
+      <IconButton label="File list" active={fileListShown} onClick={onToggleFileList}>
         <PanelLeft />
       </IconButton>
       {divider}
@@ -223,7 +226,7 @@ export function ReviewToolbar({
           >
             {baseName(review.root)}
           </span>
-          <span aria-hidden="true" className="shrink-0 text-text-disabled">
+          <span aria-hidden="true" className="shrink-0 text-text-muted">
             /
           </span>
           <ComparisonTrigger review={review} />
@@ -353,7 +356,8 @@ export function ReviewToolbar({
 
   const rowTwo = (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border-subtle px-3 py-1.5">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      {/* Room for Filter and Presets side by side: with less, the view controls take the next line. */}
+      <div className="flex min-w-44 flex-1 flex-wrap items-center gap-1.5">
         <FilterBar
           filter={filter}
           onChange={onFilterChange}
@@ -365,7 +369,7 @@ export function ReviewToolbar({
         {divider}
         <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
       </div>
-      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="shrink-0" />
+      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="max-w-full shrink-0" />
     </div>
   );
 

@@ -151,6 +151,8 @@ export function ReferenceList({
   const groups = useMemo(() => groupByDate(filteredItems), [filteredItems]);
 
   const isEmpty = !isLoading && filteredItems.length === 0;
+  // A list still loading, or one that failed with nothing to show, has no count yet.
+  const countKnown = filteredItems.length > 0 || (!isLoading && !listLoadFailed);
   const isFilteredEmpty =
     isEmpty && (query.trim() !== '' || originFilter !== 'all' || statusChip !== 'all');
 
@@ -247,7 +249,7 @@ export function ReferenceList({
       {/* Footer */}
       <div className="flex h-8 shrink-0 items-center justify-end border-t border-border-subtle px-4">
         <span className="text-xs text-text-muted">
-          {filteredItems.length} reference{filteredItems.length === 1 ? '' : 's'}
+          {countKnown && `${filteredItems.length} ${filteredItems.length === 1 ? 'reference' : 'references'}`}
         </span>
       </div>
     </aside>

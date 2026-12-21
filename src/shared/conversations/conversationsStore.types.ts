@@ -71,6 +71,8 @@ export interface ConversationsState {
   messageBookmarkMap: Map<string, ConversationMessageBookmark>;
   activeConversationId: string | null;
   isLoading: boolean;
+  /** The list could not be read and nothing is cached: an empty `conversations` then means unknown, not none. */
+  conversationsUnavailable: boolean;
   isLoadingBookmarks: boolean;
   inFlightGenerations: Map<string, string>;
   error: string | null;

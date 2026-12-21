@@ -108,7 +108,7 @@ export function ContinueLearningSection({
             <span className="block font-sans text-ui font-semibold tracking-[-0.015em] text-text-primary">
               Start a course in Studio
             </span>
-            <span className="mt-0.5 block truncate text-xs text-text-muted">
+            <span className="mt-0.5 block text-xs text-text-muted">
               Turn your documents and notes into structured lessons, practice, and recall.
             </span>
           </span>
@@ -162,7 +162,7 @@ export function ContinueLearningSection({
                           </span>
                         ) : null}
                         {primary.currentModuleTitle ? (
-                          <span aria-hidden="true" className="shrink-0 text-text-disabled">·</span>
+                          <span aria-hidden="true" className="shrink-0 text-text-muted">·</span>
                         ) : null}
                         <span className="min-w-0 max-w-full truncate font-semibold text-text-primary">
                           {primary.currentLessonTitle}

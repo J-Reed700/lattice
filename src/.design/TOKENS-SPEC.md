@@ -55,8 +55,8 @@ Four peer registers (`primary / secondary / tertiary / muted`) plus `disabled` a
 |---|---|---|---|---|
 | `--text-primary` | `36 18% 91%` | `#ece9e4` | **14.2:1** | Body, headings, primary content. AA+. |
 | `--text-secondary` | `35 9% 74%` | `#c3beb7` | **9.3:1** | Supporting copy, subheads, active metadata. AA+. |
-| `--text-tertiary` | `32 6% 58%` | `#9a948d` | **5.8:1** | Inline labels, captions, contextual descriptors. AA body. |
-| `--text-muted` | `32 5% 57%` | `#97928c` | 5.6:1 | Timestamps, hints, placeholder-ish info. Supplemental only, never load-bearing. |
+| `--text-tertiary` | `32 6% 59%` | `#9d9790` | **5.9:1** | Inline labels, captions, contextual descriptors. AA body. |
+| `--text-muted` | `32 5% 58%` | `#99948f` | 5.7:1 | Timestamps, hints, placeholder-ish info. Supplemental only, never load-bearing. |
 | `--text-disabled` | `30 5% 34%` | `#5b5752` | 2.4:1 | Disabled state only. Fails AA by design — never carries meaning. |
 
 Four peer registers because the app genuinely has four (see §11.2). The rule: each step is a visible jump, no fuzzy middle, and `muted` must not collapse into `tertiary`. As shipped the steps are **14.2 → 9.3 → 5.8 → 5.6 → 2.4**.
@@ -160,8 +160,8 @@ Ink at low alpha, so a hairline reads the same on every rung.
 |---|---|---|---|---|
 | `--text-primary` | `30 12% 10%` | `#1d1a16` | **16.2:1** | Body, headings. AA+. |
 | `--text-secondary` | `30 8% 26%` | `#48423d` | **9.2:1** | Subheads, active metadata. AA+. |
-| `--text-tertiary` | `30 6% 40%` | `#6c6660` | **5.3:1** | Captions, inline descriptors. AA body. |
-| `--text-muted` | `30 5% 41%` | `#6e6963` | 5.1:1 | Placeholder, dim timestamps. Supplemental. |
+| `--text-tertiary` | `30 6% 39%` | `#69635d` | **5.5:1** | Captions, inline descriptors. AA body. |
+| `--text-muted` | `30 5% 40%` | `#6b6661` | 5.3:1 | Placeholder, dim timestamps. Supplemental. |
 | `--text-disabled` | `30 6% 68%` | `#b2ada9` | 2.1:1 | Disabled only. |
 
 ### 2.4 Accent

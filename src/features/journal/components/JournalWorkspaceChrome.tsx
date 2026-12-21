@@ -1,5 +1,7 @@
 import { NotebookPen, PanelLeft, Plus } from 'lucide-react';
 
+import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { Skeleton } from '@/components/Skeleton/Skeleton';
 import { Button } from '@/components/ui';
 import type { Notice } from '@/features/journal/hooks/useJournalNotice';
 
@@ -21,7 +23,25 @@ export function JournalLoadError({ error, onRetry }: { error: string; onRetry: (
   );
 }
 
-/** First-run empty state (no journal in URL, auto-redirect in flight). */
+/** The workspace's outline while the journal list loads. */
+export function JournalLoading() {
+  return (
+    <div role="status" aria-label="Loading your journal" className="flex h-full w-full bg-bg">
+      <div className="hidden w-[264px] shrink-0 flex-col gap-4 border-r border-border-subtle bg-surface-sunken/70 px-4 py-4 sm:flex 2xl:w-[288px]">
+        <Skeleton width="55%" height={16} />
+        <Skeleton width="80%" height={12} count={4} />
+      </div>
+      <div className="min-w-0 flex-1 px-8 pt-20">
+        <div className="mx-auto max-w-[720px]">
+          <Skeleton width="38%" height={28} />
+          <Skeleton width="100%" height={14} count={3} className="mt-6" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** First-run empty state: the journal list has loaded and holds none. */
 export function JournalEmptyState({
   isCreatingJournal,
   onCreateJournal,
@@ -33,33 +53,23 @@ export function JournalEmptyState({
 }) {
   return (
     <div className="flex h-full items-center justify-center bg-bg p-6">
-      <div className="flex max-w-md flex-col items-center gap-4 text-center">
-        <NotebookPen
-          className="h-10 w-10 text-text-muted"
-          strokeWidth={1.5}
-        />
-        <h1 className="font-sans text-xl font-semibold tracking-[-0.02em] text-text-primary">
-          Start a journal.
-        </h1>
-        <p className="text-sm text-text-tertiary">
-          A journal is a notebook of your own thinking. Conversations attached to it
-          become entries you can return to.
-        </p>
-        <Button
-          type="button"
-          onClick={onCreateJournal}
-          disabled={isCreatingJournal}
-          className="gap-1.5"
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-          {isCreatingJournal ? 'Creating journal…' : 'New journal'}
-        </Button>
+      <EmptyState
+        icon={<NotebookPen strokeWidth={1.6} />}
+        title="Start a journal."
+        description="A journal is a notebook of your own thinking. Conversations attached to it become entries you can return to."
+        asPageHeading
+        action={{
+          label: isCreatingJournal ? 'Creating journal…' : 'New journal',
+          disabled: isCreatingJournal,
+          onClick: onCreateJournal,
+        }}
+      >
         {notice?.tone === 'error' && (
-          <p role="alert" className="max-w-sm text-sm text-danger-fg">
+          <p role="alert" className="mt-4 max-w-sm text-sm text-danger-fg">
             {notice.message}
           </p>
         )}
-      </div>
+      </EmptyState>
     </div>
   );
 }

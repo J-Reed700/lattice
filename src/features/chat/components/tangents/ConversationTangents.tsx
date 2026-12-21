@@ -91,13 +91,13 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
                   />
                 ) : (
                   <>
-                    <span
+                    <h1
                       onDoubleClick={() => setRenamingConversation(true)}
                       title={conversationTitle}
                       className="min-w-0 truncate text-ui font-medium text-text-primary"
                     >
                       {conversationTitle}
-                    </span>
+                    </h1>
                     <IconButton
                       label="Rename conversation"
                       onClick={() => setRenamingConversation(true)}

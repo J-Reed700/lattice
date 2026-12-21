@@ -55,6 +55,13 @@ export const usePaletteCommandsStore = create<PaletteCommandsState>((set, get) =
 
 export const DEFAULT_PALETTE_GROUP = 'Actions';
 
+/**
+ * Groups whose commands are offered on every screen rather than by the one in
+ * view. The palette lists them after New and Go to, so ⌘K then Enter never
+ * runs one.
+ */
+export const APP_WIDE_PALETTE_GROUPS: ReadonlySet<string> = new Set(['Learning', 'Vault']);
+
 /** Visible commands grouped by heading, in registration order. */
 export function selectPaletteGroups(state: Pick<PaletteCommandsState, 'commands'>): Array<{ heading: string; commands: PaletteCommand[] }> {
   const groups = new Map<string, PaletteCommand[]>();

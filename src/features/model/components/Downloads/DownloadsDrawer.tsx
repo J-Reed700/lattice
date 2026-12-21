@@ -173,7 +173,7 @@ export function DownloadsDrawer() {
 
               {inProgress.length > 1 && <OverallProgress entries={inProgress} />}
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
                 {sections.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center px-6 text-center">
                     <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-sunken text-text-tertiary">
@@ -185,7 +185,7 @@ export function DownloadsDrawer() {
                 ) : (
                   sections.map(({ id, title, entries }) => (
                     <section key={id} aria-label={title} className="pt-4">
-                      <h3 className="mb-1.5 flex items-baseline gap-1.5 px-1 text-xs font-medium text-text-secondary">
+                      <h3 className="mb-1.5 flex items-baseline gap-1.5 text-xs font-medium text-text-secondary">
                         {title}
                         <span className="font-normal tabular-nums text-text-tertiary">{entries.length}</span>
                       </h3>

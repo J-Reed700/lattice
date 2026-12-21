@@ -5,7 +5,7 @@
  * "Use an API key instead" swaps the cards for a cloud key form that sets the
  * chat and Learning model in one write, with no download.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu } from 'lucide-react';
@@ -91,6 +91,15 @@ export function ModelSetupModal({
     ? selected.downloadBytes + embeddingBytes
     : status?.total_estimated_size_bytes ?? 0;
 
+  // The choice of model is what the dialog opens for, so focus belongs on it.
+  // It arrives after the dialog does; until then the dialog itself holds focus.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const chosenRef = useRef<HTMLInputElement>(null);
+  const showsModels = open && !useKey && !loading && selected !== null;
+  useEffect(() => {
+    if (showsModels && document.activeElement === contentRef.current) chosenRef.current?.focus();
+  }, [showsModels]);
+
   const handleSkip = () => {
     onDismiss();
     onOpenChange(false);
@@ -168,7 +177,14 @@ export function ModelSetupModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-5 sm:max-w-[560px]">
+      <DialogContent
+        ref={contentRef}
+        className="flex max-h-[85vh] flex-col gap-5 sm:max-w-[560px]"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (chosenRef.current ?? contentRef.current)?.focus();
+        }}
+      >
         <DialogHeader className="shrink-0 space-y-2">
           <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent">
             <Cpu className="h-5 w-5" strokeWidth={1.6} />
@@ -200,9 +216,10 @@ export function ModelSetupModal({
                     )}
                   >
                     <input
+                      ref={checked ? chosenRef : undefined}
                       type="radio"
                       name="first-run-chat-model"
-                      className="mt-1 accent-[hsl(var(--accent))]"
+                      className="mt-1 accent-[hsl(var(--accent))] focus-visible:outline-hidden"
                       checked={checked}
                       onChange={() => setChosenId(entry.modelId)}
                     />
@@ -236,30 +253,31 @@ export function ModelSetupModal({
           )}
         </div>
 
-        <DialogFooter className="shrink-0 flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
-            <button
-              type="button"
-              onClick={() => setUseKey(true)}
-              className={FOOTER_LINK}
-            >
-              Use an API key instead
-            </button>
-            <button
-              type="button"
-              onClick={() => openSettingsTab('chat')}
-              className={FOOTER_LINK}
-            >
-              Connect local server
-            </button>
-            <button
-              type="button"
-              onClick={() => openSettingsTab('models')}
-              className={FOOTER_LINK}
-            >
-              See all models
-            </button>
-          </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+          <button
+            type="button"
+            onClick={() => setUseKey(true)}
+            className={FOOTER_LINK}
+          >
+            Use an API key instead
+          </button>
+          <button
+            type="button"
+            onClick={() => openSettingsTab('chat')}
+            className={FOOTER_LINK}
+          >
+            Connect local server
+          </button>
+          <button
+            type="button"
+            onClick={() => openSettingsTab('models')}
+            className={FOOTER_LINK}
+          >
+            See all models
+          </button>
+        </div>
+
+        <DialogFooter className="shrink-0 border-t border-border-subtle pt-4">
           <div className="flex items-center justify-end gap-2">
             {/* Skipping never depends on the status, so a re-read never blocks
                 it; only Install waits for the fresh recommendation. */}

@@ -67,6 +67,10 @@ import './zoom.css';
 
 /** The columns keep at least this much of the row, whatever the chat is dragged to. */
 const STRIP_MIN_PX = 480;
+/** The file list's own width, as `FileRail` draws it. */
+const FILE_RAIL_PX = 232;
+/** With the file list and the chat both open, a strip narrower than this shows no readable line of a diff. */
+const STRIP_READABLE_PX = 280;
 
 /** A sentence in the middle of the page, for a list that shows nothing. */
 function Notice({ children, action }: { children: ReactNode; action?: { label: string; onClick: () => void } }) {
@@ -128,6 +132,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const focusedPath = useReviewViewStore((state) => state.focusedPath);
   const setFocusedPath = useReviewViewStore((state) => state.setFocusedPath);
   const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
+  const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
   const resetSession = useReviewViewStore((state) => state.resetSession);
   const setSelection = useReviewViewStore((state) => state.setSelection);
   const cycleToolbar = useReviewViewStore((state) => state.cycleToolbar);
@@ -262,6 +267,14 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   });
   const [row, setRow] = useState<HTMLDivElement | null>(null);
   const rowWidth = useElementWidth(row);
+  // A small window has room for the diff and one column beside it. The chat, the later one opened, holds the file list
+  // back; asking for the list closes the chat. The reader's own choice is kept, so a wider window shows both again.
+  const crowded = Boolean(rowWidth) && chatOpen && !wideChat && rowWidth < FILE_RAIL_PX + MIN_CHAT_PX + STRIP_READABLE_PX;
+  const fileListShown = fileRailOpen && !crowded;
+  const toggleFileList = useCallback(() => {
+    if (crowded) setChatOpen(false);
+    if (!crowded || !fileRailOpen) toggleFileRail();
+  }, [crowded, fileRailOpen, setChatOpen, toggleFileRail]);
 
   // Opening a review opens its repository's folder index, so the chat can search the code by meaning.
   const index = useExplorerIndexCommands();
@@ -544,6 +557,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   return (
     <ReviewChatActionsContext.Provider value={chatActions}>
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
+        <h1 className="sr-only">{review.data.title}</h1>
         <ReviewToolbar
           review={review.data}
           list={list}
@@ -555,6 +569,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           refreshing={refreshing}
           onRefresh={refreshNow}
           onDeleted={leaveReview}
+          fileListShown={fileListShown}
+          onToggleFileList={toggleFileList}
           chatOpen={chatOpen}
           onToggleChat={toggleChat}
           onReviewWithAi={reviewWithAi}
@@ -576,7 +592,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           {/* Hidden, not unmounted, when chat is expanded so editors, drafts and scroll survive. */}
           <div className={wideChat ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
             {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
-            {fileRailOpen && (
+            {fileListShown && (
               <FileRail
                 reviewId={reviewId}
                 snapshotId={review.data.snapshot.id}

@@ -436,7 +436,7 @@ export function YourFolders({ list, opening, onOpen }: YourFoldersProps) {
 
   return (
     <section aria-labelledby="explorer-your-folders" className="mt-2">
-      <div className="flex items-baseline justify-between gap-3 px-0.5">
+      <div className="flex items-baseline justify-between gap-3">
         <h2 id="explorer-your-folders" className="text-xxs font-medium uppercase tracking-[.08em] text-text-muted">
           Your folders
         </h2>

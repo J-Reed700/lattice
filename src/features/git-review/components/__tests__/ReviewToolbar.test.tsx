@@ -40,6 +40,8 @@ function toolbar(over: Partial<ReviewToolbarProps> = {}, api: Api = {}) {
     refreshing: false,
     onRefresh: vi.fn(),
     onDeleted: vi.fn(),
+    fileListShown: true,
+    onToggleFileList: vi.fn(),
     ...over,
   };
   const user = userEvent.setup();

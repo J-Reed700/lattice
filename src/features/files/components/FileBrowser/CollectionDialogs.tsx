@@ -87,8 +87,10 @@ export function AddToCollectionDialog({ documentIds, onClose }: {
           </>
         ) : <p className="text-sm text-text-secondary">Create your first collection for these documents.</p>}
         <form onSubmit={event => { event.preventDefault(); void create(); }} className="space-y-3 border-t border-border-subtle pt-4">
-          <label htmlFor="new-collection-name" className="text-sm text-text-secondary">New collection</label>
-          <Input id="new-collection-name" placeholder="Collection name" value={name} onChange={event => { setName(event.target.value); setError(''); }} />
+          <div className="space-y-1.5">
+            <label htmlFor="new-collection-name" className="block text-sm text-text-secondary">New collection</label>
+            <Input id="new-collection-name" placeholder="Collection name" value={name} onChange={event => { setName(event.target.value); setError(''); }} />
+          </div>
           {error ? <p role="alert" className="text-sm text-danger-fg">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

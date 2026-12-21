@@ -144,21 +144,20 @@ export function Settings() {
         aria-label="Settings content"
       >
         <div
-          className={cn(
-            'settings-content mx-auto w-full px-8 pt-8 pb-16',
-            !isSearching && isWideContentTab ? 'max-w-[1060px]' : 'max-w-[760px]',
-          )}
+          className="settings-content mx-auto w-full max-w-[1060px] px-8 pt-8 pb-16"
         >
           {isSearching ? (
-            <SettingsSearchResults
-              query={trimmedQuery}
-              matches={searchMatches}
-              onClear={() => {
-                clearSearch();
-                searchInputRef.current?.focus();
-              }}
-              onSelectMatch={handleSelectMatch}
-            />
+            <div className="max-w-[696px]">
+              <SettingsSearchResults
+                query={trimmedQuery}
+                matches={searchMatches}
+                onClear={() => {
+                  clearSearch();
+                  searchInputRef.current?.focus();
+                }}
+                onSelectMatch={handleSelectMatch}
+              />
+            </div>
           ) : (
             <>
               {/* In-pane underline sub-tabs whenever a domain groups 2+ sub-sections */}
@@ -185,9 +184,12 @@ export function Settings() {
                 </div>
               ) : null}
 
-              <LlmSettingsProvider>
-                <ActiveTabComponent />
-              </LlmSettingsProvider>
+              {/* Every pane starts at the same left edge, so the tabs hold still. */}
+              <div className={cn(!isWideContentTab && 'max-w-[696px]')}>
+                <LlmSettingsProvider>
+                  <ActiveTabComponent />
+                </LlmSettingsProvider>
+              </div>
             </>
           )}
         </div>

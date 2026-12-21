@@ -21,8 +21,11 @@ export function useLibraryReadout({
   scope,
   filterBySource,
   themes,
+  documentsLoaded = true,
 }: {
   documents: DocumentMetadata[];
+  /** False until the document list has been read; the header then makes no claim about it. */
+  documentsLoaded?: boolean;
   customCollections: CustomCollection[];
   scope: LibraryScope;
   filterBySource: SourceFilter;
@@ -50,15 +53,19 @@ export function useLibraryReadout({
   // the whole library, so the numbers do not move while a facet is active.
   const identity = useCorpusIdentity(documents);
 
+  const foldersLoaded = indexedFoldersQuery.data !== undefined;
   const headerMeta = useMemo(
     () =>
-      [
-        plural(documents.length, 'document'),
-        `${sourceCounts.local.toLocaleString()} local`,
-        `${sourceCounts.web.toLocaleString()} web`,
-        plural(indexedFolders.length, 'folder'),
-      ].join(' · '),
-    [documents.length, indexedFolders.length, sourceCounts.local, sourceCounts.web]
+      documentsLoaded
+        ? [
+            plural(documents.length, 'document'),
+            `${sourceCounts.local.toLocaleString()} local`,
+            `${sourceCounts.web.toLocaleString()} web`,
+            ...(foldersLoaded ? [plural(indexedFolders.length, 'folder')] : []),
+          ].join(' · ')
+        // Holds the line's height, so the page does not move when the count lands.
+        : '\u00a0',
+    [documents.length, documentsLoaded, foldersLoaded, indexedFolders.length, sourceCounts.local, sourceCounts.web]
   );
 
   const scopeName = useMemo(() => {

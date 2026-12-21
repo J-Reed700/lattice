@@ -18,6 +18,7 @@ import {
   CollapsedJournalSidebar,
   JournalEmptyState,
   JournalLoadError,
+  JournalLoading,
   JournalNoticeToast,
 } from '@/features/journal/components/JournalWorkspaceChrome';
 import { useJournalPaletteCommands, useJournalShortcuts } from '@/features/journal/hooks/useJournalCommands';
@@ -249,6 +250,9 @@ export function JournalWorkspace() {
   }
 
   if (!requestedJournalSpaceId) {
+    // "Start a journal." is only true once the list has said there are none;
+    // before that, or while the redirect to an existing one is on its way, wait.
+    if (journalsQuery.data === undefined || allJournals.length > 0) return <JournalLoading />;
     return (
       <JournalEmptyState
         isCreatingJournal={isCreatingJournal}

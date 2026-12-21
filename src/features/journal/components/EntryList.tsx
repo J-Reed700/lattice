@@ -258,7 +258,7 @@ export function EntryList({
           <div className="flex h-8 items-center justify-between pl-4 pr-2">
             <h3 className="flex items-center gap-1.5 text-xs font-medium text-text-muted">
               <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-              Conversations{entries.length > 0 ? <span className="tabular-nums text-text-disabled">{entries.length}</span> : null}
+              Conversations{entries.length > 0 ? <span className="tabular-nums text-text-muted">{entries.length}</span> : null}
             </h3>
             <NewConversationButton onNewEntry={onNewEntry}>
               <IconButton label="Ask something in Chat, filed under this journal">
@@ -266,9 +266,12 @@ export function EntryList({
               </IconButton>
             </NewConversationButton>
           </div>
-          <p className="px-4 pb-2 text-xxs leading-snug text-text-muted">
-            Chats with your library, filed here. Pick one to read it beside your page.
-          </p>
+          {/* An empty list explains itself below. */}
+          {entries.length > 0 ? (
+            <p className="px-4 pb-2 text-xs leading-snug text-text-muted">
+              Chats with your library, filed here. Pick one to read it beside your page.
+            </p>
+          ) : null}
           {/* Finding tools only once there is something to find. */}
           {entries.length > 0 || search.trim() || filter !== 'all' ? (
             <div className="space-y-2 px-4 pb-1">

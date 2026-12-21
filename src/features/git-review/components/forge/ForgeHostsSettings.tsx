@@ -200,14 +200,13 @@ export function ForgeHostsSettings({ inDialog = false }: { inDialog?: boolean })
       <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface-sunken/70 px-3 py-2.5 text-xs leading-relaxed text-text-secondary">
         <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
         <p>
-          Connect a code host to review its {EVERY_NOUN_PLURAL} here: read the description, the conversation and every code thread,
-          and, when you choose, reply and submit a review. A token lets Lattice read them and, only when you publish, write your
-          comments. It stays in your keychain: never in the database, a prompt or a log. Nothing is sent to a host until you add it,
-          and then only for reviews you link to a change request on it.
+          A token lets Lattice read {EVERY_NOUN_PLURAL} and their threads and, only when you publish, write your comments. It stays
+          in your keychain: never in the database, a prompt or a log. Nothing is sent to a host until you add it, and then only for
+          reviews you link to a change request on it.
         </p>
       </div>
       {hosts.isError && (
-        <p role="alert" className="text-xs text-danger-fg">
+        <p role="alert" className="pb-3 text-xs text-danger-fg">
           The hosts couldn&apos;t be listed: {hosts.error.message}
         </p>
       )}
@@ -244,7 +243,7 @@ export function ForgeHostsSettings({ inDialog = false }: { inDialog?: boolean })
   }
 
   return (
-    <SettingsSection title="Code hosts" actions={addButton} className="mb-0">
+    <SettingsSection title="Hosts" actions={addButton} className="mb-0">
       {content}
     </SettingsSection>
   );

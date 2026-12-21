@@ -57,6 +57,12 @@ describe('ChatStarters', () => {
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   });
 
+  it('speaks of a single document in the singular', () => {
+    setData({ fingerprint: 'fp', generatedAt: '2026-09-06T00:00:00Z', documentCount: 1, starters: [] });
+    render(<ChatStarters onPick={vi.fn()} />);
+    expect(screen.getByText('Ask something about your document.')).toBeInTheDocument();
+  });
+
   it('never invents a question from an empty payload', () => {
     setData({
       fingerprint: 'fp',

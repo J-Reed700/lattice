@@ -80,6 +80,8 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A click leaves the ring off; the first key press after it says where the keyboard is.
+    setHasFocus(true);
     if (rows.length === 0) return;
     const index = focusedIndex < 0 ? 0 : focusedIndex;
     const row = rows[index];
@@ -128,7 +130,7 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
       tabIndex={0}
       aria-activedescendant={activeId}
       onKeyDown={onKeyDown}
-      onFocus={() => setHasFocus(true)}
+      onFocus={(event) => setHasFocus(event.currentTarget.matches(':focus-visible'))}
       onBlur={() => setHasFocus(false)}
       className="h-full overflow-y-auto py-1 outline-hidden"
     >
@@ -149,12 +151,12 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
             onClick={() => activate(row)}
             title={entry.ignored ? `${entry.path} (ignored)` : entry.path}
             className={cn(
-              'row-hover flex cursor-default items-center gap-1.5 pr-2 text-ui text-text-primary',
+              'row-hover mx-1 flex cursor-default items-center gap-1.5 rounded-md pr-1 text-ui text-text-primary',
               entry.ignored && 'opacity-50',
               entry.path === openPath && 'bg-surface font-medium shadow-xs ring-1 ring-inset ring-border-subtle',
-              hasFocus && index === focusedIndex && 'shadow-[inset_0_0_0_1px_hsl(var(--accent)/0.5)]',
+              hasFocus && index === focusedIndex && 'ring-1 ring-inset ring-ring',
             )}
-            style={{ height: ROW_HEIGHT, paddingLeft: 8 + row.depth * INDENT_PX }}
+            style={{ height: ROW_HEIGHT, paddingLeft: 4 + row.depth * INDENT_PX }}
           >
             {isDir ? (
               <>

@@ -29,7 +29,9 @@ export function ChatStarters({ onPick, spaceId = null }: ChatStartersProps) {
   // The delta line already says "Nothing indexed yet."
   if (data.documentCount === 0) return null;
 
-  const lead = `Ask something about your ${data.documentCount.toLocaleString()} documents.`;
+  const lead = data.documentCount === 1
+    ? 'Ask something about your document.'
+    : `Ask something about your ${data.documentCount.toLocaleString()} documents.`;
 
   if (data.starters.length === 0) {
     return <p className="text-sm text-[hsl(var(--text-muted))]">{lead}</p>;

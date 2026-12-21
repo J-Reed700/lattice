@@ -77,6 +77,15 @@ export function DiscussionWidget({
   const resolved = isResolved(discussion);
   const [first] = discussion.comments;
   const place = anchorLabel(discussion.anchor);
+  const lastComment = discussion.comments[discussion.comments.length - 1];
+  // Under a suggestion Reply shares the line with Apply, so the two ways to answer it are read together.
+  const replyBesideApply =
+    applyRoot !== null && !imported && !replying && lastComment !== undefined && canApplySuggestion(discussion, lastComment);
+  const replyButton = (
+    <button type="button" className={cn(LINK_BUTTON, !replyBesideApply && 'self-start')} onClick={() => setReplying(true)}>
+      Reply
+    </button>
+  );
 
   // Walked to by a key: the discussion takes focus, unless the reader is already working inside it.
   useEffect(() => {
@@ -163,7 +172,9 @@ export function DiscussionWidget({
                   <CommentItem reviewId={reviewId} discussion={discussion} comment={comment} />
                 )}
                 {applyRoot !== null && canApplySuggestion(discussion, comment) && (
-                  <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment} />
+                  <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment}>
+                    {replyBesideApply && comment === lastComment ? replyButton : null}
+                  </ApplySuggestion>
                 )}
               </div>
             ))}
@@ -197,10 +208,8 @@ export function DiscussionWidget({
                 setReplying(false);
               }}
             />
-          ) : (
-            <button type="button" className={cn(LINK_BUTTON, 'self-start')} onClick={() => setReplying(true)}>
-              Reply
-            </button>
+          ) : replyBesideApply ? null : (
+            replyButton
           )}
         </>
       )}

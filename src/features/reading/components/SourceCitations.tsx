@@ -171,7 +171,7 @@ export function SourceCitations({
       : `${groupedSources.length} source${groupedSources.length !== 1 ? 's' : ''}`;
 
   return (
-    <div className="mt-4">
+    <div className="mt-2">
       <button
         type="button"
         onClick={() => setIsExpanded((prev) => !prev)}

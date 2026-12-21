@@ -207,10 +207,7 @@ export function ReadAloudTab() {
                     return (
                       <div
                         key={option.id}
-                        className={cn(
-                          'flex items-center justify-between gap-4 border-b border-border-subtle py-2.5 transition-colors duration-fast',
-                          isSelected && 'bg-[hsl(var(--accent)/0.04)]',
-                        )}
+                        className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5 last:border-b-0"
                       >
                         <label
                           className={cn(

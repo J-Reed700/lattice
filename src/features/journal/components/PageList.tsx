@@ -70,7 +70,7 @@ export function PageList({
     <div className="shrink-0">
       <div className="flex h-8 items-center justify-between pl-4 pr-2">
         <h3 className="text-xs font-medium text-text-muted">
-          Pages{pages.length > 0 ? <span className="ml-1.5 tabular-nums text-text-disabled">{pages.length}</span> : null}
+          Pages{pages.length > 0 ? <span className="ml-1.5 tabular-nums text-text-muted">{pages.length}</span> : null}
         </h3>
         {showCreate ? (
           <IconButton label="New page" onClick={onNewPage}>

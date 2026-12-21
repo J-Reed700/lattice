@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { Bookmark } from 'lucide-react';
 
+import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { attachAnchoredOccurrences } from '@/features/reading/citations';
 import { SourceCitations } from '@/features/reading/components/SourceCitations';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -70,20 +71,13 @@ export function ReferenceReader({
   if (!bookmark) {
     return (
       <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
-        <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col items-center justify-center px-8 py-12">
-          <div className="w-full max-w-[420px] text-center">
-            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-surface-sunken text-text-secondary ring-1 ring-inset ring-border-subtle">
-              <Bookmark className="h-4 w-4" strokeWidth={1.65} />
-            </span>
-            <h1 className="mt-4 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">
-              Your reference shelf.
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-              Messages you bookmark in Chat and passages you save while reading
-              collect here.
-            </p>
-          </div>
-        </div>
+        <EmptyState
+          className="flex-1"
+          icon={<Bookmark strokeWidth={1.65} />}
+          title="Your reference shelf."
+          description="Messages you bookmark in Chat and passages you save while reading collect here."
+          asPageHeading
+        />
       </main>
     );
   }

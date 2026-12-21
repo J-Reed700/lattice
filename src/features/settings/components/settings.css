@@ -14,7 +14,7 @@
 .settings-workspace .settings-section-heading {
   align-items: flex-end;
   flex-wrap: wrap;
-  padding: 0 0.25rem 0.625rem 0.25rem;
+  padding: 0 0 0.625rem;
   border-radius: 0;
   background: transparent;
 }
@@ -47,7 +47,9 @@
   padding-block: 0.9rem;
 }
 
-.settings-workspace .settings-section-body > .settings-row:last-child {
+/* The card's own edge closes the last row, whether the row sits in it directly or in a group. */
+.settings-workspace .settings-section-body > .border-b:last-child,
+.settings-workspace .settings-section-body > :last-child > .settings-row:last-child {
   border-bottom: 0;
 }
 
@@ -191,6 +193,11 @@
     grid-template-columns: minmax(0, 1fr) minmax(12rem, 46%);
     align-items: center;
     gap: 1.5rem;
+  }
+
+  /* A switch needs its own width only; the rest of the row is the label's. */
+  .settings-workspace .settings-row:not(.settings-row-stacked):has(> .settings-row-control > [role='switch']:only-child) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .settings-workspace .settings-row:not(.settings-row-stacked) .settings-row-control {

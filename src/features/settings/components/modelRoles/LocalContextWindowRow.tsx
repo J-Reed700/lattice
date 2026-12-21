@@ -42,7 +42,7 @@ export function LocalContextWindowRow({ models }: { models: DownloadedModel[] })
   return (
     <SettingsRow
       label="Default context window"
-      hint="Unless you set a window here or in the model's settings, each model loads with the largest window that fits this machine's memory now, up to its maximum, the window it was trained for. A window you set that is too large for this machine fails to load and says how much it needed, and one larger than the model was trained for is stretched by rope scaling, which costs quality."
+      hint="Fitted, each model loads with the largest window this machine's memory allows, up to the one it was trained for. A window you set may be too large to load here, and one past the model's training costs quality."
       htmlFor="local-context-window"
     >
       <div className="flex flex-wrap items-center justify-end gap-3">

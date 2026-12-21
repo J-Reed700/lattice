@@ -121,7 +121,7 @@ export function SearchTab() {
         description="Shape how Lattice searches and ranks passages in your local library."
       />
 
-      <SettingsSection title="Retrieval">
+      <SettingsSection title="Search and ranking">
         <RerankerRow />
 
         <SettingsRow label="Corrective retry" htmlFor="search-corrective-retry">
@@ -142,7 +142,7 @@ export function SearchTab() {
 
         <SettingsRow
           label="Vector storage"
-          hint="Truncation needs a model trained for it (Qwen3 Embedding); it is ignored for models that are not"
+          hint="Shorter vectors need a model trained for them, such as Qwen3 Embedding. Other models keep full precision."
           htmlFor="search-vector-compression-mode"
         >
           <SettingsSelect

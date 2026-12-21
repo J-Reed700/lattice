@@ -81,6 +81,18 @@ describe('useConversationsController optimistic cleanup', () => {
     await waitFor(() => expect(renders).toBe(before));
   });
 
+  it('tells a list that failed from one that is empty, until a retry succeeds', async () => {
+    api.listConversationsExplorer.mockRejectedValueOnce(new Error('database is locked'));
+    const { result } = renderHook(() => useConversationsStore(selectAll), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.conversationsUnavailable).toBe(true));
+    expect(result.current.conversations).toEqual([]);
+
+    await act(async () => { await result.current.loadConversations(); });
+
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    expect(result.current.conversationsUnavailable).toBe(false);
+  });
+
   it('retains captured web text when loading citation metadata', async () => {
     const webSnapshot = {
       url: 'https://example.com/growing',

@@ -287,6 +287,7 @@ export const Message = memo(({
     const entries = Array.from(citationMap.entries()).sort(([a], [b]) => a - b);
     return (
       <CitationSourcesRow
+        className="mt-3"
         entries={entries.map(([num, source], position) => ({
           number: num,
           source,

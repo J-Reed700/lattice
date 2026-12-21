@@ -152,7 +152,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         }}
       >
         <List className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-        <span className="hidden md:inline">List</span>
+        <span className="@max-[52rem]:hidden">List</span>
       </PillButton>
       <PillButton
         label="Task list"
@@ -163,7 +163,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         }}
       >
         <CheckSquare className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="hidden md:inline">Task</span>
+        <span className="@max-[52rem]:hidden">Task</span>
       </PillButton>
       <PillButton
         label="Blockquote"
@@ -174,7 +174,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         }}
       >
         <Quote className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="hidden md:inline">Quote</span>
+        <span className="@max-[52rem]:hidden">Quote</span>
       </PillButton>
     </div>
   );

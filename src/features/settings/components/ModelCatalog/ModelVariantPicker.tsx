@@ -126,8 +126,8 @@ export function ModelVariantPicker({ model, selected, onSelect }: Props) {
                 placeholder="e.g. Q4_K_M, Q8, BF16"
               />
             </div>
-            <div className="w-44 shrink-0 space-y-1">
-              <label htmlFor={`${baseId}-order`} className="block text-xs font-medium text-text-secondary">
+            <div className="w-44 shrink-0">
+              <label htmlFor={`${baseId}-order`} className="mb-1.5 block text-xs font-medium text-text-secondary">
                 Order versions
               </label>
               <SettingsSelect
@@ -141,7 +141,7 @@ export function ModelVariantPicker({ model, selected, onSelect }: Props) {
           <p role="status" className="mb-2 text-xs text-text-muted">
             {files.length} of {variants.data?.length ?? 0} standalone versions
           </p>
-          <div role="group" aria-label="Model files" className="max-h-80 space-y-2 overflow-y-auto pr-1">
+          <div role="group" aria-label="Model files" className="-mx-1 -mr-2.5 max-h-80 space-y-2 overflow-y-auto px-1 py-0.5 [scrollbar-gutter:stable]">
             {files.map((file, index) => {
               const quantization = modelQuantization(file);
               const fit = shownFits[index];

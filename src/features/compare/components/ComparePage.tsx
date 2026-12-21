@@ -119,12 +119,8 @@ export function ComparePage() {
     });
   }, [navigate, quickCapture, table]);
 
-  const metaLine =
-    columns.length > 0
-      ? `${documentIds.length} ${documentIds.length === 1 ? 'document' : 'documents'} · ${
-          columns.length
-        } ${columns.length === 1 ? 'column' : 'columns'}`
-      : `${documentIds.length} ${documentIds.length === 1 ? 'document' : 'documents'}`;
+  // The column editor right below counts its own columns.
+  const metaLine = `${documentIds.length} ${documentIds.length === 1 ? 'document' : 'documents'}`;
 
   const body = (() => {
     if (documentIds.length < 2) {
@@ -196,6 +192,7 @@ export function ComparePage() {
             table ? (
               <Button
                 type="button"
+                variant="outline"
                 onClick={() => void saveToJournal()}
               >
                 <NotebookPen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

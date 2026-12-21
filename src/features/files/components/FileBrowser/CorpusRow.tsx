@@ -21,6 +21,8 @@ interface CorpusRowProps {
   onDelete?: () => void;
   /** Extra left padding, in px, used by the tree view for depth. */
   indent?: number;
+  /** Say which folder or site the document is in. Off where the list already shows it. */
+  showLocation?: boolean;
 }
 
 /**
@@ -40,10 +42,11 @@ export function CorpusRow({
   onRename,
   onDelete,
   indent = 0,
+  showLocation = true,
 }: CorpusRowProps) {
   const [isHovering, setIsHovering] = useState(false);
   const showCheckbox = selectionActive || isHovering || isSelected;
-  const sourceLocation = formatDisplayPath(doc.filePath);
+  const sourceLocation = showLocation ? formatDisplayPath(doc.filePath) : null;
   const detailsLine = [sourceLocation, metaLine(doc, { includeType: !nameShowsType(doc) })].filter(Boolean).join(' · ');
 
   return (
