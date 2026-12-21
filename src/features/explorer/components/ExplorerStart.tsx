@@ -106,7 +106,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
       <div className={cn('w-full', hasAnySection ? 'max-w-[960px]' : 'max-w-[640px]')}>
         <PageHeader
           title="Folder Explorer"
-          description="Browse, preview, and chat inside a single folder of documents, notes, or code. Lattice stays inside the folder you pick."
+          description="Browse, preview, and chat inside any local folder."
           actions={
             <Button
               type="button"
@@ -130,12 +130,10 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
                   Open a local folder workspace
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
-                  Explore documents, notes, research, or code right where they live. The Explorer and its chat stay
-                  inside the folder you pick.
+                  Browse documents, notes, or code right where they live.
                 </p>
                 <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-                  Lattice also indexes the folder so its chat can search it by meaning. The index lives in Lattice&apos;s data, not in
-                  the folder, and stays until you delete it.
+                  Folders are indexed in Lattice&apos;s app data (never inside your folder) for search and chat.
                 </p>
               </div>
             </div>
@@ -235,8 +233,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
 
         {hasFolders && (
           <p className="mt-4 px-0.5 text-xs leading-5 text-text-muted">
-            Each folder&apos;s index lives in Lattice&apos;s data, not in the folder. Delete index frees the space; the next open
-            builds it again.
+            Indexes live in Lattice&apos;s app data, not inside your folders.
           </p>
         )}
 

@@ -21,7 +21,7 @@ describe('LibraryDeleteDialogs', () => {
     const state = deletion({ pendingDeleteDoc: { id: 'd1', fileName: 'herbal.pdf' } });
     render(<LibraryDeleteDialogs deletion={state as never} />);
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(/Delete "herbal.pdf"\?/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Remove "herbal.pdf" from your library/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: /^Delete/ }));
     await waitFor(() => expect(state.executeDelete).toHaveBeenCalled());
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -31,7 +31,7 @@ describe('LibraryDeleteDialogs', () => {
   it('counts a bulk delete and stops it on cancel', async () => {
     const state = deletion({ pendingBulkDelete: { ids: ['a', 'b', 'c'], count: 3 } });
     render(<LibraryDeleteDialogs deletion={state as never} />);
-    expect(screen.getByText(/Delete 3 documents\?/)).toBeInTheDocument();
+    expect(screen.getByText(/Remove 3 documents from your library/)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
     await waitFor(() => expect(state.executeBulkDelete).toHaveBeenCalled());
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -42,6 +42,6 @@ describe('LibraryDeleteDialogs', () => {
   it('shows progress while deleting', () => {
     const state = deletion({ pendingBulkDelete: { ids: ['a', 'b'], count: 2 }, isDeleting: true, deleteProgress: 1 });
     render(<LibraryDeleteDialogs deletion={state as never} />);
-    expect(screen.getByText('Processed 1 of 2 documents. Cancel stops after the current document finishes.')).toBeInTheDocument();
+    expect(screen.getByText('Deleting 1 of 2 documents…')).toBeInTheDocument();
   });
 });

@@ -174,7 +174,7 @@ describe('EntryList', () => {
   it('asks which space to search when there are several', async () => {
     const user = userEvent.setup();
     const props = renderList({}, [space('general', 'General'), space('garden', 'Garden'), { ...space('old', 'Old'), isArchived: true }]);
-    await user.click(screen.getByRole('button', { name: 'Ask something in Chat, filed under this journal' }));
+    await user.click(screen.getByRole('button', { name: 'Start a chat in this journal' }));
     expect(await screen.findByText('Which documents should it search?')).toBeInTheDocument();
     expect(screen.queryByText('Old')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Garden/ }));

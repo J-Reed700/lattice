@@ -130,7 +130,7 @@ export const IngestHub: FC<IngestHubProps> = ({
       <div className="mx-auto w-full max-w-[820px] px-8 pt-8 pb-16">
         <PageHeader
           title="Import"
-          description="Bring web articles, PDFs, notes, and local files into your searchable library."
+          description="Add links, PDFs, notes, and local files to your library."
         />
 
         <Tabs

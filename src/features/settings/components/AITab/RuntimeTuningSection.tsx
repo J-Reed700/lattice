@@ -97,7 +97,7 @@ export function RuntimeTuningSection({
 
       <SettingsRow
         label="Presence penalty"
-        hint="Discourages repeating tokens that already appeared. Lower this value if responses drift or switch languages unexpectedly."
+        hint="Reduces repeated words. Lower if replies drift."
         htmlFor="tuning-presence-penalty"
       >
         <RangeStepperControl
@@ -116,7 +116,7 @@ export function RuntimeTuningSection({
 
       <SettingsRow
         label="Max tokens"
-        hint="For on-device models and self-hosted servers. Cloud models use their provider limit unless overridden under Configure in Settings → Models & Roles."
+        hint="Applies to local and self-hosted models."
         htmlFor="tuning-max-tokens"
       >
         <SettingsNumberField
@@ -138,7 +138,7 @@ export function RuntimeTuningSection({
 
       <SettingsRow
         label="Stall timeout"
-        hint="Seconds a response may go silent before it's treated as dead. This does not limit how long an answer may take."
+        hint="Seconds of silence before cancelling a stalled reply."
         htmlFor="tuning-timeout"
       >
         <SettingsNumberField

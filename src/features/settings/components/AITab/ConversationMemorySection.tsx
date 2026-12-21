@@ -19,8 +19,8 @@ export function ConversationMemorySection({
     if (ok) {
       toast.success(enabled ? 'Conversation memory on' : 'Conversation memory off', {
         message: enabled
-          ? 'New messages will be scanned for requirements, each kept with its source quotation.'
-          : 'Nothing new will be recorded, and nothing recorded is added to prompts.',
+          ? 'Key facts and preferences will be remembered in replies.'
+          : 'Saved items won’t be used in replies.',
       });
     }
   };
@@ -29,7 +29,7 @@ export function ConversationMemorySection({
     <SettingsSection title="Memory">
       <SettingsRow
         label="Remember requirements in a conversation"
-        hint="Records constraints, decisions, and goals with the quotation they came from, and adds active requirements to each prompt."
+        hint="Saves key constraints, decisions, and goals for future replies."
       >
         <Switch
           className={SWITCH_CLASS}

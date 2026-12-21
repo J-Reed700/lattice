@@ -90,7 +90,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
       <SettingsSection title="Thinking">
         <SettingsRow
           label="Think before answering"
-          hint="Allow reasoning models to think before writing final answers. Tool-calling rounds skip thinking so structured tool calls are emitted reliably. Thinking answers use the sampling profile below."
+          hint="Let reasoning models think before replying."
         >
           <Switch
             className={SWITCH_CLASS}
@@ -102,7 +102,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
 
         <SettingsRow
           label="Thinking for every request"
-          hint="Auto enables thinking on direct answer turns and respects models whose reasoning cannot be disabled. Always on and Always off override every request, including tool rounds."
+          hint="Auto applies to direct answers; On and Off override every request."
         >
           <Tabs
             id="thinking-override"
@@ -161,7 +161,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
       <SettingsSection title="Speculative decoding">
         <SettingsRow
           label="Draft with the model's MTP head (experimental)"
-          hint="Drafts several tokens a step with a multi-token-prediction head, which only MTP builds of a model carry; other models are unaffected. The local server then answers one request at a time. Takes effect the next time the model loads."
+          hint="Speeds up MTP-capable models. Applies on next model load."
         >
           <Switch
             className={SWITCH_CLASS}

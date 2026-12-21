@@ -256,7 +256,7 @@ describe('SelfHostedServerSection', () => {
 
     // Does not render an editable Model input that could overwrite `gpt-4o`
     expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
-    expect(screen.getByText(/Managed by your active cloud provider \(openai\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Cloud provider \(openai\) is active/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Server URL'), {
       target: { value: 'http://nas.local:11434' },

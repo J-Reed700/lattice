@@ -179,8 +179,7 @@ export function ComparePage() {
       <>
         <CompareTable table={table} onOpenCitation={openCitation} />
         <p className="mt-4 text-xs text-text-muted">
-          Filled by {table.modelName}. Cells say “not stated” when the document doesn’t
-          answer.
+          Filled by {table.modelName}.
         </p>
       </>
     );
