@@ -135,13 +135,16 @@ pub(super) fn execute(
     })
 }
 
+/// `timed_out` means the deadline stopped code that was still running, so it
+/// outranks a module that settled first and left a job spinning. A run that
+/// merely ended after the deadline is not a timeout.
 fn classify_status(cancelled: bool, timed_out: bool, succeeded: bool) -> LearningLabRunStatus {
     if cancelled {
         LearningLabRunStatus::Cancelled
-    } else if succeeded {
-        LearningLabRunStatus::Passed
     } else if timed_out {
         LearningLabRunStatus::TimedOut
+    } else if succeeded {
+        LearningLabRunStatus::Passed
     } else {
         LearningLabRunStatus::Failed
     }
@@ -283,14 +286,14 @@ mod tests {
     }
 
     #[test]
-    fn completed_evaluation_is_not_misclassified_as_timed_out() {
+    fn only_an_interrupted_run_is_classified_as_timed_out() {
         assert_eq!(
             classify_status(false, false, true),
             LearningLabRunStatus::Passed
         );
         assert_eq!(
             classify_status(false, true, true),
-            LearningLabRunStatus::Passed
+            LearningLabRunStatus::TimedOut
         );
         assert_eq!(
             classify_status(false, true, false),

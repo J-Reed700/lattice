@@ -162,10 +162,7 @@ fn unnewlined_output_before_nonce_parses_cases_and_redacts_without_blank_lines()
         Some("ValueError: secret"),
     );
     let truncated_hidden = format!("{NONCE}{{\"caseId\":\"floats\",\"error\":\"leaked");
-    let stdout = format!(
-        "partial{}next\n{truncated_hidden}",
-        hidden_frame
-    );
+    let stdout = format!("partial{}next\n{truncated_hidden}", hidden_frame);
     let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     assert_eq!(results[2].status, CaseStatus::Error);
     assert_eq!(results[2].error.as_deref(), Some("ValueError: secret"));
@@ -184,7 +181,10 @@ fn harness_line_containing_nonce_inside_json_value_still_parses() {
     let stdout = format!("raw{frame}");
     let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     assert_eq!(results[0].status, CaseStatus::Failed);
-    assert_eq!(results[0].actual.as_deref(), Some(format!("'{NONCE}'").as_str()));
+    assert_eq!(
+        results[0].actual.as_deref(),
+        Some(format!("'{NONCE}'").as_str())
+    );
     assert_eq!(harness.program_output(&stdout, NONCE), "raw");
 }
 
@@ -861,8 +861,8 @@ mod real_python {
     }
 
     #[tokio::test]
-    async fn unordered_compare_checks_container_type_and_canonicalizes_nested_dicts() -> Result<()>
-    {
+    async fn unordered_compare_tells_text_and_dicts_from_collections_and_looks_inside_nested_dicts(
+    ) -> Result<()> {
         let code = "def add(a, b):\n    return a\n";
         let cases = vec![
             ProblemCase {
@@ -899,16 +899,39 @@ mod real_python {
             [
                 CaseStatus::Failed,
                 CaseStatus::Failed,
-                CaseStatus::Failed,
+                CaseStatus::Passed,
                 CaseStatus::Passed,
             ]
         );
         Ok(())
     }
 
+    /// Problems saved before `canonical` looked inside nested dicts keep the
+    /// digest they were proved with; a right answer must still match it.
+    #[tokio::test]
+    async fn a_digest_saved_by_an_older_harness_still_passes() -> Result<()> {
+        // sha256 of repr(sorted(map(repr, [{'b': 1, 'a': 2}, (3, 1)])))
+        let saved = "57f303d20553929e4329b9096679b326fc419d2e752c9829032f8ed9dbf41ead";
+        let code = "def add(a, b):\n    return [(3, 1), {'b': 1, 'a': 2}]\n";
+        let old = ProblemCase {
+            compare: CaseCompare::Unordered,
+            digest: Some(saved.into()),
+            ..case("old", ["1", "2"], None, true)
+        };
+        let (_, results) = run(code, std::slice::from_ref(&old)).await?;
+        assert_eq!(results[0].status, CaseStatus::Passed);
+
+        let wrong = "def add(a, b):\n    return [(3, 1), {'b': 1, 'a': 9}]\n";
+        let (_, results) = run(wrong, &[old]).await?;
+        assert_eq!(results[0].status, CaseStatus::Failed);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn verbose_output_is_capped_so_later_cases_still_run_and_report() -> Result<()> {
-        let code = "print('I' * 40000)\n\ndef add(a, b):\n    print('P' * 40000)\n    if a == 1:\n        return 'R' * 40000\n    return a + b\n";
+        // Each é takes two bytes printed and six in a report, so counting
+        // characters would still overflow what the runner keeps.
+        let code = "print('é' * 300000)\n\ndef add(a, b):\n    print('é' * 300000)\n    if a == 1:\n        return 'é' * 300000\n    return a + b\n";
         let cases = vec![
             case("huge", ["1", "0"], Some("'expected'"), false),
             case("after", ["2", "3"], Some("5"), false),
