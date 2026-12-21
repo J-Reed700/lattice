@@ -915,7 +915,7 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
     .execute(&spoke_pool)
     .await
     .unwrap();
-    spoke_store::record_forwarded_memory(&spoke_db, "local_orig", "op_fwd_1", None)
+    spoke_store::record_forwarded_memory(&spoke_db, "local_orig", "op_fwd_1", None, None)
         .await
         .unwrap();
 

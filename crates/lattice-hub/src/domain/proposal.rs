@@ -329,6 +329,23 @@ pub struct QueueReceipt {
     pub already_existed: bool,
 }
 
+/// Result returned by [`crate::ports::ReviewQueue::withdraw`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawReceipt {
+    /// Identifier of the targeted proposal.
+    pub proposal_id: ProposalId,
+    /// Proposal state after the withdraw attempt (`rejected` if withdrawn or
+    /// already rejected, `accepted` if the owner already accepted it).
+    pub state: ProposalState,
+    /// `true` only when this call transitioned a `pending` proposal to `rejected`.
+    pub withdrawn: bool,
+    /// When `state == ProposalState::Accepted`, the hub memory ID created by
+    /// accepting the proposal (if still present), allowing the spoke to follow
+    /// up with `revise`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_id: Option<MemoryId>,
+}
+
 /// Reason a proposal was queued for owner review instead of auto-applied (§7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

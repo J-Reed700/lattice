@@ -981,13 +981,15 @@ mod tests {
         fs::write(&fresh_tmp, b"in-flight").await.unwrap();
         fs::write(&normal_file, b"keep").await.unwrap();
 
-        let stale_file = std::fs::File::open(&stale_tmp).unwrap();
-        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        use std::fs::OpenOptions;
+        use std::time::{Duration, SystemTime};
+        let past = SystemTime::now() - Duration::from_secs(60);
+        let stale_file = OpenOptions::new().write(true).open(&stale_tmp).unwrap();
         stale_file.set_modified(past).unwrap();
         drop(stale_file);
 
         let removed = storage
-            .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
+            .sweep_stale_tmp_files(Duration::from_secs(10))
             .await
             .unwrap();
         assert_eq!(removed, 1);

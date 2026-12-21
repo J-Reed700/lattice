@@ -9,9 +9,9 @@ use crate::domain::{
     AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest,
     Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
     ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
-    PassageQuery, Principal, ProposalReceipt, ProposeRequest, RecallQuery, ReviseRequest,
-    SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector, DEFAULT_REQUEST_TIMEOUT,
-    DEFAULT_UPLOAD_TIMEOUT,
+    PassageQuery, Principal, ProposalId, ProposalReceipt, ProposeRequest, RecallQuery,
+    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector, WithdrawReceipt,
+    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
 use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync};
 use crate::ports::{
@@ -409,6 +409,29 @@ impl Hub {
                     id_gen,
                 );
                 use_case.run(permit, req).await
+            },
+        )
+        .await
+    }
+
+    /// Atomically withdraws a pending proposal owned by `who`, or reports its
+    /// already-decided state (and resulting `memory_id` when accepted) so a
+    /// spoke can immediately follow up with `revise`.
+    pub async fn withdraw_proposal(
+        &self,
+        who: &Principal,
+        proposal_id: ProposalId,
+    ) -> HubResult<WithdrawReceipt> {
+        let wanted = VaultSelector::all();
+        let wiring = self.memory_write.clone();
+        self.guarded_with_timeout::<Propose, _, _>(
+            who,
+            &wanted,
+            "withdraw_proposal",
+            self.settings.request_timeout,
+            move |permit| async move {
+                let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
+                wiring.queue.withdraw(permit.client(), &proposal_id).await
             },
         )
         .await

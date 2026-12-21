@@ -33,6 +33,8 @@ mod pull_sync_tests;
 #[cfg(test)]
 mod round2_tests;
 #[cfg(test)]
+mod round3_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod uplink_tests;

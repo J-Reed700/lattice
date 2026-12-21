@@ -25,9 +25,10 @@ pub const DEFAULT_MEMORY_SYNC_LIMIT: usize = 50;
 
 /// Maximum memory sync entries per page.
 ///
-/// Bound dictated by a 4 MiB HTTP response payload budget (200 entries × up to
-/// 8 KiB statement + JSON metadata stays safely under 4 MiB); callers paginate
-/// deterministically using [`Cursor`].
+/// Bound dictated by the HTTP memory-sync response payload budget (combined
+/// with the server's 2 MiB soft cumulative statement-byte page cap under the
+/// spoke's 16 MiB response limit); callers paginate deterministically using
+/// [`Cursor`].
 pub const MAX_MEMORY_SYNC_LIMIT: usize = 200;
 
 /// Vault metadata attached to a [`ManifestEntry`].
@@ -117,20 +118,6 @@ impl ManifestQuery {
         }
         Ok(())
     }
-}
-
-/// Metadata-only streaming read handle returned by [`crate::ports::BlobReader::open_blob`].
-///
-/// The transport byte stream lives in [`crate::ports::BlobDownload`] so
-/// `domain/` stays free of `tokio::io::AsyncRead`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BlobDescriptor {
-    /// Verified SHA-256 content digest.
-    pub sha256: ContentDigest,
-    /// Total byte length of the blob.
-    pub size_bytes: u64,
-    /// Optional MIME type from the referencing library document.
-    pub mime_type: Option<String>,
 }
 
 /// Lifecycle status emitted in the explicit memory sync feed so spokes apply

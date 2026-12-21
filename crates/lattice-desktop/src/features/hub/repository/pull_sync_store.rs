@@ -74,6 +74,7 @@ pub struct PullSyncState {
     pub memories_synced: u64,
     pub memories_deduped: u64,
     pub last_error: Option<String>,
+    pub last_scope_fingerprint: Option<String>,
 }
 
 /// Counts produced by reconciling one memory recall page.
@@ -117,7 +118,8 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
     let row = sqlx::query(
         "SELECT hub_url, hub_instance_id, state, doc_cursor, docs_complete, \
                 memory_cursor, memories_complete, disconnect_on_complete, \
-                docs_synced, docs_deduped, memories_synced, memories_deduped, last_error \
+                docs_synced, docs_deduped, memories_synced, memories_deduped, \
+                last_error, last_scope_fingerprint \
          FROM hub_pull_sync_state WHERE id = 1",
     )
     .fetch_optional(&mut *read)
@@ -142,6 +144,7 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
             memories_synced: 0,
             memories_deduped: 0,
             last_error: None,
+            last_scope_fingerprint: None,
         });
     };
 
@@ -159,6 +162,7 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
         memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
         memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
         last_error: row.get("last_error"),
+        last_scope_fingerprint: row.get("last_scope_fingerprint"),
     })
 }
 
@@ -178,7 +182,8 @@ pub async fn begin_or_resume_sync(
     let existing = sqlx::query(
         "SELECT hub_url, hub_instance_id, state, doc_cursor, docs_complete, \
                 memory_cursor, memories_complete, disconnect_on_complete, \
-                docs_synced, docs_deduped, memories_synced, memories_deduped \
+                docs_synced, docs_deduped, memories_synced, memories_deduped, \
+                last_scope_fingerprint \
          FROM hub_pull_sync_state WHERE id = 1",
     )
     .fetch_optional(&mut *tx)
@@ -196,6 +201,7 @@ pub async fn begin_or_resume_sync(
         let is_resume = matches!(prev_state.as_str(), "running" | "failed");
         let doc_cursor: Option<String> = row.get("doc_cursor");
         let memory_cursor: Option<String> = row.get("memory_cursor");
+        let last_scope_fingerprint: Option<String> = row.get("last_scope_fingerprint");
 
         // Resume interrupted passes in place; for completed passes on the same
         // hub, keep both cursors as incremental watermarks and re-open both phases
@@ -257,6 +263,7 @@ pub async fn begin_or_resume_sync(
             memories_synced,
             memories_deduped,
             last_error: None,
+            last_scope_fingerprint,
         }
     } else {
         sqlx::query(
@@ -267,7 +274,8 @@ pub async fn begin_or_resume_sync(
                  disconnect_on_complete = ?, \
                  docs_synced = 0, docs_deduped = 0, \
                  memories_synced = 0, memories_deduped = 0, \
-                 last_error = NULL, started_at = ?, updated_at = ?, completed_at = NULL \
+                 last_error = NULL, last_scope_fingerprint = NULL, \
+                 started_at = ?, updated_at = ?, completed_at = NULL \
              WHERE id = 1",
         )
         .bind(hub_url)
@@ -292,6 +300,7 @@ pub async fn begin_or_resume_sync(
             memories_synced: 0,
             memories_deduped: 0,
             last_error: None,
+            last_scope_fingerprint: None,
         }
     };
 
@@ -446,7 +455,7 @@ pub async fn reconcile_existing_document_by_sha(
     };
     let local_id: String = row.get("id");
     let status: Option<String> = row.get("status");
-    let needs_indexing = status.as_deref() != Some("indexed");
+    let needs_indexing = !matches!(status.as_deref(), Some("indexed" | "indexing"));
 
     reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
     let primary_local_space =
@@ -580,6 +589,57 @@ async fn link_document_vaults_and_provenance_tx(
     Ok(primary_local_space)
 }
 
+/// Persists the caller's latest visible scope fingerprint and, when
+/// `reset_cursors` is `true`, resets both incremental cursors and phase flags
+/// so newly visible older documents and memories are fetched in full.
+pub async fn update_scope_fingerprint_and_maybe_reset(
+    db: &Database,
+    fingerprint: &str,
+    reset_cursors: bool,
+) -> HubResult<()> {
+    let now = now_utc_millis();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    if reset_cursors {
+        sqlx::query(
+            "UPDATE hub_pull_sync_state \
+             SET last_scope_fingerprint = ?, \
+                 doc_cursor = NULL, docs_complete = 0, \
+                 memory_cursor = NULL, memories_complete = 0, \
+                 updated_at = ? \
+             WHERE id = 1",
+        )
+        .bind(fingerprint)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!(
+                "failed to reset sync cursors on scope change: {err}"
+            ))
+        })?;
+    } else {
+        sqlx::query(
+            "UPDATE hub_pull_sync_state \
+             SET last_scope_fingerprint = ?, updated_at = ? \
+             WHERE id = 1",
+        )
+        .bind(fingerprint)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!("failed to persist sync scope fingerprint: {err}"))
+        })?;
+    }
+    tx.commit().await.map_err(|err| {
+        HubError::Internal(format!("failed to commit scope fingerprint update: {err}"))
+    })?;
+    Ok(())
+}
+
 /// Persists document manifest cursor progress and updated doc counters.
 pub async fn save_doc_progress(
     db: &Database,
@@ -679,7 +739,8 @@ pub async fn complete_sync_and_maybe_disconnect(
     let row = sqlx::query(
         "SELECT hub_url, hub_instance_id, doc_cursor, docs_complete, \
                 memory_cursor, memories_complete, disconnect_on_complete, \
-                docs_synced, docs_deduped, memories_synced, memories_deduped \
+                docs_synced, docs_deduped, memories_synced, memories_deduped, \
+                last_scope_fingerprint \
          FROM hub_pull_sync_state WHERE id = 1",
     )
     .fetch_one(&mut *tx)
@@ -737,6 +798,7 @@ pub async fn complete_sync_and_maybe_disconnect(
         memories_synced: u64::try_from(row.get::<i64, _>("memories_synced")).unwrap_or(0),
         memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
         last_error: None,
+        last_scope_fingerprint: row.get("last_scope_fingerprint"),
     })
 }
 
