@@ -527,10 +527,12 @@ impl ResourceLimiter for StoreState {
     }
 }
 
+/// What a run wrote, each stream kept up to `maximum` on its own: a noisy
+/// stderr must not push the case reports, which go to stdout, out. The result
+/// is then cut to `maximum` for both together, stdout first.
 #[derive(Default)]
 struct BoundedOutput {
     maximum: usize,
-    used: usize,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     truncated: bool,
@@ -545,21 +547,14 @@ impl BoundedOutput {
     }
 
     fn append(&mut self, channel: OutputChannel, bytes: &[u8]) -> usize {
-        let remaining = self.maximum.saturating_sub(self.used);
-        let count = bytes.len().min(remaining);
-        match channel {
-            OutputChannel::Stdout => {
-                if let Some(prefix) = bytes.get(..count) {
-                    self.stdout.extend_from_slice(prefix);
-                }
-            }
-            OutputChannel::Stderr => {
-                if let Some(prefix) = bytes.get(..count) {
-                    self.stderr.extend_from_slice(prefix);
-                }
-            }
+        let kept = match channel {
+            OutputChannel::Stdout => &mut self.stdout,
+            OutputChannel::Stderr => &mut self.stderr,
+        };
+        let count = bytes.len().min(self.maximum.saturating_sub(kept.len()));
+        if let Some(prefix) = bytes.get(..count) {
+            kept.extend_from_slice(prefix);
         }
-        self.used = self.used.saturating_add(count);
         self.truncated |= count < bytes.len();
         count
     }

@@ -12,8 +12,11 @@ _TRUNCATED_SUFFIX = "... [truncated]"
 # The runner keeps this many bytes of a run's output (MAX_OUTPUT_BYTES in
 # lab_runtime.rs) and drops the rest. How many cases will report is unknown
 # here, so each text may take a quarter of what is left: one long output is
-# cut before it can push a later case's report out.
+# cut before it can push a later case's report out. A quarter is held back from
+# the texts, since noisy cases use up the rest and every later case still has
+# to write its own line.
 _bytes_left = 256 * 1024
+_REPORT_BYTES = _bytes_left // 4
 _failed = []
 
 
@@ -24,8 +27,10 @@ def _encoded_size(text):
 def _cap_text(value, limit):
     if value is None or (len(value) <= limit and _encoded_size(value) <= limit):
         return value
+    if limit < len(_TRUNCATED_SUFFIX):
+        return ""
     room = limit - len(_TRUNCATED_SUFFIX)
-    low, high = 0, max(0, min(len(value), room))
+    low, high = 0, min(len(value), room)
     while low < high:
         middle = (low + high + 1) // 2
         if _encoded_size(value[:middle]) <= room:
@@ -35,19 +40,26 @@ def _cap_text(value, limit):
     return value[:low] + _TRUNCATED_SUFFIX
 
 
-def _emit(name, status, printed, error, elapsed):
-    global _bytes_left
-    limit = _bytes_left // 4
-    line = NONCE + json.dumps(
+def _report_line(name, status, printed, error, elapsed):
+    return NONCE + json.dumps(
         {
             "caseId": name,
             "status": status,
             "actual": None,
-            "printed": _cap_text(printed, limit),
-            "error": _cap_text(error, limit),
+            "printed": printed,
+            "error": error,
             "elapsedMs": elapsed,
         }
     ) + "\n"
+
+
+def _emit(name, status, printed, error, elapsed):
+    global _bytes_left
+    framing = len(_report_line(name, status, "", "", elapsed))
+    limit = max(0, _bytes_left - _REPORT_BYTES - framing) // 4
+    line = _report_line(
+        name, status, _cap_text(printed, limit), _cap_text(error, limit), elapsed
+    )
     _bytes_left = max(0, _bytes_left - len(line))
     _OUT.write(line)
     _OUT.flush()
@@ -77,17 +89,16 @@ def case(name):
 
 def _finish():
     if _failed:
-        _OUT.flush()
-        if sys.stdout is not _OUT:
-            try:
-                sys.stdout.flush()
-            except Exception:
-                pass
+        # Learner code can close or replace any of these, and the run still has
+        # to end as a failed one.
         try:
-            sys.stderr.flush()
-        except Exception:
-            pass
-        os._exit(1)
+            for stream in (_OUT, sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except Exception:
+                    pass
+        finally:
+            os._exit(1)
 
 
 atexit.register(_finish)

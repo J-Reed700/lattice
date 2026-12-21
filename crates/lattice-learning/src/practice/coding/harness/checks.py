@@ -33,8 +33,10 @@ def cap_text(value, limit):
     """The longest start of `value` whose encoded form fits in `limit` bytes."""
     if value is None or (len(value) <= limit and encoded_size(value) <= limit):
         return value
+    if limit < len(TRUNCATED_SUFFIX):
+        return ""
     room = limit - len(TRUNCATED_SUFFIX)
-    low, high = 0, max(0, min(len(value), room))
+    low, high = 0, min(len(value), room)
     while low < high:
         middle = (low + high + 1) // 2
         if encoded_size(value[:middle]) <= room:
@@ -175,16 +177,17 @@ def _canonical_repr(value, seen=None):
     return repr(value)
 
 
+# What an unordered comparison takes as one value, not as a collection of its
+# keys or letters.
+WHOLE = (dict, str, bytes)
+
+
 def same_elements(left, right):
     """The same elements in any order. A dict or a text is not a collection of
     its keys or letters, so each only matches its own type; which kind of
     collection holds the elements does not matter."""
-    whole = (dict, str, bytes)
-    if isinstance(left, whole) or isinstance(right, whole):
-        if type(left) is not type(right):
-            return False
-        if isinstance(left, dict):
-            return left == right
+    if isinstance(left, WHOLE) or isinstance(right, WHOLE):
+        return type(left) is type(right) and left == right
     try:
         return sorted(map(_canonical_repr, left)) == sorted(map(_canonical_repr, right))
     except TypeError:
@@ -202,7 +205,7 @@ def matches(kind, result, expected):
 
 def canonical(kind, result):
     if kind.get("kind", "exact") == "unordered":
-        if isinstance(result, dict):
+        if isinstance(result, WHOLE):
             return _canonical_repr(result)
         try:
             return repr(sorted(map(_canonical_repr, result)))
@@ -213,8 +216,11 @@ def canonical(kind, result):
 
 def saved_canonical(kind, result):
     """The form `canonical` took when older problems saved their digests, which
-    did not look inside nested dicts and sets."""
+    did not look inside nested dicts and sets. None for a dict or a text: that
+    form took it apart, so the list of its keys or letters has the same one."""
     if kind.get("kind", "exact") == "unordered":
+        if isinstance(result, WHOLE):
+            return None
         try:
             return repr(sorted(map(repr, result)))
         except TypeError:
@@ -248,7 +254,7 @@ def field_bytes(nonce, cases):
         for case in cases
     )
     room = OUTPUT_BYTES - IMPORT_BYTES - framing
-    return max(len(TRUNCATED_SUFFIX), room // (3 * max(len(cases), 1)))
+    return max(0, room // (3 * max(len(cases), 1)))
 
 
 def main():
@@ -325,9 +331,12 @@ def main():
         try:
             if scale:
                 actual = digest_of(canonical(kind, result))
+                saved = saved_canonical(kind, result)
                 if digest is None:
                     status = "ran"
-                elif digest in (actual, digest_of(saved_canonical(kind, result))):
+                elif digest == actual:
+                    status = "passed"
+                elif saved is not None and digest == digest_of(saved):
                     status = "passed"
                 else:
                     status = "failed"

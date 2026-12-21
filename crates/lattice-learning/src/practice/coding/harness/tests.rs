@@ -928,6 +928,42 @@ mod real_python {
         Ok(())
     }
 
+    /// That older form took a text or a dict apart, so another one with the same
+    /// letters or keys has its digest too.
+    #[tokio::test]
+    async fn an_older_digest_does_not_pass_other_text_or_another_dict() -> Result<()> {
+        // sha256 of repr(sorted(map(repr, 'ab'))) and of the same for {'a': 1}
+        for (saved, wrong) in [
+            (
+                "66b1ce938239a5f57dee53b79f5ad7d72e41642d568e1490dcde4426030359ef",
+                "'ba'",
+            ),
+            (
+                "01da6274e2d598b8a5945e6682ceef1cb869f4ed4af7e0725f1736f0ea432382",
+                "{'a': 2}",
+            ),
+        ] {
+            let old = ProblemCase {
+                scale: true,
+                compare: CaseCompare::Unordered,
+                digest: Some(saved.into()),
+                ..case("old", ["1", "2"], None, true)
+            };
+            let code = format!("def add(a, b):\n    return {wrong}\n");
+            let (_, results) = run(&code, &[old]).await?;
+            assert_eq!(results[0].status, CaseStatus::Failed, "{wrong}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_flood_on_stderr_does_not_push_the_reports_out() -> Result<()> {
+        let code = "import sys\n\nsys.__stderr__.write('x' * 600000)\n\ndef add(a, b):\n    return a + b\n";
+        let (_, results) = run(code, &[case("one", ["1", "2"], Some("3"), false)]).await?;
+        assert_eq!(results[0].status, CaseStatus::Passed);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn verbose_output_is_capped_so_later_cases_still_run_and_report() -> Result<()> {
         // Each é takes two bytes printed and six in a report, so counting
