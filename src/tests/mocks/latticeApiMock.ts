@@ -555,7 +555,10 @@ export function createVaultAPIMock() {
       },
     }),
     corpusRevealEntry: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    hubListProposals: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    hubListProposals: vi.fn().mockResolvedValue({
+      ok: true,
+      data: { items: [], nextCursor: null, totalPending: 0 },
+    }),
     hubAcceptProposal: vi.fn().mockResolvedValue({
       ok: true,
       data: {

@@ -9,7 +9,7 @@ use super::ids::{ClientId, VaultId};
 use super::ingest::{BlobPresence, ImportReceipt, StagedBlob};
 use super::proposal::{ProposalDisposition, ProposalReceipt};
 use super::records::{ListPage, MemoryFact, Passage, SearchPage, SourceText};
-use super::sync::{BlobDownload, ManifestEntry};
+use super::sync::{BlobDownload, ManifestEntry, MemorySyncEntry};
 
 /// Structured reason recorded when policy rejects a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,16 +116,18 @@ pub struct AuditEntry {
 }
 
 impl AuditEntry {
-    /// Builds an audit entry stamped at `Utc::now()`.
+    /// Builds an audit entry stamped at the caller-supplied UTC timestamp
+    /// (keeps `domain/` pure and clock-free).
     pub fn new(
         client_id: ClientId,
         operation: impl Into<String>,
         outcome: AuditOutcome,
         result_ids: Vec<String>,
         latency_ms: u64,
+        at: DateTime<Utc>,
     ) -> Self {
         Self {
-            at: Utc::now(),
+            at,
             client_id,
             operation: operation.into(),
             outcome,
@@ -210,5 +212,11 @@ impl Audited for ManifestEntry {
 impl Audited for BlobDownload {
     fn audited_ids(&self) -> Vec<String> {
         vec![self.sha256.to_hex()]
+    }
+}
+
+impl Audited for MemorySyncEntry {
+    fn audited_ids(&self) -> Vec<String> {
+        vec![self.id.as_str().to_owned()]
     }
 }

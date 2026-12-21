@@ -6,6 +6,7 @@
 use crate::features::hub::di::ContainerReindexAdapter;
 use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
 use crate::features::hub::pull_sync::HubPullSyncJobHandler;
+use crate::features::hub::spoke_trigger::JobRuntimeSpokeTrigger;
 use crate::features::hub::uplink::{
     EnvOrFileTokenProvider, HubUplinkJobHandler, SpokeTokenProvider,
 };
@@ -36,7 +37,7 @@ pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String>
                 .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
         }
     }
-    let id = InstanceId::generate();
+    let id = lattice_hub::generate_instance_id();
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     let mut file = options
@@ -49,8 +50,12 @@ pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String>
 }
 
 /// Registers the durable `hub.uplink`, `hub.memory_forward`, and `hub.pull_sync`
-/// job handlers on `container.jobs()`.
-pub async fn register_hub_uplink_job(container: &Container, instance_id: InstanceId) {
+/// job handlers on `container.jobs()` and installs [`JobRuntimeSpokeTrigger`].
+pub async fn register_hub_uplink_job(
+    container: &Container,
+    instance_id: InstanceId,
+    shutdown_token: CancellationToken,
+) {
     let tokens: Arc<dyn SpokeTokenProvider> = Arc::new(EnvOrFileTokenProvider);
     let uplink_handler = Arc::new(HubUplinkJobHandler::new(
         container.database().clone(),
@@ -62,10 +67,7 @@ pub async fn register_hub_uplink_job(container: &Container, instance_id: Instanc
         instance_id,
         Arc::clone(&tokens),
     ));
-    let reindex_adapter = Arc::new(ContainerReindexAdapter::new(
-        container,
-        CancellationToken::new(),
-    ));
+    let reindex_adapter = Arc::new(ContainerReindexAdapter::new(container, shutdown_token));
     let pull_sync_handler = Arc::new(
         HubPullSyncJobHandler::new(
             container.database().clone(),
@@ -90,10 +92,14 @@ pub async fn register_hub_uplink_job(container: &Container, instance_id: Instanc
             "Failed to register Memory Hub job handler"
         );
     }
+    container.set_hub_spoke_trigger(Arc::new(JobRuntimeSpokeTrigger::new(
+        container.database().clone(),
+        Arc::clone(container.jobs()),
+    )));
 }
 
-/// Builds a headless [`Container`] (no Tauri window), registers `hub.uplink`,
-/// and mounts the Memory Hub.
+/// Builds a headless [`Container`] (no Tauri window), mounts the Memory Hub,
+/// and registers the spoke job handlers bound to `HubHandle::shutdown_token`.
 pub async fn mount_headless_hub(
     database: Database,
     ollama_url: &str,
@@ -112,7 +118,9 @@ pub async fn mount_headless_hub(
     .await
     .map_err(|err| format!("failed to build headless container: {err}"))?;
 
-    register_hub_uplink_job(&container, config.instance_id.clone()).await;
+    let instance_id = config.instance_id.clone();
+    let handle = mount_hub(&container, config);
+    register_hub_uplink_job(&container, instance_id, handle.shutdown_token.clone()).await;
 
-    Ok(mount_hub(&container, config))
+    Ok(handle)
 }

@@ -45,6 +45,16 @@ pub struct HubProposalDto {
     pub decided_at: Option<String>,
 }
 
+/// Paginated page of hub proposals returned by `hub_list_proposals`.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubProposalPageDto {
+    pub items: Vec<HubProposalDto>,
+    pub next_cursor: Option<String>,
+    /// Total number of `pending` proposals across all pages (`u32` so Specta emits `number`).
+    pub total_pending: u32,
+}
+
 /// Outcome returned by `hub_accept_proposal` and `hub_reject_proposal`.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

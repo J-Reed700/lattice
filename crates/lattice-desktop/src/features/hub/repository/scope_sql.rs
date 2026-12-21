@@ -32,6 +32,7 @@ pub enum SensitivityAlias {
     Deny,
     Space,
     ScopedSpace,
+    TombstoneSpace,
 }
 
 /// SQL expression mapping a sensitivity column to an ordinal rank, failing
@@ -56,6 +57,14 @@ pub const fn sensitivity_rank_sql(alias: SensitivityAlias) -> &'static str {
         }
         SensitivityAlias::ScopedSpace => {
             "CASE cs_scope.sensitivity \
+             WHEN 'public' THEN 0 \
+             WHEN 'personal' THEN 1 \
+             WHEN 'sensitive' THEN 2 \
+             WHEN 'restricted' THEN 3 \
+             ELSE 3 END"
+        }
+        SensitivityAlias::TombstoneSpace => {
+            "CASE cs_ht.sensitivity \
              WHEN 'public' THEN 0 \
              WHEN 'personal' THEN 1 \
              WHEN 'sensitive' THEN 2 \

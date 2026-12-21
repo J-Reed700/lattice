@@ -12,12 +12,14 @@ pub const ENV_HUB_URL: &str = "LATTICE_HUB_URL";
 pub const ENV_HUB_TOKEN: &str = "LATTICE_HUB_TOKEN";
 pub const ENV_HUB_TOKEN_FILE: &str = "LATTICE_HUB_TOKEN_FILE";
 pub const ENV_HUB_ACCOUNT: &str = "LATTICE_HUB_ACCOUNT";
+pub const ENV_HUB_ALLOW_INSECURE_HTTP: &str = "LATTICE_HUB_ALLOW_INSECURE_HTTP";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub hub_url: Url,
     pub token_file: Option<PathBuf>,
     pub account: String,
+    pub allow_insecure_http: bool,
     pub show_help: bool,
 }
 
@@ -29,6 +31,10 @@ pub enum CliError {
     UnknownArg(String),
     #[error("invalid hub URL `{url}`: {reason}")]
     InvalidUrl { url: String, reason: String },
+    #[error(
+        "refusing to send bearer token over plain HTTP to non-loopback host `{host}`; use https:// or pass --allow-insecure-http (env: {ENV_HUB_ALLOW_INSECURE_HTTP}=1)"
+    )]
+    InsecureHttp { host: String },
     #[error("account name must not be empty")]
     EmptyAccount,
 }
@@ -41,13 +47,15 @@ Bridges newline-delimited JSON-RPC over stdio to a Lattice memory hub
 stateless Streamable HTTP endpoint.
 
 Options:
-  --hub <url>           Hub URL or /mcp endpoint (env: LATTICE_HUB_URL)
-                        [default: http://127.0.0.1:7420/mcp]
-  --token-file <path>   File containing bearer token; on Unix must be mode 0600
-                        (env: LATTICE_HUB_TOKEN_FILE)
-  --account <name>      OS keychain account under service tech.lattice.hub
-                        (env: LATTICE_HUB_ACCOUNT) [default: default]
-  -h, --help            Print this help text and exit
+  --hub <url>              Hub URL or /mcp endpoint (env: LATTICE_HUB_URL)
+                           [default: http://127.0.0.1:7420/mcp]
+  --token-file <path>      File containing bearer token; on Unix must be mode 0600
+                           (env: LATTICE_HUB_TOKEN_FILE)
+  --account <name>         OS keychain account under service tech.lattice.hub
+                           (env: LATTICE_HUB_ACCOUNT) [default: default]
+  --allow-insecure-http    Permit plain http:// to non-loopback hosts
+                           (env: LATTICE_HUB_ALLOW_INSECURE_HTTP=1)
+  -h, --help               Print this help text and exit
 
 Token resolution order (never accepted on argv to avoid leaking via ps):
   1. LATTICE_HUB_TOKEN environment variable
@@ -61,19 +69,32 @@ pub fn parse_from_env() -> Result<Config, CliError> {
     let env_url = std::env::var(ENV_HUB_URL).ok();
     let env_token_file = std::env::var(ENV_HUB_TOKEN_FILE).ok().map(PathBuf::from);
     let env_account = std::env::var(ENV_HUB_ACCOUNT).ok();
-    parse_args(
+    let env_allow_insecure = std::env::var(ENV_HUB_ALLOW_INSECURE_HTTP).ok();
+    parse_args_with_security(
         &args,
         env_url.as_deref(),
         env_token_file,
         env_account.as_deref(),
+        env_allow_insecure.as_deref(),
     )
 }
 
+#[cfg(test)]
 pub fn parse_args(
     args: &[String],
     env_hub_url: Option<&str>,
     env_token_file: Option<PathBuf>,
     env_account: Option<&str>,
+) -> Result<Config, CliError> {
+    parse_args_with_security(args, env_hub_url, env_token_file, env_account, None)
+}
+
+pub fn parse_args_with_security(
+    args: &[String],
+    env_hub_url: Option<&str>,
+    env_token_file: Option<PathBuf>,
+    env_account: Option<&str>,
+    env_allow_insecure_http: Option<&str>,
 ) -> Result<Config, CliError> {
     let mut raw_hub_url = env_hub_url
         .filter(|s| !s.trim().is_empty())
@@ -84,6 +105,8 @@ pub fn parse_args(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(DEFAULT_KEYCHAIN_ACCOUNT)
         .to_owned();
+    let mut allow_insecure_http = env_allow_insecure_http
+        .is_some_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"));
     let mut show_help = false;
 
     let mut iter = args.iter();
@@ -91,6 +114,9 @@ pub fn parse_args(
         match arg.as_str() {
             "-h" | "--help" => {
                 show_help = true;
+            }
+            "--allow-insecure-http" => {
+                allow_insecure_http = true;
             }
             "--hub" => {
                 let value = iter.next().ok_or(CliError::MissingValue("--hub"))?;
@@ -123,12 +149,38 @@ pub fn parse_args(
     }
 
     let hub_url = normalize_hub_url(&raw_hub_url)?;
+    if !show_help {
+        validate_transport_security(&hub_url, allow_insecure_http)?;
+    }
     Ok(Config {
         hub_url,
         token_file,
         account,
+        allow_insecure_http,
         show_help,
     })
+}
+
+/// Refuses sending bearer tokens over plain `http://` to non-loopback hosts
+/// unless `allow_insecure_http` is explicitly enabled.
+pub fn validate_transport_security(url: &Url, allow_insecure_http: bool) -> Result<(), CliError> {
+    if allow_insecure_http || url.scheme() != "http" {
+        return Ok(());
+    }
+    if is_loopback_host(url) {
+        return Ok(());
+    }
+    let host = url.host_str().unwrap_or("<unknown>").to_owned();
+    Err(CliError::InsecureHttp { host })
+}
+
+fn is_loopback_host(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
+        Some(url::Host::Ipv6(addr)) => addr.is_loopback(),
+        None => false,
+    }
 }
 
 /// Validates the hub URL and normalizes its path to end with `/mcp`.
@@ -297,5 +349,60 @@ mod tests {
             parse_args(&["--hub".to_owned()], None, None, None),
             Err(CliError::MissingValue("--hub"))
         );
+    }
+
+    #[test]
+    fn enforces_tls_for_non_loopback_hosts_unless_opted_in() {
+        for safe in [
+            "http://127.0.0.1:7420/mcp",
+            "http://localhost:7420/mcp",
+            "http://LOCALHOST:7420/mcp",
+            "http://[::1]:7420/mcp",
+            "https://hub.example.com/mcp",
+        ] {
+            let res = parse_args(&["--hub".to_owned(), safe.to_owned()], None, None, None);
+            assert!(res.is_ok(), "expected {safe} to be allowed");
+        }
+
+        for unsafe_url in [
+            "http://hub.example.com/mcp",
+            "http://10.0.0.5:7420/mcp",
+            "http://127.0.0.1.evil.com/mcp",
+        ] {
+            let err = parse_args(
+                &["--hub".to_owned(), unsafe_url.to_owned()],
+                None,
+                None,
+                None,
+            );
+            assert!(
+                matches!(err, Err(CliError::InsecureHttp { .. })),
+                "expected InsecureHttp for {unsafe_url}, got {err:?}"
+            );
+        }
+
+        let opt_in_flag = parse_args(
+            &[
+                "--hub".to_owned(),
+                "http://hub.internal:7420/mcp".to_owned(),
+                "--allow-insecure-http".to_owned(),
+            ],
+            None,
+            None,
+            None,
+        );
+        assert!(opt_in_flag.is_ok_and(|c| c.allow_insecure_http));
+
+        let opt_in_env = parse_args_with_security(
+            &[
+                "--hub".to_owned(),
+                "http://hub.internal:7420/mcp".to_owned(),
+            ],
+            None,
+            None,
+            None,
+            Some("1"),
+        );
+        assert!(opt_in_env.is_ok_and(|c| c.allow_insecure_http));
     }
 }

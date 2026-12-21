@@ -11,6 +11,7 @@ pub mod ingestor;
 pub mod manifest_adapter;
 pub mod memory_forwarding;
 pub mod memory_recall;
+pub mod memory_sync_feed;
 pub mod memory_writer;
 pub mod plugin;
 pub mod provenance_lookup;
@@ -21,6 +22,7 @@ pub mod scope;
 pub mod search_adapter;
 pub mod source_reader;
 pub mod spoke_client;
+pub mod spoke_trigger;
 pub mod uplink;
 
 #[cfg(test)]

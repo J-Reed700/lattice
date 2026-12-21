@@ -23,6 +23,9 @@ use crate::token::BearerToken;
 pub const MCP_PROTOCOL_VERSION_HEADER: &str = "MCP-Protocol-Version";
 
 /// Connect timeout for HTTP requests to the hub.
+///
+/// Protocol/UX bound: fails fast on unreachable hosts or dead tunnels while
+/// allowing normal TLS/TCP handshake jitter over WAN or Tailscale links.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Per-request timeout for HTTP requests to the hub.

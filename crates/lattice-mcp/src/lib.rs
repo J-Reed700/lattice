@@ -14,8 +14,13 @@ pub mod security;
 pub mod sync;
 pub mod version;
 
-pub use auth::{generate_bearer_token, hash_token, AuthError, Authenticator, BearerTokens};
+pub use auth::{
+    generate_bearer_token, hash_token, require_auth, AuthError, Authenticator, BearerTokens,
+};
 pub use protocol::{router, MAX_JSONRPC_BODY_BYTES, SERVER_NAME, SERVER_VERSION};
 pub use security::{OriginHostPolicy, SecurityConfigError};
-pub use sync::{WireManifestEntry, WireManifestPage, WireProvenance, WireVaultSummary};
+pub use sync::{
+    WireFactScope, WireManifestEntry, WireManifestPage, WireMemorySyncEntry, WireMemorySyncPage,
+    WireProvenance, WireValidity, WireVaultSummary,
+};
 pub use version::{ProtocolVersion, MCP_PROTOCOL_VERSION_HEADER};

@@ -139,7 +139,7 @@ pub async fn create_client(
     if trimmed.is_empty() {
         return Err(HubError::InvalidQuery("client name cannot be empty".into()));
     }
-    let id = ClientId::generate();
+    let id = lattice_hub::generate_client_id();
     let (token, digest) = generate_bearer_token();
     let now = Utc::now().to_rfc3339();
     let read_vaults_json = encode_vault_selector(grant.read_vaults())?;

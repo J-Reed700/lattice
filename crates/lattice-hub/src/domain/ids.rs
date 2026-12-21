@@ -1,10 +1,9 @@
-//! Strongly typed identifiers and redacted credential digests.
+//! Strongly typed identifiers and redacted/content credential digests.
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 /// Error returned when an identifier string is blank or has surrounding whitespace.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -30,9 +29,19 @@ macro_rules! string_id {
                 Ok(Self(value))
             }
 
-            /// Generates a fresh random UUID v4 identifier.
-            pub fn generate() -> Self {
-                Self(Uuid::new_v4().to_string())
+            /// Formats raw 16-byte UUID entropy as a lowercase hyphenated
+            /// identifier without importing `uuid` into `domain/`.
+            #[allow(dead_code)]
+            pub(crate) fn from_uuid_bytes(bytes: [u8; 16]) -> Self {
+                let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15] = bytes;
+                Self(format!(
+                    "{}-{}-{}-{}-{}",
+                    hex::encode([b0, b1, b2, b3]),
+                    hex::encode([b4, b5]),
+                    hex::encode([b6, b7]),
+                    hex::encode([b8, b9]),
+                    hex::encode([b10, b11, b12, b13, b14, b15]),
+                ))
             }
 
             /// Borrows the underlying identifier string.

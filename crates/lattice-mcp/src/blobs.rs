@@ -9,12 +9,14 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use axum::body::{Body, BodyDataStream, Bytes};
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{Extension, Path, State};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::{stream, Stream};
-use lattice_hub::domain::{BlobPresence, ContentDigest, HubError, BLOB_STREAM_BUFFER_BYTES};
+use lattice_hub::domain::{
+    BlobPresence, ContentDigest, HubError, Principal, BLOB_STREAM_BUFFER_BYTES,
+};
 use lattice_hub::ports::BlobStream;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
@@ -78,14 +80,9 @@ impl AsyncRead for BodyAsyncRead {
 /// `501 Not Implemented` when the hub is deployed read-only without blob staging.
 pub(crate) async fn handle_blob_head(
     State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
     Path(raw_sha256): Path<String>,
-    headers: HeaderMap,
 ) -> Response {
-    let principal = match state.auth.principal(&headers).await {
-        Ok(principal) => principal,
-        Err(err) => return err.into_response(),
-    };
-
     let sha256 = match parse_digest(&raw_sha256) {
         Ok(digest) => digest,
         Err(message) => return invalid_digest_response(message),
@@ -106,18 +103,13 @@ pub(crate) async fn handle_blob_head(
 
 /// Handles `GET /v1/blobs/{sha256}` (streaming read-only blob download).
 ///
-/// Enforces read capability and scope via `Hub::open_blob` (returning `404` for
-/// missing or out-of-scope digests so no cross-vault existence oracle leaks).
+/// Enforces `Capability::Sync` and scope via `Hub::open_blob` (returning `404`
+/// for missing or out-of-scope digests so no cross-vault existence oracle leaks).
 pub(crate) async fn handle_blob_get(
     State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
     Path(raw_sha256): Path<String>,
-    headers: HeaderMap,
 ) -> Response {
-    let principal = match state.auth.principal(&headers).await {
-        Ok(principal) => principal,
-        Err(err) => return err.into_response(),
-    };
-
     let sha256 = match parse_digest(&raw_sha256) {
         Ok(digest) => digest,
         Err(message) => return invalid_digest_response(message),
@@ -177,15 +169,10 @@ fn sanitize_content_type(raw: Option<&str>) -> HeaderValue {
 /// deployed read-only without blob staging.
 pub(crate) async fn handle_blob_put(
     State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
     Path(raw_sha256): Path<String>,
-    headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let principal = match state.auth.principal(&headers).await {
-        Ok(principal) => principal,
-        Err(err) => return err.into_response(),
-    };
-
     let sha256 = match parse_digest(&raw_sha256) {
         Ok(digest) => digest,
         Err(message) => return invalid_digest_response(message),

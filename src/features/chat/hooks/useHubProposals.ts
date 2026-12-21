@@ -1,11 +1,19 @@
 import { useCallback, useRef, useState } from 'react';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
-import type { HubProposalDecisionDto, HubProposalDto } from '@/lib/bindings';
+import type { HubProposalDecisionDto, HubProposalPageDto } from '@/lib/bindings';
 
 export type HubProposalAction = 'accept' | 'reject';
+
+export const DEFAULT_HUB_PROPOSALS_PAGE_SIZE = 50;
+
+const EMPTY_PROPOSAL_PAGE: HubProposalPageDto = {
+  items: [],
+  nextCursor: null,
+  totalPending: 0,
+};
 
 export const hubProposalKeys = {
   all: ['hubProposals'] as const,
@@ -13,18 +21,19 @@ export const hubProposalKeys = {
 };
 
 /**
- * Fetches queued hub proposals from the given API client.
- * Returns `[]` cleanly when `hubListProposals` is absent (e.g. partial API
- * mocks in unrelated component tests or environments without the hub plugin).
+ * Fetches one page of queued hub proposals from the given API client.
+ * Returns an empty page cleanly when `hubListProposals` is absent (e.g. partial
+ * API mocks in unrelated component tests or environments without the hub plugin).
  */
-export async function fetchHubProposals(
+export async function fetchHubProposalsPage(
   api: Partial<ApiClient>,
   state: string | null = 'pending',
-  limit: number | null = null,
-): Promise<HubProposalDto[]> {
+  limit: number | null = DEFAULT_HUB_PROPOSALS_PAGE_SIZE,
+  cursor: string | null = null,
+): Promise<HubProposalPageDto> {
   const listFn = api.hubListProposals;
-  if (typeof listFn !== 'function') return [];
-  const result = await listFn(state, limit);
+  if (typeof listFn !== 'function') return EMPTY_PROPOSAL_PAGE;
+  const result = await listFn(state, limit, cursor);
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -55,15 +64,18 @@ async function rejectHubProposal(
   return result.data;
 }
 
-/** Pending Memory Hub proposals, polled while the memory panel is open. */
+/** Paginated pending Memory Hub proposals, polled while the memory panel is open. */
 export function useHubProposalsQuery(isOpen: boolean) {
   const api = useApi();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: hubProposalKeys.list('pending'),
     enabled: isOpen,
+    initialPageParam: null as string | null,
     refetchInterval: isOpen ? 5000 : false,
     retry: false,
-    queryFn: () => fetchHubProposals(api, 'pending', null),
+    queryFn: ({ pageParam }) =>
+      fetchHubProposalsPage(api, 'pending', DEFAULT_HUB_PROPOSALS_PAGE_SIZE, pageParam),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 }
 

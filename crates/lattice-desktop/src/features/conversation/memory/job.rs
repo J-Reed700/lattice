@@ -41,6 +41,7 @@ pub struct CompactionJob {
     count_tokens: TokenCounter,
     config: CompactionConfig,
     slots: Arc<CompactionSlots>,
+    spoke_trigger: Option<Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>>,
 }
 
 /// Privacy-safe timing for one compaction phase. A drop without `finish` means
@@ -263,7 +264,18 @@ impl CompactionJob {
             count_tokens,
             config,
             slots,
+            spoke_trigger: None,
         }
+    }
+
+    /// Notifies `trigger` after newly extracted memory items commit.
+    #[must_use]
+    pub fn with_spoke_trigger(
+        mut self,
+        trigger: Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>,
+    ) -> Self {
+        self.spoke_trigger = Some(trigger);
+        self
     }
 
     pub fn config(&self) -> &CompactionConfig {

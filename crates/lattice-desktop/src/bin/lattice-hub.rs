@@ -11,15 +11,17 @@
 
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::pull_sync::HubPullSyncService;
-use lattice::features::hub::repository::{grant_store, proposal_store};
+use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
 use lattice::features::settings::repository::SettingsRepository;
-use lattice::infrastructure::setup::database::setup_database;
+use lattice::infrastructure::setup::database::{open_existing_database_no_migrate, setup_database};
 use lattice::infrastructure::storage::content_addressed_storage::ContentAddressedStorage;
 use lattice_core::application::ports::{ContentAddressedStoragePort, SettingsRepositoryPort};
-use lattice_hub::domain::{Grant, ImportFilename, ImportMeta, Sensitivity, VaultId, VaultSelector};
+use lattice_hub::domain::{
+    Grant, GrantableSensitivity, ImportFilename, ImportMeta, Sensitivity, VaultId, VaultSelector,
+};
 use lattice_mcp::OriginHostPolicy;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -42,15 +44,24 @@ enum Command {
         data_dir: Option<PathBuf>,
         state: Option<String>,
         limit: Option<u32>,
+        cursor: Option<String>,
     },
     ProposalsDecide {
         data_dir: Option<PathBuf>,
         id: String,
         accept: bool,
     },
+    UplinkSpace(UplinkSpaceArgs),
     Uplink(UplinkArgs),
     PullSync(PullSyncArgs),
     Help,
+}
+
+struct UplinkSpaceArgs {
+    data_dir: Option<PathBuf>,
+    space: String,
+    remote_vault: Option<String>,
+    enabled: bool,
 }
 
 struct PullSyncArgs {
@@ -79,6 +90,7 @@ enum ClientPreset {
     Owner,
     Builder,
     Spoke,
+    SpokeSync,
 }
 
 impl ClientPreset {
@@ -87,8 +99,9 @@ impl ClientPreset {
             "owner" => Ok(Self::Owner),
             "builder" => Ok(Self::Builder),
             "spoke" => Ok(Self::Spoke),
+            "spoke-sync" => Ok(Self::SpokeSync),
             other => Err(format!(
-                "unknown preset '{other}' (expected owner, builder, or spoke)"
+                "unknown preset '{other}' (expected owner, builder, spoke, or spoke-sync)"
             )),
         }
     }
@@ -98,6 +111,11 @@ impl ClientPreset {
             Self::Owner => Grant::owner_default(),
             Self::Builder => Grant::builder_default(),
             Self::Spoke => Grant::spoke_write_only(VaultSelector::all()),
+            Self::SpokeSync => Grant::spoke_sync(
+                VaultSelector::all(),
+                GrantableSensitivity::SENSITIVE,
+                VaultSelector::all(),
+            ),
         }
     }
 }
@@ -147,15 +165,39 @@ async fn async_main() -> Result<(), String> {
             data_dir,
             state,
             limit,
-        } => run_proposals_list(data_dir, state, limit).await,
+            cursor,
+        } => run_proposals_list(data_dir, state, limit, cursor).await,
         Command::ProposalsDecide {
             data_dir,
             id,
             accept,
         } => run_proposals_decide(data_dir, id, accept).await,
+        Command::UplinkSpace(args) => run_uplink_space(args).await,
         Command::Uplink(args) => run_uplink(args).await,
         Command::PullSync(args) => run_pull_sync(args).await,
     }
+}
+
+async fn run_uplink_space(args: UplinkSpaceArgs) -> Result<(), String> {
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
+        .await
+        .map_err(|err| err.to_string())?;
+    spoke_store::set_uplink_space_mapping(
+        conn.database(),
+        &args.space,
+        args.enabled,
+        args.remote_vault.as_deref(),
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    println!(
+        "uplink-space {} enabled={} remote_vault={}",
+        args.space,
+        args.enabled,
+        args.remote_vault.as_deref().unwrap_or("(same)")
+    );
+    Ok(())
 }
 
 async fn run_pull_sync(args: PullSyncArgs) -> Result<(), String> {
@@ -315,7 +357,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
 
 async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let conn = setup_database(data_dir.join("lattice.db"))
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
 
@@ -364,7 +406,7 @@ async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
 
 async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let conn = setup_database(data_dir.join("lattice.db"))
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
 
@@ -381,7 +423,7 @@ async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
 
 async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = setup_database(data_dir.join("lattice.db"))
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
 
@@ -410,20 +452,29 @@ async fn run_proposals_list(
     data_dir: Option<PathBuf>,
     state: Option<String>,
     limit: Option<u32>,
+    cursor: Option<String>,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = setup_database(data_dir.join("lattice.db"))
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
 
-    let proposals = proposal_store::list_proposals(conn.database(), state.as_deref(), limit)
-        .await
-        .map_err(|err| err.to_string())?;
-    if proposals.is_empty() {
-        println!("No matching hub proposals.");
+    let page = proposal_store::list_proposals_page(
+        conn.database(),
+        state.as_deref(),
+        limit,
+        cursor.as_deref(),
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    if page.items.is_empty() {
+        println!(
+            "No matching hub proposals (total_pending={}).",
+            page.total_pending
+        );
         return Ok(());
     }
-    for p in proposals {
+    for p in page.items {
         let action = match p.revise_action.as_deref() {
             Some(rev) => format!("revise:{rev}"),
             None => p.proposal_kind,
@@ -445,6 +496,10 @@ async fn run_proposals_list(
             p.id, p.state, action, scope, p.evidence_trust, p.client_name, summary
         );
     }
+    println!("total_pending={}", page.total_pending);
+    if let Some(next_cursor) = page.next_cursor {
+        println!("next_cursor={next_cursor}");
+    }
     Ok(())
 }
 
@@ -454,7 +509,7 @@ async fn run_proposals_decide(
     accept: bool,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let conn = setup_database(data_dir.join("lattice.db"))
+    let conn = open_existing_database_no_migrate(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
 
@@ -561,6 +616,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             let _ = iter.next();
             parse_proposals_args(iter)
         }
+        Some("uplink-space") => {
+            let _ = iter.next();
+            parse_uplink_space_args(iter)
+        }
         Some("uplink") => {
             let _ = iter.next();
             parse_uplink_args(iter)
@@ -571,6 +630,31 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         }
         _ => parse_serve_args(iter),
     }
+}
+
+fn parse_uplink_space_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut data_dir = None;
+    let mut space = None;
+    let mut remote_vault = None;
+    let mut enabled = None;
+
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = Some(PathBuf::from(next_value(&mut iter, "--data-dir")?)),
+            "--space" => space = Some(next_value(&mut iter, "--space")?),
+            "--remote-vault" => remote_vault = Some(next_value(&mut iter, "--remote-vault")?),
+            "--enable" => enabled = Some(true),
+            "--disable" => enabled = Some(false),
+            other => return Err(format!("unknown uplink-space flag '{other}'")),
+        }
+    }
+
+    Ok(Command::UplinkSpace(UplinkSpaceArgs {
+        data_dir,
+        space: space.ok_or_else(|| "--space is required".to_owned())?,
+        remote_vault,
+        enabled: enabled.ok_or_else(|| "expected --enable or --disable".to_owned())?,
+    }))
 }
 
 fn parse_uplink_args(mut iter: impl Iterator<Item = String>) -> Result<Command, String> {
@@ -739,6 +823,7 @@ fn parse_proposals_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
             let mut data_dir = None;
             let mut state = None;
             let mut limit = None;
+            let mut cursor = None;
             while let Some(arg) = iter.next() {
                 match arg.as_str() {
                     "--data-dir" => {
@@ -754,6 +839,9 @@ fn parse_proposals_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
                                 .map_err(|err| format!("invalid --limit '{raw}': {err}"))?,
                         );
                     }
+                    "--cursor" => {
+                        cursor = Some(next_value(&mut iter, "--cursor")?);
+                    }
                     other => return Err(format!("unknown proposals list flag '{other}'")),
                 }
             }
@@ -761,6 +849,7 @@ fn parse_proposals_args(mut iter: impl Iterator<Item = String>) -> Result<Comman
                 data_dir,
                 state,
                 limit,
+                cursor,
             })
         }
         "accept" | "reject" => {
@@ -794,13 +883,16 @@ fn print_usage() {
   lattice-hub [serve] [--data-dir <path>] [--bind <addr>] [--allow-host <host>]...
                       [--allow-origin <origin>]...
                       [--default-vault-sensitivity <public|personal|sensitive|restricted>]
-  lattice-hub client create --name <name> --preset <owner|builder|spoke>
+  lattice-hub client create --name <name> --preset <owner|builder|spoke|spoke-sync>
                             [--data-dir <path>] [--token-file <path>]
   lattice-hub client revoke --id <id> [--data-dir <path>]
   lattice-hub client list [--data-dir <path>]
-  lattice-hub proposals list [--state <pending|accepted|rejected>] [--limit <n>] [--data-dir <path>]
+  lattice-hub proposals list [--state <pending|accepted|rejected>] [--limit <n>]
+                             [--cursor <token>] [--data-dir <path>]
   lattice-hub proposals accept --id <id> [--data-dir <path>]
   lattice-hub proposals reject --id <id> [--data-dir <path>]
+  lattice-hub uplink-space --space <local_id> [--remote-vault <hub_vault_id>]
+                           --enable|--disable [--data-dir <path>]
   lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]
   lattice-hub pull-sync --hub <url> [--data-dir <path>] [--token-file <path>] [--disconnect]"
     );

@@ -7,7 +7,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use lattice_hub::domain::{Principal, TokenDigest};
@@ -19,7 +22,26 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Byte length of generated bearer tokens (256 bits of cryptographic entropy).
+///
+/// Security bound: provides 256-bit brute-force resistance for bearer tokens (§10).
 pub const BEARER_TOKEN_BYTES: usize = 32;
+
+/// Axum middleware authenticating requests from headers **before** any body
+/// buffering or handler extractor runs, inserting the resolved [`Principal`]
+/// into request extensions.
+pub async fn require_auth(
+    State(auth): State<Arc<dyn Authenticator>>,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response {
+    match auth.principal(request.headers()).await {
+        Ok(principal) => {
+            request.extensions_mut().insert(principal);
+            next.run(request).await
+        }
+        Err(err) => err.into_response(),
+    }
+}
 
 /// Authentication error mapped at the HTTP boundary (never inside JSON-RPC results).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

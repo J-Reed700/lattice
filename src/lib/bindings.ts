@@ -919,9 +919,9 @@ async gitReviewPostTimelineComment(reviewId: string, body: string) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
-async hubListProposals(state: string | null, limit: number | null) : Promise<Result<HubProposalDto[], ApiError>> {
+async hubListProposals(state: string | null, limit: number | null, cursor: string | null) : Promise<Result<HubProposalPageDto, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_proposals", { state, limit }) };
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_proposals", { state, limit, cursor }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -9589,6 +9589,14 @@ provenanceTrust: string;
  * `"pending"`, `"accepted"`, or `"rejected"`.
  */
 state: string; originInstance: string | null; createdAt: string; decidedAt: string | null }
+/**
+ * Paginated page of hub proposals returned by `hub_list_proposals`.
+ */
+export type HubProposalPageDto = { items: HubProposalDto[]; nextCursor: string | null;
+/**
+ * Total number of `pending` proposals across all pages (`u32` so Specta emits `number`).
+ */
+totalPending: number }
 export type HumanVerdictDto = { at: number; note: string | null; boundSources: SourceRefDto[] }
 export type HybridSearchArgs = { query: string; limit: number; search_mode: string }
 /**
@@ -15475,7 +15483,7 @@ export type CommandArgs = {
 	git_review_watch: { reviewId: string };
 	health_check: void;
 	hub_accept_proposal: { proposalId: string };
-	hub_list_proposals: void | { state?: string | null; limit?: number | null };
+	hub_list_proposals: void | { state?: string | null; limit?: number | null; cursor?: string | null };
 	hub_reject_proposal: { proposalId: string };
 	hybrid_search: { args: HybridSearchArgs };
 	import_settings: { request: ImportSettingsRequest };
@@ -16038,7 +16046,7 @@ export type CommandResults = {
 	git_review_watch: null;
 	health_check: HealthStatus;
 	hub_accept_proposal: HubProposalDecisionDto;
-	hub_list_proposals: HubProposalDto[];
+	hub_list_proposals: HubProposalPageDto;
 	hub_reject_proposal: HubProposalDecisionDto;
 	hybrid_search: SearchResultDto[];
 	import_settings: SettingsDto;

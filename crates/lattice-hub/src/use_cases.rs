@@ -5,20 +5,19 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::domain::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobDownload, BlobPresence, ContentDigest,
     Cursor, Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId,
-    ListPage, ManifestEntry, ManifestQuery, MemoryFact, Passage, PassageQuery, Proposal,
-    ProposalId, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest, Provenance,
-    QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage, SourceRef,
-    SourceText, StagedBlob, Trust,
+    ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemorySyncEntry, MemorySyncQuery, Passage,
+    PassageQuery, Proposal, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest,
+    Provenance, QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage,
+    SourceRef, SourceText, StagedBlob, Trust,
 };
-use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search};
+use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Sync};
 use crate::ports::{
-    BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall, MemoryWriter,
-    PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
+    BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
+    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
+    SourceReader,
 };
 
 /// Executes scoped hybrid passage search.
@@ -160,16 +159,20 @@ pub struct ProposeMemory {
     provenance: Arc<dyn ProvenanceLookup>,
     rules: AcceptanceRules,
     hub_instance: InstanceId,
+    clock: Arc<dyn Clock>,
+    id_gen: Arc<dyn IdGenerator>,
 }
 
 impl ProposeMemory {
-    /// Wires proposal handling to the review queue, optional writer, and provenance lookup.
+    /// Wires proposal handling to the review queue, optional writer, provenance lookup, clock, and ID generator.
     pub fn new(
         queue: Arc<dyn ReviewQueue>,
         writer: Option<Arc<dyn MemoryWriter>>,
         provenance: Arc<dyn ProvenanceLookup>,
         rules: AcceptanceRules,
         hub_instance: InstanceId,
+        clock: Arc<dyn Clock>,
+        id_gen: Arc<dyn IdGenerator>,
     ) -> Self {
         Self {
             queue,
@@ -177,6 +180,8 @@ impl ProposeMemory {
             provenance,
             rules,
             hub_instance,
+            clock,
+            id_gen,
         }
     }
 
@@ -205,14 +210,12 @@ impl ProposeMemory {
             }
         };
 
+        let now = self.clock.now();
         let provenance = Provenance {
-            instance: req
-                .origin_instance
-                .clone()
-                .unwrap_or_else(|| self.hub_instance.clone()),
+            instance: self.hub_instance.clone(),
             client: Some(permit.client().clone()),
             trust: Trust::Client,
-            observed_at: Utc::now(),
+            observed_at: now,
         };
 
         let decision = self.rules.decide(
@@ -244,7 +247,7 @@ impl ProposeMemory {
         let receipt = self
             .queue
             .enqueue(Proposal {
-                id: ProposalId::generate(),
+                id: self.id_gen.next_proposal_id(),
                 client_id: permit.client().clone(),
                 operation_id: req.operation_id,
                 payload: ProposalPayload::Remember {
@@ -257,7 +260,7 @@ impl ProposeMemory {
                 provenance,
                 evidence_trust,
                 state: ProposalState::Pending,
-                created_at: Utc::now(),
+                created_at: now,
                 decided_at: None,
             })
             .await?;
@@ -273,21 +276,27 @@ pub struct ReviseMemory {
     queue: Arc<dyn ReviewQueue>,
     provenance: Arc<dyn ProvenanceLookup>,
     hub_instance: InstanceId,
+    clock: Arc<dyn Clock>,
+    id_gen: Arc<dyn IdGenerator>,
 }
 
 impl ReviseMemory {
-    /// Wires revision handling to recall, review queue, and provenance lookup.
+    /// Wires revision handling to recall, review queue, provenance lookup, clock, and ID generator.
     pub fn new(
         recall: Arc<dyn MemoryRecall>,
         queue: Arc<dyn ReviewQueue>,
         provenance: Arc<dyn ProvenanceLookup>,
         hub_instance: InstanceId,
+        clock: Arc<dyn Clock>,
+        id_gen: Arc<dyn IdGenerator>,
     ) -> Self {
         Self {
             recall,
             queue,
             provenance,
             hub_instance,
+            clock,
+            id_gen,
         }
     }
 
@@ -335,20 +344,18 @@ impl ReviseMemory {
             self.provenance.trust_of(&req.evidence, read_scope).await?
         };
 
+        let now = self.clock.now();
         let provenance = Provenance {
-            instance: req
-                .origin_instance
-                .clone()
-                .unwrap_or_else(|| self.hub_instance.clone()),
+            instance: self.hub_instance.clone(),
             client: Some(permit.client().clone()),
             trust: Trust::Client,
-            observed_at: Utc::now(),
+            observed_at: now,
         };
 
         let receipt = self
             .queue
             .enqueue(Proposal {
-                id: ProposalId::generate(),
+                id: self.id_gen.next_proposal_id(),
                 client_id: permit.client().clone(),
                 operation_id: req.operation_id,
                 payload: ProposalPayload::Revise {
@@ -361,7 +368,7 @@ impl ReviseMemory {
                 provenance,
                 evidence_trust,
                 state: ProposalState::Pending,
-                created_at: Utc::now(),
+                created_at: now,
                 decided_at: None,
             })
             .await?;
@@ -387,13 +394,37 @@ impl ListManifest {
     /// Validates query bounds and lists documents visible under `permit`.
     pub async fn run(
         &self,
-        permit: Permit<Read>,
+        permit: Permit<Sync>,
         query: &ManifestQuery,
     ) -> HubResult<ListPage<ManifestEntry>> {
         query
             .validate()
             .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
         self.manifest.list_documents(query, permit.scope()).await
+    }
+}
+
+/// Lists readable memory entries (including explicit tombstones) for pull sync.
+pub struct ListMemorySync {
+    feed: Arc<dyn MemorySyncFeed>,
+}
+
+impl ListMemorySync {
+    /// Wires memory sync pagination to a [`MemorySyncFeed`] port.
+    pub fn new(feed: Arc<dyn MemorySyncFeed>) -> Self {
+        Self { feed }
+    }
+
+    /// Validates query bounds and lists memory entries visible under `permit`.
+    pub async fn run(
+        &self,
+        permit: Permit<Sync>,
+        query: &MemorySyncQuery,
+    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        query
+            .validate()
+            .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+        self.feed.list_memories(query, permit.scope()).await
     }
 }
 
@@ -411,7 +442,7 @@ impl DownloadBlob {
     /// Opens a scoped streaming download for `sha256` under `permit`.
     pub async fn run(
         &self,
-        permit: Permit<Read>,
+        permit: Permit<Sync>,
         sha256: &ContentDigest,
     ) -> HubResult<BlobDownload> {
         self.reader.open_blob(sha256, permit.scope()).await

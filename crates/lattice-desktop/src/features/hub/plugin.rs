@@ -1,7 +1,7 @@
 //! Memory Hub Tauri plugin exposing the proposal review queue commands.
 
 use crate::features::hub::commands;
-use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto};
+use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalPageDto};
 use crate::interfaces::di::Container;
 use lattice_core::shared::ipc::ApiError;
 use tauri::{
@@ -14,9 +14,10 @@ use tauri::{
 pub async fn hub_list_proposals(
     state: Option<String>,
     limit: Option<u32>,
+    cursor: Option<String>,
     container: State<'_, Container>,
-) -> Result<Vec<HubProposalDto>, ApiError> {
-    commands::hub_list_proposals_impl(container.inner(), state, limit)
+) -> Result<HubProposalPageDto, ApiError> {
+    commands::hub_list_proposals_impl(container.inner(), state, limit, cursor)
         .await
         .map_err(ApiError::from)
 }

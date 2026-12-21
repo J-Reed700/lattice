@@ -109,6 +109,59 @@ impl ContentAddressedStorage {
         lattice_core::shared::fs::roots::library_root()
     }
 
+    /// Removes orphaned `.tmp-*` staging files in `library_root` left behind by
+    /// interrupted copies older than `max_age` (default 1 hour in `LibraryGc`,
+    /// guarding active in-flight copies from premature deletion).
+    pub async fn sweep_stale_tmp_files(&self, max_age: std::time::Duration) -> Result<usize> {
+        let mut entries = match fs::read_dir(&self.library_root).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => {
+                return Err(AppError::FileStorage(format!(
+                    "Failed to list library root for tmp sweep: {error}"
+                )))
+            }
+        };
+        let now = std::time::SystemTime::now();
+        let mut removed = 0usize;
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| AppError::FileStorage(format!("Failed to read entry: {error}")))?
+        {
+            let name = entry.file_name();
+            if !name.to_string_lossy().starts_with(".tmp-") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata().await else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let is_stale = metadata
+                .modified()
+                .ok()
+                .and_then(|mtime| now.duration_since(mtime).ok())
+                .is_some_and(|age| age >= max_age);
+            if !is_stale {
+                continue;
+            }
+            match fs::remove_file(entry.path()).await {
+                Ok(()) => removed += 1,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        %error,
+                        "Failed to remove stale CAS temp file"
+                    );
+                }
+            }
+        }
+        Ok(removed)
+    }
+
     /// The lock guarding mutations of one blob.
     fn hash_lock(&self, hash: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self.locks.lock();
@@ -910,5 +963,33 @@ mod tests {
             );
             assert!(blob.path.exists());
         }
+    }
+
+    #[tokio::test]
+    async fn sweep_stale_tmp_files_removes_only_aged_temp_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let library_root = temp_dir.path().join("library");
+        fs::create_dir_all(&library_root).await.unwrap();
+        let storage = ContentAddressedStorage::with_root(library_root.clone());
+
+        let stale_tmp = library_root.join(".tmp-deadbeef-1");
+        let fresh_tmp = library_root.join(".tmp-deadbeef-2");
+        let normal_file = library_root.join("keep.txt");
+        fs::write(&stale_tmp, b"partial").await.unwrap();
+        fs::write(&fresh_tmp, b"in-flight").await.unwrap();
+        fs::write(&normal_file, b"keep").await.unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        // Rewrite fresh_tmp so it is newer than the threshold check.
+        fs::write(&fresh_tmp, b"in-flight-2").await.unwrap();
+
+        let removed = storage
+            .sweep_stale_tmp_files(std::time::Duration::from_millis(15))
+            .await
+            .unwrap();
+        assert_eq!(removed, 1);
+        assert!(!stale_tmp.exists());
+        assert!(fresh_tmp.exists());
+        assert!(normal_file.exists());
     }
 }

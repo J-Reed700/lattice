@@ -99,8 +99,8 @@ pub fn build(
         Arc::new(ChunkRepositoryImpl::new(database.clone())) as Arc<dyn ChunkRepositoryPort>;
     let file_intents = FileIntents::new(database.clone());
 
-    let content_storage =
-        Arc::new(ContentAddressedStorage::new()?) as Arc<dyn ContentAddressedStoragePort>;
+    let raw_content_storage = Arc::new(ContentAddressedStorage::new()?);
+    let content_storage = Arc::clone(&raw_content_storage) as Arc<dyn ContentAddressedStoragePort>;
     let file_storage = Arc::new(SecureFileStorage::new()) as Arc<dyn FileStoragePort>;
     // The transcription port is shared by the extraction adapter (audio
     // ingest) and IndexingDi (the transcribe command).
@@ -119,7 +119,8 @@ pub fn build(
             document_repo.clone() as Arc<dyn DocumentRepositoryPort>,
             sweep_gate,
         )
-        .with_intents(file_intents),
+        .with_intents(file_intents)
+        .with_tmp_storage(raw_content_storage),
     );
 
     let index_file_use_case = Arc::new(

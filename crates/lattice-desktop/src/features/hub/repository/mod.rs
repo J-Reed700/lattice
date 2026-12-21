@@ -10,6 +10,7 @@ pub mod ingest_repo;
 pub mod ledger_apply;
 pub mod manifest_repo;
 pub mod memory_repo;
+pub mod memory_sync_repo;
 pub mod proposal_store;
 pub mod provenance_repo;
 pub mod pull_sync_memory;

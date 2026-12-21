@@ -8,9 +8,9 @@
 //! 2. Shared typed [`apply_knowledge_command_tx`] applies the remember/revise
 //!    operation inside the exact same transaction.
 
-use super::ledger_apply::apply_knowledge_command_tx;
-use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto};
-use crate::features::hub::scope::parse_trust;
+use super::ledger_apply::{apply_knowledge_command_tx, record_memory_origin_tx};
+use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto, HubProposalPageDto};
+use crate::features::hub::scope::{decode_recall_cursor, encode_recall_cursor, parse_trust};
 use chrono::Utc;
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
 use lattice_core::shared::persistence::Database;
@@ -23,8 +23,14 @@ use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-/// Default maximum proposals returned to UI/CLI listings when omitted.
-pub const DEFAULT_PROPOSAL_LIST_LIMIT: u32 = 100;
+/// Default number of proposals returned per IPC/CLI page when omitted.
+pub const DEFAULT_PROPOSAL_LIST_LIMIT: u32 = 50;
+
+/// Maximum number of proposals returned per IPC/CLI page.
+///
+/// Bound dictated by the Tauri IPC JSON payload budget; callers paginate
+/// deterministically over the full queue using the returned `next_cursor`.
+pub const MAX_PROPOSAL_LIST_LIMIT: u32 = 200;
 
 const fn trust_as_str(trust: Trust) -> &'static str {
     match trust {
@@ -148,6 +154,14 @@ pub async fn apply_accepted_change(
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
     let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now_str, Some(&event_op_id)).await?;
+    record_memory_origin_tx(
+        &mut tx,
+        &memory_id,
+        change.client_id.as_str(),
+        change.operation_id.as_str(),
+        &now_str,
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit memory write tx: {err}")))?;
@@ -223,18 +237,25 @@ pub async fn accept_proposal(
         });
     }
 
-    let payload_json: String =
-        sqlx::query_scalar("SELECT payload_json FROM hub_proposals WHERE id = ?")
+    let row =
+        sqlx::query("SELECT client_id, operation_id, payload_json FROM hub_proposals WHERE id = ?")
             .bind(trimmed)
             .fetch_one(&mut *tx)
             .await
             .map_err(|err| HubError::Internal(format!("failed to load proposal payload: {err}")))?;
+    let client_id: String = row.get("client_id");
+    let operation_id: String = row.get("operation_id");
+    let payload_json: String = row.get("payload_json");
     let payload: ProposalPayload = serde_json::from_str(&payload_json).map_err(|err| {
         HubError::Internal(format!("corrupt proposal payload in database: {err}"))
     })?;
+    let is_remember = matches!(payload, ProposalPayload::Remember { .. });
 
     let cmd = payload_to_knowledge_command(payload)?;
     let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now, None).await?;
+    if is_remember {
+        record_memory_origin_tx(&mut tx, &memory_id, &client_id, &operation_id, &now).await?;
+    }
 
     tx.commit()
         .await
@@ -303,19 +324,24 @@ pub async fn reject_proposal(
     })
 }
 
-/// Lists proposals filtered by optional state (`"pending"` by default).
-pub async fn list_proposals(
+/// Lists one keyset-paginated page of proposals ordered deterministically by
+/// `(created_at DESC, id DESC)`, along with `total_pending` for badge display.
+pub async fn list_proposals_page(
     db: &Database,
     state_filter: Option<&str>,
     limit: Option<u32>,
-) -> HubResult<Vec<HubProposalDto>> {
+    cursor: Option<&str>,
+) -> HubResult<HubProposalPageDto> {
     let filter = match state_filter.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => Some(
             ProposalState::from_str(raw).map_err(|err| HubError::InvalidQuery(err.to_string()))?,
         ),
         None => Some(ProposalState::Pending),
     };
-    let page_limit = i64::from(limit.unwrap_or(DEFAULT_PROPOSAL_LIST_LIMIT).max(1));
+    let page_limit = limit
+        .unwrap_or(DEFAULT_PROPOSAL_LIST_LIMIT)
+        .clamp(1, MAX_PROPOSAL_LIST_LIMIT);
+    let fetch_limit = i64::from(page_limit).saturating_add(1);
 
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT p.id, p.client_id, COALESCE(c.name, p.client_id) AS client_name, \
@@ -324,22 +350,51 @@ pub async fn list_proposals(
          FROM hub_proposals p \
          LEFT JOIN hub_clients c ON c.id = p.client_id",
     );
+    let mut has_where = false;
     if let Some(state) = filter {
         qb.push(" WHERE p.state = ");
         qb.push_bind(state.as_str().to_owned());
+        has_where = true;
     }
-    qb.push(" ORDER BY p.created_at DESC, p.id ASC LIMIT ");
-    qb.push_bind(page_limit);
+    if let Some(raw_cursor) = cursor.map(str::trim).filter(|s| !s.is_empty()) {
+        let parsed_cursor = lattice_hub::domain::Cursor::new(raw_cursor.to_owned())
+            .map_err(|err| HubError::InvalidQuery(format!("invalid proposal cursor: {err}")))?;
+        let (after_created_at, after_id) = decode_recall_cursor(&parsed_cursor)?;
+        qb.push(if has_where { " AND " } else { " WHERE " });
+        qb.push("(p.created_at < ");
+        qb.push_bind(after_created_at.clone());
+        qb.push(" OR (p.created_at = ");
+        qb.push_bind(after_created_at);
+        qb.push(" AND p.id < ");
+        qb.push_bind(after_id);
+        qb.push("))");
+    }
+    qb.push(" ORDER BY p.created_at DESC, p.id DESC LIMIT ");
+    qb.push_bind(fetch_limit);
 
     let mut read = db
         .begin_read()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
-    let rows = qb
+    let mut rows = qb
         .build()
         .fetch_all(&mut *read)
         .await
         .map_err(|err| HubError::Internal(format!("failed to list hub proposals: {err}")))?;
+
+    let total_pending_i64: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM hub_proposals WHERE state = 'pending'")
+            .fetch_one(&mut *read)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to count pending hub proposals: {err}"))
+            })?;
+    let total_pending = u32::try_from(total_pending_i64).unwrap_or(u32::MAX);
+
+    let has_more = rows.len() > page_limit as usize;
+    if has_more {
+        rows.truncate(page_limit as usize);
+    }
 
     let mut parsed = Vec::with_capacity(rows.len());
     let mut vault_ids = Vec::new();
@@ -385,8 +440,12 @@ pub async fn list_proposals(
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
 
+    let mut last_key: Option<(String, String)> = None;
     let mut out = Vec::with_capacity(parsed.len());
     for (row, payload, provenance, evidence_trust, vault_id) in parsed {
+        let created_at: String = row.get("created_at");
+        let id_raw: String = row.get("id");
+        last_key = Some((created_at, id_raw));
         let vault_name = vault_id
             .as_deref()
             .and_then(|id| space_names.get(id).cloned());
@@ -409,7 +468,30 @@ pub async fn list_proposals(
             origin_instance,
         ));
     }
-    Ok(out)
+
+    let next_cursor = match (has_more, last_key) {
+        (true, Some((created_at, id))) => {
+            Some(encode_recall_cursor(&created_at, &id)?.into_inner())
+        }
+        _ => None,
+    };
+
+    Ok(HubProposalPageDto {
+        items: out,
+        next_cursor,
+        total_pending,
+    })
+}
+
+/// Convenience wrapper returning the first page of proposals.
+pub async fn list_proposals(
+    db: &Database,
+    state_filter: Option<&str>,
+    limit: Option<u32>,
+) -> HubResult<Vec<HubProposalDto>> {
+    Ok(list_proposals_page(db, state_filter, limit, None)
+        .await?
+        .items)
 }
 
 fn build_proposal_dto(

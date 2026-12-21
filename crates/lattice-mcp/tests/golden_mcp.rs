@@ -20,7 +20,7 @@ use lattice_hub::domain::{
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{AuditLog, GrantStore, MemoryRecall, PassageSearch, SourceReader};
-use lattice_hub::Hub;
+use lattice_hub::{Hub, ReadPorts};
 use lattice_mcp::{
     generate_bearer_token, router, BearerTokens, OriginHostPolicy, MCP_PROTOCOL_VERSION_HEADER,
 };
@@ -216,12 +216,15 @@ impl TestHarness {
             .unwrap();
         grants.insert(no_search_digest, "read-only-no-search", no_search_grant);
 
-        let hub = Hub::with_defaults(
-            Arc::new(FakeSearch { degraded }),
-            Arc::new(FakeReader),
-            Arc::new(FakeRecall),
+        let hub = Hub::builder(
+            ReadPorts {
+                search: Arc::new(FakeSearch { degraded }),
+                reader: Arc::new(FakeReader),
+                recall: Arc::new(FakeRecall),
+            },
             Arc::new(NoopAudit),
-        );
+        )
+        .build();
         let auth = Arc::new(BearerTokens::new(Arc::clone(&grants) as Arc<dyn GrantStore>));
         let app = router(hub, auth, security);
 
@@ -700,6 +703,36 @@ async fn host_and_origin_guard_and_jsonrpc_protocol_errors() {
         .await;
     assert_eq!(bad_id["id"], Value::Null);
     assert_eq!(bad_id["error"]["code"], -32600);
+
+    // Explicit `"id": null` is a JSON-RPC request (NOT a notification) and MUST receive a response.
+    let (null_id_status, null_id_resp) = h
+        .call_json(
+            &h.full_token,
+            Some("2025-06-18"),
+            json!({ "jsonrpc": "2.0", "id": null, "method": "ping" }),
+        )
+        .await;
+    assert_eq!(null_id_status, StatusCode::OK);
+    assert_eq!(null_id_resp["id"], Value::Null);
+    assert_eq!(null_id_resp["result"], json!({}));
+
+    // Unauthenticated POST /mcp rejects with 401 BEFORE DefaultBodyLimit runs (> 1 MiB body).
+    let (unauth_big_status, unauth_big_headers, _) = h
+        .post_mcp(
+            Some("127.0.0.1:7420"),
+            None,
+            None,
+            None,
+            " ".repeat(lattice_mcp::MAX_JSONRPC_BODY_BYTES + 1024),
+        )
+        .await;
+    assert_eq!(unauth_big_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        unauth_big_headers
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok()),
+        Some("Bearer")
+    );
 
     let (_, blank_doc) = h
         .call_json(

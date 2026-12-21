@@ -2,13 +2,16 @@
 //! worked out here and nowhere else (design: `docs/design/2026-10-28-tutor.md`
 //! §3.4).
 use super::ConversationRepository;
+use lattice_core::domain::conversation::memory::{
+    MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL,
+};
 use lattice_core::shared::error::{AppError, Result};
 use sqlx::SqliteConnection;
 use std::path::Path;
 
 /// What the user says about themselves. These reach the pool unless the user
 /// keeps them to one chat; anything else is shared only by hand.
-pub(super) const SHARED_KINDS: &str = "'user_fact','preference','goal'";
+pub(super) const SHARED_KINDS: &str = MEMORY_POOL_SHARED_KINDS_SQL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PoolKind {
@@ -28,15 +31,15 @@ impl PoolKind {
 
     /// The chats in the pool, as a filter on `c` taking the pool's keys. A chat
     /// is in one pool, the one [`ConversationRepository::chat_pool`] gives it.
-    fn members(self) -> &'static str {
+    fn members(self) -> String {
         match self {
-            Self::Space => {
-                "c.space_id IN (SELECT value FROM json_each(?)) \
-                 AND c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL"
-            }
-            Self::Folder => "c.explorer_root IN (SELECT value FROM json_each(?))",
+            Self::Space => format!(
+                "c.space_id IN (SELECT value FROM json_each(?)) AND {MEMORY_POOL_SPACE_CHAT_FILTER_SQL}"
+            ),
+            Self::Folder => "c.explorer_root IN (SELECT value FROM json_each(?))".to_owned(),
             Self::Course => {
                 "c.program_id IN (SELECT value FROM json_each(?)) AND c.explorer_root IS NULL"
+                    .to_owned()
             }
         }
     }

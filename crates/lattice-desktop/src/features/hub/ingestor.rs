@@ -5,6 +5,7 @@
 use crate::features::hub::blob_staging::FsBlobStaging;
 use crate::features::hub::repository::ingest_repo::{self, AdoptDocumentParams};
 use crate::features::hub::repository::staging_store;
+use crate::infrastructure::storage::file_intents::{FileIntents, FileStore, IntentKind};
 use async_trait::async_trait;
 use lattice_core::application::ports::ContentAddressedStoragePort;
 use lattice_core::shared::persistence::Database;
@@ -90,61 +91,81 @@ impl Ingestor for CasHubIngestor {
         let staged_path = self.staging.staged_path(client, &hex);
         let staged_size = staging_store::staged_blob_size(&self.database, &hex, client).await?;
 
-        let (library_path, size_bytes, lease, from_staging) = if let (Some(size), true) =
-            (staged_size, staged_path.is_file())
-        {
-            let imported = self
-                .content_storage
-                .import_file_named(&staged_path, &hex, req.meta.filename.as_str())
-                .await
-                .map_err(|err| HubError::Internal(format!("CAS adoption failed: {err}")))?;
-            (imported.path, size, Some(imported.lease), true)
-        } else {
-            // Allow idempotent `import` after a deduplicated `HEAD` (200)
-            // strictly when this client can already see the blob in its
-            // `write_vaults`.
-            let Some(doc_size_bytes) =
-                staging_store::find_doc_blob_in_write_vaults(&self.database, &hex, scope).await?
-            else {
-                return Err(HubError::BlobNotFound);
-            };
-            if let Some(existing_path) = self
-                .content_storage
-                .get_path_by_hash(&hex)
-                .await
-                .map_err(|err| HubError::Internal(format!("CAS lookup failed: {err}")))?
-            {
-                (existing_path, doc_size_bytes, None, false)
+        let intents = FileIntents::new(self.database.clone());
+        let (library_path, size_bytes, lease, from_staging, import_intent_id) =
+            if let (Some(size), true) = (staged_size, staged_path.is_file()) {
+                let intent_id = intents
+                    .record(FileStore::Library, IntentKind::Import, &hex)
+                    .await
+                    .map_err(|err| {
+                        HubError::Internal(format!("failed to journal CAS import intent: {err}"))
+                    })?;
+                let imported = self
+                    .content_storage
+                    .import_file_named(&staged_path, &hex, req.meta.filename.as_str())
+                    .await
+                    .map_err(|err| HubError::Internal(format!("CAS adoption failed: {err}")))?;
+                (
+                    imported.path,
+                    size,
+                    Some(imported.lease),
+                    true,
+                    Some(intent_id),
+                )
             } else {
-                let Some((doc_id, file_name, path_or_url)) =
-                    ingest_repo::find_existing_document_for_import(
-                        &self.database,
-                        &hex,
-                        target_vault_str,
-                        scope,
-                    )
-                    .await?
+                // Allow idempotent `import` after a deduplicated `HEAD` (200)
+                // strictly when this client can already see the blob in its
+                // `write_vaults`.
+                let Some(doc_size_bytes) =
+                    staging_store::find_doc_blob_in_write_vaults(&self.database, &hex, scope)
+                        .await?
                 else {
                     return Err(HubError::BlobNotFound);
                 };
-                return Ok(ImportReceipt {
-                    document: DocumentRef {
-                        id: doc_id,
-                        title: file_name,
-                        path_or_url,
-                    },
-                    vault: req.meta.target_vault,
-                    already_existed: true,
-                    indexing_queued: false,
-                });
-            }
-        };
+                if let Some(existing_path) = self
+                    .content_storage
+                    .get_path_by_hash(&hex)
+                    .await
+                    .map_err(|err| HubError::Internal(format!("CAS lookup failed: {err}")))?
+                {
+                    (existing_path, doc_size_bytes, None, false, None)
+                } else {
+                    let Some((doc_id, file_name, path_or_url)) =
+                        ingest_repo::find_existing_document_for_import(
+                            &self.database,
+                            &hex,
+                            target_vault_str,
+                            scope,
+                        )
+                        .await?
+                    else {
+                        return Err(HubError::BlobNotFound);
+                    };
+                    return Ok(ImportReceipt {
+                        document: DocumentRef {
+                            id: doc_id,
+                            title: file_name,
+                            path_or_url,
+                        },
+                        vault: req.meta.target_vault,
+                        already_existed: true,
+                        indexing_queued: false,
+                    });
+                }
+            };
 
-        let origin_instance = req
+        // Never trust client-supplied provenance: always stamp this hub's own
+        // `instance_id`, and downgrade web-sourced imports to `Trust::Untrusted`.
+        let trust = if req
             .meta
-            .origin_instance
-            .clone()
-            .unwrap_or_else(|| self.instance_id.clone());
+            .source_url
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
+        {
+            Trust::Untrusted
+        } else {
+            Trust::Client
+        };
         let params = AdoptDocumentParams {
             document_id: Uuid::new_v4().to_string(),
             sha256: hex.clone(),
@@ -154,18 +175,25 @@ impl Ingestor for CasHubIngestor {
             size_bytes,
             source_url: req.meta.source_url.clone(),
             target_vault: target_vault_str.map(str::to_owned),
-            origin_instance,
+            origin_instance: self.instance_id.clone(),
             client_id: client.clone(),
-            // In P2, `Capability::Import` is granted only to owner-controlled
-            // spokes (design §8). Make provenance trust grant-driven before
-            // allowing non-owner `Import` grants in P3+.
-            trust: Trust::Owner,
+            trust,
         };
 
         // `lease` stays alive until `adopt_document_tx` commits, preventing
         // `LibraryGc` from removing the adopted blob mid-transaction.
         let adopted = ingest_repo::adopt_document_tx(&self.database, &params, scope).await?;
         drop(lease);
+
+        if let Some(intent_id) = import_intent_id {
+            if let Err(err) = intents.forget(&[intent_id]).await {
+                tracing::warn!(
+                    intent_id,
+                    error = %err,
+                    "Adopted hub document but failed to clear CAS import intent"
+                );
+            }
+        }
 
         // Unlink only when this transaction actually deleted this client's row.
         if from_staging && adopted.staged_deleted {

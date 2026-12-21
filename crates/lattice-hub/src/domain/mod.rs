@@ -41,6 +41,7 @@ pub use records::{
     MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
 };
 pub use sync::{
-    BlobDownload, BlobStream, ManifestEntry, ManifestQuery, VaultSummary, DEFAULT_MANIFEST_LIMIT,
-    MAX_MANIFEST_LIMIT,
+    BlobDownload, BlobStream, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncQuery,
+    MemorySyncStatus, ParseMemorySyncStatusError, VaultSummary, DEFAULT_MANIFEST_LIMIT,
+    DEFAULT_MEMORY_SYNC_LIMIT, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };

@@ -14,6 +14,7 @@ use crate::features::hub::audit_log::BatchedAuditLog;
 use crate::features::hub::blob_reader::CasBlobReader;
 use crate::features::hub::manifest_adapter::SqlDocumentManifest;
 use crate::features::hub::memory_recall::HubMemoryRecall;
+use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
 use crate::features::hub::pull_sync::{
     HubPullSyncJobHandler, HubPullSyncService, PullSyncJobPayload,
 };
@@ -27,12 +28,12 @@ use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus, NewJob};
 use lattice_core::shared::testing::sqlite::migrated_in_memory;
 use lattice_hub::domain::{
-    Capability, CapabilitySet, ClientId, Grant, GrantableSensitivity, InstanceId, PassageQuery,
-    SearchPage, Sensitivity, VaultSelector,
+    ClientId, Grant, GrantableSensitivity, InstanceId, PassageQuery, SearchPage, Sensitivity,
+    VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
-use lattice_hub::ports::{AuditLog, BlobReader, DocumentManifest, PassageSearch};
-use lattice_hub::{Hub, HubSettings};
+use lattice_hub::ports::{AuditLog, BlobReader, DocumentManifest, MemorySyncFeed, PassageSearch};
+use lattice_hub::{Hub, HubSettings, ReadPorts, SyncPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -161,6 +162,15 @@ async fn insert_memory(
     .execute(pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversation_memory_state \
+            (conversation_id, memory_revision, validity, schema_version) \
+         VALUES (?, 0, 'ready', 1)",
+    )
+    .bind(conv_id)
+    .execute(pool)
+    .await
+    .unwrap();
     let seq: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(created_at_sequence), 0) + 1 FROM conversation_memory_items WHERE conversation_id = ?",
     )
@@ -210,22 +220,29 @@ fn build_pull_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedA
         Sensitivity::Personal,
         instance_id.clone(),
     ));
+    let memory_feed: Arc<dyn MemorySyncFeed> = Arc::new(SqlMemorySyncFeed::new(database.clone()));
     let blob_reader: Arc<dyn BlobReader> =
         Arc::new(CasBlobReader::new(database.clone(), Sensitivity::Personal));
-    let hub = Hub::new(
-        Arc::new(EmptyPassageSearch),
-        Arc::new(HubSourceReader::new(
-            database.clone(),
-            Sensitivity::Personal,
-            instance_id.clone(),
-        )),
-        Arc::new(HubMemoryRecall::new(database, instance_id.clone())),
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(EmptyPassageSearch),
+            reader: Arc::new(HubSourceReader::new(
+                database.clone(),
+                Sensitivity::Personal,
+                instance_id.clone(),
+            )),
+            recall: Arc::new(HubMemoryRecall::new(database, instance_id.clone())),
+        },
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
-        HubSettings::default(),
     )
-    .with_instance_id(instance_id)
-    .with_document_manifest(manifest)
-    .with_blob_reader(blob_reader);
+    .settings(HubSettings::default())
+    .instance_id(instance_id)
+    .with_sync(SyncPorts {
+        manifest,
+        memory_feed,
+        blobs: blob_reader,
+    })
+    .build();
     (hub, audit)
 }
 
@@ -338,14 +355,12 @@ async fn pull_sync_is_scoped_deduplicated_idempotent_and_safe_to_disconnect() {
     )
     .await;
 
-    let read_grant = Grant::builder()
-        .read_vaults(VaultSelector::all())
-        .read_ceiling(Some(GrantableSensitivity::SENSITIVE))
-        .include_personal_memory(true)
-        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
-        .build()
-        .unwrap();
-    let (_reader_id, reader_token) = register_client(&hub_db, "mac-pull", &read_grant).await;
+    let sync_grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::SENSITIVE,
+        VaultSelector::all(),
+    );
+    let (_reader_id, reader_token) = register_client(&hub_db, "mac-pull", &sync_grant).await;
 
     let write_only_grant = Grant::spoke_write_only(VaultSelector::all());
     let (_wo_id, wo_token) = register_client(&hub_db, "write-only", &write_only_grant).await;
@@ -541,13 +556,11 @@ async fn pull_sync_is_scoped_deduplicated_idempotent_and_safe_to_disconnect() {
 async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
     let (hub_db, hub_pool) = db().await;
     insert_space(&hub_pool, "sp_job", "Job", "personal").await;
-    let grant = Grant::builder()
-        .read_vaults(VaultSelector::all())
-        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
-        .include_personal_memory(true)
-        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
-        .build()
-        .unwrap();
+    let grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::PERSONAL,
+        VaultSelector::all(),
+    );
     let (_cid, token) = register_client(&hub_db, "job-pull", &grant).await;
 
     let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-job").unwrap());
@@ -639,7 +652,7 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
 }
 
 #[tokio::test]
-async fn resumed_disconnect_repulls_documents_added_after_failure() {
+async fn resumed_disconnect_repulls_documents_and_memories_added_after_failure() {
     let temp = tempfile::tempdir().unwrap();
     let hub_files = temp.path().join("hub_files");
     std::fs::create_dir_all(&hub_files).unwrap();
@@ -658,13 +671,11 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
     )
     .await;
 
-    let grant = Grant::builder()
-        .read_vaults(VaultSelector::all())
-        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
-        .include_personal_memory(true)
-        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
-        .build()
-        .unwrap();
+    let grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::PERSONAL,
+        VaultSelector::all(),
+    );
     let (_cid, token) = register_client(&hub_db, "resume-disconnect", &grant).await;
     let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-resume").unwrap());
     let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
@@ -694,14 +705,14 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
     .await
     .unwrap();
 
-    // Seed a failed prior sync that had finished Phase 1 (`docs_complete = 1`)
-    // before failing in Phase 2.
+    // Seed a failed prior sync that had finished BOTH phases before failing.
     let hub_url_str = hub_url.as_str().trim_end_matches('/');
     sqlx::query(
         "UPDATE hub_pull_sync_state \
          SET hub_url = ?, hub_instance_id = 'hub-resume', state = 'failed', \
-             doc_cursor = 'stale-cursor', docs_complete = 1, \
-             memory_cursor = NULL, memories_complete = 0, last_error = 'simulated failure' \
+             doc_cursor = 'stale-doc-cursor', docs_complete = 1, \
+             memory_cursor = 'stale-mem-cursor', memories_complete = 1, \
+             last_error = 'simulated failure' \
          WHERE id = 1",
     )
     .bind(hub_url_str)
@@ -709,7 +720,7 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
     .await
     .unwrap();
 
-    // Add a second document on the hub AFTER Phase 1 previously completed.
+    // Add both a document and a memory on the hub AFTER the earlier failed attempt.
     insert_doc_with_file(
         &hub_pool,
         &hub_files,
@@ -717,6 +728,18 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
         "second.txt",
         b"second document added while failed",
         "sp_work",
+        None,
+        "2026-12-02T00:00:00Z",
+    )
+    .await;
+    insert_memory(
+        &hub_pool,
+        "hub_c_after",
+        "sp_work",
+        "mem_after",
+        "user_fact",
+        "Added while failed",
+        "personal",
         None,
         "2026-12-02T00:00:00Z",
     )
@@ -739,6 +762,13 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
             .unwrap();
     assert_eq!(pulled_names, vec!["first.txt", "second.txt"]);
 
+    let pulled_memories: Vec<String> =
+        sqlx::query_scalar("SELECT label FROM conversation_memory_items")
+            .fetch_all(&spoke_pool)
+            .await
+            .unwrap();
+    assert_eq!(pulled_memories, vec!["Added while failed"]);
+
     let settings = spoke_store::load_spoke_settings(&spoke_db).await.unwrap();
     assert_eq!(settings.role, spoke_store::SpokeRole::Hub);
 
@@ -747,44 +777,15 @@ async fn resumed_disconnect_repulls_documents_added_after_failure() {
 }
 
 #[tokio::test]
-async fn pull_sync_dedupes_forwarded_memory_and_reconciles_hub_forgets() {
+async fn sync_capability_is_distinct_from_read_grant() {
     let temp = tempfile::tempdir().unwrap();
     let (hub_db, hub_pool) = db().await;
     insert_space(&hub_pool, "sp_work", "Work", "personal").await;
-    insert_memory(
-        &hub_pool,
-        "hub_c1",
-        "sp_work",
-        "remote_forwarded",
-        "preference",
-        "Prefer concise diffs",
-        "personal",
-        None,
-        "2026-12-01T00:00:00Z",
-    )
-    .await;
-    insert_memory(
-        &hub_pool,
-        "remote_to_forget",
-        "sp_work",
-        "remote_forget",
-        "user_fact",
-        "Temporary note",
-        "space",
-        Some("sp_work"),
-        "2026-12-02T00:00:00Z",
-    )
-    .await;
 
-    let grant = Grant::builder()
-        .read_vaults(VaultSelector::all())
-        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
-        .include_personal_memory(true)
-        .capabilities(CapabilitySet::single(Capability::Read).with(Capability::Recall))
-        .build()
-        .unwrap();
-    let (_cid, token) = register_client(&hub_db, "dedup-forget", &grant).await;
-    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-df").unwrap());
+    // Plain read/recall token WITHOUT Capability::Sync must get 403 on /v1/sync/*.
+    let read_only = Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL);
+    let (_cid, ro_token) = register_client(&hub_db, "ro-no-sync", &read_only).await;
+    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-sync-cap").unwrap());
     let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
         grant_store::SqlGrantStore::new(hub_db),
     )));
@@ -799,12 +800,99 @@ async fn pull_sync_dedupes_forwarded_memory_and_reconciles_hub_forgets() {
     });
     let hub_url = Url::parse(&format!("http://{addr}")).unwrap();
 
-    // Seed local spoke with the exact same personal memory (as if authored locally & forwarded).
+    let (spoke_db, _) = db().await;
+    let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
+        as Arc<dyn ContentAddressedStoragePort>;
+    let service = HubPullSyncService::new(spoke_db, cas, temp.path());
+    let err = service
+        .run_pull_sync(hub_url, Zeroizing::new(ro_token), true)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("403"), "unexpected err: {err}");
+
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tombstones_and_reactivation(
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let (hub_db, hub_pool) = db().await;
+    insert_space(&hub_pool, "sp_work", "Work", "personal").await;
+    insert_memory(
+        &hub_pool,
+        "hub_c1",
+        "sp_work",
+        "remote_fwd",
+        "preference",
+        "Prefer concise diffs",
+        "personal",
+        None,
+        "2026-12-01T00:00:00Z",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO hub_memory_origins (item_id, client_id, operation_id, created_at) \
+         VALUES ('remote_fwd', 'spoke-1', 'op_fwd_1', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    // Unrelated remote memory with identical statement text (NO origin_operation_id):
+    // must NEVER hijack `local_orig`!
+    insert_memory(
+        &hub_pool,
+        "hub_c1",
+        "sp_work",
+        "remote_unrelated_same_text",
+        "preference",
+        "Prefer concise diffs",
+        "personal",
+        None,
+        "2026-12-01T01:00:00Z",
+    )
+    .await;
+    insert_memory(
+        &hub_pool,
+        "hub_c1",
+        "sp_work",
+        "remote_tomb",
+        "user_fact",
+        "Temporary note",
+        "space",
+        Some("sp_work"),
+        "2026-12-02T00:00:00Z",
+    )
+    .await;
+
+    let grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::PERSONAL,
+        VaultSelector::all(),
+    );
+    let (_cid, token) = register_client(&hub_db, "sync-4bugs", &grant).await;
+    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-4b").unwrap());
+    let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
+        grant_store::SqlGrantStore::new(hub_db),
+    )));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            lattice_mcp::router(hub, auth, OriginHostPolicy::loopback()),
+        )
+        .await;
+    });
+    let hub_url = Url::parse(&format!("http://{addr}")).unwrap();
+
+    // Seed local forwarded memory WITH a non-null `verified_at`.
     let (spoke_db, spoke_pool) = db().await;
     insert_space(&spoke_pool, "sp_work", "Work", "personal").await;
     insert_memory(
         &spoke_pool,
-        "spoke_local_c1",
+        "spoke_c1",
         "sp_work",
         "local_orig",
         "preference",
@@ -814,72 +902,147 @@ async fn pull_sync_dedupes_forwarded_memory_and_reconciles_hub_forgets() {
         "2026-12-01T00:00:00Z",
     )
     .await;
+    sqlx::query(
+        "UPDATE conversation_memory_attributes SET verified_at = '2026-12-01T05:00:00Z' \
+         WHERE item_id = 'local_orig'",
+    )
+    .execute(&spoke_pool)
+    .await
+    .unwrap();
+    spoke_store::record_forwarded_memory(&spoke_db, "local_orig", "op_fwd_1")
+        .await
+        .unwrap();
 
     let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
         as Arc<dyn ContentAddressedStoragePort>;
     let service = HubPullSyncService::new(spoke_db.clone(), cas, temp.path());
+
+    // Run 1: `remote_fwd` correlates to `local_orig` (deduped) and preserves `verified_at`;
+    // `remote_unrelated_same_text` and `remote_tomb` are inserted as distinct rows!
     let run1 = service
         .run_pull_sync(hub_url.clone(), Zeroizing::new(token.clone()), false)
         .await
         .unwrap();
     assert_eq!(run1.memories_deduped, 1);
-    assert_eq!(run1.memories_synced, 1);
+    assert_eq!(run1.memories_synced, 2);
 
-    let total_memories: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversation_memory_items")
-        .fetch_one(&spoke_pool)
-        .await
-        .unwrap();
-    assert_eq!(total_memories, 2, "forwarded memory must not be duplicated");
-
-    // Verify the remote ID was linked directly to the pre-existing local item.
-    let linked_local: String = sqlx::query_scalar(
-        "SELECT local_memory_id FROM hub_pulled_memories \
-         WHERE hub_instance_id = 'hub-df' AND remote_memory_id = 'remote_forwarded'",
+    let local_verified: Option<String> = sqlx::query_scalar(
+        "SELECT verified_at FROM conversation_memory_attributes WHERE item_id = 'local_orig'",
     )
     .fetch_one(&spoke_pool)
     .await
     .unwrap();
-    assert_eq!(linked_local, "local_orig");
+    assert_eq!(local_verified.as_deref(), Some("2026-12-01T05:00:00Z"));
 
-    // Forget `remote_forget` on the hub, then run a full pull sync again.
+    // Run 2: Explicitly forget `remote_tomb` on hub -> local item receives canonical forget!
+    // Meanwhile seed an extra local pulled link whose remote ID is absent from the feed:
+    // absence MUST NOT delete it (Bug 4b).
+    insert_memory(
+        &spoke_pool,
+        "spoke_c1",
+        "sp_work",
+        "local_absent_ok",
+        "user_fact",
+        "Out of narrowed scope",
+        "space",
+        Some("sp_work"),
+        "2026-12-03T00:00:00Z",
+    )
+    .await;
     sqlx::query(
-        "UPDATE conversation_memory_items SET state = 'resolved' WHERE id = 'remote_forget'",
+        "INSERT INTO hub_pulled_memories (hub_instance_id, remote_memory_id, local_memory_id, last_synced_at) \
+         VALUES ('hub-4b', 'remote_absent', 'local_absent_ok', '2026-12-03T00:00:00Z')",
+    )
+    .execute(&spoke_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE conversation_memory_items SET state = 'resolved', updated_at = '2026-12-04T00:00:00Z' \
+         WHERE id = 'remote_tomb'",
     )
     .execute(&hub_pool)
     .await
     .unwrap();
     sqlx::query(
-        "UPDATE conversation_memory_attributes SET forgotten = 1 WHERE item_id = 'remote_forget'",
+        "UPDATE conversation_memory_attributes SET forgotten = 1, scope_kind = 'conversation', scope_key = NULL \
+         WHERE item_id = 'remote_tomb'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO hub_memory_tombstones (item_id, scope_kind, scope_key, forgotten_at) \
+         VALUES ('remote_tomb', 'space', 'sp_work', '2026-12-04T00:00:00Z')",
     )
     .execute(&hub_pool)
     .await
     .unwrap();
 
     service
-        .run_pull_sync(hub_url, Zeroizing::new(token), false)
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(token.clone()), false)
         .await
         .unwrap();
 
-    let (state, forgotten): (String, i64) = sqlx::query_as(
-        "SELECT i.state, COALESCE(a.forgotten, 0) \
-         FROM conversation_memory_items i \
-         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-         WHERE i.label = 'Temporary note'",
+    // Absent item stays active!
+    let absent_state: String = sqlx::query_scalar(
+        "SELECT state FROM conversation_memory_items WHERE id = 'local_absent_ok'",
     )
     .fetch_one(&spoke_pool)
     .await
     .unwrap();
-    assert_eq!(state, "resolved");
-    assert_eq!(forgotten, 1);
+    assert_eq!(absent_state, "active");
 
-    let stale_link: Option<String> = sqlx::query_scalar(
-        "SELECT local_memory_id FROM hub_pulled_memories \
-         WHERE hub_instance_id = 'hub-df' AND remote_memory_id = 'remote_forget'",
+    // Explicit tombstone forgotten via canonical forget_memory_tx!
+    let (tomb_id, tomb_state, tomb_forgotten): (String, String, i64) = sqlx::query_as(
+        "SELECT i.id, i.state, COALESCE(a.forgotten, 0) \
+         FROM hub_pulled_memories p \
+         JOIN conversation_memory_items i ON i.id = p.local_memory_id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE p.remote_memory_id = 'remote_tomb'",
     )
-    .fetch_optional(&spoke_pool)
+    .fetch_one(&spoke_pool)
     .await
     .unwrap();
-    assert!(stale_link.is_none());
+    assert_eq!(tomb_state, "resolved");
+    assert_eq!(tomb_forgotten, 1);
+
+    // Run 3: Reactivate `remote_tomb` on hub -> local item is restored to `active` / `forgotten = 0`!
+    sqlx::query(
+        "UPDATE conversation_memory_items SET state = 'active', updated_at = '2026-12-05T00:00:00Z' \
+         WHERE id = 'remote_tomb'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE conversation_memory_attributes SET forgotten = 0, scope_kind = 'space', scope_key = 'sp_work' \
+         WHERE item_id = 'remote_tomb'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM hub_memory_tombstones WHERE item_id = 'remote_tomb'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    service
+        .run_pull_sync(hub_url, Zeroizing::new(token), false)
+        .await
+        .unwrap();
+
+    let (reactivated_state, reactivated_forgotten): (String, i64) = sqlx::query_as(
+        "SELECT i.state, COALESCE(a.forgotten, 0) \
+         FROM conversation_memory_items i \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.id = ?",
+    )
+    .bind(&tomb_id)
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(reactivated_state, "active");
+    assert_eq!(reactivated_forgotten, 0);
 
     server.abort();
     audit.shutdown().await;

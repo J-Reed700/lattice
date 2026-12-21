@@ -92,9 +92,6 @@ pub struct ImportArgs {
     /// Optional original source URL recorded on the document.
     #[serde(default)]
     pub source_url: Option<String>,
-    /// Optional originating spoke instance ID recorded in provenance.
-    #[serde(default)]
-    pub origin_instance: Option<String>,
 }
 
 /// Evidence citation attached to a `remember` or `revise` proposal.
@@ -137,9 +134,6 @@ pub struct RememberArgs {
     /// Optional supporting source citations (empty evidence is always queued for owner review).
     #[serde(default)]
     pub evidence: Option<Vec<EvidenceArg>>,
-    /// Optional originating spoke instance ID recorded in provenance.
-    #[serde(default)]
-    pub origin_instance: Option<String>,
 }
 
 /// Input schema for the `revise` tool (proposes correcting, forgetting, or verifying a memory fact).
@@ -161,9 +155,6 @@ pub struct ReviseArgs {
     /// Optional supporting source citations.
     #[serde(default)]
     pub evidence: Option<Vec<EvidenceArg>>,
-    /// Optional originating spoke instance ID recorded in provenance.
-    #[serde(default)]
-    pub origin_instance: Option<String>,
 }
 
 /// Builds the JSON Schema object for a tool input parameter struct.

@@ -240,6 +240,10 @@ pub async fn manage_knowledge_impl(
                     );
                 }
             }
+            container
+                .hub_spoke_trigger()
+                .on_memory_committed(&item.id)
+                .await;
         }
     }
     Ok(response)

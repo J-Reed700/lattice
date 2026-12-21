@@ -21,6 +21,7 @@ use crate::features::hub::repository::pull_sync_store::{
 use crate::features::hub::repository::spoke_store;
 use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
 use crate::features::hub::uplink::SpokeTokenProvider;
+use crate::infrastructure::storage::file_intents::{FileIntents, FileStore, IntentKind};
 use async_trait::async_trait;
 use lattice_core::application::ports::ContentAddressedStoragePort;
 use lattice_core::shared::error::{AppError, Result};
@@ -30,10 +31,9 @@ use lattice_core::shared::runtime::jobs::{
 };
 use lattice_hub::domain::{
     ContentDigest, HubError, HubResult, DEFAULT_MANIFEST_LIMIT, DEFAULT_MAX_BLOB_BYTES,
-    DEFAULT_RECALL_LIMIT,
+    DEFAULT_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -182,26 +182,21 @@ impl HubPullSyncService {
             }
         };
 
-        // Phase 2: memory recall pages (ledger update + cursor committed atomically per page).
-        let started_memories_from_beginning =
-            state.memory_cursor.is_none() && !state.memories_complete;
-        let mut seen_remote_memory_ids = HashSet::new();
+        // Phase 2: tombstone-capable memory sync feed (`GET /v1/sync/memories`).
+        // Ledger updates (including explicit `forgotten`/`superseded` tombstones
+        // and reactivations) commit atomically with `memory_cursor`.
         while !state.memories_complete {
             let page = client
-                .recall_page(state.memory_cursor.as_deref(), DEFAULT_RECALL_LIMIT)
+                .fetch_memory_sync_page(state.memory_cursor.as_deref(), DEFAULT_MEMORY_SYNC_LIMIT)
                 .await
                 .map_err(map_spoke_to_hub_err)?;
-            let complete = page.next_cursor.is_none();
-            if started_memories_from_beginning {
-                for fact in &page.items {
-                    seen_remote_memory_ids.insert(fact.id.clone());
-                }
+            if page.hub_instance_id != resolved_instance_id {
+                return Err(HubError::InvalidQuery(format!(
+                    "hub instance identity changed during memory sync (expected {resolved_instance_id}, got {})",
+                    page.hub_instance_id
+                )));
             }
-            let prune_missing = if complete && started_memories_from_beginning {
-                Some(&seen_remote_memory_ids)
-            } else {
-                None
-            };
+            let complete = page.next_cursor.is_none();
 
             pull_sync_store::reconcile_memory_page(
                 &self.database,
@@ -209,7 +204,6 @@ impl HubPullSyncService {
                 &page.items,
                 page.next_cursor.as_deref(),
                 complete,
-                prune_missing,
             )
             .await?;
 
@@ -231,15 +225,26 @@ impl HubPullSyncService {
     ) -> HubResult<bool> {
         let digest = ContentDigest::from_str(&doc.sha256)
             .map_err(|err| HubError::InvalidQuery(format!("invalid manifest sha256: {err}")))?;
+        let hex = digest.to_hex();
+        let target_vault = doc.vaults.first().map(|v| v.id.clone());
 
-        if pull_sync_store::reconcile_existing_document_by_sha(&self.database, &doc)
-            .await?
-            .is_some()
+        if let Some((local_id, needs_indexing)) =
+            pull_sync_store::reconcile_existing_document_by_sha(&self.database, &doc).await?
         {
+            if needs_indexing {
+                if let Some(ref indexer) = self.indexer {
+                    if let Ok(Some(library_path)) =
+                        self.content_storage.get_path_by_hash(&hex).await
+                    {
+                        let _ = indexer
+                            .queue_indexing(&local_id, &library_path, target_vault.as_deref())
+                            .await;
+                    }
+                }
+            }
             return Ok(false);
         }
 
-        let hex = digest.to_hex();
         let part_path = self
             .pull_tmp_dir
             .join(format!("{hex}.{}.part", Uuid::new_v4()));
@@ -250,13 +255,20 @@ impl HubPullSyncService {
             .await
             .map_err(map_spoke_to_hub_err)?;
 
+        let intents = FileIntents::new(self.database.clone());
+        let intent_id = intents
+            .record(FileStore::Library, IntentKind::Import, &hex)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to journal CAS import intent: {err}"))
+            })?;
+
         let imported = self
             .content_storage
             .import_file_named(&part_path, &hex, &doc.filename)
             .await
             .map_err(|err| HubError::Internal(format!("CAS adoption failed during pull: {err}")))?;
 
-        let target_vault = doc.vaults.first().map(|v| v.id.clone());
         let library_path = imported.path.clone();
         let params = CommitPulledDocumentParams {
             local_document_id: Uuid::new_v4().to_string(),
@@ -269,6 +281,14 @@ impl HubPullSyncService {
         let (local_id, inserted) =
             pull_sync_store::commit_pulled_document(&self.database, &params).await?;
         drop(imported.lease);
+
+        if let Err(err) = intents.forget(&[intent_id]).await {
+            tracing::warn!(
+                intent_id,
+                error = %err,
+                "Committed pulled document but failed to clear CAS import intent"
+            );
+        }
 
         if inserted {
             if let Some(ref indexer) = self.indexer {

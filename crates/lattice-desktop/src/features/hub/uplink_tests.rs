@@ -28,7 +28,7 @@ use lattice_hub::domain::{
 };
 use lattice_hub::policy::{EffectiveScope, Import, Policy};
 use lattice_hub::ports::{AuditLog, BlobStaging, GrantStore, Ingestor, PassageSearch};
-use lattice_hub::{Hub, HubSettings};
+use lattice_hub::{Hub, HubSettings, ReadPorts, UplinkPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
@@ -164,19 +164,25 @@ fn build_hub(
         ingestor = ingestor.with_indexer(idx);
     }
     let audit = BatchedAuditLog::start(database.clone());
-    let hub = Hub::new(
-        Arc::new(EmptyPassageSearch),
-        Arc::new(HubSourceReader::new(
-            database.clone(),
-            Sensitivity::Personal,
-            instance_id.clone(),
-        )),
-        Arc::new(HubMemoryRecall::new(database, instance_id)),
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(EmptyPassageSearch),
+            reader: Arc::new(HubSourceReader::new(
+                database.clone(),
+                Sensitivity::Personal,
+                instance_id.clone(),
+            )),
+            recall: Arc::new(HubMemoryRecall::new(database, instance_id.clone())),
+        },
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
-        HubSettings::default(),
     )
-    .with_blob_staging(Arc::new(staging.clone()) as Arc<dyn BlobStaging>)
-    .with_ingestor(Arc::new(ingestor) as Arc<dyn Ingestor>);
+    .settings(HubSettings::default())
+    .instance_id(instance_id)
+    .with_uplink(UplinkPorts {
+        staging: Arc::new(staging.clone()) as Arc<dyn BlobStaging>,
+        ingestor: Arc::new(ingestor) as Arc<dyn Ingestor>,
+    })
+    .build();
 
     (hub, staging, audit, cas)
 }
@@ -433,8 +439,7 @@ async fn end_to_end_spoke_uplink_over_loopback_deduplicates_and_adopts_into_cas(
     let client = SpokeHttpClient::new(hub_url, Zeroizing::new(token)).unwrap();
     let meta = ImportMeta::new(ImportFilename::new("architecture.md").unwrap())
         .with_mime_type("text/markdown")
-        .with_target_vault(VaultId::new("sp_notes").unwrap())
-        .with_origin_instance(InstanceId::new("macbook-spoke").unwrap());
+        .with_target_vault(VaultId::new("sp_notes").unwrap());
 
     // Push 1: HEAD 404 -> streaming PUT 201 -> import adopts into CAS.
     let first = client
@@ -474,8 +479,20 @@ async fn end_to_end_spoke_uplink_over_loopback_deduplicates_and_adopts_into_cas(
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(prov_row.get::<String, _>("instance_id"), "macbook-spoke");
-    assert_eq!(prov_row.get::<String, _>("trust"), "owner");
+    // Anti-forgery: hub always stamps its own instance_id and never `owner`
+    // for external client imports.
+    assert_eq!(prov_row.get::<String, _>("instance_id"), "hub-test");
+    assert_eq!(prov_row.get::<String, _>("trust"), "client");
+
+    // CAS import journal intent is cleaned up once SQLite commits.
+    let remaining_intents: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM file_intents WHERE store = 'library' AND kind = 'import' AND name = ?",
+    )
+    .bind(digest.to_hex())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_intents, 0);
 
     // Push 2 (same content): HEAD 200 (deduplicated, skips PUT!) -> idempotent import.
     let second = client
@@ -784,6 +801,40 @@ async fn concurrent_clients_stage_and_consume_same_digest_independently() {
             size_bytes: payload.len() as u64
         }
     );
+}
+
+#[test]
+fn spoke_http_client_rejects_non_loopback_plaintext_http() {
+    let tok = || Zeroizing::new("secret-tok".to_owned());
+    // Loopback HTTP and remote HTTPS are allowed by default.
+    for ok_url in [
+        "http://127.0.0.1:7420",
+        "http://localhost:7420",
+        "http://[::1]:7420",
+        "https://hub.example.com",
+    ] {
+        assert!(
+            SpokeHttpClient::new(Url::parse(ok_url).unwrap(), tok()).is_ok(),
+            "expected {ok_url} to be allowed"
+        );
+    }
+    // Non-loopback plaintext HTTP (including spoofed hostname) is rejected.
+    for bad_url in [
+        "http://hub.example.com:7420",
+        "http://127.0.0.1.evil.com",
+        "http://192.168.1.10:7420",
+    ] {
+        let url = Url::parse(bad_url).unwrap();
+        assert!(
+            SpokeHttpClient::new(url.clone(), tok()).is_err(),
+            "expected {bad_url} to be rejected"
+        );
+        // Explicit insecure opt-in allows it.
+        assert!(
+            SpokeHttpClient::new_allowing_insecure_http(url, tok()).is_ok(),
+            "expected explicit opt-in for {bad_url}"
+        );
+    }
 }
 
 #[test]

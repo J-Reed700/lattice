@@ -31,7 +31,7 @@ use lattice_hub::domain::{
 };
 use lattice_hub::policy::{EffectiveScope, Policy, Recall};
 use lattice_hub::ports::{AuditLog, PassageSearch, ProvenanceLookup};
-use lattice_hub::{Hub, HubSettings};
+use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -129,26 +129,29 @@ async fn register_client(database: &Database, name: &str, grant: &Grant) -> (Cli
 
 fn build_write_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedAuditLog) {
     let audit = BatchedAuditLog::start(database.clone());
-    let hub = Hub::new(
-        Arc::new(EmptyPassageSearch),
-        Arc::new(HubSourceReader::new(
-            database.clone(),
-            Sensitivity::Personal,
-            instance_id.clone(),
-        )),
-        Arc::new(HubMemoryRecall::new(database.clone(), instance_id.clone())),
+    let hub = Hub::builder(
+        ReadPorts {
+            search: Arc::new(EmptyPassageSearch),
+            reader: Arc::new(HubSourceReader::new(
+                database.clone(),
+                Sensitivity::Personal,
+                instance_id.clone(),
+            )),
+            recall: Arc::new(HubMemoryRecall::new(database.clone(), instance_id.clone())),
+        },
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
-        HubSettings::default(),
     )
-    .with_instance_id(instance_id.clone())
-    .with_review_queue(
-        Arc::new(SqlReviewQueue::new(database.clone())),
-        Arc::new(SqlProvenanceLookup::new(
+    .settings(HubSettings::default())
+    .instance_id(instance_id.clone())
+    .with_memory_writes(MemoryWritePorts {
+        queue: Arc::new(SqlReviewQueue::new(database.clone())),
+        provenance: Arc::new(SqlProvenanceLookup::new(
             database.clone(),
             Sensitivity::Personal,
         )),
-    )
-    .with_memory_writer(Arc::new(SqlMemoryWriter::new(database, instance_id)));
+        writer: Some(Arc::new(SqlMemoryWriter::new(database, instance_id))),
+    })
+    .build();
     (hub, audit)
 }
 
@@ -359,7 +362,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         FactScope::Space(VaultId::new("sp_work").unwrap()),
         Validity::default(),
         Vec::new(),
-        None,
     )
     .unwrap();
     let empty_res = hub.propose(&principal, empty_req).await.unwrap();
@@ -377,7 +379,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
             passage_id: None,
             quote: None,
         }],
-        None,
     )
     .unwrap();
     let bad_res = hub.propose(&principal, bad_req).await.unwrap();
@@ -395,7 +396,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
             passage_id: None,
             quote: Some("Use Tailscale".into()),
         }],
-        None,
     )
     .unwrap();
     let first = hub.propose(&principal, ok_req.clone()).await.unwrap();
@@ -403,6 +403,13 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         ProposalDisposition::Applied { fact } => fact.id,
         other => panic!("expected auto-apply, got {other:?}"),
     };
+    let origin_op: String =
+        sqlx::query_scalar("SELECT operation_id FROM hub_memory_origins WHERE item_id = ?")
+            .bind(fact_id.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(origin_op, "op_auto");
     let retry = hub.propose(&principal, ok_req).await.unwrap();
     match retry.disposition {
         ProposalDisposition::Applied { fact } => assert_eq!(fact.id, fact_id),
@@ -420,6 +427,13 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
     sqlx::query(
         "INSERT INTO conversations (id, title, space_id, created_at, updated_at) \
          VALUES ('conv_secret', 'Secret', 'sp_secret', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_state (conversation_id, memory_revision, validity, schema_version) \
+         VALUES ('conv_secret', 0, 'ready', 1)",
     )
     .execute(&pool)
     .await
@@ -445,7 +459,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         RevisionAction::Forget,
         None,
         Vec::new(),
-        None,
     )
     .unwrap();
     assert!(matches!(
@@ -460,7 +473,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         RevisionAction::correct("Deploy behind Tailscale Funnel").unwrap(),
         Some("Updated rollout".into()),
         Vec::new(),
-        None,
     )
     .unwrap();
     let correct_res = hub.revise(&principal, correct_req).await.unwrap();
@@ -488,7 +500,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         RevisionAction::Verify,
         None,
         Vec::new(),
-        None,
     )
     .unwrap();
     let verify_pid = match hub
@@ -518,7 +529,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
         RevisionAction::Forget,
         None,
         Vec::new(),
-        None,
     )
     .unwrap();
     let forget_pid = match hub
@@ -569,7 +579,6 @@ async fn propose_revise_accept_and_auto_apply_enforce_all_p3_invariants() {
             passage_id: None,
             quote: None,
         }],
-        None,
     )
     .unwrap();
     assert!(matches!(
@@ -734,7 +743,6 @@ async fn spoke_memory_forwarding_round_trips_through_proposal_queue_to_recall() 
         FactScope::Personal,
         Validity::default(),
         Vec::new(),
-        Some(InstanceId::new("spoke-mac").unwrap()),
     )
     .unwrap();
     let retry_res = direct_client.remember(&retry_req).await.unwrap();
@@ -779,8 +787,88 @@ async fn spoke_memory_forwarding_round_trips_through_proposal_queue_to_recall() 
         .unwrap();
     assert_eq!(row_count, 1);
 
+    let origin_op: String =
+        sqlx::query_scalar("SELECT operation_id FROM hub_memory_origins WHERE item_id = ?")
+            .bind(decision.memory_id.unwrap())
+            .fetch_one(&hub_pool)
+            .await
+            .unwrap();
+    assert_eq!(origin_op, "spoke:spoke-mac:mem:mem_spoke_1");
+
+    let forwarded_op: String = sqlx::query_scalar(
+        "SELECT operation_id FROM hub_forwarded_memories WHERE local_memory_id = 'mem_spoke_1'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(forwarded_op, "spoke:spoke-mac:mem:mem_spoke_1");
+
     jobs.close();
     jobs.drain().await;
     server.abort();
     audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn list_proposals_page_keyset_paginates_and_counts_total_pending() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_work", "Work", "personal").await;
+    let grant = Grant::builder()
+        .write_vaults(VaultSelector::all())
+        .capabilities(CapabilitySet::single(Capability::Propose))
+        .build()
+        .unwrap();
+    let (client_id, _) = register_client(&database, "pager", &grant).await;
+
+    for i in 0..3 {
+        let proposal = Proposal {
+            id: ProposalId::new(format!("prop_p_{i}")).unwrap(),
+            client_id: client_id.clone(),
+            operation_id: OperationId::new(format!("op_p_{i}")).unwrap(),
+            payload: ProposalPayload::Remember {
+                statement: format!("Fact {i}"),
+                kind: FactKind::UserFact,
+                scope: FactScope::Personal,
+                validity: Validity::default(),
+                evidence: Vec::new(),
+            },
+            provenance: Provenance {
+                instance: InstanceId::new("hub-p").unwrap(),
+                client: Some(client_id.clone()),
+                trust: Trust::Client,
+                observed_at: chrono::Utc::now(),
+            },
+            evidence_trust: Trust::Untrusted,
+            state: ProposalState::Pending,
+            created_at: chrono::Utc::now(),
+            decided_at: None,
+        };
+        proposal_store::enqueue_proposal(&database, &proposal)
+            .await
+            .unwrap();
+    }
+
+    let page1 = proposal_store::list_proposals_page(&database, Some("pending"), Some(2), None)
+        .await
+        .unwrap();
+    assert_eq!(page1.total_pending, 3);
+    assert_eq!(page1.items.len(), 2);
+    let cursor = page1.next_cursor.expect("expected next_cursor");
+
+    let page2 =
+        proposal_store::list_proposals_page(&database, Some("pending"), Some(2), Some(&cursor))
+            .await
+            .unwrap();
+    assert_eq!(page2.total_pending, 3);
+    assert_eq!(page2.items.len(), 1);
+    assert!(page2.next_cursor.is_none());
+
+    let mut ids: Vec<&str> = page1
+        .items
+        .iter()
+        .chain(page2.items.iter())
+        .map(|p| p.id.as_str())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, vec!["prop_p_0", "prop_p_1", "prop_p_2"]);
 }
