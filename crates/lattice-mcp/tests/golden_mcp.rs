@@ -217,6 +217,7 @@ impl TestHarness {
         grants.insert(no_search_digest, "read-only-no-search", no_search_grant);
 
         let hub = Hub::builder(
+            InstanceId::new("inst-hub").unwrap(),
             ReadPorts {
                 search: Arc::new(FakeSearch { degraded }),
                 reader: Arc::new(FakeReader),

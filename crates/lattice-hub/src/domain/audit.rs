@@ -9,7 +9,7 @@ use super::ids::{ClientId, VaultId};
 use super::ingest::{BlobPresence, ImportReceipt, StagedBlob};
 use super::proposal::{ProposalDisposition, ProposalReceipt};
 use super::records::{ListPage, MemoryFact, Passage, SearchPage, SourceText};
-use super::sync::{BlobDownload, ManifestEntry, MemorySyncEntry};
+use super::sync::{BlobDescriptor, ManifestEntry, MemorySyncEntry, MemorySyncPage};
 
 /// Structured reason recorded when policy rejects a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,7 +209,7 @@ impl Audited for ManifestEntry {
     }
 }
 
-impl Audited for BlobDownload {
+impl Audited for BlobDescriptor {
     fn audited_ids(&self) -> Vec<String> {
         vec![self.sha256.to_hex()]
     }
@@ -218,5 +218,11 @@ impl Audited for BlobDownload {
 impl Audited for MemorySyncEntry {
     fn audited_ids(&self) -> Vec<String> {
         vec![self.id.as_str().to_owned()]
+    }
+}
+
+impl Audited for MemorySyncPage {
+    fn audited_ids(&self) -> Vec<String> {
+        self.items.iter().flat_map(Audited::audited_ids).collect()
     }
 }

@@ -504,14 +504,25 @@ flow from spoke → hub automatically so nothing is stranded locally:
 4. **Idempotent pull sync & safe permanent disconnect (P3.5):**
    - A spoke (or fresh local desktop) can pull its entire readable library back
      from the hub before disconnecting permanently — turning it back into a
-     standalone hub with zero lost documents or memories and zero duplicates.
+     standalone hub with resumable cursor watermarks, non-destructive
+     preservation of local spoke forgets/corrections/verifications, explicit
+     tombstones for hub forgets/deletes/un-shares, scope-revocation pruning,
+     and idempotent retries.
    - **Read-only sync endpoints (`lattice-mcp`):**
-     * `GET /v1/sync/documents` (`DocumentManifest` port, `Permit<Read>`) —
+     * `GET /v1/sync/documents` (`DocumentManifest` port, `Permit<Sync>`) —
        deterministic `(created_at, id)` keyset-paginated manifest of readable
        non-chat library documents (`DEFAULT_MANIFEST_LIMIT = 50`,
-       `MAX_MANIFEST_LIMIT = 200`). Vault metadata uses `VaultSummary` with
+       `MAX_MANIFEST_LIMIT = 200`), emitting optional `watermark` for
+       incremental resume. Vault metadata uses `VaultSummary` with
        `GrantableSensitivity`, making `Restricted` vaults unrepresentable.
-     * `GET /v1/blobs/{sha256}` (`BlobReader` port, `Permit<Read>`) — streams
+     * `GET /v1/sync/memories` (`MemorySyncFeed` port, `Permit<Sync>`) —
+       deterministic `(updated_at, id)` keyset-paginated feed of readable
+       memories (`active`, `resolved`, `superseded`, and explicit `forgotten`
+       tombstones from `hub_memory_tombstones` via `UNION ALL`), emitting
+       optional `watermark`, caller-scoped `originOperationId` (never leaked
+       across clients), and `scope_summary` (`include_personal_memory`,
+       `accessible_vaults`) for scope-revocation pruning.
+     * `GET /v1/blobs/{sha256}` (`BlobReader` port, `Permit<Sync>`) — streams
        blob bytes in 64 KiB chunks (`BLOB_STREAM_BUFFER_BYTES`) with
        `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`,
        returning `404` when no readable non-chat document in scope references
@@ -519,8 +530,9 @@ flow from spoke → hub automatically so nothing is stranded locally:
    - **Resumable checkpoints & relational idempotency (`lattice-desktop`):**
      * `hub_pull_sync_state` persists `hub_url`, `hub_instance_id`,
        `doc_cursor`, `memory_cursor`, `docs_complete`, `memories_complete`, and
-       completion/error status so interrupted syncs resume cleanly (and reject
-       mid-sync hub swaps if `hub_instance_id` changes).
+       completion/error status so interrupted and incremental syncs resume from
+       saved watermarks (and reject mid-sync hub swaps if `hub_instance_id`
+       changes).
      * Documents deduplicate by SHA-256 against local `documents` and adopt
        new blobs via `ContentAddressedStoragePort::import_file_named` under a
        real `BlobLease`.
@@ -528,10 +540,18 @@ flow from spoke → hub automatically so nothing is stranded locally:
        sensitivity is never downgraded (e.g., local `Restricted` stays
        `Restricted`) when pulling a manifest entry sharing its ID.
      * `hub_pulled_memories` maps `(hub_instance_id, remote_memory_id)` →
-       `local_memory_id`. Each memory page reconciles inside **one** write
-       transaction alongside advancing `memory_cursor`, updating existing rows
-       in place on hub-side corrections/verifications/forgets with zero
-       duplicate rows on replay.
+       `local_memory_id`, tracking `origin` (`hub` vs `spoke_forwarded`),
+       `remote_scope_kind`, `remote_vault_id`, `last_remote_updated_at`, and
+       `tombstoned_by_hub`. Each memory page reconciles inside **one** write
+       transaction alongside advancing `memory_cursor`, preserving local spoke
+       forgets/corrections and monotonic `verified_at` while pruning hub-pulled
+       copies when scope is revoked.
+     * `hub_memory_tombstones` has **no** cascading foreign key to
+       `conversation_memory_items` and is populated by `BEFORE DELETE` triggers
+       on both `conversation_memory_items` and `conversations` as well as
+       `forget_memory_tx` and un-sharing `set_scope_tx`, ensuring hard deletes,
+       chat deletions, and scope narrowings emit tombstones to authorized
+       spokes.
    - **Atomic safe disconnect:** `disconnect_on_complete` flips
      `hub_spoke_settings` back to `role = 'hub'` and
      `memory_forwarding = 'off'` inside the **same** write transaction that
@@ -559,8 +579,11 @@ flow from spoke → hub automatically so nothing is stranded locally:
 | `hub_staged_blobs(sha256, size_bytes, client_id, uploaded_at)` | Tracks staged uploads for atomic adoption and 24h TTL cleanup. |
 | `document_provenance(document_id, instance_id, client_id, trust, observed_at)` | Side table so the hot `documents` table keeps its shape. |
 | `hub_proposals(id, client_id, operation_id, payload_json, provenance_json, state, created_at, decided_at)`, `UNIQUE(client_id, operation_id)` | Idempotent review queue, surfaced in the existing memory panel. |
-| `hub_pull_sync_state(id, hub_url, hub_instance_id, doc_cursor, memory_cursor, docs_complete, memories_complete, state, last_error, completed_at, updated_at)` | Resumable P3.5 pull-sync checkpoint guarding atomic safe disconnect. |
-| `hub_pulled_memories(hub_instance_id, remote_memory_id, local_memory_id, last_synced_at)` | Relational idempotency ledger mapping remote hub facts to local rows for duplicate-free replay and in-place correction/forget reconciliation. |
+| `hub_pull_sync_state(id, hub_url, hub_instance_id, doc_cursor, memory_cursor, docs_complete, memories_complete, state, last_error, completed_at, updated_at)` | Resumable P3.5 pull-sync checkpoint guarding atomic safe disconnect and incremental cursor watermarks. |
+| `hub_pulled_memories(hub_instance_id, remote_memory_id, local_memory_id, last_synced_at, last_remote_updated_at, tombstoned_by_hub, origin, remote_scope_kind, remote_vault_id)` | Relational idempotency ledger mapping remote hub facts to local rows while tracking origin, remote scope, and hub-driven tombstones. |
+| `hub_memory_origins(item_id, client_id, operation_id, observed_at)` | Records provenance for hub-ingested memory items (for `Trust::Client` recall and caller-scoped `originOperationId`). |
+| `hub_forwarded_memories(local_memory_id, operation_id, remote_memory_id, forwarded_at)` | Tracks spoke-forwarded memories and their remote hub IDs so subsequent forgets/corrections/verifications forward via `revise`. |
+| `hub_memory_tombstones(item_id, scope_kind, scope_key, origin_client_id, origin_operation_id, tombstoned_at)` | Standalone tombstone ledger (no cascading FK) populated by `forget_memory_tx`, un-sharing `set_scope_tx`, and `BEFORE DELETE` triggers on `conversation_memory_items` and `conversations`. |
 | `hub_audit(id, at, client_id, operation, outcome, result_ids_json, latency_ms)` | IDs and outcomes only, never query text or document content. |
 
 The hub adds no new database or writer: everything goes through the existing
@@ -639,5 +662,5 @@ database.
 | **P1** Headless read-only hub + vaults | `lattice-hub` (search, read, recall, policy), `lattice-mcp` (stateless Streamable HTTP, `Host`/`Origin`, bearer auth), `bin/lattice-hub` + shared `.lattice.lock`, `lattice-mcp-stdio`, `hub_clients`/`hub_grants`, space `sensitivity` (max-sensitivity dominance + SQL filtering), batched `hub_audit` | Headless server runs; Builder and Claude Code search the library with citations and recall memories; all scope-leak tests pass |
 | **P2** Spoke document uplink | Staged blob route (`HEAD`/`PUT /v1/blobs/{sha256}` + 24h sweep), `import` tool adopting into CAS under `BlobLease`, `document_provenance`, spoke `hub.uplink` job on `JobRuntime` + Settings hub URL/token | Dropping a PDF into Lattice on Mac automatically uploads (deduplicated) and indexes it on the Linux hub |
 | **P3** Memory write path & forwarding | `remember`/`revise` tools, `ProvenanceLookup` guard, `hub_proposals` review queue inside the existing memory panel, atomic proposal → ledger commit (`KnowledgeCommand`), spoke `MemoryForwarding` | Mac-extracted facts and agent proposals appear in the memory panel; accepting writes once to the hub's ledger |
-| **P3.5** Idempotent pull sync & safe disconnect | `Capability::Sync` (separate from `Read`), `GET /v1/sync/documents`, `GET /v1/sync/memories` (explicit `active`/`forgotten`/`superseded` tombstones + `originOperationId`), `GET /v1/blobs/{sha256}`, `DocumentManifest`/`MemorySyncFeed`/`BlobReader` ports, `hub_pull_sync_state` resumable checkpoint, `hub_pulled_memories` + `hub_memory_origins` + `hub_forwarded_memories` idempotency ledgers, monotonic space sensitivity, canonical `memory_ledger` forget/reactivate reconciliation, atomic `role = 'hub'` disconnect | A spoke pulls its full readable library and memories back idempotently (zero duplicates, zero text-match hijacking, no prune-by-absence, reactivations restored, never downgrading local sensitivity) and disconnects atomically only after complete sync |
+| **P3.5** Idempotent pull sync & safe disconnect | `Capability::Sync` (separate from `Read`), `GET /v1/sync/documents`, `GET /v1/sync/memories` (explicit `active`/`resolved`/`superseded`/`forgotten` entries, `watermark`, caller-scoped `originOperationId`, `scope_summary`), `GET /v1/blobs/{sha256}`, `DocumentManifest`/`MemorySyncFeed`/`BlobReader` ports, `hub_pull_sync_state` resumable watermark checkpoint, `hub_pulled_memories` + `hub_memory_origins` + `hub_forwarded_memories` + `hub_memory_tombstones` (no cascade, `BEFORE DELETE` triggers), monotonic space sensitivity, scope-revocation pruning, canonical `memory_ledger` reconciliation, atomic `role = 'hub'` disconnect | A spoke pulls its readable library and memories back idempotently with resumable cursor watermarks, non-destructive preservation of local spoke forgets/corrections/verifications, explicit tombstones for hub forgets/deletes/un-shares, scope-revocation pruning, idempotent retries, and atomic disconnect only after complete sync |
 | **P4** Anywhere (deferred) | `OAuthResource` (`OAuth 2.1 + PKCE`), Settings → Connections client management polish | `claude.ai` remote connector works |

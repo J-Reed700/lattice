@@ -838,6 +838,21 @@ fn acceptance_rules_truth_table_matches_design_7_1() {
         AcceptanceDecision::Queue(QueueReason::UntrustedEvidence)
     );
 
+    // 4b. Client-supplied trust also queues (only Trust::Owner may auto-accept).
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::EstablishedFact,
+                FactScope::Space(v_space.clone()),
+                vec![sample_evidence()]
+            ),
+            Trust::Client,
+            true,
+        ),
+        AcceptanceDecision::Queue(QueueReason::UntrustedEvidence)
+    );
+
     // 5. Disabled auto_accept_pool_memory always queues.
     assert_eq!(
         rules.decide(
@@ -862,28 +877,26 @@ fn acceptance_rules_truth_table_matches_design_7_1() {
                 FactScope::Space(v_space.clone()),
                 vec![sample_evidence()]
             ),
-            Trust::Client,
+            Trust::Owner,
             false,
         ),
         AcceptanceDecision::Queue(QueueReason::WriterUnavailable)
     );
 
-    // 7. Space scope + non-sensitive kind + non-empty trusted evidence + auto-accept + writer => AutoApply.
-    for trust in [Trust::Owner, Trust::Client] {
-        assert_eq!(
-            rules.decide(
-                &grant_auto,
-                &make_req(
-                    FactKind::Decision,
-                    FactScope::Space(v_space.clone()),
-                    vec![sample_evidence()]
-                ),
-                trust,
-                true,
+    // 7. Space scope + non-sensitive kind + non-empty Owner-trusted evidence + auto-accept + writer => AutoApply.
+    assert_eq!(
+        rules.decide(
+            &grant_auto,
+            &make_req(
+                FactKind::Decision,
+                FactScope::Space(v_space.clone()),
+                vec![sample_evidence()]
             ),
-            AcceptanceDecision::AutoApply
-        );
-    }
+            Trust::Owner,
+            true,
+        ),
+        AcceptanceDecision::AutoApply
+    );
 }
 
 #[test]
@@ -1030,12 +1043,16 @@ fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
     let permit = policy
         .permit::<Revise>(&valid, &VaultSelector::all())
         .unwrap();
+    // Write scope is pure (no read_ceiling or personal memory flag); read scope lives in `read_scope()`.
+    assert_eq!(permit.scope().read_ceiling(), None);
+    assert!(!permit.scope().include_personal_memory());
+    assert_eq!(permit.scope().vaults(), &VaultSelector::all());
+    let read_scope = permit.read_scope().unwrap();
     assert_eq!(
-        permit.scope().read_ceiling(),
+        read_scope.read_ceiling(),
         Some(GrantableSensitivity::SENSITIVE)
     );
-    assert!(permit.scope().include_personal_memory());
-    assert_eq!(permit.scope().vaults(), &VaultSelector::all());
+    assert!(read_scope.include_personal_memory());
 }
 
 #[test]
@@ -1209,6 +1226,14 @@ fn sync_capability_is_separate_from_read_and_write_presets() {
     assert_eq!(
         MemorySyncStatus::from_str("forgotten").unwrap(),
         MemorySyncStatus::Forgotten
+    );
+    assert_eq!(
+        MemorySyncStatus::from_str("resolved").unwrap(),
+        MemorySyncStatus::Resolved
+    );
+    assert_eq!(
+        serde_json::to_string(&MemorySyncStatus::Resolved).unwrap(),
+        "\"resolved\""
     );
     assert_eq!(
         serde_json::to_string(&MemorySyncStatus::Superseded).unwrap(),

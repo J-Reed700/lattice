@@ -172,6 +172,7 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
     let audit_writer = BatchedAuditLog::start(database.clone());
     let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());
     let hub = Hub::builder(
+        config.instance_id.clone(),
         ReadPorts {
             search,
             reader,
@@ -180,7 +181,6 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         audit,
     )
     .settings(config.settings)
-    .instance_id(config.instance_id)
     .with_uplink(UplinkPorts {
         staging: Arc::new(staging_store.clone()) as Arc<dyn BlobStaging>,
         ingestor: Arc::new(ingestor_impl) as Arc<dyn Ingestor>,

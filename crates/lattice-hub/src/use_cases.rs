@@ -6,18 +6,18 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobDownload, BlobPresence, ContentDigest,
-    Cursor, Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId,
-    ListPage, ManifestEntry, ManifestQuery, MemoryFact, MemorySyncEntry, MemorySyncQuery, Passage,
+    AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobPresence, ContentDigest, Cursor,
+    Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
+    ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
     PassageQuery, Proposal, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest,
     Provenance, QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage,
     SourceRef, SourceText, StagedBlob, Trust,
 };
 use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Sync};
 use crate::ports::{
-    BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
-    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
-    SourceReader,
+    BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator,
+    Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup,
+    ReviewQueue, SourceReader,
 };
 
 /// Executes scoped hybrid passage search.
@@ -420,11 +420,13 @@ impl ListMemorySync {
         &self,
         permit: Permit<Sync>,
         query: &MemorySyncQuery,
-    ) -> HubResult<ListPage<MemorySyncEntry>> {
+    ) -> HubResult<MemorySyncPage> {
         query
             .validate()
             .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
-        self.feed.list_memories(query, permit.scope()).await
+        self.feed
+            .list_memory_sync(query, permit.scope(), permit.client())
+            .await
     }
 }
 

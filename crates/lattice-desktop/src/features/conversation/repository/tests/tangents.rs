@@ -571,3 +571,42 @@ async fn tangent_focus_reads_highlighted_passage_and_tracks_opening_turn() {
     );
     assert!(!followup.is_opening_turn);
 }
+
+#[tokio::test]
+async fn fork_and_tangent_reject_hub_inbox_conversations() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let inbox = "hub_inbox:space_general";
+    sqlx::query(
+        "INSERT INTO conversations (id, title, space_id, created_at, updated_at) \
+         VALUES (?, 'Memory Hub Inbox', 'space_general', '2026-10-06T00:00:00Z', '2026-10-06T00:00:00Z')",
+    )
+    .bind(inbox)
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_message(
+        &pool,
+        inbox,
+        "inbox-m1",
+        "assistant",
+        "Imported memory note.",
+        1,
+        "2026-10-06T00:01:00Z",
+    )
+    .await;
+    let branches = branching(&pool);
+
+    assert!(matches!(
+        branches.fork(inbox, None, "fork-of-inbox", "Fork").await,
+        Err(lattice_core::shared::error::AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        branches.create_tangent(request(inbox, "inbox-m1")).await,
+        Err(lattice_core::shared::error::AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        branches.promote_tangent(inbox).await,
+        Err(lattice_core::shared::error::AppError::NotFound(_))
+    ));
+}

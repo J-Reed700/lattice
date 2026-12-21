@@ -274,14 +274,14 @@ impl MemoryWriteHarness {
         grants.insert(rnr_digest, "revise-only", revise_no_recall_grant);
 
         let mut builder = Hub::builder(
+            InstanceId::new("inst-hub").unwrap(),
             ReadPorts {
                 search: Arc::new(EmptySearch),
                 reader: Arc::new(EmptyReader),
                 recall: Arc::new(FakeRecall::with_work_fact()),
             },
             Arc::new(NoopAudit),
-        )
-        .instance_id(InstanceId::new("inst-hub").unwrap());
+        );
 
         if wired {
             builder = builder.with_memory_writes(MemoryWritePorts {
@@ -570,6 +570,40 @@ async fn remember_queued_auto_applied_idempotent_and_errors() {
         )
         .await;
     assert_eq!(bad_space["error"]["code"], -32602);
+
+    // Trust::Client evidence MUST queue for review (only Trust::Owner evidence may auto-apply).
+    let client_trust = MemoryWriteHarness::new(true, Trust::Client);
+    let queued_client = client_trust
+        .call_mcp(
+            &client_trust.auto_accept_token,
+            "2025-06-18",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "remember",
+                    "arguments": {
+                        "operationId": "op-client-trust-1",
+                        "statement": "Should NOT auto-apply from client-trust evidence.",
+                        "kind": "constraint",
+                        "scope": "space",
+                        "vault": "work",
+                        "evidence": [{ "documentId": "doc-client-1", "passageId": "p-1" }]
+                    }
+                }
+            }),
+        )
+        .await;
+    assert_eq!(queued_client["result"]["isError"], false);
+    assert_eq!(
+        queued_client["result"]["structuredContent"]["disposition"],
+        "queued"
+    );
+    assert_eq!(
+        queued_client["result"]["structuredContent"]["queueReason"],
+        "untrusted_evidence"
+    );
 
     // Spoofing originInstance is rejected by deny_unknown_fields -> JSON-RPC -32602.
     let spoofed = h

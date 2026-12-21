@@ -110,7 +110,9 @@ pub use embedding_unavailable::{EmbeddingUnavailable, UnavailableEmbedding};
 pub use favorites_port::FavoritesRepositoryPort;
 pub use file_storage_port::{FileMetadata, FileStoragePort};
 pub use file_system_port::FileSystemPort;
-pub use hub_spoke_trigger_port::{HubSpokeTriggerPort, NoopHubSpokeTrigger};
+pub use hub_spoke_trigger_port::{
+    HubSpokeTriggerPort, MemoryRevisionForwardKind, NoopHubSpokeTrigger,
+};
 pub use ingested_document_store::IngestedDocumentStorePort;
 pub use library_passages::{
     LibraryChunk, LibraryDocumentText, LibraryPassageHit, LibraryPassagesPort,

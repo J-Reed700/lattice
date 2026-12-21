@@ -224,27 +224,74 @@ pub async fn manage_knowledge_impl(
         .knowledge(&request)
         .await
         .map_err(ApiError::from)?;
-    if matches!(request.action.as_str(), "remember" | "correct") {
-        if let Some(item) = response.items.iter().find(|item| {
-            item.conversation_id == request.conversation_id
-                && item.state == "active"
-                && Some(item.label.as_str()) == request.text.as_deref().map(str::trim)
-        }) {
-            if let Some(evidence) = item.evidence.first() {
-                if let Some(text) = &evidence.text {
-                    crate::features::conversation::chat::index_memory_note(
-                        std::sync::Arc::new(container.clone()),
-                        request.conversation_id.clone(),
-                        evidence.message_id.clone(),
-                        text.clone(),
-                    );
+    use lattice_core::application::ports::MemoryRevisionForwardKind;
+
+    let action = request.action.trim();
+    let target_id = request
+        .item_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    match action {
+        "remember" | "correct" => {
+            if let Some(item) = response.items.iter().find(|item| {
+                item.conversation_id == request.conversation_id
+                    && item.state == "active"
+                    && Some(item.label.as_str()) == request.text.as_deref().map(str::trim)
+            }) {
+                if let Some(evidence) = item.evidence.first() {
+                    if let Some(text) = &evidence.text {
+                        crate::features::conversation::chat::index_memory_note(
+                            std::sync::Arc::new(container.clone()),
+                            request.conversation_id.clone(),
+                            evidence.message_id.clone(),
+                            text.clone(),
+                        );
+                    }
+                }
+                if action == "correct" {
+                    if let Some(target_id) = target_id {
+                        container
+                            .hub_spoke_trigger()
+                            .on_memory_revised(
+                                target_id,
+                                MemoryRevisionForwardKind::Correct,
+                                Some(&item.id),
+                                Some(&item.label),
+                            )
+                            .await;
+                    } else {
+                        container
+                            .hub_spoke_trigger()
+                            .on_memory_committed(&item.id)
+                            .await;
+                    }
+                } else {
+                    container
+                        .hub_spoke_trigger()
+                        .on_memory_committed(&item.id)
+                        .await;
                 }
             }
-            container
-                .hub_spoke_trigger()
-                .on_memory_committed(&item.id)
-                .await;
         }
+        "forget" => {
+            if let Some(target_id) = target_id {
+                container
+                    .hub_spoke_trigger()
+                    .on_memory_revised(target_id, MemoryRevisionForwardKind::Forget, None, None)
+                    .await;
+            }
+        }
+        "verify" => {
+            if let Some(target_id) = target_id {
+                container
+                    .hub_spoke_trigger()
+                    .on_memory_revised(target_id, MemoryRevisionForwardKind::Verify, None, None)
+                    .await;
+            }
+        }
+        _ => {}
     }
     Ok(response)
 }

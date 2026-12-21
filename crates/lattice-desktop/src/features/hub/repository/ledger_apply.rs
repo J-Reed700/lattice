@@ -13,9 +13,10 @@
 
 use crate::infrastructure::persistence::memory_ledger::{self, CorrectParams, RememberParams};
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
+use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::persistence::WriteTx;
-use lattice_hub::domain::{HubError, HubResult, MAX_MEMORY_STATEMENT_BYTES};
+use lattice_hub::domain::{HubError, HubResult};
 use sqlx::Row;
 
 /// Space ID used to anchor `Personal`-scoped inbox notes (seeded in init schema).
@@ -215,9 +216,11 @@ fn validate_statement_text(raw: &str) -> HubResult<&str> {
             "memory statement cannot be empty".into(),
         ));
     }
-    if trimmed.len() > MAX_MEMORY_STATEMENT_BYTES {
+    // Match `knowledge.rs` physical IPC / in-memory OOM guard so long hub
+    // memories (> 8 KiB) reconcile cleanly without being truncated or rejected.
+    if trimmed.len() > MAX_CHAT_MESSAGE_CHARS && trimmed.chars().count() > MAX_CHAT_MESSAGE_CHARS {
         return Err(HubError::InvalidQuery(format!(
-            "memory statement exceeds {MAX_MEMORY_STATEMENT_BYTES} bytes"
+            "memory statement exceeds {MAX_CHAT_MESSAGE_CHARS} characters"
         )));
     }
     Ok(trimmed)

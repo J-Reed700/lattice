@@ -10,8 +10,10 @@
 
 use super::ledger_apply::{apply_knowledge_command_tx, record_memory_origin_tx};
 use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto, HubProposalPageDto};
-use crate::features::hub::scope::{decode_recall_cursor, encode_recall_cursor, parse_trust};
-use chrono::Utc;
+use crate::features::hub::scope::{
+    decode_recall_cursor, encode_recall_cursor, now_utc_millis, parse_trust,
+};
+use chrono::{SecondsFormat, Utc};
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
@@ -28,7 +30,9 @@ pub const DEFAULT_PROPOSAL_LIST_LIMIT: u32 = 50;
 
 /// Maximum number of proposals returned per IPC/CLI page.
 ///
-/// Bound dictated by the Tauri IPC JSON payload budget; callers paginate
+/// Bound dictated by the Tauri IPC JSON payload budget
+/// (`200 × ~12 KiB ≈ 2.4 MiB` max response size for proposals carrying up to
+/// 8,000-byte statements plus evidence quotes); callers paginate
 /// deterministically over the full queue using the returned `next_cursor`.
 pub const MAX_PROPOSAL_LIST_LIMIT: u32 = 200;
 
@@ -64,7 +68,9 @@ pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<Q
     let provenance_json = serde_json::to_string(&proposal.provenance).map_err(|err| {
         HubError::Internal(format!("failed to serialize proposal provenance: {err}"))
     })?;
-    let created_at = proposal.created_at.to_rfc3339();
+    let created_at = proposal
+        .created_at
+        .to_rfc3339_opts(SecondsFormat::Millis, true);
 
     let mut tx = db
         .begin_write()
@@ -131,7 +137,7 @@ pub async fn apply_accepted_change(
     fallback_instance: &InstanceId,
 ) -> HubResult<MemoryFact> {
     let now = Utc::now();
-    let now_str = now.to_rfc3339();
+    let now_str = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let kind = fact_kind_to_knowledge_kind(change.kind)?;
     let cmd = KnowledgeCommand::Remember {
         text: change.statement.clone(),
@@ -197,7 +203,7 @@ pub async fn accept_proposal(
     if trimmed.is_empty() {
         return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
     }
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
 
     let mut tx = db
         .begin_write()
@@ -249,11 +255,18 @@ pub async fn accept_proposal(
     let payload: ProposalPayload = serde_json::from_str(&payload_json).map_err(|err| {
         HubError::Internal(format!("corrupt proposal payload in database: {err}"))
     })?;
-    let is_remember = matches!(payload, ProposalPayload::Remember { .. });
+    let records_origin = matches!(
+        payload,
+        ProposalPayload::Remember { .. }
+            | ProposalPayload::Revise {
+                action: RevisionAction::Correct { .. },
+                ..
+            }
+    );
 
     let cmd = payload_to_knowledge_command(payload)?;
     let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now, None).await?;
-    if is_remember {
+    if records_origin {
         record_memory_origin_tx(&mut tx, &memory_id, &client_id, &operation_id, &now).await?;
     }
 
@@ -278,7 +291,7 @@ pub async fn reject_proposal(
     if trimmed.is_empty() {
         return Err(HubError::InvalidQuery("proposal_id cannot be empty".into()));
     }
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
 
     let mut tx = db
         .begin_write()

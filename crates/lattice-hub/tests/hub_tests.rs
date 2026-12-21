@@ -14,11 +14,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use lattice_hub::domain::{
-    AcceptedChange, AuditEntry, AuditOutcome, BlobDownload, BlobPresence, Capability,
-    CapabilitySet, ClientId, ContentDigest, Cursor, Degradation, Denied, DeniedReason, DocumentRef,
-    EvidenceRef, FactKind, FactScope, Grant, GrantableSensitivity, HubError, HubResult,
-    ImportFilename, ImportMeta, ImportReceipt, ImportRequest, InstanceId, ListPage, Locator,
-    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery,
+    AcceptedChange, AuditEntry, AuditOutcome, BlobPresence, Capability, CapabilitySet, ClientId,
+    ContentDigest, Cursor, Degradation, Denied, DeniedReason, DocumentRef, EvidenceRef, FactKind,
+    FactScope, Grant, GrantableSensitivity, HubError, HubResult, ImportFilename, ImportMeta,
+    ImportReceipt, ImportRequest, InstanceId, ListPage, Locator, ManifestEntry, ManifestQuery,
+    MemoryFact, MemoryId, MemorySyncEntry, MemorySyncPage, MemorySyncQuery, MemorySyncScopeSummary,
     MemorySyncStatus, OperationId, Passage, PassageId, PassageQuery, Principal, Proposal,
     ProposalDisposition, ProposalId, ProposalState, ProposeRequest, Provenance, QueueReason,
     QueueReceipt, RecallQuery, ReviseRequest, RevisionAction, SearchPage, SourceRef, SourceText,
@@ -26,9 +26,9 @@ use lattice_hub::domain::{
 };
 use lattice_hub::policy::EffectiveScope;
 use lattice_hub::ports::{
-    AuditLog, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator, Ingestor,
-    MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup, ReviewQueue,
-    SourceReader,
+    AuditLog, BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest,
+    IdGenerator, Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue, SourceReader,
 };
 use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 use tokio::sync::Notify;
@@ -255,6 +255,10 @@ impl MemoryRecall for FakeRecall {
     }
 }
 
+fn test_instance_id() -> InstanceId {
+    InstanceId::new("hub-test").unwrap()
+}
+
 fn build_hub(
     search: Arc<FakeSearch>,
     reader: Arc<FakeReader>,
@@ -263,6 +267,7 @@ fn build_hub(
     timeout: Duration,
 ) -> Hub {
     Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search,
             reader,
@@ -564,6 +569,7 @@ async fn hub_preserves_completed_and_denied_audit_entries_if_cancelled_during_re
     });
     let audit = Arc::new(BackpressuredAudit::new());
     let hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search,
             reader,
@@ -796,6 +802,7 @@ async fn hub_import_check_and_stage_enforce_policy_audit_and_send() {
     });
     let audit = Arc::new(FakeAudit::default());
     let hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search,
             reader,
@@ -891,6 +898,7 @@ async fn hub_stage_blob_uses_upload_timeout_not_request_timeout() {
     });
     let audit = Arc::new(FakeAudit::default());
     let hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search,
             reader,
@@ -1161,6 +1169,7 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         .with_timezone(&Utc);
 
     let hub = Hub::builder(
+        InstanceId::new("hub-prod").unwrap(),
         ReadPorts {
             search,
             reader,
@@ -1172,7 +1181,6 @@ async fn hub_propose_enforces_scope_trust_idempotency_and_auto_apply() {
         request_timeout: Duration::from_secs(5),
         upload_timeout: DEFAULT_UPLOAD_TIMEOUT,
     })
-    .instance_id(InstanceId::new("hub-prod").unwrap())
     .clock(Arc::new(FixedClock(fixed_now)))
     .id_generator(Arc::new(FixedIdGen::new()))
     .with_memory_writes(MemoryWritePorts {
@@ -1328,6 +1336,7 @@ async fn hub_revise_prevents_id_oracles_and_always_queues() {
         calls: AtomicUsize::new(0),
     });
     let hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
                 Vec::new(),
@@ -1459,18 +1468,31 @@ fn sample_manifest_entry(vault: VaultId) -> ManifestEntry {
 }
 
 struct FakeMemorySyncFeed {
-    result: HubResult<ListPage<MemorySyncEntry>>,
+    result: HubResult<MemorySyncPage>,
+    last_caller: Mutex<Option<ClientId>>,
     calls: AtomicUsize,
+}
+
+impl FakeMemorySyncFeed {
+    fn new(result: HubResult<MemorySyncPage>) -> Self {
+        Self {
+            result,
+            last_caller: Mutex::new(None),
+            calls: AtomicUsize::new(0),
+        }
+    }
 }
 
 #[async_trait]
 impl MemorySyncFeed for FakeMemorySyncFeed {
-    async fn list_memories(
+    async fn list_memory_sync(
         &self,
-        _query: &MemorySyncQuery,
+        _q: &MemorySyncQuery,
         _scope: &EffectiveScope,
-    ) -> HubResult<ListPage<MemorySyncEntry>> {
+        caller: &ClientId,
+    ) -> HubResult<MemorySyncPage> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_caller.lock().unwrap() = Some(caller.clone());
         self.result.clone()
     }
 }
@@ -1483,6 +1505,7 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
     let audit = Arc::new(FakeAudit::default());
 
     let read_only_hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
                 Vec::new(),
@@ -1536,23 +1559,25 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
         )),
         calls: AtomicUsize::new(0),
     });
-    let memory_feed = Arc::new(FakeMemorySyncFeed {
-        result: Ok(ListPage::new(
-            vec![MemorySyncEntry {
-                id: MemoryId::new("m-sync-1").unwrap(),
-                statement: "Forgotten fact".to_owned(),
-                kind: FactKind::Decision,
-                scope: FactScope::Space(v_ok.clone()),
-                status: MemorySyncStatus::Forgotten,
-                validity: Validity::default(),
-                origin_operation_id: Some(OperationId::new("op-orig-1").unwrap()),
-                created_at: now,
-                updated_at: now,
-            }],
-            None,
-        )),
-        calls: AtomicUsize::new(0),
-    });
+    let memory_feed = Arc::new(FakeMemorySyncFeed::new(Ok(MemorySyncPage {
+        items: vec![MemorySyncEntry {
+            id: MemoryId::new("m-sync-1").unwrap(),
+            statement: "Forgotten fact".to_owned(),
+            kind: FactKind::Decision,
+            scope: FactScope::Space(v_ok.clone()),
+            status: MemorySyncStatus::Forgotten,
+            validity: Validity::default(),
+            origin_operation_id: Some(OperationId::new("op-orig-1").unwrap()),
+            created_at: now,
+            updated_at: now,
+        }],
+        next_cursor: None,
+        watermark: Some(Cursor::new("wm-1").unwrap()),
+        scope_summary: MemorySyncScopeSummary {
+            include_personal_memory: false,
+            accessible_vaults: vec![v_ok.clone()],
+        },
+    })));
     let blob_reader = Arc::new(FakeBlobReader {
         bytes: Some(b"hello".to_vec()),
         delay: None,
@@ -1560,6 +1585,7 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
     });
     let audit2 = Arc::new(FakeAudit::default());
     let hub = Hub::builder(
+        InstanceId::new("hub-sync").unwrap(),
         ReadPorts {
             search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
                 Vec::new(),
@@ -1577,7 +1603,6 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
         request_timeout: Duration::from_secs(5),
         upload_timeout: Duration::from_secs(60),
     })
-    .instance_id(InstanceId::new("hub-sync").unwrap())
     .with_sync(SyncPorts {
         manifest: manifest.clone(),
         memory_feed: memory_feed.clone(),
@@ -1660,6 +1685,14 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
         .unwrap();
     assert_eq!(mem_page.items.len(), 1);
     assert_eq!(mem_page.items[0].status, MemorySyncStatus::Forgotten);
+    assert_eq!(
+        mem_page.watermark.as_ref().map(Cursor::as_str),
+        Some("wm-1")
+    );
+    assert_eq!(
+        memory_feed.last_caller.lock().unwrap().as_ref(),
+        Some(sync_caller.client())
+    );
 
     let mut download = hub.open_blob(&sync_caller, digest).await.unwrap();
     assert_eq!(download.size_bytes, 5);
@@ -1692,6 +1725,7 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
     );
     let audit = Arc::new(FakeAudit::default());
     let hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
                 Vec::new(),
@@ -1714,10 +1748,15 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
             result: Ok(ListPage::new(Vec::new(), None)),
             calls: AtomicUsize::new(0),
         }),
-        memory_feed: Arc::new(FakeMemorySyncFeed {
-            result: Ok(ListPage::new(Vec::new(), None)),
-            calls: AtomicUsize::new(0),
-        }),
+        memory_feed: Arc::new(FakeMemorySyncFeed::new(Ok(MemorySyncPage {
+            items: Vec::new(),
+            next_cursor: None,
+            watermark: None,
+            scope_summary: MemorySyncScopeSummary {
+                include_personal_memory: true,
+                accessible_vaults: Vec::new(),
+            },
+        }))),
         blobs: Arc::new(FakeBlobReader {
             bytes: Some(b"ok".to_vec()),
             delay: Some(Duration::from_secs(2)),
@@ -1730,6 +1769,7 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
     assert_eq!(dl.size_bytes, 2);
 
     let missing_hub = Hub::builder(
+        test_instance_id(),
         ReadPorts {
             search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
                 Vec::new(),
@@ -1748,10 +1788,15 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
             result: Ok(ListPage::new(Vec::new(), None)),
             calls: AtomicUsize::new(0),
         }),
-        memory_feed: Arc::new(FakeMemorySyncFeed {
-            result: Ok(ListPage::new(Vec::new(), None)),
-            calls: AtomicUsize::new(0),
-        }),
+        memory_feed: Arc::new(FakeMemorySyncFeed::new(Ok(MemorySyncPage {
+            items: Vec::new(),
+            next_cursor: None,
+            watermark: None,
+            scope_summary: MemorySyncScopeSummary {
+                include_personal_memory: true,
+                accessible_vaults: Vec::new(),
+            },
+        }))),
         blobs: Arc::new(FakeBlobReader {
             bytes: None,
             delay: None,

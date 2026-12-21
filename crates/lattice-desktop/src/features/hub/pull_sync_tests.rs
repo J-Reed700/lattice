@@ -224,6 +224,7 @@ fn build_pull_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedA
     let blob_reader: Arc<dyn BlobReader> =
         Arc::new(CasBlobReader::new(database.clone(), Sensitivity::Personal));
     let hub = Hub::builder(
+        instance_id.clone(),
         ReadPorts {
             search: Arc::new(EmptyPassageSearch),
             reader: Arc::new(HubSourceReader::new(
@@ -231,12 +232,11 @@ fn build_pull_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedA
                 Sensitivity::Personal,
                 instance_id.clone(),
             )),
-            recall: Arc::new(HubMemoryRecall::new(database, instance_id.clone())),
+            recall: Arc::new(HubMemoryRecall::new(database, instance_id)),
         },
         Arc::new(audit.clone()) as Arc<dyn AuditLog>,
     )
     .settings(HubSettings::default())
-    .instance_id(instance_id)
     .with_sync(SyncPorts {
         manifest,
         memory_feed,
@@ -394,6 +394,7 @@ async fn pull_sync_is_scoped_deduplicated_idempotent_and_safe_to_disconnect() {
             hub_url: Some(hub_url.to_string()),
             credential_ref: None,
             memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
         },
     )
     .await
@@ -484,9 +485,11 @@ async fn pull_sync_is_scoped_deduplicated_idempotent_and_safe_to_disconnect() {
             .unwrap();
     assert_eq!(local_sens, "restricted");
 
-    // 3. Revise remote memory on hub and replay pull sync TWICE -> 0 duplicates + in-place update!
+    // 3. Revise remote memory on hub (advancing `updated_at`) and replay incremental pull sync -> 0 duplicates + in-place update!
     sqlx::query(
-        "UPDATE conversation_memory_items SET label = 'Prefers Rust 2021+' WHERE id = 'mem_p'",
+        "UPDATE conversation_memory_items \
+         SET label = 'Prefers Rust 2021+', updated_at = '2026-12-10T00:00:00Z' \
+         WHERE id = 'mem_p'",
     )
     .execute(&hub_pool)
     .await
@@ -497,9 +500,9 @@ async fn pull_sync_is_scoped_deduplicated_idempotent_and_safe_to_disconnect() {
         .await
         .unwrap();
     assert_eq!(run2.docs_synced, 0);
-    assert_eq!(run2.docs_deduped, 2);
+    assert_eq!(run2.docs_deduped, 0);
     assert_eq!(run2.memories_synced, 0);
-    assert_eq!(run2.memories_deduped, 3);
+    assert_eq!(run2.memories_deduped, 1);
 
     let updated_label: String = sqlx::query_scalar(
         "SELECT i.label FROM hub_pulled_memories p \
@@ -585,6 +588,7 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
             hub_url: Some(format!("http://{addr}")),
             credential_ref: None,
             memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
         },
     )
     .await
@@ -700,6 +704,7 @@ async fn resumed_disconnect_repulls_documents_and_memories_added_after_failure()
             hub_url: Some(format!("http://{addr}")),
             credential_ref: None,
             memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
         },
     )
     .await
@@ -832,10 +837,17 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
         "2026-12-01T00:00:00Z",
     )
     .await;
+    let grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::PERSONAL,
+        VaultSelector::all(),
+    );
+    let (cid, token) = register_client(&hub_db, "sync-4bugs", &grant).await;
     sqlx::query(
         "INSERT INTO hub_memory_origins (item_id, client_id, operation_id, created_at) \
-         VALUES ('remote_fwd', 'spoke-1', 'op_fwd_1', '2026-12-01T00:00:00Z')",
+         VALUES ('remote_fwd', ?, 'op_fwd_1', '2026-12-01T00:00:00Z')",
     )
+    .bind(cid.as_str())
     .execute(&hub_pool)
     .await
     .unwrap();
@@ -866,12 +878,6 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
     )
     .await;
 
-    let grant = Grant::spoke_sync(
-        VaultSelector::all(),
-        GrantableSensitivity::PERSONAL,
-        VaultSelector::all(),
-    );
-    let (_cid, token) = register_client(&hub_db, "sync-4bugs", &grant).await;
     let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-4b").unwrap());
     let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
         grant_store::SqlGrantStore::new(hub_db),
@@ -909,7 +915,7 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
     .execute(&spoke_pool)
     .await
     .unwrap();
-    spoke_store::record_forwarded_memory(&spoke_db, "local_orig", "op_fwd_1")
+    spoke_store::record_forwarded_memory(&spoke_db, "local_orig", "op_fwd_1", None)
         .await
         .unwrap();
 
@@ -950,8 +956,11 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
     )
     .await;
     sqlx::query(
-        "INSERT INTO hub_pulled_memories (hub_instance_id, remote_memory_id, local_memory_id, last_synced_at) \
-         VALUES ('hub-4b', 'remote_absent', 'local_absent_ok', '2026-12-03T00:00:00Z')",
+        "INSERT INTO hub_pulled_memories \
+            (hub_instance_id, remote_memory_id, local_memory_id, last_synced_at, \
+             remote_scope_kind, remote_vault_id) \
+         VALUES ('hub-4b', 'remote_absent', 'local_absent_ok', '2026-12-03T00:00:00Z', \
+                 'space', 'sp_work')",
     )
     .execute(&spoke_pool)
     .await
@@ -971,7 +980,7 @@ async fn pull_sync_correlates_by_origin_op_preserves_verified_at_and_applies_tom
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO hub_memory_tombstones (item_id, scope_kind, scope_key, forgotten_at) \
+        "INSERT INTO hub_memory_tombstones (item_id, scope_kind, scope_key, tombstoned_at) \
          VALUES ('remote_tomb', 'space', 'sp_work', '2026-12-04T00:00:00Z')",
     )
     .execute(&hub_pool)

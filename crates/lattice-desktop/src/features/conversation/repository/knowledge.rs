@@ -4,11 +4,11 @@ use crate::features::conversation::knowledge_dto::{
     KnowledgeItemDto, KnowledgeRequestDto, KnowledgeResponseDto,
 };
 use crate::features::conversation::memory_dto::MemoryEvidenceDto;
-use crate::infrastructure::persistence::memory_ledger;
-use lattice_core::application::ports::conversation_memory::SHARED_RELEVANCE_FLOOR;
-use lattice_core::domain::conversation::memory::{
-    compute_digest, MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_STATE_READY_FILTER_SQL,
+use crate::infrastructure::persistence::memory_ledger::{
+    self, MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_STATE_READY_FILTER_SQL,
 };
+use lattice_core::application::ports::conversation_memory::SHARED_RELEVANCE_FLOOR;
+use lattice_core::domain::conversation::memory::compute_digest;
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::stored_references::text_without_references;
@@ -216,7 +216,7 @@ impl ConversationRepository {
     ) -> Result<KnowledgeResponseDto> {
         let mut tx = self.db.begin_write().await?;
         let chat_pool = Self::chat_pool(&mut tx, conversation_id).await?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
         fn resolve_scope<'a>(
             scope: &'a KnowledgeScope,
@@ -238,11 +238,17 @@ impl ConversationRepository {
             pool: &super::memory_pool::ChatPool,
         ) -> Result<String> {
             // A correction or a forget reaches a shared item from any chat that
-            // can read it. Its sharing, dates and check stay with its source.
+            // can read it. Its sharing, dates and check stay with its source —
+            // except hub-inbox memories, which have no user-openable chat and
+            // can therefore be verified, re-scoped, and dated from any chat in
+            // that readable pool.
             let reach = if across_chats {
                 pool.readable_by_sql()
             } else {
-                "i.conversation_id=?".to_owned()
+                format!(
+                    r"(i.conversation_id=? OR (i.conversation_id LIKE ? ESCAPE '\' AND {}))",
+                    pool.readable_by_sql()
+                )
             };
             let sql = format!(
                 "SELECT i.conversation_id FROM conversation_memory_items i \
@@ -257,7 +263,12 @@ impl ConversationRepository {
                     owner = owner.bind(value);
                 }
             } else {
-                owner = owner.bind(conv_id);
+                owner = owner
+                    .bind(conv_id)
+                    .bind(super::conversations::INTERNAL_HUB_INBOX_LIKE);
+                for value in pool.bind_values(conv_id)? {
+                    owner = owner.bind(value);
+                }
             }
             owner.fetch_optional(&mut **tx).await?.ok_or_else(|| {
                 AppError::NotFound("Open the source conversation to change this memory".into())
@@ -373,6 +384,7 @@ impl ConversationRepository {
                     scope_kind,
                     scope_key,
                     &[conversation_id, owner.as_str()],
+                    &now,
                     "user_scope",
                     None,
                 )
@@ -394,6 +406,7 @@ impl ConversationRepository {
                     valid_from.as_deref(),
                     valid_until.as_deref(),
                     &[conversation_id, owner.as_str()],
+                    &now,
                     "user_dates",
                     None,
                 )

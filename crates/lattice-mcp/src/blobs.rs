@@ -14,10 +14,8 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::{stream, Stream};
-use lattice_hub::domain::{
-    BlobPresence, ContentDigest, HubError, Principal, BLOB_STREAM_BUFFER_BYTES,
-};
-use lattice_hub::ports::BlobStream;
+use lattice_hub::domain::{BlobPresence, ContentDigest, HubError, Principal};
+use lattice_hub::ports::{BlobStream, BLOB_STREAM_BUFFER_BYTES};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 

@@ -1,7 +1,6 @@
 //! Atomic SQLite persistence for adopting staged hub blobs into the library.
 
-use crate::features::hub::scope::vault_ids_json;
-use chrono::Utc;
+use crate::features::hub::scope::{now_utc_millis, vault_ids_json};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ClientId, Denied, HubError, HubResult, InstanceId, Trust, VaultId, VaultSelector,
@@ -25,6 +24,19 @@ pub struct AdoptDocumentParams {
     pub trust: Trust,
 }
 
+/// Existing non-chat document discovered on the fast deduplicated import path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExistingImportDoc {
+    pub document_id: String,
+    pub file_name: String,
+    /// Local CAS filesystem path (`documents.file_path`), never a `canonical_url`.
+    pub file_path: String,
+    /// Display reference (`canonical_url` when present, otherwise `file_path`).
+    pub path_or_url: Option<String>,
+    /// `true` when `documents.status != 'indexed'` so indexing should be retried.
+    pub needs_indexing: bool,
+}
+
 /// Result of committing an adopted blob to SQLite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdoptDocumentResult {
@@ -32,6 +44,9 @@ pub struct AdoptDocumentResult {
     pub file_name: String,
     pub path_or_url: Option<String>,
     pub already_existed: bool,
+    /// `true` when `documents.status != 'indexed'` so deduped re-imports retry
+    /// background indexing instead of leaving an unindexed document stranded.
+    pub needs_indexing: bool,
     /// `true` only when this transaction deleted `(client_id, sha256)` from
     /// `hub_staged_blobs` and the caller owns unlinking its staged file.
     pub staged_deleted: bool,
@@ -59,7 +74,7 @@ pub async fn adopt_document_tx(
         return Err(HubError::Denied(Denied::NoWriteAccess));
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = now_utc_millis();
     let size_i64 = i64::try_from(params.size_bytes)
         .map_err(|_| HubError::Internal("document size overflows i64".into()))?;
     let source_type = if params
@@ -96,7 +111,7 @@ pub async fn adopt_document_tx(
 
     // Check idempotency against non-chat documents sharing this checksum or path.
     let existing = sqlx::query(
-        "SELECT id, file_name, file_path, canonical_url FROM documents \
+        "SELECT id, file_name, file_path, canonical_url, status FROM documents \
          WHERE owner_conversation_id IS NULL AND (checksum = ? OR file_path = ?) \
          LIMIT 1",
     )
@@ -106,7 +121,9 @@ pub async fn adopt_document_tx(
     .await
     .map_err(|err| HubError::Internal(format!("failed to check existing document: {err}")))?;
 
-    let (doc_id, file_name, path_or_url, already_existed) = if let Some(row) = existing {
+    let (doc_id, file_name, path_or_url, already_existed, needs_indexing) = if let Some(row) =
+        existing
+    {
         let existing_id: String = row.get("id");
 
         // Enforce strict write-scope isolation before touching memberships or
@@ -138,6 +155,8 @@ pub async fn adopt_document_tx(
         let existing_name: String = row.get("file_name");
         let existing_path: String = row.get("file_path");
         let existing_url: Option<String> = row.get("canonical_url");
+        let existing_status: Option<String> = row.get("status");
+        let needs_indexing = existing_status.as_deref() != Some("indexed");
         let mut already_in_vault = true;
         if let Some(ref vault_id) = params.target_vault {
             let linked = sqlx::query(
@@ -158,7 +177,13 @@ pub async fn adopt_document_tx(
         let ref_path = existing_url
             .filter(|url| !url.trim().is_empty())
             .or_else(|| (!existing_path.trim().is_empty()).then_some(existing_path));
-        (existing_id, existing_name, ref_path, already_in_vault)
+        (
+            existing_id,
+            existing_name,
+            ref_path,
+            already_in_vault,
+            needs_indexing,
+        )
     } else {
         let file_type = std::path::Path::new(&params.filename)
             .extension()
@@ -228,6 +253,7 @@ pub async fn adopt_document_tx(
             params.filename.clone(),
             ref_path,
             false,
+            true,
         )
     };
 
@@ -250,6 +276,7 @@ pub async fn adopt_document_tx(
         file_name,
         path_or_url,
         already_existed,
+        needs_indexing,
         staged_deleted,
     })
 }
@@ -261,7 +288,7 @@ pub async fn find_existing_document_for_import(
     sha256: &str,
     target_vault: Option<&str>,
     scope: &EffectiveScope,
-) -> HubResult<Option<(String, String, Option<String>)>> {
+) -> HubResult<Option<ExistingImportDoc>> {
     match target_vault {
         Some(vault_id) => {
             if let Ok(vid) = VaultId::new(vault_id.to_owned()) {
@@ -287,7 +314,7 @@ pub async fn find_existing_document_for_import(
     let row = match target_vault {
         Some(vault_id) => {
             sqlx::query(
-                "SELECT d.id, d.file_name, d.file_path, d.canonical_url \
+                "SELECT d.id, d.file_name, d.file_path, d.canonical_url, d.status \
                  FROM documents d \
                  JOIN document_space_memberships m ON m.document_id = d.id \
                  WHERE d.owner_conversation_id IS NULL AND d.checksum = ? AND m.space_id = ? \
@@ -300,7 +327,7 @@ pub async fn find_existing_document_for_import(
         }
         None => {
             sqlx::query(
-                "SELECT d.id, d.file_name, d.file_path, d.canonical_url \
+                "SELECT d.id, d.file_name, d.file_path, d.canonical_url, d.status \
                  FROM documents d \
                  WHERE d.owner_conversation_id IS NULL AND d.checksum = ? \
                  LIMIT 1",
@@ -317,13 +344,21 @@ pub async fn find_existing_document_for_import(
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
 
     Ok(row.map(|row| {
-        let id: String = row.get("id");
-        let name: String = row.get("file_name");
-        let path: String = row.get("file_path");
+        let document_id: String = row.get("id");
+        let file_name: String = row.get("file_name");
+        let file_path: String = row.get("file_path");
         let url: Option<String> = row.get("canonical_url");
-        let ref_path = url
+        let status: Option<String> = row.get("status");
+        let needs_indexing = status.as_deref() != Some("indexed");
+        let path_or_url = url
             .filter(|u| !u.trim().is_empty())
-            .or_else(|| (!path.trim().is_empty()).then_some(path));
-        (id, name, ref_path)
+            .or_else(|| (!file_path.trim().is_empty()).then(|| file_path.clone()));
+        ExistingImportDoc {
+            document_id,
+            file_name,
+            file_path,
+            path_or_url,
+            needs_indexing,
+        }
     }))
 }

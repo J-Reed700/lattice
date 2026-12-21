@@ -6,6 +6,15 @@
 
 use async_trait::async_trait;
 
+/// Which user-initiated revision happened on a local memory item so a spoke
+/// can forward the matching `revise` call to the Memory Hub when applicable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryRevisionForwardKind {
+    Correct,
+    Forget,
+    Verify,
+}
+
 #[async_trait]
 pub trait HubSpokeTriggerPort: Send + Sync {
     /// Called after one or more documents are assigned to `space_id`.
@@ -25,6 +34,25 @@ pub trait HubSpokeTriggerPort: Send + Sync {
         for memory_item_id in memory_item_ids {
             self.on_memory_committed(memory_item_id).await;
         }
+    }
+
+    /// Called after a local memory item is corrected, forgotten, or verified.
+    /// Best-effort: implementations forward a durable `revise` job when the
+    /// target links to a remote hub memory (or fall back to `remember` on a
+    /// local correction when unlinked).
+    async fn on_memory_revised(
+        &self,
+        target_memory_id: &str,
+        kind: MemoryRevisionForwardKind,
+        replacement_memory_id: Option<&str>,
+        replacement_text: Option<&str>,
+    ) {
+        let _ = (
+            target_memory_id,
+            kind,
+            replacement_memory_id,
+            replacement_text,
+        );
     }
 }
 

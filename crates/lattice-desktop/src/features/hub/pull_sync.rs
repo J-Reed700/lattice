@@ -64,6 +64,7 @@ pub struct HubPullSyncService {
     content_storage: Arc<dyn ContentAddressedStoragePort>,
     pull_tmp_dir: PathBuf,
     max_blob_bytes: u64,
+    allow_insecure_http: bool,
     indexer: Option<Arc<dyn AdoptedDocumentIndexer>>,
 }
 
@@ -78,12 +79,18 @@ impl HubPullSyncService {
             content_storage,
             pull_tmp_dir: data_dir.join(PULL_TMP_DIR_NAME),
             max_blob_bytes: DEFAULT_MAX_BLOB_BYTES,
+            allow_insecure_http: false,
             indexer: None,
         }
     }
 
     pub fn with_max_blob_bytes(mut self, max_blob_bytes: u64) -> Self {
         self.max_blob_bytes = max_blob_bytes;
+        self
+    }
+
+    pub fn with_allow_insecure_http(mut self, allow: bool) -> Self {
+        self.allow_insecure_http = allow;
         self
     }
 
@@ -99,8 +106,9 @@ impl HubPullSyncService {
         token: Zeroizing<String>,
         disconnect_on_complete: bool,
     ) -> HubResult<PullSyncState> {
-        let client = SpokeHttpClient::new(hub_url.clone(), token)
-            .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+        let client =
+            SpokeHttpClient::new_with_options(hub_url.clone(), token, self.allow_insecure_http)
+                .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
         let hub_url_str = hub_url.as_str().trim_end_matches('/').to_owned();
 
         let state = pull_sync_store::begin_or_resume_sync(
@@ -155,16 +163,19 @@ impl HubPullSyncService {
             }
 
             let complete = page.next_cursor.is_none();
+            let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
             pull_sync_store::save_doc_progress(
                 &self.database,
-                page.next_cursor.as_deref(),
+                cursor_to_save,
                 complete,
                 synced_delta,
                 deduped_delta,
             )
             .await?;
 
-            state.doc_cursor = page.next_cursor;
+            if let Some(next) = cursor_to_save {
+                state.doc_cursor = Some(next.to_owned());
+            }
             state.docs_complete = complete;
         }
 
@@ -183,8 +194,9 @@ impl HubPullSyncService {
         };
 
         // Phase 2: tombstone-capable memory sync feed (`GET /v1/sync/memories`).
-        // Ledger updates (including explicit `forgotten`/`superseded` tombstones
-        // and reactivations) commit atomically with `memory_cursor`.
+        // Ledger updates (including explicit `forgotten`/`resolved`/`superseded`
+        // tombstones and reactivations) commit atomically with `memory_cursor`.
+        let mut last_scope_summary = None;
         while !state.memories_complete {
             let page = client
                 .fetch_memory_sync_page(state.memory_cursor.as_deref(), DEFAULT_MEMORY_SYNC_LIMIT)
@@ -197,18 +209,31 @@ impl HubPullSyncService {
                 )));
             }
             let complete = page.next_cursor.is_none();
+            let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
 
             pull_sync_store::reconcile_memory_page(
                 &self.database,
                 &resolved_instance_id,
                 &page.items,
-                page.next_cursor.as_deref(),
+                cursor_to_save,
                 complete,
             )
             .await?;
 
-            state.memory_cursor = page.next_cursor;
+            if let Some(next) = cursor_to_save {
+                state.memory_cursor = Some(next.to_owned());
+            }
+            last_scope_summary = Some(page.scope_summary);
             state.memories_complete = complete;
+        }
+
+        if let Some(ref scope_summary) = last_scope_summary {
+            pull_sync_store::reconcile_scope_revocations(
+                &self.database,
+                &resolved_instance_id,
+                scope_summary,
+            )
+            .await?;
         }
 
         // Phase 3: atomic completion + optional safe disconnect.
@@ -226,9 +251,8 @@ impl HubPullSyncService {
         let digest = ContentDigest::from_str(&doc.sha256)
             .map_err(|err| HubError::InvalidQuery(format!("invalid manifest sha256: {err}")))?;
         let hex = digest.to_hex();
-        let target_vault = doc.vaults.first().map(|v| v.id.clone());
 
-        if let Some((local_id, needs_indexing)) =
+        if let Some((local_id, needs_indexing, primary_local_space)) =
             pull_sync_store::reconcile_existing_document_by_sha(&self.database, &doc).await?
         {
             if needs_indexing {
@@ -237,7 +261,11 @@ impl HubPullSyncService {
                         self.content_storage.get_path_by_hash(&hex).await
                     {
                         let _ = indexer
-                            .queue_indexing(&local_id, &library_path, target_vault.as_deref())
+                            .queue_indexing(
+                                &local_id,
+                                &library_path,
+                                primary_local_space.as_deref(),
+                            )
                             .await;
                     }
                 }
@@ -278,7 +306,7 @@ impl HubPullSyncService {
 
         // Keep `imported.lease` alive until SQLite commits so `LibraryGc` cannot
         // delete the newly adopted blob mid-transaction.
-        let (local_id, inserted) =
+        let (local_id, inserted, primary_local_space) =
             pull_sync_store::commit_pulled_document(&self.database, &params).await?;
         drop(imported.lease);
 
@@ -293,7 +321,7 @@ impl HubPullSyncService {
         if inserted {
             if let Some(ref indexer) = self.indexer {
                 let _ = indexer
-                    .queue_indexing(&local_id, &library_path, target_vault.as_deref())
+                    .queue_indexing(&local_id, &library_path, primary_local_space.as_deref())
                     .await;
             }
         }
@@ -367,6 +395,8 @@ impl JobHandler for HubPullSyncJobHandler {
         let Some(result) = context
             .until_cancelled(
                 self.service
+                    .clone()
+                    .with_allow_insecure_http(settings.allow_insecure_http)
                     .run_pull_sync(hub_url, token, payload.disconnect),
             )
             .await

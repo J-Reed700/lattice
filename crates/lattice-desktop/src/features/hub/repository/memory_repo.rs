@@ -13,13 +13,13 @@ use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
 use crate::features::hub::scope::{
     decode_recall_cursor, encode_recall_cursor, parse_timestamp, sensitivity_rank, vault_ids_json,
 };
-use chrono::Utc;
-use lattice_core::domain::conversation::memory::{
+use crate::infrastructure::persistence::memory_ledger::{
     MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL, MEMORY_STATE_READY_FILTER_SQL,
 };
+use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
-    FactKind, FactScope, GrantableSensitivity, HubError, HubResult, InstanceId, ListPage,
+    ClientId, FactKind, FactScope, GrantableSensitivity, HubError, HubResult, InstanceId, ListPage,
     MemoryFact, MemoryId, Provenance, RecallQuery, Trust, Validity, VaultId, VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
@@ -32,13 +32,15 @@ fn push_memory_select_base(qb: &mut QueryBuilder<Sqlite>, active_only: bool) {
         "SELECT i.id, i.kind, i.label, i.created_at, i.updated_at, i.state, \
                 a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
                 COALESCE(a.forgotten, 0) AS forgotten, \
-                c.space_id AS conv_space_id \
+                c.space_id AS conv_space_id, \
+                o.client_id AS origin_client_id \
          FROM conversation_memory_items i \
          JOIN conversations c ON c.id = i.conversation_id \
          LEFT JOIN conversation_memory_state s ON s.conversation_id = i.conversation_id \
          LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
          LEFT JOIN conversation_spaces cs ON cs.id = c.space_id \
          LEFT JOIN conversation_spaces cs_scope ON a.scope_kind = 'space' AND cs_scope.id = a.scope_key \
+         LEFT JOIN hub_memory_origins o ON o.item_id = i.id \
          WHERE 1 = 1",
     );
     qb.push(" AND ");
@@ -231,6 +233,16 @@ fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<Mem
     let valid_until: Option<String> = row.get("valid_until");
     let verified_at: Option<String> = row.get("verified_at");
     let conv_space_id: String = row.get("conv_space_id");
+    let origin_client_raw: Option<String> = row.get("origin_client_id");
+
+    let (client, trust) = match origin_client_raw {
+        Some(raw) => {
+            let client_id = ClientId::new(raw)
+                .map_err(|err| HubError::Internal(format!("invalid origin client_id: {err}")))?;
+            (Some(client_id), Trust::Client)
+        }
+        None => (None, Trust::Owner),
+    };
 
     let kind = FactKind::from_str(&kind_raw)
         .map_err(|err| HubError::Internal(format!("invalid memory kind in database: {err}")))?;
@@ -271,8 +283,8 @@ fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<Mem
         evidence: Vec::new(),
         provenance: Provenance {
             instance: instance_id.clone(),
-            client: None,
-            trust: Trust::Owner,
+            client,
+            trust,
             observed_at,
         },
     })

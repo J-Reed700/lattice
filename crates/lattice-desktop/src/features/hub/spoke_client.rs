@@ -1,4 +1,4 @@
-//! Spoke HTTP client for uploading documents to a Lattice Memory Hub.
+//! Spoke HTTP client for uploading documents and syncing state with a Lattice Memory Hub.
 //!
 //! Sequence per document (design §10):
 //! 1. `HEAD <hub>/v1/blobs/{sha256}`
@@ -7,30 +7,40 @@
 //! 3. On `200` (deduplicated) or successful `PUT`: call `POST <hub>/mcp` JSON-RPC
 //!    `tools/call` `import` with metadata and parse `ImportReceipt`.
 
-use crate::features::hub::repository::pull_sync_store::{
-    RemoteManifestDoc, RemoteMemorySyncEntry, RemoteVaultSummary,
+use super::spoke_client_wire::{
+    auth_header_name, build_auth_header, parse_manifest_doc, parse_proposal_outcome,
+    parse_remote_memory_sync_entry, parse_scope_summary, read_bounded_bytes, read_bounded_text,
 };
+use crate::features::hub::repository::pull_sync_store::{RemoteManifestDoc, RemoteMemorySyncEntry};
 use futures::stream::try_unfold;
 use lattice_hub::domain::{
-    ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, Sensitivity, Trust,
-    BLOB_STREAM_BUFFER_BYTES,
+    ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, ReviseRequest,
+    RevisionAction,
 };
-use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
-use reqwest::{redirect, Client, Response, StatusCode};
+use lattice_hub::ports::BLOB_STREAM_BUFFER_BYTES;
+use reqwest::header::CONTENT_TYPE;
+use reqwest::{redirect, Client, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::str::FromStr;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use zeroize::Zeroizing;
 
-/// Connect timeout applied to spoke-to-hub requests.
+/// TCP/TLS connect timeout applied to spoke-to-hub requests (fails fast when
+/// the hub host is unreachable or firewalled).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Per-request transfer timeout for HEAD/MCP calls and streaming PUT/GET transfers.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+/// Per-chunk idle read timeout for streaming blob uploads and downloads.
+///
+/// Resets whenever bytes arrive so multi-gigabyte streaming transfers never hit
+/// an arbitrary total-duration ceiling while stalled sockets still abort cleanly.
+const IDLE_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
+/// Total request timeout applied strictly to small non-streaming metadata
+/// calls (`HEAD`, `POST /mcp`, `GET /v1/sync/documents`, `GET /v1/sync/memories`)
+/// so a wedged control-plane handler cannot hang a job slot indefinitely.
+const METADATA_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Protocol version negotiated with the hub over Streamable HTTP.
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 /// Maximum HTTP JSON-RPC / error response body read into memory (matches the
@@ -39,6 +49,9 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Maximum HTTP manifest page JSON body read into memory (4 MiB protocol bound
 /// sized for `MAX_MANIFEST_LIMIT = 200` metadata entries).
 const MAX_MANIFEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum HTTP memory sync page JSON body read into memory (16 MiB, matching
+/// `MAX_CHAT_MESSAGE_CHARS`, so a single long hub memory never stalls sync).
+const MAX_MEMORY_SYNC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Errors returned by [`SpokeHttpClient`].
 #[derive(Debug, Error)]
@@ -87,7 +100,7 @@ pub struct UplinkOutcome {
     pub deduplicated: bool,
 }
 
-/// Outcome of forwarding a spoke memory fact via `tools/call` `remember`.
+/// Outcome of forwarding a spoke memory fact via `tools/call` `remember` or `revise`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpokeRememberOutcome {
     /// `"queued"` or `"applied"`.
@@ -102,12 +115,21 @@ pub struct SpokeRememberOutcome {
     pub queue_reason: Option<String>,
 }
 
+/// Effective caller scope reported by `GET /v1/sync/memories` for spoke-side
+/// scope-revocation pruning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMemorySyncScopeSummary {
+    pub include_personal_memory: bool,
+    pub accessible_vaults: Vec<String>,
+}
+
 /// One page returned by `GET /v1/sync/documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteManifestPage {
     pub hub_instance_id: String,
     pub items: Vec<RemoteManifestDoc>,
     pub next_cursor: Option<String>,
+    pub watermark: Option<String>,
 }
 
 /// One page returned by `GET /v1/sync/memories`.
@@ -116,6 +138,8 @@ pub struct RemoteMemorySyncPage {
     pub hub_instance_id: String,
     pub items: Vec<RemoteMemorySyncEntry>,
     pub next_cursor: Option<String>,
+    pub watermark: Option<String>,
+    pub scope_summary: RemoteMemorySyncScopeSummary,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -137,34 +161,16 @@ pub struct SpokeHttpClient {
 }
 
 impl SpokeHttpClient {
-    /// Constructs a spoke client pointing at `hub_url` using `bearer_token`.
-    ///
-    /// Refuses sending bearer tokens over plain `http://` to non-loopback hosts.
-    pub fn new(hub_url: Url, bearer_token: Zeroizing<String>) -> Result<Self, SpokeError> {
-        Self::build(hub_url, bearer_token, false)
-    }
-
-    /// Constructs a spoke client explicitly opting in to plain `http://` for
-    /// non-loopback hosts (e.g., trusted private LAN / test proxy).
-    pub fn new_allowing_insecure_http(
-        hub_url: Url,
-        bearer_token: Zeroizing<String>,
-    ) -> Result<Self, SpokeError> {
-        Self::build(hub_url, bearer_token, true)
-    }
-
-    fn build(
-        hub_url: Url,
-        bearer_token: Zeroizing<String>,
-        allow_insecure_http: bool,
-    ) -> Result<Self, SpokeError> {
+    /// Validates `hub_url`, refusing plain `http://` to non-loopback hosts
+    /// unless `allow_insecure_http` is explicitly enabled.
+    pub fn validate_hub_url(hub_url: &Url, allow_insecure_http: bool) -> Result<(), SpokeError> {
         match hub_url.scheme() {
             "https" => {}
             "http" => {
                 let host = hub_url.host_str().unwrap_or_default();
                 if !allow_insecure_http && !is_loopback_host(host) {
                     return Err(SpokeError::InvalidUrl(format!(
-                        "refusing to send bearer token over insecure http:// to non-loopback host '{host}'; use https://"
+                        "refusing to send bearer token over insecure http:// to non-loopback host '{host}'; use https:// or pass --allow-insecure-http"
                     )));
                 }
             }
@@ -179,6 +185,32 @@ impl SpokeHttpClient {
                 "hub URL must not embed credentials".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// Constructs a spoke client pointing at `hub_url` using `bearer_token`.
+    ///
+    /// Refuses sending bearer tokens over plain `http://` to non-loopback hosts.
+    pub fn new(hub_url: Url, bearer_token: Zeroizing<String>) -> Result<Self, SpokeError> {
+        Self::new_with_options(hub_url, bearer_token, false)
+    }
+
+    /// Constructs a spoke client explicitly opting in to plain `http://` for
+    /// non-loopback hosts (e.g., trusted private LAN / test proxy).
+    pub fn new_allowing_insecure_http(
+        hub_url: Url,
+        bearer_token: Zeroizing<String>,
+    ) -> Result<Self, SpokeError> {
+        Self::new_with_options(hub_url, bearer_token, true)
+    }
+
+    /// Constructs a spoke client with explicit `allow_insecure_http` control.
+    pub fn new_with_options(
+        hub_url: Url,
+        bearer_token: Zeroizing<String>,
+        allow_insecure_http: bool,
+    ) -> Result<Self, SpokeError> {
+        Self::validate_hub_url(&hub_url, allow_insecure_http)?;
         if bearer_token.trim().is_empty() {
             return Err(SpokeError::InvalidToken);
         }
@@ -188,7 +220,7 @@ impl SpokeHttpClient {
         let http = Client::builder()
             .redirect(redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
+            .read_timeout(IDLE_STREAM_TIMEOUT)
             .build()
             .map_err(|err| SpokeError::Transport(err.to_string()))?;
 
@@ -245,7 +277,8 @@ impl SpokeHttpClient {
         let resp = self
             .http
             .head(url)
-            .header(AUTHORIZATION, auth)
+            .header(auth_header_name(), auth)
+            .timeout(METADATA_REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
@@ -295,7 +328,7 @@ impl SpokeHttpClient {
         let resp = self
             .http
             .put(url)
-            .header(AUTHORIZATION, auth)
+            .header(auth_header_name(), auth)
             .header(CONTENT_TYPE, "application/octet-stream")
             .header(reqwest::header::CONTENT_LENGTH, metadata.len())
             .body(body)
@@ -342,9 +375,10 @@ impl SpokeHttpClient {
         let resp = self
             .http
             .post(url)
-            .header(AUTHORIZATION, auth)
+            .header(auth_header_name(), auth)
             .header(CONTENT_TYPE, "application/json")
             .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+            .timeout(METADATA_REQUEST_TIMEOUT)
             .json(&payload)
             .send()
             .await
@@ -503,61 +537,45 @@ impl SpokeHttpClient {
             );
         }
         if !req.evidence.is_empty() {
-            let evidence: Vec<Value> = req
-                .evidence
-                .iter()
-                .map(|item| {
-                    let mut entry = serde_json::Map::new();
-                    entry.insert(
-                        "documentId".to_owned(),
-                        Value::String(item.document_id.clone()),
-                    );
-                    if let Some(ref pid) = item.passage_id {
-                        entry.insert(
-                            "passageId".to_owned(),
-                            Value::String(pid.as_str().to_owned()),
-                        );
-                    }
-                    if let Some(ref quote) = item.quote {
-                        entry.insert("quote".to_owned(), Value::String(quote.clone()));
-                    }
-                    Value::Object(entry)
-                })
-                .collect();
-            args.insert("evidence".to_owned(), Value::Array(evidence));
+            args.insert("evidence".to_owned(), encode_evidence(&req.evidence));
         }
 
         let structured = self.call_mcp_tool("remember", args).await?;
-        let disposition = structured
-            .get("disposition")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SpokeError::Protocol("remember response missing disposition".into()))?
-            .to_owned();
-        let proposal_id = structured
-            .get("proposalId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let memory_id = structured
-            .get("fact")
-            .and_then(|fact| fact.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let already_existed = structured
-            .get("alreadyExisted")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let queue_reason = structured
-            .get("queueReason")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        parse_proposal_outcome("remember", &structured)
+    }
 
-        Ok(SpokeRememberOutcome {
-            disposition,
-            proposal_id,
-            memory_id,
-            already_existed,
-            queue_reason,
-        })
+    /// Invokes the hub's `revise` MCP tool with a deterministic `operation_id`.
+    pub async fn revise(&self, req: &ReviseRequest) -> Result<SpokeRememberOutcome, SpokeError> {
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "operationId".to_owned(),
+            Value::String(req.operation_id.as_str().to_owned()),
+        );
+        args.insert(
+            "memoryId".to_owned(),
+            Value::String(req.target_memory_id.as_str().to_owned()),
+        );
+        match &req.action {
+            RevisionAction::Correct { statement } => {
+                args.insert("action".to_owned(), Value::String("correct".to_owned()));
+                args.insert("statement".to_owned(), Value::String(statement.clone()));
+            }
+            RevisionAction::Forget => {
+                args.insert("action".to_owned(), Value::String("forget".to_owned()));
+            }
+            RevisionAction::Verify => {
+                args.insert("action".to_owned(), Value::String("verify".to_owned()));
+            }
+        }
+        if let Some(ref reason) = req.reason {
+            args.insert("reason".to_owned(), Value::String(reason.clone()));
+        }
+        if !req.evidence.is_empty() {
+            args.insert("evidence".to_owned(), encode_evidence(&req.evidence));
+        }
+
+        let structured = self.call_mcp_tool("revise", args).await?;
+        parse_proposal_outcome("revise", &structured)
     }
 
     /// Executes the full deduplicated spoke uplink sequence:
@@ -580,13 +598,14 @@ impl SpokeHttpClient {
     }
 
     /// Shared GET + status check + bounded JSON envelope parser for `/v1/sync/*`.
-    async fn get_sync_page_envelope(
+    async fn get_sync_page_payload(
         &self,
         path: &str,
         label: &str,
         cursor: Option<&str>,
         limit: usize,
-    ) -> Result<(String, Vec<Value>, Option<String>), SpokeError> {
+        max_bytes: usize,
+    ) -> Result<Value, SpokeError> {
         let mut url = self.endpoint(path)?;
         {
             let mut pairs = url.query_pairs_mut();
@@ -599,7 +618,8 @@ impl SpokeHttpClient {
         let resp = self
             .http
             .get(url)
-            .header(AUTHORIZATION, auth)
+            .header(auth_header_name(), auth)
+            .timeout(METADATA_REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
@@ -620,28 +640,9 @@ impl SpokeHttpClient {
             }
         }
 
-        let raw_bytes = read_bounded_bytes(resp, MAX_MANIFEST_RESPONSE_BYTES).await?;
-        let payload: Value = serde_json::from_slice(&raw_bytes)
-            .map_err(|err| SpokeError::Protocol(format!("invalid {label} JSON: {err}")))?;
-
-        let hub_instance_id = payload
-            .get("hubInstanceId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| SpokeError::Protocol(format!("{label} missing hubInstanceId")))?
-            .to_owned();
-        let next_cursor = payload
-            .get("nextCursor")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        let items = payload
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .ok_or_else(|| SpokeError::Protocol(format!("{label} missing items array")))?;
-
-        Ok((hub_instance_id, items, next_cursor))
+        let raw_bytes = read_bounded_bytes(resp, max_bytes).await?;
+        serde_json::from_slice(&raw_bytes)
+            .map_err(|err| SpokeError::Protocol(format!("invalid {label} JSON: {err}")))
     }
 
     /// Fetches one keyset-paginated document manifest page (`GET /v1/sync/documents`).
@@ -650,17 +651,26 @@ impl SpokeHttpClient {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<RemoteManifestPage, SpokeError> {
-        let (hub_instance_id, items_arr, next_cursor) = self
-            .get_sync_page_envelope("/v1/sync/documents", "manifest", cursor, limit)
+        let payload = self
+            .get_sync_page_payload(
+                "/v1/sync/documents",
+                "manifest",
+                cursor,
+                limit,
+                MAX_MANIFEST_RESPONSE_BYTES,
+            )
             .await?;
+        let (hub_instance_id, items_arr, next_cursor, watermark) =
+            extract_envelope_fields(&payload, "manifest")?;
         let mut items = Vec::with_capacity(items_arr.len());
-        for entry in &items_arr {
+        for entry in items_arr {
             items.push(parse_manifest_doc(entry, &hub_instance_id)?);
         }
         Ok(RemoteManifestPage {
             hub_instance_id,
             items,
             next_cursor,
+            watermark,
         })
     }
 
@@ -678,7 +688,7 @@ impl SpokeHttpClient {
         let mut resp = self
             .http
             .get(url)
-            .header(AUTHORIZATION, auth)
+            .header(auth_header_name(), auth)
             .send()
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
@@ -771,219 +781,80 @@ impl SpokeHttpClient {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<RemoteMemorySyncPage, SpokeError> {
-        let (hub_instance_id, items_arr, next_cursor) = self
-            .get_sync_page_envelope("/v1/sync/memories", "memory sync", cursor, limit)
+        let payload = self
+            .get_sync_page_payload(
+                "/v1/sync/memories",
+                "memory sync",
+                cursor,
+                limit,
+                MAX_MEMORY_SYNC_RESPONSE_BYTES,
+            )
             .await?;
+        let (hub_instance_id, items_arr, next_cursor, watermark) =
+            extract_envelope_fields(&payload, "memory sync")?;
+        let scope_summary = parse_scope_summary(&payload)?;
         let mut items = Vec::with_capacity(items_arr.len());
-        for entry in &items_arr {
+        for entry in items_arr {
             items.push(parse_remote_memory_sync_entry(entry)?);
         }
         Ok(RemoteMemorySyncPage {
             hub_instance_id,
             items,
             next_cursor,
+            watermark,
+            scope_summary,
         })
     }
 }
 
-fn parse_remote_memory_sync_entry(entry: &Value) -> Result<RemoteMemorySyncEntry, SpokeError> {
-    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
-        obj.get(field)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SpokeError::Protocol(format!("memory sync entry missing '{field}'")))
-    };
-    let id = required_str(entry, "id")?;
-    let statement = required_str(entry, "statement")?;
-    let kind = required_str(entry, "kind")?;
-    let status = required_str(entry, "status")?;
-    let created_at = required_str(entry, "createdAt")?;
-    let updated_at = required_str(entry, "updatedAt")?;
-    let origin_operation_id = entry
-        .get("originOperationId")
+fn extract_envelope_fields<'a>(
+    payload: &'a Value,
+    label: &str,
+) -> Result<(String, &'a [Value], Option<String>, Option<String>), SpokeError> {
+    let hub_instance_id = payload
+        .get("hubInstanceId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| SpokeError::Protocol(format!("{label} missing hubInstanceId")))?
+        .to_owned();
+    let next_cursor = payload
+        .get("nextCursor")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_owned);
-
-    let scope = entry
-        .get("scope")
-        .ok_or_else(|| SpokeError::Protocol("memory sync entry missing 'scope'".into()))?;
-    let scope_kind = required_str(scope, "kind")?;
-    let vault_id = match scope_kind.as_str() {
-        "personal" => None,
-        "space" => Some(required_str(scope, "vaultId")?),
-        other => {
-            return Err(SpokeError::Protocol(format!(
-                "unsupported memory sync scope '{other}'"
-            )));
-        }
-    };
-
-    let validity = entry.get("validity");
-    let valid_from = validity
-        .and_then(|v| v.get("validFrom"))
+    let watermark = payload
+        .get("watermark")
         .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
         .map(str::to_owned);
-    let valid_until = validity
-        .and_then(|v| v.get("validUntil"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let verified_at = validity
-        .and_then(|v| v.get("verifiedAt"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    Ok(RemoteMemorySyncEntry {
-        id,
-        statement,
-        kind,
-        scope_kind,
-        vault_id,
-        status,
-        valid_from,
-        valid_until,
-        verified_at,
-        origin_operation_id,
-        created_at,
-        updated_at,
-    })
+    let items = payload
+        .get("items")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| SpokeError::Protocol(format!("{label} missing items array")))?;
+    Ok((hub_instance_id, items, next_cursor, watermark))
 }
 
-async fn read_bounded_bytes(mut resp: Response, max_bytes: usize) -> Result<Vec<u8>, SpokeError> {
-    if let Some(len) = resp.content_length() {
-        if len > max_bytes as u64 {
-            return Err(SpokeError::Protocol(format!(
-                "hub response exceeded {max_bytes} byte limit"
-            )));
-        }
-    }
-    let mut out = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?
-    {
-        if out.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(SpokeError::Protocol(format!(
-                "hub response exceeded {max_bytes} byte limit"
-            )));
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
-}
-
-async fn read_bounded_text(mut resp: Response, max_bytes: usize) -> String {
-    let mut out = Vec::new();
-    while let Ok(Some(chunk)) = resp.chunk().await {
-        let remaining = max_bytes.saturating_sub(out.len());
-        if remaining == 0 {
-            break;
-        }
-        let take = chunk.len().min(remaining);
-        if let Some(slice) = chunk.get(..take) {
-            out.extend_from_slice(slice);
-        }
-        if take < chunk.len() {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn parse_manifest_doc(
-    entry: &Value,
-    fallback_instance: &str,
-) -> Result<RemoteManifestDoc, SpokeError> {
-    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
-        obj.get(field)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SpokeError::Protocol(format!("manifest entry missing '{field}'")))
-    };
-    let document_id = required_str(entry, "documentId")?;
-    let sha256 = required_str(entry, "sha256")?;
-    let filename = required_str(entry, "filename")?;
-    let title = entry
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or(&filename)
-        .to_owned();
-    let mime_type = entry
-        .get("mimeType")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let source_url = entry
-        .get("sourceUrl")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let size_bytes = entry.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
-    let created_at = required_str(entry, "createdAt")?;
-    let updated_at = required_str(entry, "updatedAt")?;
-
-    let mut vaults = Vec::new();
-    if let Some(arr) = entry.get("vaults").and_then(Value::as_array) {
-        for v in arr {
-            let id = required_str(v, "id")?;
-            let name = v
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_owned();
-            let sens_raw = required_str(v, "sensitivity")?;
-            let sensitivity = Sensitivity::from_str(&sens_raw).map_err(|err| {
-                SpokeError::Protocol(format!("invalid vault sensitivity '{sens_raw}': {err}"))
-            })?;
-            vaults.push(RemoteVaultSummary {
-                id,
-                name,
-                sensitivity,
-            });
-        }
-    }
-
-    let prov = entry.get("provenance");
-    let provenance_instance = prov
-        .and_then(|p| p.get("instance"))
-        .and_then(Value::as_str)
-        .unwrap_or(fallback_instance)
-        .to_owned();
-    let provenance_client = prov
-        .and_then(|p| p.get("client"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let provenance_trust = match prov.and_then(|p| p.get("trust")).and_then(Value::as_str) {
-        Some("owner") => Trust::Owner,
-        Some("client") => Trust::Client,
-        _ => Trust::Untrusted,
-    };
-    let provenance_observed_at = prov
-        .and_then(|p| p.get("observedAt"))
-        .and_then(Value::as_str)
-        .unwrap_or(&created_at)
-        .to_owned();
-
-    Ok(RemoteManifestDoc {
-        document_id,
-        sha256,
-        filename,
-        title,
-        mime_type,
-        source_url,
-        size_bytes,
-        vaults,
-        provenance_instance,
-        provenance_client,
-        provenance_trust,
-        provenance_observed_at,
-        created_at,
-        updated_at,
-    })
-}
-
-fn build_auth_header(token: &Zeroizing<String>) -> Result<HeaderValue, SpokeError> {
-    let raw = Zeroizing::new(format!("Bearer {}", token.as_str()));
-    let mut header = HeaderValue::from_str(raw.as_str()).map_err(|_| SpokeError::InvalidToken)?;
-    header.set_sensitive(true);
-    Ok(header)
+fn encode_evidence(evidence: &[lattice_hub::domain::EvidenceRef]) -> Value {
+    let items: Vec<Value> = evidence
+        .iter()
+        .map(|item| {
+            let mut entry = serde_json::Map::new();
+            entry.insert(
+                "documentId".to_owned(),
+                Value::String(item.document_id.clone()),
+            );
+            if let Some(ref pid) = item.passage_id {
+                entry.insert(
+                    "passageId".to_owned(),
+                    Value::String(pid.as_str().to_owned()),
+                );
+            }
+            if let Some(ref quote) = item.quote {
+                entry.insert("quote".to_owned(), Value::String(quote.clone()));
+            }
+            Value::Object(entry)
+        })
+        .collect();
+    Value::Array(items)
 }

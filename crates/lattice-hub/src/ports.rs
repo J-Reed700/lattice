@@ -4,21 +4,69 @@
 //! writer ports. Concrete adapters live in `lattice-desktop` (or in-memory
 //! fakes in tests).
 
+use std::fmt;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::domain::{
-    AcceptedChange, AuditEntry, BlobDownload, BlobPresence, ClientId, ContentDigest, Cursor,
+    AcceptedChange, AuditEntry, Audited, BlobPresence, ClientId, ContentDigest, Cursor,
     EvidenceRef, Grant, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncEntry, MemorySyncQuery, Passage,
+    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncPage, MemorySyncQuery, Passage,
     PassageQuery, Proposal, ProposalId, QueueReceipt, RecallQuery, SearchPage, SourceRef,
     SourceText, StagedBlob, TokenDigest, Trust,
 };
 use crate::policy::EffectiveScope;
 
-/// Incrementally readable, `Send` byte stream for staged blob uploads and downloads.
-pub use crate::domain::BlobStream;
+/// Incrementally readable, `Send` byte stream for staged blob uploads and
+/// hub → local blob downloads. Lives in `ports` so `domain/` stays free of
+/// `tokio::io::AsyncRead`.
+pub type BlobStream = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+
+/// Streaming chunk buffer size used when hashing and writing uploaded blobs.
+///
+/// Bound dictated by memory safety so large uploads/downloads stream
+/// incrementally with fixed heap overhead rather than loading whole blobs into
+/// RAM (§10).
+pub const BLOB_STREAM_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Default retention window before unclaimed staged blobs and crashed `.part`
+/// files are swept (24 hours).
+///
+/// Bound dictated by staging disk reclamation (§8, §10).
+pub const DEFAULT_STAGING_TTL_SECS: u64 = 24 * 60 * 60;
+
+/// Streaming read handle returned by [`BlobReader::open_blob`].
+///
+/// Lives in `ports` so `domain/` stays free of `tokio::io::AsyncRead`.
+pub struct BlobDownload {
+    /// Verified SHA-256 content digest.
+    pub sha256: ContentDigest,
+    /// Total byte length of the blob.
+    pub size_bytes: u64,
+    /// Optional MIME type from the referencing library document.
+    pub mime_type: Option<String>,
+    /// Incremental byte stream (omitted from `Debug`).
+    pub stream: BlobStream,
+}
+
+impl fmt::Debug for BlobDownload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlobDownload")
+            .field("sha256", &self.sha256)
+            .field("size_bytes", &self.size_bytes)
+            .field("mime_type", &self.mime_type)
+            .field("stream", &"<stream>")
+            .finish()
+    }
+}
+
+impl Audited for BlobDownload {
+    fn audited_ids(&self) -> Vec<String> {
+        vec![self.sha256.to_hex()]
+    }
+}
 
 /// Clock abstraction keeping `domain/` and `use_cases/` deterministic and testable.
 pub trait Clock: Send + Sync {
@@ -223,17 +271,18 @@ pub trait BlobReader: Send + Sync {
 /// Explicit, tombstone-bearing memory feed for hub → local pull sync.
 ///
 /// Separate from [`MemoryRecall`] (which serves only active, currently valid
-/// facts to agents): includes `forgotten` and `superseded` rows and does not
-/// filter out future/expired validity windows.
+/// facts to agents): includes `forgotten`, `resolved`, and `superseded` rows
+/// and does not filter out future/expired validity windows.
 #[async_trait]
 pub trait MemorySyncFeed: Send + Sync {
     /// Lists in-scope memory entries ordered deterministically by
-    /// `(updated_at, id)`.
-    async fn list_memories(
+    /// `(updated_at, id)`, returning a scope summary and watermark cursor.
+    async fn list_memory_sync(
         &self,
-        query: &MemorySyncQuery,
+        q: &MemorySyncQuery,
         scope: &EffectiveScope,
-    ) -> HubResult<ListPage<MemorySyncEntry>>;
+        caller: &ClientId,
+    ) -> HubResult<MemorySyncPage>;
 }
 
 /// Sink for metadata-only audit entries (IDs and outcomes, never content).

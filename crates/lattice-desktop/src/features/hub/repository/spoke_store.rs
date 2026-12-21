@@ -1,10 +1,13 @@
 //! SQLite persistence for spoke uplink settings, memory forwarding, and
 //! auto-push space toggles.
 
+use crate::features::hub::spoke_client::SpokeHttpClient;
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::persistence::Database;
+use lattice_core::shared::persistence::{Database, WriteTx};
+use lattice_hub::domain::{HubError, HubResult};
 use sqlx::Row;
+use url::Url;
 
 /// Role of this Lattice installation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +57,8 @@ pub struct SpokeSettings {
     pub hub_url: Option<String>,
     pub credential_ref: Option<String>,
     pub memory_forwarding: MemoryForwarding,
+    /// Explicit opt-in allowing plain `http://` to non-loopback hubs.
+    pub allow_insecure_http: bool,
 }
 
 /// Document metadata required to uplink a local library document to the hub.
@@ -78,6 +83,9 @@ pub struct MemoryForwardRow {
     pub scope_kind: Option<String>,
     pub scope_key: Option<String>,
     pub conv_space_id: String,
+    pub explorer_root: Option<String>,
+    pub program_id: Option<String>,
+    pub review_id: Option<String>,
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
     pub verified_at: Option<String>,
@@ -89,7 +97,7 @@ pub struct MemoryForwardRow {
 pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
     let mut read = db.begin_read().await?;
     let row = sqlx::query(
-        "SELECT role, hub_url, credential_ref, memory_forwarding \
+        "SELECT role, hub_url, credential_ref, memory_forwarding, allow_insecure_http \
          FROM hub_spoke_settings WHERE id = 1",
     )
     .fetch_optional(&mut *read)
@@ -103,6 +111,7 @@ pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
             hub_url: None,
             credential_ref: None,
             memory_forwarding: MemoryForwarding::Off,
+            allow_insecure_http: false,
         });
     };
     let role_raw: String = row.get("role");
@@ -116,27 +125,44 @@ pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
         hub_url: row.get("hub_url"),
         credential_ref: row.get("credential_ref"),
         memory_forwarding: MemoryForwarding::from_db_str(&forwarding_raw),
+        allow_insecure_http: row.get::<i64, _>("allow_insecure_http") != 0,
     })
 }
 
-/// Updates the singleton spoke configuration row.
+/// Updates the singleton spoke configuration row, validating `hub_url` against
+/// `allow_insecure_http` immediately so invalid URLs fail at save time.
 pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Result<()> {
+    if let Some(raw_url) = settings
+        .hub_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let parsed = Url::parse(raw_url)
+            .map_err(|err| AppError::InvalidInput(format!("Invalid hub URL: {err}")))?;
+        SpokeHttpClient::validate_hub_url(&parsed, settings.allow_insecure_http)
+            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+    }
+
     let now = Utc::now().to_rfc3339();
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        "INSERT INTO hub_spoke_settings (id, role, hub_url, credential_ref, memory_forwarding, updated_at) \
-         VALUES (1, ?, ?, ?, ?, ?) \
+        "INSERT INTO hub_spoke_settings \
+            (id, role, hub_url, credential_ref, memory_forwarding, allow_insecure_http, updated_at) \
+         VALUES (1, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
             role = excluded.role, \
             hub_url = excluded.hub_url, \
             credential_ref = excluded.credential_ref, \
             memory_forwarding = excluded.memory_forwarding, \
+            allow_insecure_http = excluded.allow_insecure_http, \
             updated_at = excluded.updated_at",
     )
     .bind(settings.role.as_str())
     .bind(settings.hub_url.as_deref())
     .bind(settings.credential_ref.as_deref())
     .bind(settings.memory_forwarding.as_str())
+    .bind(i64::from(settings.allow_insecure_http))
     .bind(&now)
     .execute(&mut *tx)
     .await
@@ -200,31 +226,90 @@ pub async fn resolve_remote_vault_id(db: &Database, local_space_id: &str) -> Res
         .unwrap_or_else(|| local_space_id.to_owned()))
 }
 
+/// Reverse-resolves a local `conversation_spaces.id` from a remote Memory Hub
+/// vault ID via `hub_uplink_spaces.remote_vault_id`, falling back to
+/// `remote_vault_id` when no explicit mapping exists.
+pub async fn resolve_local_space_id_tx(
+    tx: &mut WriteTx,
+    remote_vault_id: &str,
+) -> HubResult<String> {
+    let mapped: Option<String> = sqlx::query_scalar(
+        "SELECT space_id FROM hub_uplink_spaces \
+         WHERE remote_vault_id = ? \
+         ORDER BY enabled DESC, space_id ASC LIMIT 1",
+    )
+    .bind(remote_vault_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to reverse-resolve local space: {err}")))?;
+    Ok(mapped.unwrap_or_else(|| remote_vault_id.to_owned()))
+}
+
 /// Records that a locally authored memory item was forwarded to the hub with
-/// `operation_id`, enabling exact round-trip dedup during pull sync without
-/// ever matching unrelated facts by text.
+/// `operation_id` (and optional `remote_memory_id` when auto-applied), enabling
+/// exact round-trip dedup and subsequent `revise` forwarding.
 pub async fn record_forwarded_memory(
     db: &Database,
     local_memory_id: &str,
     operation_id: &str,
+    remote_memory_id: Option<&str>,
 ) -> Result<()> {
     let now = Utc::now().to_rfc3339();
+    let trimmed_remote = remote_memory_id.map(str::trim).filter(|s| !s.is_empty());
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        "INSERT INTO hub_forwarded_memories (local_memory_id, operation_id, forwarded_at) \
-         VALUES (?, ?, ?) \
+        "INSERT INTO hub_forwarded_memories \
+            (local_memory_id, operation_id, remote_memory_id, forwarded_at) \
+         VALUES (?, ?, ?, ?) \
          ON CONFLICT(local_memory_id) DO UPDATE SET \
             operation_id = excluded.operation_id, \
+            remote_memory_id = COALESCE(excluded.remote_memory_id, hub_forwarded_memories.remote_memory_id), \
             forwarded_at = excluded.forwarded_at",
     )
     .bind(local_memory_id)
     .bind(operation_id)
+    .bind(trimmed_remote)
     .bind(&now)
     .execute(&mut *tx)
     .await
     .map_err(|err| AppError::Database(format!("Failed to record forwarded memory: {err}")))?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Looks up the remote hub memory ID associated with `local_memory_id`,
+/// checking `hub_pulled_memories` first and falling back to
+/// `hub_forwarded_memories`.
+pub async fn lookup_remote_memory_id(
+    db: &Database,
+    local_memory_id: &str,
+) -> Result<Option<String>> {
+    let mut read = db.begin_read().await?;
+    let pulled: Option<String> = sqlx::query_scalar(
+        "SELECT remote_memory_id FROM hub_pulled_memories \
+         WHERE local_memory_id = ? \
+         ORDER BY last_synced_at DESC LIMIT 1",
+    )
+    .bind(local_memory_id)
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to look up pulled memory id: {err}")))?;
+    if pulled.is_some() {
+        read.commit().await?;
+        return Ok(pulled);
+    }
+    let forwarded: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT remote_memory_id FROM hub_forwarded_memories WHERE local_memory_id = ?",
+    )
+    .bind(local_memory_id)
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to look up forwarded memory id: {err}")))?;
+    read.commit().await?;
+    Ok(forwarded
+        .flatten()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty()))
 }
 
 /// Returns the local `space_id` for the first space in `space_ids` configured
@@ -294,6 +379,7 @@ pub async fn load_memory_item_for_forwarding(
     let mut read = db.begin_read().await?;
     let row = sqlx::query(
         "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
+                c.explorer_root, c.program_id, c.review_id, \
                 a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
                 COALESCE(a.forgotten, 0) AS forgotten \
          FROM conversation_memory_items i \
@@ -314,6 +400,9 @@ pub async fn load_memory_item_for_forwarding(
         scope_kind: row.get("scope_kind"),
         scope_key: row.get("scope_key"),
         conv_space_id: row.get("conv_space_id"),
+        explorer_root: row.get("explorer_root"),
+        program_id: row.get("program_id"),
+        review_id: row.get("review_id"),
         valid_from: row.get("valid_from"),
         valid_until: row.get("valid_until"),
         verified_at: row.get("verified_at"),

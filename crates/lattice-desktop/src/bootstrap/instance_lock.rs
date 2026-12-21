@@ -51,12 +51,19 @@ impl Drop for InstanceLockGuard {
     }
 }
 
-/// Acquire an exclusive non-blocking lock on `data_dir/.lattice.lock`.
-///
-/// Creates `data_dir` if it does not already exist. Returns an actionable
-/// error immediately if another Lattice desktop or `lattice-hub` process
-/// already holds the lock.
-pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
+/// Outcome of a non-blocking attempt to acquire `data_dir/.lattice.lock`.
+#[derive(Debug)]
+pub enum InstanceLockAttempt {
+    /// Lock acquired; hold the guard for the lifetime of the operation.
+    Acquired(InstanceLockGuard),
+    /// Another Lattice desktop or `lattice-hub` process already holds the lock.
+    /// Carries a human-readable diagnostic describing the holder when known.
+    Busy(String),
+}
+
+/// Attempt to acquire an exclusive non-blocking lock on `data_dir/.lattice.lock`
+/// without treating contention as an error.
+pub fn try_acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockAttempt> {
     std::fs::create_dir_all(data_dir).map_err(|err| {
         AppError::Database(format!(
             "Failed to create data directory {}: {err}",
@@ -84,11 +91,11 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
     match file.try_lock() {
         Ok(()) => {
             write_holder_info(&pid_path);
-            Ok(InstanceLockGuard {
+            Ok(InstanceLockAttempt::Acquired(InstanceLockGuard {
                 _file: file,
                 path: lock_path,
                 pid_path,
-            })
+            }))
         }
         Err(TryLockError::WouldBlock) => {
             let holder = read_holder_info(&pid_path);
@@ -96,7 +103,7 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
                 Some(info) => format!(" (held by {info})"),
                 None => String::new(),
             };
-            Err(AppError::Database(format!(
+            Ok(InstanceLockAttempt::Busy(format!(
                 "Another Lattice desktop or lattice-hub process is already using {}{detail}. \
                  Close the other instance before starting this one (lock file: {}).",
                 data_dir.display(),
@@ -107,6 +114,18 @@ pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
             "Failed to acquire instance lock {}: {err}",
             lock_path.display()
         ))),
+    }
+}
+
+/// Acquire an exclusive non-blocking lock on `data_dir/.lattice.lock`.
+///
+/// Creates `data_dir` if it does not already exist. Returns an actionable
+/// error immediately if another Lattice desktop or `lattice-hub` process
+/// already holds the lock.
+pub fn acquire_instance_lock(data_dir: &Path) -> Result<InstanceLockGuard> {
+    match try_acquire_instance_lock(data_dir)? {
+        InstanceLockAttempt::Acquired(guard) => Ok(guard),
+        InstanceLockAttempt::Busy(message) => Err(AppError::Database(message)),
     }
 }
 
@@ -183,5 +202,25 @@ mod tests {
         let dir_b = tempfile::tempdir().unwrap();
         let _guard_a = acquire_instance_lock(dir_a.path()).unwrap();
         let _guard_b = acquire_instance_lock(dir_b.path()).unwrap();
+    }
+
+    #[test]
+    fn try_acquire_reports_busy_instead_of_error_when_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = match try_acquire_instance_lock(dir.path()).unwrap() {
+            InstanceLockAttempt::Acquired(guard) => guard,
+            InstanceLockAttempt::Busy(msg) => panic!("expected Acquired, got Busy: {msg}"),
+        };
+        match try_acquire_instance_lock(dir.path()).unwrap() {
+            InstanceLockAttempt::Busy(msg) => {
+                assert!(msg.contains("Another Lattice desktop or lattice-hub process"));
+            }
+            InstanceLockAttempt::Acquired(_) => panic!("expected Busy while held"),
+        }
+        drop(guard);
+        assert!(matches!(
+            try_acquire_instance_lock(dir.path()).unwrap(),
+            InstanceLockAttempt::Acquired(_)
+        ));
     }
 }
