@@ -26,6 +26,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
 
+/// Clears a copied read-only bit for the owner only; group and world access
+/// stay exactly as the source had them.
+async fn make_owner_writable(path: &Path) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(path).await?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions).await
+}
+
 /// Drop unheld per-hash locks above this count after sweeps.
 const LOCK_CACHE_HIGH_WATER: usize = 256;
 
@@ -240,27 +254,27 @@ impl ContentAddressedStorage {
         })?;
 
         let library_path = hash_dir.join(filename);
-        // Stream into a newly created writable staging file (never `fs::copy`,
-        // which copies read-only source bits and breaks write-open/fsync/cleanup
-        // on read-only sources) and atomically rename into `{hash_dir}/{filename}`.
+        // Copy to a unique staging file, then atomically rename it into place.
+        // `fs::copy` clones instantly on APFS and keeps the source's privacy
+        // bits, but also a read-only bit, which must go before the fsync open.
         let tmp_path = self
             .library_root
             .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
         let copy_result = async {
-            let mut src = fs::File::open(source_path).await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to open source file for library copy: {e}"))
+            fs::copy(source_path, &tmp_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to copy file to library staging: {e}"))
             })?;
-            let mut staged = fs::OpenOptions::new()
+            make_owner_writable(&tmp_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to make staged file writable: {e}"))
+            })?;
+            // Windows' `FlushFileBuffers` needs a handle opened for writing.
+            let staged = fs::OpenOptions::new()
                 .write(true)
-                .create_new(true)
                 .open(&tmp_path)
                 .await
                 .map_err(|e| {
-                    AppError::FileStorage(format!("Failed to create library staging file: {e}"))
+                    AppError::FileStorage(format!("Failed to open staged library file: {e}"))
                 })?;
-            tokio::io::copy(&mut src, &mut staged).await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to copy file to library staging: {e}"))
-            })?;
             staged.sync_all().await.map_err(|e| {
                 AppError::FileStorage(format!("Failed to fsync staged library file: {e}"))
             })?;

@@ -1602,9 +1602,14 @@ async fn import_readonly_source_file_succeeds_and_stays_writable() {
         .await
         .unwrap();
 
-    // Mark source file read-only (mode 0o444 on Unix, READONLY bit on Windows).
+    // Mark source file read-only and private (mode 0o400 on Unix, READONLY bit on Windows).
     let mut perms = std::fs::metadata(&source_path).unwrap().permissions();
     perms.set_readonly(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(0o400);
+    }
     std::fs::set_permissions(&source_path, perms).unwrap();
 
     let storage = ContentAddressedStorage::with_root(library_root);
@@ -1616,6 +1621,18 @@ async fn import_readonly_source_file_succeeds_and_stays_writable() {
         tokio::fs::read(&blob.path).await.unwrap(),
         b"immutable source bytes"
     );
+
+    let stored = std::fs::metadata(&blob.path).unwrap().permissions();
+    assert!(!stored.readonly(), "the library copy must stay writable");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            stored.mode() & 0o777,
+            0o600,
+            "a private source must not become readable by other accounts"
+        );
+    }
 
     // Restore write bit on source so tempdir cleanup succeeds on Windows.
     let mut reset_perms = std::fs::metadata(&source_path).unwrap().permissions();
