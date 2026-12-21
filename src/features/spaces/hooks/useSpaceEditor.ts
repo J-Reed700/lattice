@@ -92,7 +92,8 @@ export function useSpaceEditor() {
         spacePrompt,
         clearDescription: description === null,
         clearIcon: icon === null,
-        clearAccentColor: accentColor === null,
+        // A colour that does not parse keeps the saved one; only a blank clears it.
+        clearAccentColor: !spaceAccentDraft.trim(),
         clearSpacePrompt: spacePrompt === null,
         toolPreferencesJson: buildSpaceToolPreferencesJson({
           knowledgeBase: spaceKbDefault,

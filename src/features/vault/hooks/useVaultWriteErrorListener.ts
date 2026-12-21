@@ -10,7 +10,7 @@ import { useEffect } from 'react';
 
 import { z } from 'zod';
 
-import { toast } from '@/stores/toastStore';
+import { toast, useToastStore } from '@/stores/toastStore';
 import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
 
 import type { UnlistenFn } from '@tauri-apps/api/event';
@@ -32,6 +32,7 @@ export function useVaultWriteErrorListener(): void {
   useEffect(() => {
     const isMounted = { current: true };
     const unlisteners: UnlistenFn[] = [];
+    let blockedToastId: string | null = null;
 
     const subscribe = async <T,>(
       eventName: string,
@@ -90,10 +91,14 @@ export function useVaultWriteErrorListener(): void {
         VaultRescanBlockedSchema,
         (event) => {
           const { reason, candidates, totalRows } = event.payload;
-          toast.warning('Vault rescan paused deletions', {
-            message: `${reason} (${candidates} of ${totalRows} notes would be removed).`,
-            duration: 0,
-          });
+          const message = `${reason} (${candidates} of ${totalRows} notes would be removed).`;
+          // Every return to the window rescans, so the one on screen is updated.
+          const { toasts, updateToast } = useToastStore.getState();
+          if (blockedToastId && toasts.some((shown) => shown.id === blockedToastId)) {
+            updateToast(blockedToastId, { message });
+            return;
+          }
+          blockedToastId = toast.warning('Vault rescan paused deletions', { message, duration: 0 });
         },
       ),
     ]);

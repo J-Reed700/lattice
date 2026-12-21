@@ -135,6 +135,23 @@ describe('useRequestedTangentHost', () => {
 
     act(() => notice?.action?.onClick());
     expect(location()).toBe('/review?review=rev-9');
-    expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'rev-thread', tangentId: 'tan-9' });
+    expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'rev-thread', tangentId: 'tan-9', handedOff: true });
+  });
+
+  it('keeps a tangent handed to this surface until its own threads arrive', () => {
+    // The page was just navigated to, so it still shows no folder's threads, or another's.
+    const getConversation = vi.fn();
+    const select = vi.fn();
+    const handedOff = { parentId: 't-b', tangentId: 'tan-1', handedOff: true } as const;
+    conversationUiStore.setState({ requestedTangent: handedOff });
+    const { rerender } = setup({
+      threads: { threads: [{ id: 'other-folder' }], activeId: null, preparing: false, select },
+      api: { getConversation },
+    });
+    expect(conversationUiStore.getState().requestedTangent).toEqual(handedOff);
+    expect(getConversation).not.toHaveBeenCalled();
+
+    rerender({ threads: { threads: [{ id: 't-b' }], activeId: null, preparing: false, select } });
+    expect(select).toHaveBeenCalledWith('t-b');
   });
 });

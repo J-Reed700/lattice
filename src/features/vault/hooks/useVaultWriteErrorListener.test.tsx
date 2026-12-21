@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { toast } from '@/stores/toastStore';
+import { toast, useToastStore } from '@/stores/toastStore';
 
 import { useVaultWriteErrorListener } from './useVaultWriteErrorListener';
 
@@ -56,6 +56,22 @@ describe('useVaultWriteErrorListener', () => {
       message: 'Too many notes missing from disk (8 of 10 notes would be removed).',
       duration: 0,
     });
+  });
+
+  it('updates the one blocked-rescan toast on each rescan, and shows a new one once it is dismissed', async () => {
+    useToastStore.getState().dismissAll();
+    renderHook(() => useVaultWriteErrorListener());
+    await waitFor(() => expect(events.handlers.has('vault:rescan-blocked')).toBe(true));
+    const blocked = (candidates: number) =>
+      act(() => events.handlers.get('vault:rescan-blocked')!({ payload: { reason: 'Too many notes missing', candidates, totalRows: 10 } }));
+    blocked(8);
+    blocked(9);
+    const shown = useToastStore.getState().toasts;
+    expect(shown.map((item) => item.message)).toEqual(['Too many notes missing (9 of 10 notes would be removed).']);
+    act(() => useToastStore.getState().dismissToast(shown[0]!.id));
+    blocked(7);
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    act(() => useToastStore.getState().dismissAll());
   });
 
   it('ignores a malformed payload', async () => {

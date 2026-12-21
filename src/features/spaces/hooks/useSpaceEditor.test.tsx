@@ -103,7 +103,7 @@ describe('useSpaceEditor', () => {
     expect(toast.error).toHaveBeenCalledWith("Couldn't create space", { message: expect.stringContaining('Database is locked') });
   });
 
-  it('saves trimmed drafts, falling back to the old name and dropping blanks and bad colours', async () => {
+  it('saves trimmed drafts, falling back to the old name and dropping blanks and keeping the saved colour over a bad one', async () => {
     const { result } = setup('botany');
     act(() => {
       result.current.setSpaceNameDraft('   ');
@@ -118,7 +118,7 @@ describe('useSpaceEditor', () => {
     await act(() => result.current.saveSpaceEnvironment());
     expect(api.updateConversationSpace).toHaveBeenCalledWith({
       spaceId: 'botany', name: 'Botany', description: null, icon: '🌵', accentColor: null, spacePrompt: 'Prefer herbarium records.',
-      clearDescription: true, clearIcon: false, clearAccentColor: true, clearSpacePrompt: false,
+      clearDescription: true, clearIcon: false, clearAccentColor: false, clearSpacePrompt: false,
       toolPreferencesJson: JSON.stringify({ knowledgeBase: false, strictSources: false, webSearch: false, deepResearchMode: false, enabledTools: [] }),
       isArchived: null, sortOrder: null,
     });

@@ -44,7 +44,6 @@ export function useRequestedTangentHost({
   const select = threads.select;
   const mountedRef = useRef(true);
   const lookupSeqRef = useRef(0);
-  const handedOffTargetRef = useRef<{ parentId: string; tangentId: string } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -54,18 +53,10 @@ export function useRequestedTangentHost({
   }, []);
 
   useEffect(() => {
-    if (!requestedTangent) {
-      handedOffTargetRef.current = null;
-      return;
-    }
-    if (preparing) {
-      handedOffTargetRef.current = null;
-      return;
-    }
+    if (!requestedTangent || preparing) return;
 
     const belongsHere = threadList.some((thread) => thread.id === requestedTangent.parentId);
     if (belongsHere) {
-      handedOffTargetRef.current = null;
       onOpenChat?.();
       if (activeId !== requestedTangent.parentId) {
         select?.(requestedTangent.parentId);
@@ -73,19 +64,14 @@ export function useRequestedTangentHost({
       return;
     }
 
-    if (handedOffTargetRef.current === requestedTangent) {
-      return;
-    }
-    handedOffTargetRef.current = null;
+    if (requestedTangent.handedOff) return;
 
     const target = requestedTangent;
     const seq = ++lookupSeqRef.current;
     conversationUiStore.setState({ requestedTangent: null });
 
     const handoff = (href: string) => {
-      const nextTarget = { ...target };
-      handedOffTargetRef.current = nextTarget;
-      conversationUiStore.setState({ requestedTangent: nextTarget });
+      conversationUiStore.setState({ requestedTangent: { ...target, handedOff: true } });
       navigate(href);
     };
 
