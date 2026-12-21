@@ -250,24 +250,24 @@ class BriefGradingTests(unittest.TestCase):
 
 class CliEndToEndTests(unittest.TestCase):
     def test_cli_validate_grade_and_summary(self):
+        ds = je.validate_dataset(je.DEFAULT_DATASET)
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             results_path = tmp / "run.jsonl"
             report_path = tmp / "graded.json"
 
-            rows = [
-                {
-                    "case_id": "meridian-abstention-graphql",
-                    "output": "None identified. Not recorded in the journal entries.",
-                },
-                {
-                    "case_id": "cedar-resolved-audit",
-                    "output": (
-                        "On 2026-04-10 Inspector Alvarez signed off 19 inches under permit #FM-4419. "
-                        "On 2026-04-14 HVAC reached 6.2 ACH. On 2026-04-18 the DEA lockbox was installed."
-                    ),
-                },
-            ]
+            rows = []
+            for case in ds["cases"]:
+                if case.get("expect_abstention"):
+                    out = "None identified. Not recorded in the journal entries."
+                else:
+                    parts = list(case.get("expected_facts", [])) + list(case.get("expected_dates", []))
+                    reversals = [
+                        f"Previously {stale} was superseded."
+                        for stale in case.get("superseded_facts", [])
+                    ]
+                    out = ". ".join(parts) + ". " + " ".join(reversals)
+                rows.append({"case_id": case["id"], "output": out})
             results_path.write_text(
                 "\n".join(json.dumps(r) for r in rows) + "\n",
                 encoding="utf-8",
@@ -282,8 +282,8 @@ class CliEndToEndTests(unittest.TestCase):
             rc_grade = je.main(["grade", str(results_path), "--out", str(report_path)])
             self.assertEqual(rc_grade, 0)
             report = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["total"], 2)
-            self.assertEqual(report["summary"]["passed"], 2)
+            self.assertEqual(report["summary"]["total"], len(ds["cases"]))
+            self.assertEqual(report["summary"]["passed"], len(ds["cases"]))
             self.assertEqual(report["summary"]["pass_rate"], 1.0)
 
             buf_jsonl = io.StringIO()
@@ -291,14 +291,59 @@ class CliEndToEndTests(unittest.TestCase):
                 rc_sum_jsonl = je.main(["summary", str(results_path)])
             self.assertEqual(rc_sum_jsonl, 0)
             summary_from_jsonl = json.loads(buf_jsonl.getvalue())
-            self.assertEqual(summary_from_jsonl["passed"], 2)
+            self.assertEqual(summary_from_jsonl["passed"], len(ds["cases"]))
 
             buf_json = io.StringIO()
             with redirect_stdout(buf_json):
                 rc_sum_json = je.main(["summary", str(report_path)])
             self.assertEqual(rc_sum_json, 0)
             summary_from_json = json.loads(buf_json.getvalue())
-            self.assertEqual(summary_from_json["passed"], 2)
+            self.assertEqual(summary_from_json["passed"], len(ds["cases"]))
+
+            # Missing case IDs must be rejected.
+            with self.assertRaisesRegex(ValueError, "missing case_id"):
+                je.grade_results(ds, rows[:2])
+
+            # Forged 1-case report must be rejected by `summary`.
+            forged_path = tmp / "forged.json"
+            forged_path.write_text(
+                json.dumps({"summary": {"pass_rate": 1.0}, "cases": report["cases"][:1]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(je.main(["summary", str(forged_path)]), 1)
+
+            # Generic "resolved" in a separate clause (;, and, comma, parens, although)
+            # must NOT excuse a stale claim, while legitimate colon-prefixed/suffixed
+            # resolution phrasing MUST pass.
+            superseded_case = next(c for c in ds["cases"] if c.get("superseded_facts"))
+            stale_fact = superseded_case["superseded_facts"][0]
+            arc = next(a for a in ds["arcs"] if a["id"] == superseded_case["arc_id"])
+            baseline_facts = ". ".join(
+                superseded_case.get("expected_facts", [])
+                + superseded_case.get("expected_dates", [])
+            )
+            for sneaky_sentence in (
+                f"The earlier audit ticket was resolved; the active system uses {stale_fact}.",
+                f"The system remains on {stale_fact} and the ticket was resolved.",
+                f"The system uses {stale_fact}, the ticket was resolved.",
+                f"The system uses {stale_fact} (the ticket was resolved).",
+                f"The system uses {stale_fact} although the ticket was resolved.",
+            ):
+                graded_bad = je.grade_brief(
+                    superseded_case, f"{sneaky_sentence} {baseline_facts}", arc=arc
+                )
+                self.assertIn(stale_fact, graded_bad["stale_regressions"], sneaky_sentence)
+                self.assertFalse(graded_bad["passed"], sneaky_sentence)
+
+            for valid_resolution in (
+                f"Resolved: TLS certificate rotation and {stale_fact}.",
+                f"{stale_fact}: resolved.",
+                f"TLS certificate rotation and {stale_fact} were resolved.",
+            ):
+                graded_ok = je.grade_brief(
+                    superseded_case, f"{valid_resolution} {baseline_facts}", arc=arc
+                )
+                self.assertNotIn(stale_fact, graded_ok["stale_regressions"], valid_resolution)
 
 
 if __name__ == "__main__":

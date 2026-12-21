@@ -136,6 +136,10 @@ pub(crate) struct FakeRuntime {
     /// Optional factory producing the turn's side source (e.g. a real
     /// `ExplorerTurn` bound to a corpus folder) using the turn's `TurnNames`.
     pub(crate) turn_source_factory: Option<TurnSourceFactory>,
+    /// Opt-in flag for full-turn harness evals that run `run_turn` without
+    /// seeding a SQLite conversation store. Left `false` by default so unit
+    /// tests keep their `unreachable!` tripwires on unexpected storage ports.
+    pub(crate) allow_empty_context: bool,
     /// The message `turn_source` fails with, when a test needs a conversation
     /// whose course or folder binding cannot be read.
     pub(in crate::features::conversation) unreadable_binding: Option<&'static str>,
@@ -168,6 +172,7 @@ impl Default for FakeRuntime {
             images: Arc::default(),
             names: Arc::new(KeptNames::new(Arc::new(MemoryNames::new()))),
             turn_source_factory: None,
+            allow_empty_context: false,
             unreadable_binding: None,
         }
     }
@@ -630,18 +635,30 @@ impl ChatStorage for FakeRuntime {
     fn conversation_history(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::ConversationHistoryPort> {
-        Arc::new(FakeConversationHistory(self.conversations.clone()))
+        if self.allow_empty_context {
+            Arc::new(FakeConversationHistory(self.conversations.clone()))
+        } else {
+            unreachable!("{UNUSED}")
+        }
     }
     fn conversation_context(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::conversation_context::ConversationContextPort>
     {
-        Arc::new(EmptyConversationContext)
+        if self.allow_empty_context {
+            Arc::new(EmptyConversationContext)
+        } else {
+            unreachable!("{UNUSED}")
+        }
     }
     fn document_scope(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::document_scope::DocumentScopePort> {
-        Arc::new(EmptyDocumentScope)
+        if self.allow_empty_context {
+            Arc::new(EmptyDocumentScope)
+        } else {
+            unreachable!("{UNUSED}")
+        }
     }
     fn document_repository(&self) -> Arc<dyn lattice_core::application::ports::DocumentRepository> {
         if let Some(documents) = &self.documents {
@@ -670,10 +687,10 @@ impl ChatStorage for FakeRuntime {
         &self,
     ) -> Arc<dyn lattice_core::application::ports::conversation_memory::ConversationMemoryPort>
     {
-        if self.records.is_some() {
+        if self.allow_empty_context {
             Arc::new(EmptyRecords)
         } else {
-            Arc::new(NoRecords)
+            unreachable!("{UNUSED}")
         }
     }
     fn chat_images(&self) -> Arc<dyn ChatImagesPort> {

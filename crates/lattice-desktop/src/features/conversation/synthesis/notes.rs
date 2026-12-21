@@ -418,7 +418,7 @@ impl Answered for MapNotes {
         lines.extend([
             "Rules:".to_string(),
             "- Write concise but information-dense bullets (not generic summaries).".to_string(),
-            "- Include concrete values when present (counts, ranges, exact YYYY-MM-DD dates, timing, limits, caveats)."
+            "- Include concrete values when present (counts, ranges, exact YYYY-MM-DD dates when shown, timing, limits, caveats)."
                 .to_string(),
             "- In Evidence Notes, map each important claim to one or more supporting entry titles."
                 .to_string(),

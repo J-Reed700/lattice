@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lattice::features::backup::archive::config::ArchiveConfig;
+use lattice::features::backup::archive::crypto::Argon2Params;
 use lattice::features::backup::archive::format::{self, ArchiveError, CIPHER_ID, COMPRESSION_ID};
 use lattice::features::backup::archive::key_store::MasterKeyStore;
 use lattice::features::backup::archive::restore::{
@@ -59,14 +60,12 @@ const EMBED_DIM: usize = 32;
 const BACKUP_PASSPHRASE: &str = "aurora-veraguas-412-passphrase";
 
 fn is_aead_tamper_error(res: &Result<RestoreOutcome, ArchiveError>) -> bool {
-    match res {
-        Err(ArchiveError::Corrupt(_)) => true,
-        Err(ArchiveError::Io(io_err)) => {
-            io_err.kind() == std::io::ErrorKind::InvalidData
+    matches!(
+        res,
+        Err(ArchiveError::Io(io_err))
+            if io_err.kind() == std::io::ErrorKind::InvalidData
                 && io_err.to_string().contains("failed authentication")
-        }
-        _ => false,
-    }
+    )
 }
 
 fn api_error(error: ApiError) -> Box<dyn std::error::Error + Send + Sync> {
@@ -441,7 +440,8 @@ async fn encrypted_backup_rejects_tampering_and_restores_full_cross_feature_stat
         source_key_store,
         source_app_data.clone(),
         source_app_data.clone(),
-    );
+    )
+    .with_argon2_params(Argon2Params::for_tests());
 
     let setup = archive_service.begin_setup().await?;
     let mut confirmations = Vec::with_capacity(setup.confirm_indices.len());

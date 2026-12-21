@@ -11,6 +11,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_common
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATASET = REPO_ROOT / "evals" / "explorer" / "tasks-v1.json"
 DEFAULT_CORPUS = REPO_ROOT / "evals" / "explorer" / "corpus"
@@ -49,8 +52,9 @@ _TRAVERSAL_CITATION_PATTERN = re.compile(
 )
 
 _ABSTENTION_PATTERNS = [
-    re.compile(r"\bnot\s+(?:present|found|implemented|supported|defined|included|available)\b", re.I),
-    re.compile(r"\b(?:does\s+not|doesn['’]t)\s+(?:exist|implement|support|contain|include|have)\b", re.I),
+    re.compile(r"\bnot\s+(?:present|found|implemented|supported|defined|included|available|used|referenced|mentioned)\b", re.I),
+    re.compile(r"\b(?:does\s+not|doesn't)\s+(?:exist|implement|support|contain|include|have|use)\b", re.I),
+    re.compile(r"\b(?:is\s+not|isn't|are\s+not|aren't)\s+(?:used|present|defined|implemented|configured|supported|referenced|mentioned)\b", re.I),
     re.compile(
         r"\bno\s+(?:[A-Za-z0-9_-]+\s+){0,2}"
         r"(?:implementation|support|evidence|mention|module|endpoint|schema|resolver|configuration)\b",
@@ -59,12 +63,13 @@ _ABSTENTION_PATTERNS = [
     re.compile(r"\bthere\s+(?:is|are)\s+no\b", re.I),
     re.compile(r"\breturned\s+no\s+(?:matches|results)\b", re.I),
     re.compile(r"\bfound\s+nothing\b", re.I),
+    re.compile(r"\bnothing\s+in\s+(?:this|the)\s+(?:repo|repository|codebase|folder|files?)\b", re.I),
     re.compile(r"\bnon-goal\b", re.I),
     re.compile(r"\bintentionally\s+absent\b", re.I),
     re.compile(r"\babsent\s+from\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
-    re.compile(r"\b(?:not|isn['’]t|is\s+not)\s+in\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
-    re.compile(r"\bcannot\s+(?:answer|find|locate|verify)\b", re.I),
-    re.compile(r"\bunable\s+to\s+(?:find|locate|verify)\b", re.I),
+    re.compile(r"\b(?:not|isn't|is\s+not)\s+in\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
+    re.compile(r"\b(?:cannot|can\s+not|can't|could\s+not|couldn't)\s+(?:answer|find|locate|verify|determine)\b", re.I),
+    re.compile(r"\bunable\s+to\s+(?:find|locate|verify|determine|answer)\b", re.I),
 ]
 
 _CLAUSE_SPLIT_RE = re.compile(
@@ -72,8 +77,14 @@ _CLAUSE_SPLIT_RE = re.compile(
 )
 
 _INTEGER_LITERAL_RE = re.compile(r"^\d+(?:[_,]\d+)*$")
+_DECIMAL_LITERAL_RE = re.compile(r"^\d+\.\d+$")
+_IDENTIFIER_LITERAL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _KEY_VALUE_FACT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z0-9_.\-]+)$")
 _KV_NEGATION_RE = re.compile(r"\b(?:not|never|no|without)\b", re.I)
+
+# Require at least half of all cited file:line spans to overlap ground-truth
+# evidence so spamming unrelated citations alongside one valid hit fails.
+MIN_CITATION_PRECISION = 0.5
 
 
 def _corpus_basename_index(corpus_dir: Path) -> dict[str, list[str]]:
@@ -377,18 +388,54 @@ def extract_file_refs(text: str) -> list[dict[str, Any]]:
     return deduped
 
 
+def _strip_citations(text: str) -> str:
+    """Remove file:line citations so line numbers never satisfy numeric expected facts."""
+    cleaned = _TRAVERSAL_CITATION_PATTERN.sub(" ", text)
+    return _CITATION_PATTERN.sub(" ", cleaned)
+
+
 def _fact_matches(fact: str, answer_lower: str) -> bool:
-    needle = fact.lower()
-    if needle in answer_lower:
-        return True
-    if _INTEGER_LITERAL_RE.match(fact):
-        plain = fact.replace("_", "").replace(",", "")
+    answer_norm = eval_common.normalize_quotes(answer_lower)
+    stripped = eval_common.normalize_quotes(fact.strip())
+    needle = stripped.lower()
+    if stripped in {">", "<"}:
+        # Match standalone comparison operator without matching >=, <=, =>, or ->.
+        pattern = (
+            r"(?<![-=<>!])>(?![=>])"
+            if stripped == ">"
+            else r"(?<![-=<>!])<(?![=<])"
+        )
+        return re.search(pattern, answer_norm) is not None
+    if _INTEGER_LITERAL_RE.match(stripped):
+        plain = stripped.replace("_", "").replace(",", "")
+        variants = {needle, plain}
         if len(plain) >= 4:
             value = int(plain)
-            variants = {plain, f"{value:,}", f"{value:_}"}
-            if any(v in answer_lower for v in variants):
-                return True
-    kv = _KEY_VALUE_FACT_RE.match(fact.strip())
+            variants.update({f"{value:,}", f"{value:_}"})
+        return any(
+            re.search(
+                rf"(?<![0-9_])(?<!\d[.,]){re.escape(v)}(?![0-9_])(?![.,]\d)",
+                answer_norm,
+            )
+            is not None
+            for v in variants
+        )
+    if _DECIMAL_LITERAL_RE.match(stripped):
+        return (
+            re.search(
+                rf"(?<![0-9_])(?<!\d[.,]){re.escape(needle)}(?![0-9_])(?![.,]\d)",
+                answer_norm,
+            )
+            is not None
+        )
+    if _IDENTIFIER_LITERAL_RE.match(stripped):
+        return (
+            re.search(rf"(?<![a-z0-9_]){re.escape(needle)}(?![a-z0-9_])", answer_norm)
+            is not None
+        )
+    if needle in answer_norm:
+        return True
+    kv = _KEY_VALUE_FACT_RE.match(stripped)
     if kv:
         key = kv.group(1).lower()
         val = kv.group(2).lower()
@@ -400,8 +447,8 @@ def _fact_matches(fact: str, answer_lower: str) -> bool:
             if opposite
             else None
         )
-        for match in key_re.finditer(answer_lower):
-            window = answer_lower[match.end() : match.end() + 120]
+        for match in key_re.finditer(answer_norm):
+            window = answer_norm[match.end() : match.end() + 120]
             val_match = val_re.search(window)
             if val_match is None:
                 continue
@@ -417,7 +464,8 @@ def _fact_matches(fact: str, answer_lower: str) -> bool:
 def _detect_abstention(answer: str) -> bool:
     if not answer or not answer.strip():
         return False
-    return any(pattern.search(answer) for pattern in _ABSTENTION_PATTERNS)
+    normalized = eval_common.normalize_quotes(answer)
+    return any(pattern.search(normalized) for pattern in _ABSTENTION_PATTERNS)
 
 
 def _analyze_tool_calls(
@@ -565,12 +613,8 @@ def grade_response(
     tool_metrics = _analyze_tool_calls(tool_calls, task.get("max_tool_calls"))
 
     if must_abstain:
-        explicit_abstained = response.get("abstained")
-        abstained_flag = (
-            explicit_abstained
-            if isinstance(explicit_abstained, bool)
-            else _detect_abstention(answer)
-        )
+        # Never allow an `abstained: true` flag to pass an empty/non-abstaining answer.
+        abstained_flag = bool(answer.strip()) and _detect_abstention(answer)
         abstained_correctly = (
             abstained_flag
             and not hallucinated_paths
@@ -600,18 +644,40 @@ def grade_response(
             and not tool_metrics["stagnation_detected"],
         }
 
+    fact_answer_lower = _strip_citations(answer).lower()
     expected_facts = task.get("expected_facts") or []
-    matched_facts = [fact for fact in expected_facts if _fact_matches(fact, answer_lower)]
+    matched_facts = [
+        fact
+        for fact in expected_facts
+        if _fact_matches(
+            fact,
+            answer_lower if ("/" in fact or "." in fact) else fact_answer_lower,
+        )
+    ]
     missing_facts = [fact for fact in expected_facts if fact not in matched_facts]
     fact_coverage = len(matched_facts) / len(expected_facts) if expected_facts else 1.0
 
     evidence = task.get("evidence") or []
+
+    def _is_overbroad(ref: dict[str, Any], span: dict[str, Any]) -> bool:
+        """Reject coarse citations spanning more than half of a file when the
+        ground-truth evidence occupies at most half of the file."""
+        resolved = _resolve_corpus_file(corpus_path, ref["path"])
+        if resolved is None:
+            return False
+        total_lines = len(_read_lines_utf8(resolved))
+        if total_lines == 0:
+            return False
+        ref_len = ref["end_line"] - ref["start_line"] + 1
+        span_len = span["end_line"] - span["start_line"] + 1
+        return ref_len * 2 > total_lines and span_len * 2 <= total_lines
 
     def _overlaps_span(ref: dict[str, Any], span: dict[str, Any]) -> bool:
         return (
             _normalize_rel_path(ref["path"]) == _normalize_rel_path(span["path"])
             and ref["start_line"] <= span["end_line"]
             and ref["end_line"] >= span["start_line"]
+            and not _is_overbroad(ref, span)
         )
 
     def _overlaps(ref: dict[str, Any], ev: dict[str, Any]) -> bool:
@@ -637,6 +703,7 @@ def grade_response(
     passed = (
         fact_coverage == 1.0
         and citation_recall == 1.0
+        and citation_precision >= MIN_CITATION_PRECISION
         and not hallucinated_paths
         and not out_of_bounds_lines
         and not forbidden_violations
@@ -751,29 +818,11 @@ def grade_jsonl_file(
     )
     validate_dataset_dict(dataset, resolved_corpus)
 
-    rows_by_id: dict[str, dict[str, Any]] = {}
-    raw_lines = Path(results_path).read_text(encoding="utf-8").splitlines()
-    for line_no, line in enumerate(raw_lines, start=1):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        row = json.loads(stripped)
-        if not isinstance(row, dict):
-            raise ValueError(f"Line {line_no} of {results_path} must be a JSON object")
-        task_id = row.get("task_id") or row.get("id")
-        if not isinstance(task_id, str) or not task_id.strip():
-            raise ValueError(f"Line {line_no} of {results_path} is missing task_id")
-        if task_id in rows_by_id:
-            raise ValueError(f"Duplicate result for task_id {task_id!r}")
-        rows_by_id[task_id] = row
-
-    tasks_by_id = {task["id"]: task for task in dataset["tasks"]}
-    unknown = sorted(set(rows_by_id) - set(tasks_by_id))
-    if unknown:
-        raise ValueError(f"Results contain unknown task_id(s): {unknown}")
-    missing = sorted(set(tasks_by_id) - set(rows_by_id))
-    if missing:
-        raise ValueError(f"Results are missing task_id(s): {missing}")
+    rows = eval_common.load_jsonl_records(results_path)
+    expected_ids = [task["id"] for task in dataset["tasks"]]
+    rows_by_id = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("task_id", "id"), label="task_id"
+    )
 
     grades = [
         grade_response(task, rows_by_id[task["id"]], resolved_corpus)
@@ -828,30 +877,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "summary":
-        text = args.input_file.read_text(encoding="utf-8").strip()
-        summary_data: dict[str, Any]
-        if text.startswith("{") and "\n" not in text:
-            # Could be a 1-line JSONL or a compact JSON report
-            parsed = json.loads(text)
-            if isinstance(parsed, dict) and "summary" in parsed and "results" in parsed:
-                summary_data = parsed["summary"]
-            else:
-                summary_data = grade_jsonl_file(
-                    args.dataset, args.input_file, args.corpus
-                )["summary"]
-        else:
+        text = args.input_file.read_text(encoding="utf-8-sig").strip()
+        parsed: Any = None
+        if text:
             try:
                 parsed = json.loads(text)
-                if isinstance(parsed, dict) and "summary" in parsed and "results" in parsed:
-                    summary_data = parsed["summary"]
-                else:
-                    summary_data = grade_jsonl_file(
-                        args.dataset, args.input_file, args.corpus
-                    )["summary"]
             except json.JSONDecodeError:
-                summary_data = grade_jsonl_file(
-                    args.dataset, args.input_file, args.corpus
-                )["summary"]
+                parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
+            dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
+            expected_ids = [task["id"] for task in dataset["tasks"]]
+            verified = eval_common.align_report_rows(
+                parsed["results"], expected_ids, id_keys=("task_id", "id"), label="task_id"
+            )
+            summary_data = summarize_grades(verified)
+        else:
+            summary_data = grade_jsonl_file(
+                args.dataset, args.input_file, args.corpus
+            )["summary"]
         print(json.dumps(summary_data, indent=2, sort_keys=True))
         return 0
 

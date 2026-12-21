@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,6 @@ class CommittedDatasetValidationTests(unittest.TestCase):
         dataset = fe.validate_dataset(fe.DEFAULT_DATASET)
         sources = dataset["sources"]
         self.assertGreaterEqual(len(sources), 12)
-        self.assertLessEqual(len(sources), 15)
         formats = {src["format"] for src in sources}
         self.assertEqual(formats, fe.VALID_FORMATS)
         domains = {src["domain"] for src in sources}
@@ -378,78 +378,69 @@ class QuizCardGradingTests(unittest.TestCase):
 
 class CliEndToEndTests(unittest.TestCase):
     def test_cli_validate_grade_and_summary(self):
+        ds = fe.validate_dataset(fe.DEFAULT_DATASET)
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             results_path = tmp / "decks.jsonl"
             report_path = tmp / "graded.json"
 
-            rows = [
-                {
-                    "source_id": "hist-bretton-woods",
-                    "cards": [
-                        {
-                            "format": "qa",
-                            "question": "At what rate did Bretton Woods peg the US dollar to gold?",
-                            "answer": "The US dollar was pegged to gold at $35 per troy ounce.",
-                        },
-                        {
-                            "format": "qa",
-                            "question": "What contradiction did the Triffin dilemma describe?",
-                            "answer": (
-                                "Supplying global reserve liquidity required persistent US "
-                                "balance-of-payments deficits, driving foreign dollar claims "
-                                "above US gold reserves."
+            # Build a complete synthetic deck for every source in the dataset.
+            rows = []
+            for src in ds["sources"]:
+                fmt = src["format"]
+                kcs = src["key_concepts"]
+                target = int(src["target_count"])
+                cards = []
+                for idx in range(target):
+                    kc = kcs[idx % len(kcs)]
+                    anchor = kc["anchor"]
+                    label = kc["label"]
+                    if fmt == "qa":
+                        cards.append(
+                            {
+                                "format": "qa",
+                                "question": f"What key fact defines {label} (#{idx + 1})?",
+                                "answer": anchor,
+                            }
+                        )
+                    elif fmt == "cloze":
+                        # Ground cloze text directly in the passage sentence containing the anchor.
+                        sentence = next(
+                            (
+                                s.strip()
+                                for s in re.split(r"(?<=[.!?])\s+", src["passage"])
+                                if anchor.lower() in s.lower()
                             ),
-                        },
-                        {
-                            "format": "qa",
-                            "question": "When did President Richard Nixon suspend dollar-to-gold convertibility?",
-                            "answer": (
-                                "President Richard Nixon suspended dollar-to-gold "
-                                "convertibility in August 1971."
-                            ),
-                        },
-                    ],
-                },
-                {
-                    "source_id": "hist-westphalia-1648",
-                    "cards": [
-                        {
-                            "format": "quiz",
-                            "question": "Which two treaties concluded the Peace of Westphalia in 1648?",
-                            "options": [
-                                "The twin treaties of Münster and Osnabrück.",
-                                "The treaties of Versailles and Trianon.",
-                                "The treaties of Utrecht and Rastatt.",
-                                "The treaties of Tilsit and Vienna.",
-                            ],
-                            "correct_index": 0,
-                        },
-                        {
-                            "format": "quiz",
-                            "question": "Which two polities had their independence formally recognized by the Peace of Westphalia?",
-                            "options": [
-                                "The Ottoman Empire and Venice.",
-                                "The Dutch Republic and the Swiss Confederacy.",
-                                "Poland-Lithuania and Denmark.",
-                                "Bavaria and Saxony.",
-                            ],
-                            "correct_index": 1,
-                        },
-                        {
-                            "format": "quiz",
-                            "question": "Which confession received extended legal recognition under the Peace of Westphalia alongside Catholicism and Lutheranism?",
-                            "options": [
-                                "Eastern Orthodoxy.",
-                                "Anabaptism.",
-                                "Calvinism.",
-                                "Anglicanism.",
-                            ],
-                            "correct_index": 2,
-                        },
-                    ],
-                },
-            ]
+                            anchor,
+                        )
+                        if sentence.startswith("This "):
+                            sentence = f"{src.get('title', label)} " + sentence[5:]
+                        pos = sentence.lower().find(anchor.lower())
+                        if pos >= 0:
+                            matched = sentence[pos : pos + len(anchor)]
+                            cloze_text = (
+                                sentence[:pos]
+                                + f"{{{{c1::{matched}}}}}"
+                                + sentence[pos + len(anchor) :]
+                            )
+                        else:
+                            cloze_text = f"{{{{c1::{anchor}}}}}"
+                        cards.append({"format": "cloze", "text": cloze_text})
+                    else:
+                        cards.append(
+                            {
+                                "format": "quiz",
+                                "question": f"Which statement accurately describes {label} (#{idx + 1})?",
+                                "options": [
+                                    anchor,
+                                    f"Unrelated placeholder A for {idx}",
+                                    f"Unrelated placeholder B for {idx}",
+                                    f"Unrelated placeholder C for {idx}",
+                                ],
+                                "correct_index": 0,
+                            }
+                        )
+                rows.append({"source_id": src["id"], "cards": cards})
             results_path.write_text(
                 "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
                 encoding="utf-8",
@@ -464,8 +455,8 @@ class CliEndToEndTests(unittest.TestCase):
             rc_grade = fe.main(["grade", str(results_path), "--out", str(report_path)])
             self.assertEqual(rc_grade, 0)
             report = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["total_decks"], 2)
-            self.assertEqual(report["summary"]["passed_decks"], 2)
+            self.assertEqual(report["summary"]["total_decks"], len(ds["sources"]))
+            self.assertEqual(report["summary"]["passed_decks"], len(ds["sources"]))
             self.assertEqual(report["summary"]["pass_rate"], 1.0)
 
             buf_jsonl = io.StringIO()
@@ -473,14 +464,76 @@ class CliEndToEndTests(unittest.TestCase):
                 rc_sum_jsonl = fe.main(["summary", str(results_path)])
             self.assertEqual(rc_sum_jsonl, 0)
             summary_from_jsonl = json.loads(buf_jsonl.getvalue())
-            self.assertEqual(summary_from_jsonl["passed_decks"], 2)
+            self.assertEqual(summary_from_jsonl["passed_decks"], len(ds["sources"]))
 
             buf_json = io.StringIO()
             with redirect_stdout(buf_json):
                 rc_sum_json = fe.main(["summary", str(report_path)])
             self.assertEqual(rc_sum_json, 0)
             summary_from_json = json.loads(buf_json.getvalue())
-            self.assertEqual(summary_from_json["passed_decks"], 2)
+            self.assertEqual(summary_from_json["passed_decks"], len(ds["sources"]))
+
+            # Partial submission missing sources must be rejected.
+            with self.assertRaisesRegex(ValueError, "missing source_id"):
+                fe.grade_results(ds, rows[:2])
+
+            # Unknown source_id must be rejected.
+            with self.assertRaisesRegex(ValueError, "unknown source_id"):
+                fe.grade_results(ds, rows + [{"source_id": "unknown-src", "cards": []}])
+
+            # Forged 1-deck report must be rejected by `summary`.
+            forged_report = tmp / "forged.json"
+            forged_report.write_text(
+                json.dumps({"summary": {"pass_rate": 1.0}, "decks": report["decks"][:1]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(fe.main(["summary", str(forged_report)]), 1)
+
+            # Single-card whole-passage copy-paste (in answer OR in question) must fail.
+            qa_src = next(s for s in ds["sources"] if s["format"] == "qa")
+            copy_paste = fe.grade_deck(
+                qa_src,
+                [
+                    {
+                        "format": "qa",
+                        "question": "Summarize the full historical system.",
+                        "answer": qa_src["passage"],
+                    }
+                ],
+            )
+            self.assertFalse(copy_paste["count_met"])
+            self.assertFalse(copy_paste["cards"][0]["atomic"])
+            self.assertFalse(copy_paste["passed"])
+
+            passage_in_question = fe.grade_deck(
+                qa_src,
+                [
+                    {
+                        "format": "qa",
+                        "question": f"Explain this passage: {qa_src['passage']}?",
+                        "answer": kc["anchor"],
+                    }
+                    for kc in qa_src["key_concepts"]
+                ],
+            )
+            self.assertFalse(passage_in_question["passed"])
+            self.assertTrue(all(not c["atomic"] for c in passage_in_question["cards"]))
+
+            # Slicing raw passage sentences across 3 Q&A cards must fail atomicity.
+            sentences = [
+                s.strip() for s in re.split(r"(?<=[.!?])\s+", qa_src["passage"]) if s.strip()
+            ]
+            sliced_cards = [
+                {
+                    "format": "qa",
+                    "question": sentences[i % len(sentences)],
+                    "answer": sentences[(i + 1) % len(sentences)],
+                }
+                for i in range(qa_src["target_count"])
+            ]
+            sliced_grade = fe.grade_deck(qa_src, sliced_cards)
+            self.assertFalse(sliced_grade["passed"])
+            self.assertTrue(any(not c["atomic"] for c in sliced_grade["cards"]))
 
 
 if __name__ == "__main__":

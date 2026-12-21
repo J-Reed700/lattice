@@ -74,9 +74,16 @@ fn arc_to_entries(arc: &JournalArc) -> Vec<JournalSynthesisEntry> {
 /// Runs Lattice's real shipped journal synthesis pipeline (`plan_journal_map_chunks`,
 /// `write_notes`, `group_for_merge`/`merge_notes`, `write_brief`) over one multi-week arc.
 async fn synthesize_arc(llm: &dyn LLMPort, arc: &JournalArc) -> Result<(String, usize, usize)> {
+    synthesize_arc_with_part_chars(llm, arc, synthesis_part_chars(llm)).await
+}
+
+async fn synthesize_arc_with_part_chars(
+    llm: &dyn LLMPort,
+    arc: &JournalArc,
+    part_chars: usize,
+) -> Result<(String, usize, usize)> {
     let entries = arc_to_entries(arc);
     let titles: Vec<String> = entries.iter().map(|e| e.title.clone()).collect();
-    let part_chars = synthesis_part_chars(llm);
     let chunks = plan_journal_map_chunks(&entries, part_chars)?;
     let total_chunks = chunks.len();
 
@@ -106,7 +113,21 @@ async fn synthesize_arc(llm: &dyn LLMPort, arc: &JournalArc) -> Result<(String, 
     Ok((brief, total_chunks, mapped_notes))
 }
 
-struct ScriptedSynthesisModel;
+struct ScriptedSynthesisModel {
+    merge_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl ScriptedSynthesisModel {
+    fn new() -> Self {
+        Self {
+            merge_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn merge_calls(&self) -> usize {
+        self.merge_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
 
 #[async_trait]
 impl LLMPort for ScriptedSynthesisModel {
@@ -125,6 +146,29 @@ impl LLMPort for ScriptedSynthesisModel {
             return Ok(CompletionResponse::from_text(
                 json!({
                     "brief": "## Executive Summary\nSynthesized brief from chunk notes [n1].\n\n## Detailed Synthesis\n### Progress\nDetails captured.\n\n## Action Plan\n1. Follow up.\n\n## Decisions and Assumptions\n- Recorded.\n\n## Open Questions and Risks\n- None identified.\n\n## Evidence Map\n| Claim | Supporting entries | Confidence |\n|---|---|---|\n| Progress | Entry 1 | High |"
+                })
+                .to_string(),
+            ));
+        }
+
+        if prompt_text.contains("Merge these chunk syntheses") {
+            self.merge_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let handles: Vec<String> = prompt_text
+                .lines()
+                .filter_map(|line| {
+                    let rest = line.trim().strip_prefix("- [")?;
+                    let handle = rest.split(']').next()?;
+                    handle.starts_with('n').then(|| handle.to_string())
+                })
+                .collect();
+            return Ok(CompletionResponse::from_text(
+                json!({
+                    "highlights": [{"text": format!("Merged {} notes", handles.len()), "from": handles}],
+                    "practical_details": [],
+                    "decisions_constraints": [],
+                    "open_questions_risks": [],
+                    "evidence_notes": []
                 })
                 .to_string(),
             ));
@@ -171,7 +215,7 @@ impl LLMPort for ScriptedSynthesisModel {
 async fn journals_production_synthesis_runs_all_three_arcs_through_map_and_brief() -> Result<()> {
     let dataset: JournalsDataset = serde_json::from_str(&std::fs::read_to_string(dataset_path())?)?;
     assert_eq!(dataset.arcs.len(), 3);
-    let model = ScriptedSynthesisModel;
+    let model = ScriptedSynthesisModel::new();
 
     for arc in &dataset.arcs {
         let (brief, chunks, notes) = synthesize_arc(&model, arc).await?;
@@ -185,6 +229,31 @@ async fn journals_production_synthesis_runs_all_three_arcs_through_map_and_brief
         assert!(brief.contains("## Executive Summary"), "{brief}");
         assert!(brief.contains("## Evidence Map"), "{brief}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn journals_production_synthesis_exercises_multi_chunk_map_merge_and_brief() -> Result<()> {
+    let dataset: JournalsDataset = serde_json::from_str(&std::fs::read_to_string(dataset_path())?)?;
+    let arc = dataset.arcs.first().expect("at least one arc");
+    let model = ScriptedSynthesisModel::new();
+    // Constrain per-call budget just above prompt overhead so the multi-week arc
+    // splits into multiple map chunks and triggers at least one merge_notes pass.
+    let tight_budget = notes::map_overhead()?.max(notes::synthesis_overhead()?) + 900;
+    let (brief, chunks, notes) = synthesize_arc_with_part_chars(&model, arc, tight_budget).await?;
+    assert!(
+        chunks >= 2,
+        "{}: expected >= 2 chunks, got {chunks}",
+        arc.id
+    );
+    assert!(
+        model.merge_calls() >= 1,
+        "{}: expected merge_notes loop to execute at least once",
+        arc.id
+    );
+    assert!(notes >= arc.entries.len());
+    assert!(brief.contains("## Executive Summary"), "{brief}");
+    assert!(brief.contains("## Evidence Map"), "{brief}");
     Ok(())
 }
 

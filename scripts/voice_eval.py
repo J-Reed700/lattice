@@ -19,6 +19,9 @@ import sys
 from typing import Any, Mapping, Sequence
 import unicodedata
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_common
+
 SCHEMA_ID = "lattice-voice-eval/1"
 DEFAULT_DATASET = Path(__file__).resolve().parents[1] / "evals" / "voice" / "cases-v1.json"
 
@@ -95,16 +98,18 @@ _ABBREVIATIONS = frozenset(
         "fig",
         "approx",
         "st",
-        "no",
         "ph.d",
     }
 )
 
 # Abbreviations that never terminate an English clause on their own.
+# `No.` is excluded here and checked via `_NUMBER_ABBREV_RE` only when followed
+# by a digit, matching `src/features/speech/model/speechText.ts`.
 _NON_TERMINAL_ABBREV_RE = re.compile(
-    r"(?:^|\s)(?:dr|mr|mrs|ms|prof|e\.g|i\.e|vs|cf|fig|approx|st|no)\.$",
+    r"(?:^|\s)(?:dr|mr|mrs|ms|prof|e\.g|i\.e|vs|cf|fig|approx|st)\.$",
     re.IGNORECASE,
 )
+_NUMBER_ABBREV_RE = re.compile(r"(?:^|\s)no\.$", re.IGNORECASE)
 # Abbreviations that can appear mid-sentence (flagged when next chunk starts lowercase).
 _CONTEXT_ABBREV_RE = re.compile(
     r"(?:^|\s)(?:etc|u\.s|u\.k|al|ph\.d)\.$",
@@ -369,9 +374,11 @@ def speakable_text(markdown: str) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _closes_sentence(before: str) -> bool:
+def _closes_sentence(before: str, after: str) -> bool:
     match = re.search(r"([A-Za-z.]+)$", before)
     word = match.group(1).lower() if match else ""
+    if word == "no" and re.match(r"^\s+\d", after):
+        return False
     if word in _ABBREVIATIONS:
         return False
     if re.match(r"^(?:[a-z]\.)*[a-z]$", word):
@@ -386,9 +393,9 @@ def split_sentences(text: str) -> list[str]:
         start = 0
         for match in _SENTENCE_END_RE.finditer(paragraph):
             marks = match.group(1)
-            if marks == "." and not _closes_sentence(paragraph[: match.start()]):
-                continue
             end = match.end()
+            if marks == "." and not _closes_sentence(paragraph[: match.start()], paragraph[end:]):
+                continue
             sentence = paragraph[start:end].strip()
             if sentence:
                 result.append(sentence)
@@ -485,6 +492,8 @@ def grade_tts_chunks(case: Mapping[str, Any], chunks: Sequence[str]) -> dict[str
         if _TRAILING_DECIMAL_RE.search(left) and _LEADING_DIGIT_RE.search(right):
             broken_decimals.append({"left_index": i, "left_tail": left[-12:], "right_head": right[:12]})
         if _NON_TERMINAL_ABBREV_RE.search(left):
+            broken_abbreviations.append({"left_index": i, "left_tail": left[-16:], "right_head": right[:16]})
+        elif _NUMBER_ABBREV_RE.search(left) and _LEADING_DIGIT_RE.search(right):
             broken_abbreviations.append({"left_index": i, "left_tail": left[-16:], "right_head": right[:16]})
         elif _CONTEXT_ABBREV_RE.search(left) and right and right[0].islower():
             broken_abbreviations.append({"left_index": i, "left_tail": left[-16:], "right_head": right[:16]})
@@ -747,17 +756,7 @@ def summarize_tts_grades(grades: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 def load_jsonl(path: Path | str) -> list[dict[str, Any]]:
     """Read non-empty JSON lines from a UTF-8 JSONL file."""
-    rows: list[dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as handle:
-        for line_no, raw in enumerate(handle, start=1):
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            row = json.loads(stripped)
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line_no}: expected JSON object")
-            rows.append(row)
-    return rows
+    return eval_common.load_jsonl_records(path)
 
 
 def grade_stt_jsonl(
@@ -766,13 +765,15 @@ def grade_stt_jsonl(
 ) -> dict[str, Any]:
     """Grade STT JSONL rows (`{"case_id": "...", "transcript": "..."}`)."""
     dataset = load_dataset(dataset_path)
+    expected_ids = [c["id"] for c in dataset["stt_cases"]]
     cases_by_id = {c["id"]: c for c in dataset["stt_cases"]}
     rows = load_jsonl(results_path)
+    aligned = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("case_id", "id"), label="case_id"
+    )
     grades: list[dict[str, Any]] = []
-    for row in rows:
-        cid = row.get("case_id") or row.get("id")
-        if cid not in cases_by_id:
-            raise KeyError(f"Unknown STT case_id: {cid!r}")
+    for cid in expected_ids:
+        row = aligned[cid]
         transcript = str(row.get("transcript") if "transcript" in row else row.get("hypothesis", ""))
         grades.append(grade_stt(cases_by_id[cid], transcript))
     return {
@@ -790,13 +791,15 @@ def grade_tts_jsonl(
 ) -> dict[str, Any]:
     """Grade TTS JSONL rows (`{"case_id": "...", "chunks": ["..."]}`)."""
     dataset = load_dataset(dataset_path)
+    expected_ids = [c["id"] for c in dataset["tts_chunking_cases"]]
     cases_by_id = {c["id"]: c for c in dataset["tts_chunking_cases"]}
     rows = load_jsonl(results_path)
+    aligned = eval_common.align_results_by_id(
+        rows, expected_ids, id_keys=("case_id", "id"), label="case_id"
+    )
     grades: list[dict[str, Any]] = []
-    for row in rows:
-        cid = row.get("case_id") or row.get("id")
-        if cid not in cases_by_id:
-            raise KeyError(f"Unknown TTS case_id: {cid!r}")
+    for cid in expected_ids:
+        row = aligned[cid]
         chunks = row.get("chunks")
         if not isinstance(chunks, list):
             raise ValueError(f"TTS row {cid!r} must include a 'chunks' list")
@@ -845,15 +848,24 @@ def _cmd_grade_tts(args: argparse.Namespace) -> int:
 
 
 def _cmd_summary(args: argparse.Namespace) -> int:
-    report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-    if "summary" in report:
-        summary = report["summary"]
-    elif report.get("mode") == "stt":
-        summary = summarize_stt_grades(report["grades"])
-    elif report.get("mode") == "tts":
-        summary = summarize_tts_grades(report["grades"])
+    report = json.loads(Path(args.report).read_text(encoding="utf-8-sig"))
+    mode = report.get("mode")
+    grades = report.get("grades")
+    if mode not in {"stt", "tts"} or not isinstance(grades, list):
+        raise ValueError("Report JSON must include 'mode' ('stt' or 'tts') and 'grades'")
+    dataset = load_dataset(args.dataset)
+    if mode == "stt":
+        expected_ids = [c["id"] for c in dataset["stt_cases"]]
+        verified = eval_common.align_report_rows(
+            grades, expected_ids, id_keys=("case_id", "id"), label="case_id"
+        )
+        summary = summarize_stt_grades(verified)
     else:
-        raise ValueError("Report JSON must include 'summary' or 'mode' + 'grades'")
+        expected_ids = [c["id"] for c in dataset["tts_chunking_cases"]]
+        verified = eval_common.align_report_rows(
+            grades, expected_ids, id_keys=("case_id", "id"), label="case_id"
+        )
+        summary = summarize_tts_grades(verified)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
 
@@ -880,6 +892,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_sum = sub.add_parser("summary", help="Print aggregate summary from a graded report JSON.")
     p_sum.add_argument("report", help="Path to graded report JSON.")
+    p_sum.add_argument("--dataset", default=str(DEFAULT_DATASET), help="Path to voice cases JSON.")
     p_sum.set_defaults(func=_cmd_summary)
 
     return parser

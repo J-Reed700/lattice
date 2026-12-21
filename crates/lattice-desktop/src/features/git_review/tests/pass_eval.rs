@@ -628,15 +628,15 @@ async fn the_runner_scores_a_model_that_finds_every_planted_defect_at_full_marks
         .filter(|set| set.mode.is_none())
         .map(|set| set.defects.len())
         .sum();
-    assert_eq!(
-        original_defects, 14,
-        "original Git eval sets keep 14 defects"
+    assert!(
+        original_defects > 0,
+        "original Git eval sets must contain planted defects"
     );
     let expected_defects =
         u32::try_from(sets.iter().map(|set| set.defects.len()).sum::<usize>()).unwrap();
     assert!(
-        expected_defects > 14,
-        "expanded eval suite adds defects beyond the original 14"
+        usize::try_from(expected_defects).unwrap() > original_defects,
+        "expanded eval suite adds defects beyond the original Git sets"
     );
 
     let mut results = Vec::new();

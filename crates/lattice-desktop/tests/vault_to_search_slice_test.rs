@@ -718,10 +718,8 @@ async fn vault_watcher_indexes_dropped_markdown_note_end_to_end() -> Result<()> 
         harness.rescan_lock.clone(),
         harness.vault_writer.clone(),
     );
+    // `reconfigure().await` waits until the OS watch handle is registered.
     watcher.reconfigure().await;
-
-    // Allow the spawned notify watcher task to register its OS watch handle before writing.
-    tokio::time::sleep(Duration::from_millis(250)).await;
 
     let ts = (Utc::now() - ChronoDuration::seconds(30)).to_rfc3339();
     let watched_note = harness.notes_dir.join("live-watch-note.md");

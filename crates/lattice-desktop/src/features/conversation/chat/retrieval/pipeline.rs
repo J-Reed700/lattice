@@ -384,11 +384,12 @@ pub(super) async fn run_retrieval_pipeline(
 const MIN_USEFUL_PAGE_CHARS: usize = 400;
 
 /// Minimum extracted visible characters for a fetched web page to count as
-/// readable content rather than an empty JS shell or bare error stub. Kept
-/// separate from [`MIN_USEFUL_PAGE_CHARS`] so concise technical reference
-/// pages, RFC notes, and config docs (120–399 chars after chrome removal) are
-/// preserved in full instead of discarded back to truncated search snippets.
-const MIN_EXTRACTED_PAGE_CHARS: usize = 120;
+/// readable content rather than a short paywall notice ("Subscribe to continue
+/// reading…"), login gate, or empty JS shell. A standard search snippet carries
+/// ~240 characters, so keeping this floor at 250 prevents thin paywall stubs
+/// from displacing real search results while preserving concise multi-paragraph
+/// technical docs (250–399 chars) that exceed a snippet.
+const MIN_EXTRACTED_PAGE_CHARS: usize = 250;
 
 /// One web result's page, as much of it as the prompt had room for.
 struct FetchedPage {
