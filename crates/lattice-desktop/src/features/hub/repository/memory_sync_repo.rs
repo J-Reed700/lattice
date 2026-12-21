@@ -44,7 +44,7 @@ use std::str::FromStr;
 const MAX_MEMORY_SYNC_PAGE_STATEMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Lists in-scope memory sync entries ordered deterministically by
-/// `(updated_at ASC, id ASC)`, along with the caller's current scope summary
+/// `(sync_seq ASC, id ASC)`, along with the caller's current scope summary
 /// for spoke-side scope-revocation pruning.
 pub async fn list_memory_sync_entries(
     db: &Database,
@@ -133,7 +133,10 @@ pub async fn list_memory_sync_entries(
     push_vault_membership(&mut qb, "t.scope_key", scope.vaults())?;
     qb.push(")");
     if include_personal {
-        qb.push(" OR (t.scope_kind = 'personal' AND cs_src.id IS NOT NULL AND (");
+        qb.push(
+            " OR (t.scope_kind = 'personal' \
+                  AND (t.source_sensitivity IS NOT NULL OR cs_src.id IS NOT NULL) AND (",
+        );
         qb.push(sensitivity_rank_sql(SensitivityAlias::TombstoneSourceSpace));
         qb.push(") <= ");
         qb.push_bind(ceiling_rank);

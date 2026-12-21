@@ -48,7 +48,7 @@ pub async fn sync_default_vault_sensitivity(
     if existing.as_deref() != Some(label) {
         sqlx::query(
             "UPDATE hub_scope_state \
-             SET generation = generation + 1, default_sensitivity = ? \
+             SET sync_seq = sync_seq + 1, default_sensitivity = ? \
              WHERE id = 1",
         )
         .bind(label)
@@ -62,7 +62,7 @@ pub async fn sync_default_vault_sensitivity(
         if existing.is_some() {
             sqlx::query(
                 "UPDATE documents \
-                 SET sync_seq = (SELECT generation FROM hub_scope_state WHERE id = 1) \
+                 SET sync_seq = (SELECT sync_seq FROM hub_scope_state WHERE id = 1) \
                  WHERE owner_conversation_id IS NULL \
                    AND NOT EXISTS ( \
                        SELECT 1 FROM document_space_memberships m \

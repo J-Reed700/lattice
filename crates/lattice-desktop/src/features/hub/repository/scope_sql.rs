@@ -73,7 +73,7 @@ pub const fn sensitivity_rank_sql(alias: SensitivityAlias) -> &'static str {
              ELSE 3 END"
         }
         SensitivityAlias::TombstoneSourceSpace => {
-            "CASE cs_src.sensitivity \
+            "CASE COALESCE(t.source_sensitivity, cs_src.sensitivity) \
              WHEN 'public' THEN 0 \
              WHEN 'personal' THEN 1 \
              WHEN 'sensitive' THEN 2 \

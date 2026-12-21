@@ -85,13 +85,34 @@ pub(super) async fn insert_tombstone_tx(
     let origin_operation_id: Option<String> = origin.as_ref().map(|r| r.get("operation_id"));
 
     sqlx::query(
-        "INSERT OR REPLACE INTO hub_memory_tombstones \
-            (item_id, scope_kind, scope_key, source_space_id, origin_client_id, origin_operation_id, tombstoned_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO hub_memory_tombstones \
+            (item_id, scope_kind, scope_key, source_space_id, source_sensitivity, \
+             origin_client_id, origin_operation_id, tombstoned_at) \
+         VALUES ( \
+             ?, ?, ?, ?, \
+             (SELECT cs.sensitivity FROM conversation_spaces cs WHERE cs.id = ?), \
+             ?, ?, ? \
+         ) \
+         ON CONFLICT(item_id, scope_kind, scope_key) DO UPDATE SET \
+            source_space_id = excluded.source_space_id, \
+            source_sensitivity = CASE \
+                WHEN hub_memory_tombstones.source_sensitivity IS NULL THEN excluded.source_sensitivity \
+                WHEN excluded.source_sensitivity IS NULL THEN hub_memory_tombstones.source_sensitivity \
+                WHEN (CASE excluded.source_sensitivity \
+                        WHEN 'public' THEN 0 WHEN 'personal' THEN 1 WHEN 'sensitive' THEN 2 ELSE 3 END) \
+                   < (CASE hub_memory_tombstones.source_sensitivity \
+                        WHEN 'public' THEN 0 WHEN 'personal' THEN 1 WHEN 'sensitive' THEN 2 ELSE 3 END) \
+                THEN excluded.source_sensitivity \
+                ELSE hub_memory_tombstones.source_sensitivity \
+            END, \
+            origin_client_id = COALESCE(excluded.origin_client_id, hub_memory_tombstones.origin_client_id), \
+            origin_operation_id = COALESCE(excluded.origin_operation_id, hub_memory_tombstones.origin_operation_id), \
+            tombstoned_at = excluded.tombstoned_at",
     )
     .bind(item_id)
     .bind(tb_kind)
     .bind(tb_key)
+    .bind(source_space_id)
     .bind(source_space_id)
     .bind(origin_client_id.as_deref())
     .bind(origin_operation_id.as_deref())

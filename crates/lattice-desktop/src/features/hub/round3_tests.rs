@@ -215,8 +215,7 @@ async fn seed_doc(
             .execute(pool)
             .await
             .unwrap();
-        // Reset `updated_at` back to the requested fixture timestamp after the
-        // `trg_hub_doc_space_touch_updated_at` trigger fires during setup.
+        // Reset `updated_at` back to the requested fixture timestamp.
         sqlx::query("UPDATE documents SET updated_at = ? WHERE id = ?")
             .bind(ts)
             .bind(doc_id)
@@ -507,7 +506,7 @@ async fn scope_change_and_new_doc_link_pull_older_items_and_revoke_regrant_recov
     assert!(has_doc_a.is_some() && has_doc_b.is_some());
 
     // Link the older unfiled `doc_later` into already-granted `v_a`.
-    // Trigger `trg_hub_doc_space_touch_updated_at` bumps `documents.updated_at`.
+    // Trigger `trg_hub_sync_seq_memberships_ai` bumps `documents.sync_seq`.
     sqlx::query(
         "INSERT INTO document_space_memberships (document_id, space_id) VALUES ('doc_later', 'v_a')",
     )
@@ -1592,4 +1591,293 @@ async fn in_flight_remember_retry_withdraws_pending_proposal_and_plain_404_is_no
         "plain 404 without structured not_found code must stay HttpStatus(404), got {err:?}"
     );
     old_server.abort();
+}
+
+#[tokio::test]
+async fn import_readonly_source_file_succeeds_and_stays_writable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library_root = tmp.path().join("library");
+    let source_path = tmp.path().join("readonly.txt");
+    tokio::fs::write(&source_path, b"immutable source bytes")
+        .await
+        .unwrap();
+
+    // Mark source file read-only (mode 0o444 on Unix, READONLY bit on Windows).
+    let mut perms = std::fs::metadata(&source_path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&source_path, perms).unwrap();
+
+    let storage = ContentAddressedStorage::with_root(library_root);
+    let blob = storage
+        .import_file(&source_path)
+        .await
+        .expect("importing a read-only source file must succeed");
+    assert_eq!(
+        tokio::fs::read(&blob.path).await.unwrap(),
+        b"immutable source bytes"
+    );
+
+    // Restore write bit on source so tempdir cleanup succeeds on Windows.
+    let mut reset_perms = std::fs::metadata(&source_path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    reset_perms.set_readonly(false);
+    std::fs::set_permissions(&source_path, reset_perms).unwrap();
+}
+
+#[tokio::test]
+async fn conversation_move_and_ungranted_space_sensitivity_raise_tombstone_hidden_memories() {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+    let spoke_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_tmp_dir = tempfile::tempdir().unwrap();
+
+    seed_space(&hub_pool, "v_a", "Granted", "personal").await;
+    seed_space(&hub_pool, "v_ungranted", "Ungranted", "personal").await;
+    seed_space(&hub_pool, "v_restricted", "Restricted", "restricted").await;
+    seed_space(&hub_pool, "v_sens", "Sensitive", "sensitive").await;
+
+    // 1. Implicit-space memory in granted `v_a` (will move to ungranted `v_ungranted`).
+    seed_memory(
+        &hub_pool,
+        "c_move_space",
+        "v_a",
+        "mem_implicit_moved",
+        "user_fact",
+        "Implicit fact in granted space",
+        None,
+        None,
+        "active",
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+    // 2. Personal memory in granted `v_a` (conversation will move to `v_restricted`).
+    seed_memory(
+        &hub_pool,
+        "c_move_personal",
+        "v_a",
+        "mem_personal_moved",
+        "preference",
+        "Personal pref before move to restricted",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+    // 3. Personal memory in UNGRANTED `v_ungranted` (space sensitivity will rise to `sensitive`).
+    seed_memory(
+        &hub_pool,
+        "c_ungranted_p",
+        "v_ungranted",
+        "mem_personal_raised",
+        "user_fact",
+        "Personal fact in ungranted space",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+    // 4. Personal memory in `v_sens` (`sensitive` > caller's `personal` ceiling):
+    //    raising `v_sens` to `restricted` must NOT leak a tombstone to this caller.
+    seed_memory(
+        &hub_pool,
+        "c_sens_p",
+        "v_sens",
+        "mem_never_visible",
+        "user_fact",
+        "Sensitive fact caller never saw",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::only([VaultId::new("v_a").unwrap()]))
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .capabilities(CapabilitySet::single(Capability::Sync))
+        .build()
+        .unwrap();
+    let client = grant_store::create_client(&hub_db, "spoke-privacy", &grant)
+        .await
+        .unwrap();
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-privacy").await;
+    let spoke_cas = Arc::new(ContentAddressedStorage::with_root(
+        spoke_cas_dir.path().to_path_buf(),
+    )) as Arc<dyn ContentAddressedStoragePort>;
+    let sync = HubPullSyncService::new(spoke_db.clone(), spoke_cas, spoke_tmp_dir.path());
+
+    // Sync 1: spoke pulls the 3 visible memories (not `mem_never_visible`).
+    let s1 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(s1.memories_synced, 3);
+    let fp1 = s1.last_scope_fingerprint.clone();
+
+    // Mutate hub so all 3 become hidden WITHOUT changing caller's grant or accessible_vaults:
+    // A. Move `c_move_space` from granted `v_a` to ungranted `v_ungranted`.
+    sqlx::query("UPDATE conversations SET space_id = 'v_ungranted' WHERE id = 'c_move_space'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    // B. Move `c_move_personal` from `v_a` (`personal`) to `v_restricted` (`restricted`).
+    sqlx::query("UPDATE conversations SET space_id = 'v_restricted' WHERE id = 'c_move_personal'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    // C. Raise UNGRANTED `v_ungranted` sensitivity from `personal` to `sensitive`.
+    sqlx::query(
+        "UPDATE conversation_spaces SET sensitivity = 'sensitive' WHERE id = 'v_ungranted'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    // D. Raise `v_sens` from `sensitive` to `restricted` (caller never saw it).
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = 'restricted' WHERE id = 'v_sens'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    // Sync 2: incremental sync (fingerprint UNCHANGED!) MUST receive tombstones
+    // for all 3 previously visible memories and forget them on the spoke,
+    // while NEVER exposing `mem_never_visible`.
+    let s2 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        s2.last_scope_fingerprint, fp1,
+        "accessible_vaults / scope fingerprint stayed unchanged"
+    );
+    assert_eq!(s2.memories_synced, 0);
+    assert_eq!(
+        s2.memories_deduped, 3,
+        "all 3 hidden memories must arrive as tombstones and reconcile against existing copies"
+    );
+
+    // Also verify directly over HTTP that `mem_never_visible` never appears
+    // anywhere on this caller's memory sync feed (zero existence leak).
+    let http = SpokeHttpClient::new(hub_url, Zeroizing::new(client.token)).unwrap();
+    let full_feed = http.fetch_memory_sync_page(None, 100).await.unwrap();
+    assert!(
+        full_feed
+            .items
+            .iter()
+            .all(|entry| entry.id != "mem_never_visible"),
+        "raising a space above caller's ceiling from sensitive->restricted must not leak a tombstone on the feed"
+    );
+
+    for remote_id in [
+        "mem_implicit_moved",
+        "mem_personal_moved",
+        "mem_personal_raised",
+    ] {
+        let forgotten: i64 = sqlx::query_scalar(
+            "SELECT a.forgotten FROM conversation_memory_attributes a \
+             JOIN hub_pulled_memories p ON p.local_memory_id = a.item_id \
+             WHERE p.remote_memory_id = ?",
+        )
+        .bind(remote_id)
+        .fetch_one(&spoke_pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            forgotten, 1,
+            "{remote_id} must be forgotten on spoke once hidden on hub"
+        );
+    }
+
+    let leaked: Option<String> = sqlx::query_scalar(
+        "SELECT local_memory_id FROM hub_pulled_memories WHERE remote_memory_id = 'mem_never_visible'",
+    )
+    .fetch_optional(&spoke_pool)
+    .await
+    .unwrap();
+    assert!(
+        leaked.is_none(),
+        "raising a space above caller's ceiling from sensitive->restricted must not leak a tombstone"
+    );
+
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn sync_seq_updates_do_not_invalidate_search_scope_generation() {
+    let (hub_pool, _hub_db) = test_db().await;
+    let cas_dir = tempfile::tempdir().unwrap();
+    seed_space(&hub_pool, "v_s1", "S1", "personal").await;
+    seed_space(&hub_pool, "v_s2", "S2", "personal").await;
+    let _ = seed_doc(
+        &hub_pool,
+        cas_dir.path(),
+        "doc_s1",
+        "s1.txt",
+        b"doc body",
+        Some("v_s1"),
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+
+    let (gen_before, seq_before): (i64, i64) =
+        sqlx::query_as("SELECT generation, sync_seq FROM hub_scope_state WHERE id = 1")
+            .fetch_one(&hub_pool)
+            .await
+            .unwrap();
+
+    // Non-scope-filter mutations: memory insert/update, doc status update, conv move.
+    seed_memory(
+        &hub_pool,
+        "c_s1",
+        "v_s1",
+        "m_s1",
+        "user_fact",
+        "Memory write",
+        Some("space"),
+        Some("v_s1"),
+        "active",
+        "2026-12-21T08:01:00.000Z",
+    )
+    .await;
+    sqlx::query("UPDATE documents SET status = 'processing' WHERE id = 'doc_s1'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversations SET space_id = 'v_s2' WHERE id = 'c_s1'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    let (gen_after, seq_after): (i64, i64) =
+        sqlx::query_as("SELECT generation, sync_seq FROM hub_scope_state WHERE id = 1")
+            .fetch_one(&hub_pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        gen_after, gen_before,
+        "memory writes, doc status changes, and conv moves must NOT invalidate search scope cache"
+    );
+    assert!(
+        seq_after > seq_before,
+        "sync_seq must advance independently of search scope generation"
+    );
+
+    // An actual document-scope change (space sensitivity) MUST still bump `generation`.
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = 'sensitive' WHERE id = 'v_s1'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    let gen_after_scope: i64 =
+        sqlx::query_scalar("SELECT generation FROM hub_scope_state WHERE id = 1")
+            .fetch_one(&hub_pool)
+            .await
+            .unwrap();
+    assert!(
+        gen_after_scope > gen_after,
+        "space sensitivity change must still invalidate search scope generation"
+    );
 }

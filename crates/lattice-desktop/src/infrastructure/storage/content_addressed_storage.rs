@@ -1,29 +1,8 @@
 //! Content-addressed file storage for the library.
 //!
-//! This module implements content-addressed storage that:
-//! - Copies files to `~/.lattice/files/{sha256_hash}/original_filename.ext`
-//! - Computes SHA256 hash of file content for deduplication
-//! - Detects duplicates by hash (not path)
-//! - Preserves original filename for UX
-//! - Owns the deletion of those copies, and only those copies
-//!
-//! # Architecture
-//!
-//! Content-addressed storage solves the problem of files being moved or deleted
-//! after indexing. Once a file is imported, it lives in the library permanently
-//! at a hash-based location.
-//!
-//! # Storage Layout
-//!
-//! ```text
-//! ~/.lattice/files/
-//!   ├── a3d5f7.../
-//!   │   └── document.pdf
-//!   ├── b8e2c1.../
-//!   │   └── notes.txt
-//!   └── f4d9a2.../
-//!       └── paper.pdf
-//! ```
+//! Stores immutable copies at `~/.lattice/files/{sha256_hash}/original_filename.ext`,
+//! deduplicates by SHA-256 content hash, preserves original filenames for UX,
+//! and owns deletion of those copies.
 //!
 //! # Concurrency
 //!
@@ -261,31 +240,33 @@ impl ContentAddressedStorage {
         })?;
 
         let library_path = hash_dir.join(filename);
-        // Write into a unique staging file under `library_root` (same filesystem,
-        // ignored by `list_hashes` and `get_path_by_hash`) and atomically rename
-        // into `{hash_dir}/{filename}` so a partial copy or crash can never leave
-        // a truncated blob that future deduplication would trust.
+        // Stream into a newly created writable staging file (never `fs::copy`,
+        // which copies read-only source bits and breaks write-open/fsync/cleanup
+        // on read-only sources) and atomically rename into `{hash_dir}/{filename}`.
         let tmp_path = self
             .library_root
             .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
         let copy_result = async {
-            fs::copy(source_path, &tmp_path).await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to copy file to library staging: {}", e))
+            let mut src = fs::File::open(source_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to open source file for library copy: {e}"))
             })?;
-            // `.write(true)` is required for `sync_all()` (`FlushFileBuffers`) on Windows.
-            let staged = fs::OpenOptions::new()
+            let mut staged = fs::OpenOptions::new()
                 .write(true)
+                .create_new(true)
                 .open(&tmp_path)
                 .await
                 .map_err(|e| {
-                    AppError::FileStorage(format!("Failed to open staged library file: {}", e))
+                    AppError::FileStorage(format!("Failed to create library staging file: {e}"))
                 })?;
+            tokio::io::copy(&mut src, &mut staged).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to copy file to library staging: {e}"))
+            })?;
             staged.sync_all().await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to fsync staged library file: {}", e))
+                AppError::FileStorage(format!("Failed to fsync staged library file: {e}"))
             })?;
             drop(staged);
             fs::rename(&tmp_path, &library_path).await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to commit staged library file: {}", e))
+                AppError::FileStorage(format!("Failed to commit staged library file: {e}"))
             })
         }
         .await;
@@ -971,29 +952,31 @@ mod tests {
     #[tokio::test]
     async fn sweep_stale_tmp_files_removes_only_aged_temp_files() {
         let temp_dir = TempDir::new().unwrap();
-        let library_root = temp_dir.path().join("library");
-        fs::create_dir_all(&library_root).await.unwrap();
-        let storage = ContentAddressedStorage::with_root(library_root.clone());
-
-        let (stale_tmp, fresh_tmp, normal_file) = (
-            library_root.join(".tmp-deadbeef-1"),
-            library_root.join(".tmp-deadbeef-2"),
-            library_root.join("keep.txt"),
+        let root = temp_dir.path().join("library");
+        fs::create_dir_all(&root).await.unwrap();
+        let storage = ContentAddressedStorage::with_root(root.clone());
+        let (stale, fresh, keep) = (
+            root.join(".tmp-deadbeef-1"),
+            root.join(".tmp-deadbeef-2"),
+            root.join("keep.txt"),
         );
-        for (p, data) in [
-            (&stale_tmp, b"partial".as_slice()),
-            (&fresh_tmp, b"in-flight"),
-            (&normal_file, b"keep"),
-        ] {
+        for (p, data) in [(&stale, "partial"), (&fresh, "in-flight"), (&keep, "keep")] {
             fs::write(p, data).await.unwrap();
         }
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        let f = std::fs::OpenOptions::new().write(true).open(&stale_tmp);
-        f.unwrap().set_modified(past).unwrap();
-        let removed = storage
-            .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
-            .await;
-        assert_eq!(removed.unwrap(), 1);
-        assert!(!stale_tmp.exists() && fresh_tmp.exists() && normal_file.exists());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        assert_eq!(
+            storage
+                .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!stale.exists() && fresh.exists() && keep.exists());
     }
 }
