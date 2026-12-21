@@ -1012,6 +1012,97 @@ async fn http_416_restarts_from_byte_0_once() {
     assert_eq!(std::fs::read(&part).unwrap(), vec![0xCCu8; 100]);
 }
 
+/// The file was replaced by a smaller one after its size was read: neither the
+/// old size nor the old bytes may fail the restarted download.
+#[tokio::test]
+async fn a_416_restart_takes_the_size_the_server_now_gives() {
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("replaced.gguf.part");
+    std::fs::write(&part, vec![0xAAu8; 150]).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/replaced.gguf"))
+        .and(header("range", "bytes=150-"))
+        .respond_with(ResponseTemplate::new(416).insert_header("content-range", "bytes */100"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/replaced.gguf"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xCCu8; 100]))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = HttpDownloadEngine::new()
+        .unwrap()
+        .download_with_retry(
+            &format!("{}/replaced.gguf", server.uri()),
+            &part,
+            Some(150),
+            None,
+            None,
+            Some(200),
+        )
+        .await
+        .expect("the server's own size replaces the one read earlier");
+    assert_eq!(result.bytes_downloaded, 100);
+    assert_eq!(std::fs::read(&part).unwrap(), vec![0xCCu8; 100]);
+}
+
+#[tokio::test]
+async fn a_changed_file_of_another_size_is_downloaded_whole() {
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("grown.gguf.part");
+    Mock::given(method("GET"))
+        .and(path("/grown.gguf"))
+        .and(header("if-range", "\"v1\""))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"v2\"")
+                .set_body_bytes(vec![0xBBu8; 140]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/grown.gguf"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"v1\"")
+                .set_body_bytes(vec![0xAAu8; 60]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = HttpDownloadEngine::new()
+        .unwrap()
+        .download_with_retry(
+            &format!("{}/grown.gguf", server.uri()),
+            &part,
+            None,
+            None,
+            None,
+            Some(100),
+        )
+        .await
+        .expect("the new file's size replaces the old one's");
+    assert_eq!(result.bytes_downloaded, 140);
+    assert_eq!(std::fs::read(&part).unwrap(), vec![0xBBu8; 140]);
+}
+
 #[tokio::test]
 async fn stale_presigned_redirect_403_re_resolves_source_url_without_leaking_bearer() {
     use wiremock::{

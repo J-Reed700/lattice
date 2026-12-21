@@ -141,8 +141,8 @@ impl HuggingFaceHeaderSource {
 }
 
 /// Parses an RFC 9110 §14.4 `Content-Range: bytes <start>-<end>/<total>` header
-/// and returns `(start, total)`.
-fn parse_content_range_start_and_total(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64)> {
+/// and returns `(start, end, total)`.
+fn parse_content_range(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64, u64)> {
     let value = headers
         .get(reqwest::header::CONTENT_RANGE)?
         .to_str()
@@ -160,18 +160,18 @@ fn parse_content_range_start_and_total(headers: &reqwest::header::HeaderMap) -> 
     if start > end || end >= total {
         return None;
     }
-    Some((start, total))
+    Some((start, end, total))
 }
 
 /// Bytes `from..=last` of the file at `url`, and the file's total length from `Content-Range`.
-/// Requires HTTP `206 Partial Content` with a matching `Content-Range` start offset and
+/// Requires HTTP `206 Partial Content` with a matching `Content-Range` start offset, takes
+/// no byte past the end that range states, and fails when the body stops before it. It
 /// streams with a hard byte cap of `(last - from + 1)` so a misbehaving server cannot OOM
 /// or corrupt offsets on `from > 0`.
 async fn fetch_range(client: &Client, url: &str, from: u64, last: u64) -> Option<(Vec<u8>, u64)> {
     if last < from {
         return None;
     }
-    let max_bytes = usize::try_from(last.checked_sub(from)?.checked_add(1)?).ok()?;
     let response = client
         .get(url)
         .header("User-Agent", HUB_USER_AGENT)
@@ -182,25 +182,28 @@ async fn fetch_range(client: &Client, url: &str, from: u64, last: u64) -> Option
     if response.status() != StatusCode::PARTIAL_CONTENT {
         return None;
     }
-    let (range_start, total) = parse_content_range_start_and_total(response.headers())?;
+    let (range_start, range_end, total) = parse_content_range(response.headers())?;
     if range_start != from {
         return None;
     }
+    // A server may answer with less than was asked for, never with more.
+    let stated_bytes =
+        usize::try_from(range_end.min(last).checked_sub(from)?.checked_add(1)?).ok()?;
     let mut stream = response.bytes_stream();
-    let mut bytes = Vec::with_capacity(max_bytes.min(1024 * 1024));
-    while bytes.len() < max_bytes {
+    let mut bytes = Vec::with_capacity(stated_bytes.min(1024 * 1024));
+    while bytes.len() < stated_bytes {
         let next = tokio::time::timeout(HEADER_CHUNK_IDLE_TIMEOUT, stream.next())
             .await
             .ok()?;
         let Some(chunk) = next else { break };
         let chunk = chunk.ok()?;
-        let remaining = max_bytes - bytes.len();
+        let remaining = stated_bytes - bytes.len();
         let take = chunk.len().min(remaining);
         if let Some(slice) = chunk.get(..take) {
             bytes.extend_from_slice(slice);
         }
     }
-    Some((bytes, total))
+    (bytes.len() == stated_bytes).then_some((bytes, total))
 }
 
 /// A `Read + Seek` over a remote file that fetches a block only when the parser reaches it, each

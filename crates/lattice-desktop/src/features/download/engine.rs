@@ -73,7 +73,9 @@ pub(super) fn may_forward_authorization(source: &str, target: &str) -> bool {
 
     match (source_url.host_str(), target_url.host_str()) {
         (Some(source_host), Some(target_host)) => {
-            is_exact_hf_hub_host(source_host) && is_exact_hf_hub_host(target_host)
+            is_exact_hf_hub_host(source_host)
+                && is_exact_hf_hub_host(target_host)
+                && source_url.port_or_known_default() == target_url.port_or_known_default()
         }
         _ => false,
     }
@@ -104,6 +106,17 @@ pub(super) fn parse_content_range(headers: &header::HeaderMap) -> Option<(u64, u
         Some(total)
     };
     Some((start, end, total))
+}
+
+/// The file's size from the `Content-Range: bytes */<total>` header a 416 answer
+/// carries (RFC 9110 §15.5.17).
+fn parse_unsatisfied_range_total(headers: &header::HeaderMap) -> Option<u64> {
+    let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?.trim();
+    let (unit, rest) = value.split_once(char::is_whitespace)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    rest.trim().strip_prefix("*/")?.trim().parse().ok()
 }
 
 pub type ProgressCallback = Arc<dyn Fn(u64, f64) + Send + Sync>;
