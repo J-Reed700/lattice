@@ -11,7 +11,7 @@ use crate::features::web::services::provenance::{
     self, PageMetadata, PageProvenance, PageReading, TextForm,
 };
 use crate::features::web::services::status_error::status_line;
-use crate::features::web::services::{browser_reader, identity, reference_text};
+use crate::features::web::services::{browser_reader, html_filter, identity, reference_text};
 use chrono::{NaiveDate, Utc};
 use encoding_rs::{Encoding, UTF_8};
 use lattice_core::application::contracts::web::{HttpFacts, ProvenanceSignals, ReadVia};
@@ -29,13 +29,6 @@ use url::Url;
 /// The content type a browser read is recorded with: the browser rendered
 /// an HTML document and does not expose the response's own header.
 const BROWSER_CONTENT_TYPE: &str = "text/html";
-
-/// A page's title, readable body and metadata, from one parse of its HTML.
-fn read_chat_html(html: &str, page_url: &Url) -> (Option<String>, String, PageMetadata) {
-    let document = Html::parse_document(html);
-    let (title, body) = page_parts(&document);
-    (title, body, provenance::read_metadata(&document, page_url))
-}
 
 /// A page's reference markdown and metadata.
 fn read_reference_html(
@@ -72,46 +65,45 @@ fn is_read_block(name: &str) -> bool {
     )
 }
 
-/// Whether a block sits inside another, whose text already holds its own, or
-/// is a list or table row of the page's chrome: a menu is a `nav` of list
-/// items, and a footer's links are one too. Paragraphs and headings there
-/// were always read, and still are.
-fn has_block_ancestor(element: scraper::ElementRef<'_>) -> bool {
-    let structural = !matches!(
-        element.value().name(),
-        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-    );
+/// Whether a block sits inside another read block (whose text already holds
+/// its own) or is hidden/non-content page chrome (e.g. `display:none`,
+/// `nav`, `footer`, `aside`, cookie banners, ad slots).
+fn is_skipped_or_nested(element: scraper::ElementRef<'_>) -> bool {
+    if html_filter::is_non_content_element(element) {
+        return true;
+    }
     element
         .ancestors()
         .filter_map(scraper::ElementRef::wrap)
         .any(|ancestor| {
-            let name = ancestor.value().name();
-            is_read_block(name) || (structural && matches!(name, "nav" | "footer" | "aside"))
+            is_read_block(ancestor.value().name()) || html_filter::is_non_content_element(ancestor)
         })
 }
 
-/// A block's text: code as written, a table row's cells side by side, and
-/// anything else as one line of words.
+/// A block's visible text: code as written, a table row's cells side by side,
+/// and anything else as one line of words, skipping hidden/non-content subtrees.
 fn block_text(element: scraper::ElementRef<'_>) -> String {
     match element.value().name() {
-        "pre" => element.text().collect::<String>().trim().to_string(),
+        "pre" => html_filter::collect_visible_text(element, true),
         "tr" => element
             .children()
             .filter_map(scraper::ElementRef::wrap)
-            .map(|cell| cell.text().collect::<Vec<_>>().join(" ").trim().to_string())
+            .filter(|cell| !html_filter::is_non_content_element(*cell))
+            .map(|cell| html_filter::collect_visible_text(cell, false))
             .filter(|cell| !cell.is_empty())
             .collect::<Vec<_>>()
             .join(" | "),
-        _ => element
-            .text()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim()
-            .to_string(),
+        _ => html_filter::collect_visible_text(element, false),
     }
 }
 
 /// Derive both the title and readable body from one parsed document.
+pub(crate) fn read_chat_html(html: &str, page_url: &Url) -> (Option<String>, String, PageMetadata) {
+    let document = Html::parse_document(html);
+    let (title, body) = page_parts(&document);
+    (title, body, provenance::read_metadata(&document, page_url))
+}
+
 fn page_parts(document: &Html) -> (Option<String>, String) {
     let title = Selector::parse("title")
         .ok()
@@ -125,7 +117,7 @@ fn page_parts(document: &Html) -> (Option<String>, String) {
     };
     let blocks = |root: scraper::ElementRef<'_>| -> Vec<String> {
         root.select(&block_selector)
-            .filter(|block| !has_block_ancestor(*block))
+            .filter(|block| !is_skipped_or_nested(*block))
             .map(block_text)
             .filter(|text| !text.is_empty())
             .collect()

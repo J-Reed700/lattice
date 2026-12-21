@@ -43,6 +43,8 @@ pub(crate) use hops::HttpHops;
 use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::http::public_only::{refuse_blocked_addresses, PublicOnlyResolver};
 pub(crate) use pacing::{SitePacer, MIN_SITE_REQUEST_INTERVAL};
+#[cfg(test)]
+pub(crate) use page::read_chat_html;
 use page::{parse_fetchable_url, Want};
 
 /// Extracted text shorter than this is a shell — a title, a menu, a cookie

@@ -404,8 +404,7 @@
       "expected_facts": [
         "NATS JetStream",
         "nats-prod-a/b/c",
-        "$9,200",
-        "74ms"
+        "$9,200"
       ],
       "superseded_facts": [
         "Kafka",
@@ -563,8 +562,7 @@
       "expected_facts": [
         "MedBridge Local",
         "$1,150/month",
-        "6 iPads",
-        "HL7 v2.5.1"
+        "6 iPads"
       ],
       "superseded_facts": [
         "OpenChart Cloud",

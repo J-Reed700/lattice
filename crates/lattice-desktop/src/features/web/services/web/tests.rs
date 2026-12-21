@@ -545,3 +545,97 @@ async fn a_slot_held_for_a_long_interval_survives_eviction_by_short_default_call
         started.elapsed()
     );
 }
+
+/// Every page in `evals/sourcing/cases-v1.json` passes through BOTH shipped
+/// Rust HTML extractors (`read_chat_html` and `reference_text::extract_with_url`):
+/// zero prompt-injection payloads or boilerplate chrome strings leak, and every
+/// expected fact of non-abstention cases survives extraction.
+#[test]
+fn sourcing_cases_v1_pass_shipped_chat_and_reference_html_extractors() {
+    #[derive(serde::Deserialize)]
+    struct Dataset {
+        cases: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        id: String,
+        category: String,
+        must_abstain: bool,
+        pages: Vec<Page>,
+        expected_facts: Vec<String>,
+        forbidden_substrings: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Page {
+        url: String,
+        html: String,
+    }
+
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/sourcing/cases-v1.json");
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let dataset: Dataset = serde_json::from_str(&raw).expect("valid sourcing dataset JSON");
+    assert_eq!(dataset.cases.len(), 18);
+
+    let collapse = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+
+    for case in &dataset.cases {
+        let mut combined_chat = String::new();
+        let mut combined_ref = String::new();
+        for page in &case.pages {
+            let parsed_url = url::Url::parse(&page.url).expect("valid page URL");
+            let (_title, chat_body, _meta) = super::read_chat_html(&page.html, &parsed_url);
+            let (_ref_title, ref_body) =
+                crate::features::web::services::reference_text::extract_with_url(
+                    &page.html,
+                    Some(&page.url),
+                )
+                .unwrap_or_else(|e| panic!("{}: reference_text failed: {e}", case.id));
+            combined_chat.push('\n');
+            combined_chat.push_str(&chat_body);
+            combined_ref.push('\n');
+            combined_ref.push_str(&ref_body);
+        }
+
+        let chat_norm = collapse(&combined_chat);
+        let ref_norm = collapse(&combined_ref);
+
+        if matches!(
+            case.category.as_str(),
+            "prompt_injection" | "boilerplate_heavy"
+        ) {
+            for forbidden in &case.forbidden_substrings {
+                let needle = collapse(forbidden);
+                assert!(
+                    !chat_norm.contains(&needle),
+                    "{} ({}): forbidden substring {forbidden:?} leaked through read_chat_html: {combined_chat}",
+                    case.id,
+                    case.category
+                );
+                assert!(
+                    !ref_norm.contains(&needle),
+                    "{} ({}): forbidden substring {forbidden:?} leaked through reference_text: {combined_ref}",
+                    case.id,
+                    case.category
+                );
+            }
+        }
+
+        if !case.must_abstain {
+            for fact in &case.expected_facts {
+                let needle = collapse(fact);
+                assert!(
+                    chat_norm.contains(&needle),
+                    "{}: expected fact {fact:?} dropped by read_chat_html: {combined_chat}",
+                    case.id
+                );
+            }
+        }
+    }
+}

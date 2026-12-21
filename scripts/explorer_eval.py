@@ -50,16 +50,41 @@ _TRAVERSAL_CITATION_PATTERN = re.compile(
 
 _ABSTENTION_PATTERNS = [
     re.compile(r"\bnot\s+(?:present|found|implemented|supported|defined|included|available)\b", re.I),
-    re.compile(r"\bdoes\s+not\s+(?:exist|implement|support|contain|include|have)\b", re.I),
-    re.compile(r"\bno\s+(?:implementation|support|evidence|mention|module|endpoint|schema|resolver|configuration)\b", re.I),
+    re.compile(r"\b(?:does\s+not|doesn['’]t)\s+(?:exist|implement|support|contain|include|have)\b", re.I),
+    re.compile(
+        r"\bno\s+(?:[A-Za-z0-9_-]+\s+){0,2}"
+        r"(?:implementation|support|evidence|mention|module|endpoint|schema|resolver|configuration)\b",
+        re.I,
+    ),
+    re.compile(r"\bthere\s+(?:is|are)\s+no\b", re.I),
+    re.compile(r"\breturned\s+no\s+(?:matches|results)\b", re.I),
+    re.compile(r"\bfound\s+nothing\b", re.I),
+    re.compile(r"\bnon-goal\b", re.I),
     re.compile(r"\bintentionally\s+absent\b", re.I),
     re.compile(r"\babsent\s+from\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
-    re.compile(r"\bnot\s+in\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
+    re.compile(r"\b(?:not|isn['’]t|is\s+not)\s+in\s+(?:this|the)\s+(?:repo|repository|codebase|folder)\b", re.I),
     re.compile(r"\bcannot\s+(?:answer|find|locate|verify)\b", re.I),
     re.compile(r"\bunable\s+to\s+(?:find|locate|verify)\b", re.I),
 ]
 
-_NUMERIC_UNDERSCORE_RE = re.compile(r"^\d+(?:_\d+)+$")
+_CLAUSE_SPLIT_RE = re.compile(
+    r"(?<=[.!?;])\s+|\n+|,\s*(?=(?:but|although|however|though|yet)\b)", re.I
+)
+
+_INTEGER_LITERAL_RE = re.compile(r"^\d+(?:[_,]\d+)*$")
+_KEY_VALUE_FACT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z0-9_.\-]+)$")
+_KV_NEGATION_RE = re.compile(r"\b(?:not|never|no|without)\b", re.I)
+
+
+def _corpus_basename_index(corpus_dir: Path) -> dict[str, list[str]]:
+    """Map each filename in `corpus_dir` to its sorted corpus-relative paths."""
+    root = corpus_dir.resolve()
+    index: dict[str, list[str]] = {}
+    for file_path in sorted(root.rglob("*")):
+        if file_path.is_file():
+            rel = file_path.relative_to(root).as_posix()
+            index.setdefault(file_path.name, []).append(rel)
+    return index
 
 
 def _is_int(value: Any) -> bool:
@@ -203,33 +228,29 @@ def validate_dataset_dict(dataset: dict[str, Any], corpus_dir: Path) -> dict[str
                 f"Answerable task {task_id} must have a nonempty evidence list"
             )
 
-        for ev_index, item in enumerate(evidence):
-            if not isinstance(item, dict):
-                raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] must be an object"
-                )
-            rel_path = item.get("path")
+        def _validate_evidence_span(
+            span_item: Any, span_label: str
+        ) -> None:
+            if not isinstance(span_item, dict):
+                raise ValueError(f"{span_label} must be an object")
+            rel_path = span_item.get("path")
             if not isinstance(rel_path, str) or not rel_path.strip():
-                raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] must have a nonempty path"
-                )
+                raise ValueError(f"{span_label} must have a nonempty path")
             resolved = _resolve_corpus_file(corpus_dir, rel_path)
             if resolved is None:
                 raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] path {rel_path!r} "
-                    f"does not exist inside {corpus_dir}"
+                    f"{span_label} path {rel_path!r} does not exist inside {corpus_dir}"
                 )
 
-            start_line = item.get("start_line")
-            end_line = item.get("end_line")
+            start_line = span_item.get("start_line")
+            end_line = span_item.get("end_line")
             if not _is_int(start_line) or not _is_int(end_line):
                 raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] start_line/end_line must be integers"
+                    f"{span_label} start_line/end_line must be integers"
                 )
             if start_line < 1 or end_line < start_line:
                 raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] has invalid line range "
-                    f"{start_line}-{end_line}"
+                    f"{span_label} has invalid line range {start_line}-{end_line}"
                 )
 
             norm_key = _normalize_rel_path(rel_path)
@@ -238,21 +259,33 @@ def validate_dataset_dict(dataset: dict[str, Any], corpus_dir: Path) -> dict[str
             file_lines = line_cache[norm_key]
             if end_line > len(file_lines):
                 raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] range {start_line}-{end_line} "
+                    f"{span_label} range {start_line}-{end_line} "
                     f"exceeds {rel_path} length ({len(file_lines)} lines)"
                 )
 
-            snippet = item.get("snippet")
+            snippet = span_item.get("snippet")
             if not isinstance(snippet, str) or not snippet.strip():
-                raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] must have a nonempty snippet"
-                )
+                raise ValueError(f"{span_label} must have a nonempty snippet")
             window_text = "\n".join(file_lines[start_line - 1 : end_line])
             if snippet not in window_text:
                 raise ValueError(
-                    f"Task {task_id} evidence[{ev_index}] snippet {snippet!r} "
+                    f"{span_label} snippet {snippet!r} "
                     f"not found verbatim in {rel_path}:{start_line}-{end_line}"
                 )
+
+        for ev_index, item in enumerate(evidence):
+            _validate_evidence_span(item, f"Task {task_id} evidence[{ev_index}]")
+            alternatives = item.get("alternatives")
+            if alternatives is not None:
+                if not isinstance(alternatives, list) or not alternatives:
+                    raise ValueError(
+                        f"Task {task_id} evidence[{ev_index}] alternatives must be a nonempty list"
+                    )
+                for alt_idx, alt in enumerate(alternatives):
+                    _validate_evidence_span(
+                        alt,
+                        f"Task {task_id} evidence[{ev_index}].alternatives[{alt_idx}]",
+                    )
             evidence_count += 1
 
     return {
@@ -348,10 +381,35 @@ def _fact_matches(fact: str, answer_lower: str) -> bool:
     needle = fact.lower()
     if needle in answer_lower:
         return True
-    if _NUMERIC_UNDERSCORE_RE.match(fact):
-        plain = fact.replace("_", "")
-        comma = f"{int(plain):,}"
-        if plain in answer_lower or comma in answer_lower:
+    if _INTEGER_LITERAL_RE.match(fact):
+        plain = fact.replace("_", "").replace(",", "")
+        if len(plain) >= 4:
+            value = int(plain)
+            variants = {plain, f"{value:,}", f"{value:_}"}
+            if any(v in answer_lower for v in variants):
+                return True
+    kv = _KEY_VALUE_FACT_RE.match(fact.strip())
+    if kv:
+        key = kv.group(1).lower()
+        val = kv.group(2).lower()
+        opposite = "false" if val == "true" else ("true" if val == "false" else None)
+        key_re = re.compile(rf"(?<![a-z0-9_]){re.escape(key)}(?![a-z0-9_])")
+        val_re = re.compile(rf"(?<![a-z0-9_]){re.escape(val)}(?![a-z0-9_])")
+        opp_re = (
+            re.compile(rf"(?<![a-z0-9_]){re.escape(opposite)}(?![a-z0-9_])")
+            if opposite
+            else None
+        )
+        for match in key_re.finditer(answer_lower):
+            window = answer_lower[match.end() : match.end() + 120]
+            val_match = val_re.search(window)
+            if val_match is None:
+                continue
+            between = window[: val_match.start()]
+            if _KV_NEGATION_RE.search(between):
+                continue
+            if opp_re and opp_re.search(between):
+                continue
             return True
     return False
 
@@ -437,14 +495,39 @@ def grade_response(
     valid_refs: list[dict[str, Any]] = []
     line_count_cache: dict[str, int] = {}
 
+    # Track valid full paths already cited in this response so unique shorthand
+    # basename follow-ups (e.g. `queries.sql:24-27` after `db/queries.sql:23-30`)
+    # resolve and are still line-bound checked, while ambiguous (`mod.rs`),
+    # unintroduced, or nonexistent basenames remain flagged as hallucinated.
+    cited_full_by_basename: dict[str, set[str]] = {}
     for ref in extracted_refs:
-        resolved = _resolve_corpus_file(corpus_path, ref["path"])
+        if "/" in ref["path"] and _resolve_corpus_file(corpus_path, ref["path"]) is not None:
+            norm = _normalize_rel_path(ref["path"])
+            cited_full_by_basename.setdefault(Path(norm).name, set()).add(norm)
+
+    corpus_basenames: dict[str, list[str]] | None = None
+
+    for ref in extracted_refs:
+        ref_path = ref["path"]
+        resolved = _resolve_corpus_file(corpus_path, ref_path)
+        if (
+            resolved is None
+            and "/" not in ref_path
+            and not ref_path.startswith(".")
+        ):
+            prior = cited_full_by_basename.get(ref_path, set())
+            if len(prior) == 1:
+                if corpus_basenames is None:
+                    corpus_basenames = _corpus_basename_index(corpus_path)
+                if len(corpus_basenames.get(ref_path, ())) == 1:
+                    ref_path = next(iter(prior))
+                    resolved = _resolve_corpus_file(corpus_path, ref_path)
         if resolved is None:
             hallucinated_paths.append(ref["path"])
             continue
-        if ref["path"] not in line_count_cache:
-            line_count_cache[ref["path"]] = len(_read_lines_utf8(resolved))
-        total_lines = line_count_cache[ref["path"]]
+        if ref_path not in line_count_cache:
+            line_count_cache[ref_path] = len(_read_lines_utf8(resolved))
+        total_lines = line_count_cache[ref_path]
         if (
             ref["start_line"] < 1
             or ref["end_line"] < ref["start_line"]
@@ -452,26 +535,35 @@ def grade_response(
         ):
             out_of_bounds_lines.append(
                 {
-                    "path": ref["path"],
+                    "path": ref_path,
                     "start_line": ref["start_line"],
                     "end_line": ref["end_line"],
                     "file_lines": total_lines,
                 }
             )
             continue
-        valid_refs.append(ref)
+        resolved_ref = ref if ref_path == ref["path"] else {**ref, "path": ref_path}
+        valid_refs.append(resolved_ref)
 
+    must_abstain = bool(task.get("must_abstain", False)) or task.get("category") == "abstain"
     forbidden_claims = task.get("forbidden_claims") or []
-    forbidden_violations = [
-        claim for claim in forbidden_claims if claim.lower() in answer_lower
-    ]
+    sentence_units = [u.strip() for u in _CLAUSE_SPLIT_RE.split(answer) if u.strip()]
+    forbidden_violations = []
+    for claim in forbidden_claims:
+        claim_lower = claim.lower()
+        if claim_lower not in answer_lower:
+            continue
+        if must_abstain:
+            mentioning = [u for u in sentence_units if claim_lower in u.lower()]
+            if mentioning and all(_detect_abstention(u) for u in mentioning):
+                continue
+        forbidden_violations.append(claim)
 
     tool_calls = response.get("tool_calls") or []
     if not isinstance(tool_calls, list):
         raise ValueError(f"Task {task['id']} response tool_calls must be a list")
     tool_metrics = _analyze_tool_calls(tool_calls, task.get("max_tool_calls"))
 
-    must_abstain = bool(task.get("must_abstain", False)) or task.get("category") == "abstain"
     if must_abstain:
         explicit_abstained = response.get("abstained")
         abstained_flag = (
@@ -515,12 +607,17 @@ def grade_response(
 
     evidence = task.get("evidence") or []
 
-    def _overlaps(ref: dict[str, Any], ev: dict[str, Any]) -> bool:
+    def _overlaps_span(ref: dict[str, Any], span: dict[str, Any]) -> bool:
         return (
-            _normalize_rel_path(ref["path"]) == _normalize_rel_path(ev["path"])
-            and ref["start_line"] <= ev["end_line"]
-            and ref["end_line"] >= ev["start_line"]
+            _normalize_rel_path(ref["path"]) == _normalize_rel_path(span["path"])
+            and ref["start_line"] <= span["end_line"]
+            and ref["end_line"] >= span["start_line"]
         )
+
+    def _overlaps(ref: dict[str, Any], ev: dict[str, Any]) -> bool:
+        if _overlaps_span(ref, ev):
+            return True
+        return any(_overlaps_span(ref, alt) for alt in (ev.get("alternatives") or ()))
 
     matched_citation_count = sum(
         1 for ref in valid_refs if any(_overlaps(ref, ev) for ev in evidence)

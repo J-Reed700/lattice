@@ -435,3 +435,32 @@ async fn prompt_snapshot_journal_brief() {
     let requests: Vec<_> = model.sent().into_iter().map(|sent| sent.request).collect();
     assert_requests(env!("CARGO_MANIFEST_DIR"), "journal-brief", &requests);
 }
+
+#[tokio::test]
+async fn brief_strips_sourceless_note_handles_without_leaving_orphaned_spaces() {
+    let sourceless = vec![vec![Note {
+        section: Section::Highlights,
+        entries: vec![0],
+        text: "Hull passed 650m test".into(),
+        sources: Vec::new(),
+    }]];
+    let model = ScriptedModel::new().on_request::<WriteBrief>(|sent, _| {
+        let notes = handles(&prompt_of(sent), "n");
+        reply(
+            json!({
+                "brief": format!(
+                    "Hull passed at 650m [{}]. [{}] Next step, verified [{}], is loading [{}]\nDone [{}]",
+                    notes[0], notes[0], notes[0], notes[0], notes[0]
+                )
+            })
+            .to_string(),
+        )
+    });
+    let brief = write_brief(&model, &sourceless, &["Log".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        brief,
+        "Hull passed at 650m. Next step, verified, is loading\nDone"
+    );
+}

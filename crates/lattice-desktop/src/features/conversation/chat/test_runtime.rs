@@ -3,6 +3,7 @@
 //! test did not provide fails the test if it is reached.
 mod no_records;
 
+pub(crate) use self::no_records::EmptyRecords;
 use self::no_records::NoRecords;
 use super::ports::*;
 use crate::features::conversation::mocks::MockConversationService;
@@ -86,26 +87,28 @@ impl EmbeddingPort for FakeEmbedding {
     }
 }
 
+pub(crate) type TurnSourceFactory = Arc<dyn Fn(Arc<TurnNames>) -> TurnSource + Send + Sync>;
+
 #[derive(Clone)]
-pub(in crate::features::conversation) struct FakeRuntime {
+pub(crate) struct FakeRuntime {
     /// The Settings default chat model, named [`default_model`].
-    pub(super) llm: Option<Arc<dyn LLMPort>>,
+    pub(crate) llm: Option<Arc<dyn LLMPort>>,
     /// The other models a chat, a request or the Learning role may name.
     pub(super) models: Vec<(ModelRef, Arc<dyn LLMPort>)>,
     /// The Learning model set in Settings, if any.
     pub(super) learning_model: Option<ModelRef>,
-    pub(super) router_llm: Option<Arc<dyn LLMPort>>,
-    pub(super) utility_llm: Option<Arc<dyn LLMPort>>,
+    pub(crate) router_llm: Option<Arc<dyn LLMPort>>,
+    pub(crate) utility_llm: Option<Arc<dyn LLMPort>>,
     pub(super) embedding: Option<Arc<dyn EmbeddingPort>>,
     pub(super) documents: Option<Arc<dyn lattice_core::application::ports::DocumentRepository>>,
     pub(super) loader_counts: Arc<LoaderCounts>,
-    pub(super) tools: Option<Arc<dyn ChatTools>>,
+    pub(crate) tools: Option<Arc<dyn ChatTools>>,
     pub(super) jobs: Option<Arc<JobRuntime>>,
     /// The library retrieval searches. Without one, a turn that reaches the
     /// vault finds no scope and searches nothing.
     pub(super) vault: Option<TestVault>,
     /// One service for the whole test, so what a turn saves can be read back.
-    pub(super) conversations: Arc<MockConversationService>,
+    pub(crate) conversations: Arc<MockConversationService>,
     /// One registry per test, so a stop press lands on the map the turn
     /// registered with — and never on another test's.
     pub(super) turn_cancellation:
@@ -120,16 +123,19 @@ pub(in crate::features::conversation) struct FakeRuntime {
     /// shrinks another's prompt.
     pub(super) planner_health: Arc<crate::features::conversation::chat::retrieval::PlannerHealth>,
     /// The `answer_thinking` setting the turn reads.
-    pub(super) answer_thinking: bool,
+    pub(crate) answer_thinking: bool,
     /// What a cited page the turn never read is captured with.
-    pub(super) page_reader: Option<Arc<dyn PageReader>>,
+    pub(crate) page_reader: Option<Arc<dyn PageReader>>,
     /// The conversation records, for a test that reads back what was archived
     /// without a library to search.
-    pub(super) records: Option<Arc<dyn ChatRecords>>,
+    pub(crate) records: Option<Arc<dyn ChatRecords>>,
     /// One picture store per test, so what a turn stored, attached and
     /// released can be read back.
     pub(in crate::features::conversation) images: Arc<FakeChatImages>,
-    pub(in crate::features::conversation) names: Arc<KeptNames>,
+    pub(crate) names: Arc<KeptNames>,
+    /// Optional factory producing the turn's side source (e.g. a real
+    /// `ExplorerTurn` bound to a corpus folder) using the turn's `TurnNames`.
+    pub(crate) turn_source_factory: Option<TurnSourceFactory>,
     /// The message `turn_source` fails with, when a test needs a conversation
     /// whose course or folder binding cannot be read.
     pub(in crate::features::conversation) unreadable_binding: Option<&'static str>,
@@ -161,6 +167,7 @@ impl Default for FakeRuntime {
             records: None,
             images: Arc::default(),
             names: Arc::new(KeptNames::new(Arc::new(MemoryNames::new()))),
+            turn_source_factory: None,
             unreadable_binding: None,
         }
     }
@@ -538,6 +545,81 @@ impl ChatModels for FakeRuntime {
     }
 }
 
+struct FakeConversationHistory(Arc<MockConversationService>);
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::ConversationHistoryPort for FakeConversationHistory {
+    async fn get_conversation(
+        &self,
+        id: &str,
+    ) -> Result<Option<lattice_core::domain::conversation::ConversationAggregate>> {
+        use crate::features::conversation::ConversationServiceTrait;
+        self.0.get_conversation(id).await
+    }
+}
+
+struct EmptyConversationContext;
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::conversation_context::ConversationContextPort
+    for EmptyConversationContext
+{
+    async fn space_prompt(&self, _conversation_id: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    async fn linked_sources(
+        &self,
+        _conversation_id: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> Result<Vec<lattice_core::application::ports::conversation_context::LinkedConversationSource>>
+    {
+        Ok(Vec::new())
+    }
+    async fn linked_source_count(&self, _conversation_id: &str) -> Result<usize> {
+        Ok(0)
+    }
+}
+
+struct EmptyDocumentScope;
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::document_scope::DocumentScopePort for EmptyDocumentScope {
+    async fn space_exists(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+    async fn conversation_exists(&self, _id: &str) -> Result<bool> {
+        Ok(true)
+    }
+    async fn assign_documents(&self, _document_ids: &[String], _space_id: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn set_conversation_owner(
+        &self,
+        _document_ids: &[String],
+        _conversation_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    async fn file_documents(
+        &self,
+        _document_ids: &[String],
+        _owner_conversation_id: Option<&str>,
+        _space_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    async fn conversation_owner(&self, _document_id: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    async fn documents_owned_by_conversation(&self, _conversation_id: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+    async fn orphaned_conversation_owned_documents(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+}
+
 #[async_trait::async_trait]
 impl ChatStorage for FakeRuntime {
     fn conversation_service(
@@ -548,18 +630,18 @@ impl ChatStorage for FakeRuntime {
     fn conversation_history(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::ConversationHistoryPort> {
-        unreachable!("{UNUSED}")
+        Arc::new(FakeConversationHistory(self.conversations.clone()))
     }
     fn conversation_context(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::conversation_context::ConversationContextPort>
     {
-        unreachable!("{UNUSED}")
+        Arc::new(EmptyConversationContext)
     }
     fn document_scope(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::document_scope::DocumentScopePort> {
-        unreachable!("{UNUSED}")
+        Arc::new(EmptyDocumentScope)
     }
     fn document_repository(&self) -> Arc<dyn lattice_core::application::ports::DocumentRepository> {
         if let Some(documents) = &self.documents {
@@ -588,7 +670,11 @@ impl ChatStorage for FakeRuntime {
         &self,
     ) -> Arc<dyn lattice_core::application::ports::conversation_memory::ConversationMemoryPort>
     {
-        unreachable!("{UNUSED}")
+        if self.records.is_some() {
+            Arc::new(EmptyRecords)
+        } else {
+            Arc::new(NoRecords)
+        }
     }
     fn chat_images(&self) -> Arc<dyn ChatImagesPort> {
         self.images.clone()
@@ -606,12 +692,15 @@ impl ChatStorage for FakeRuntime {
         &self,
         _conversation_id: &str,
         _focus: &TurnFocus,
-        _names: Arc<TurnNames>,
+        names: Arc<TurnNames>,
     ) -> Result<Option<TurnSource>> {
-        match self.unreadable_binding {
-            Some(message) => Err(AppError::Database(message.to_string())),
-            None => Ok(None),
+        if let Some(message) = self.unreadable_binding {
+            return Err(AppError::Database(message.to_string()));
         }
+        Ok(self
+            .turn_source_factory
+            .as_ref()
+            .map(|factory| factory(names)))
     }
     fn kept_names(&self) -> Arc<KeptNames> {
         self.names.clone()
