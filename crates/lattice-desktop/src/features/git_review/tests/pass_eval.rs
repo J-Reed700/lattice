@@ -24,7 +24,8 @@ use crate::features::git_review::pass::summary::PassSummary;
 use lattice_core::application::contracts::git_review::SideDto;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::git_review::{
-    line_count, text_lines, CommentKind, ComparisonSpec, RevSpec,
+    line_count, text_lines, CommentKind, ComparisonSpec, RevSpec, ReviewLens, ReviewLensKind,
+    ReviewSourceKind,
 };
 use lattice_core::domain::learning::drills::pattern;
 use lattice_core::shared::{AppError, Result};
@@ -68,9 +69,39 @@ struct ChangeSet {
     /// What sort of change it is.
     about: String,
     title: String,
+    /// Optional review source mode (`git`, `document`, `document_comparison`,
+    /// `folder_baseline`, `folder_comparison`); defaults to Git branch review.
+    #[serde(default)]
+    mode: Option<String>,
+    /// Optional review lens kind (`auto`, `general`, `code`, `editorial`,
+    /// `research`, `contract`, `custom`); defaults to `auto`.
+    #[serde(default)]
+    lens: Option<String>,
+    /// Optional custom rubric instructions (required when `lens` is `"custom"`).
+    #[serde(default)]
+    rubric: Option<String>,
     base: Vec<SourceFile>,
     head: Vec<SourceFile>,
     defects: Vec<Defect>,
+}
+
+impl ChangeSet {
+    fn review_lens(&self) -> Result<Option<ReviewLens>> {
+        if self.lens.is_none() && self.rubric.is_none() {
+            return Ok(None);
+        }
+        let kind = match self.lens.as_deref() {
+            Some(raw) => ReviewLensKind::parse(raw)?,
+            None => ReviewLensKind::Auto,
+        };
+        let lens = ReviewLens {
+            kind,
+            name: None,
+            rubric: self.rubric.clone(),
+        };
+        lens.validate()?;
+        Ok(Some(lens))
+    }
 }
 
 fn sets_dir() -> PathBuf {
@@ -90,8 +121,15 @@ fn load_sets() -> Vec<ChangeSet> {
     paths
         .iter()
         .map(|path| {
-            serde_json::from_slice(&std::fs::read(path).unwrap())
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+            let set: ChangeSet = serde_json::from_slice(&std::fs::read(path).unwrap())
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            if let Some(mode) = set.mode.as_deref() {
+                ReviewSourceKind::parse(mode)
+                    .unwrap_or_else(|error| panic!("{}: invalid mode: {error}", path.display()));
+            }
+            set.review_lens()
+                .unwrap_or_else(|error| panic!("{}: invalid lens/rubric: {error}", path.display()));
+            set
         })
         .collect()
 }
@@ -231,7 +269,7 @@ async fn review_set(llm: Arc<dyn LLMPort>, set: &ChangeSet, verify: bool) -> Res
             conversation_id: "eval".to_owned(),
             paths,
             verify,
-            lens: None,
+            lens: set.review_lens()?,
         },
         CancellationToken::new(),
         PassSummary::default(),
@@ -418,6 +456,9 @@ fn set_with(defects: &[(&str, u32, u32, &str)]) -> ChangeSet {
         language: "python".to_owned(),
         about: "a".to_owned(),
         title: "t".to_owned(),
+        mode: None,
+        lens: None,
+        rubric: None,
         base: Vec::new(),
         head: Vec::new(),
         defects: defects
@@ -581,8 +622,25 @@ fn finds_what_was_planted(set: &ChangeSet) -> Arc<FakeModel> {
 
 #[tokio::test]
 async fn the_runner_scores_a_model_that_finds_every_planted_defect_at_full_marks() {
+    let sets = load_sets();
+    let original_defects: usize = sets
+        .iter()
+        .filter(|set| set.mode.is_none())
+        .map(|set| set.defects.len())
+        .sum();
+    assert_eq!(
+        original_defects, 14,
+        "original Git eval sets keep 14 defects"
+    );
+    let expected_defects =
+        u32::try_from(sets.iter().map(|set| set.defects.len()).sum::<usize>()).unwrap();
+    assert!(
+        expected_defects > 14,
+        "expanded eval suite adds defects beyond the original 14"
+    );
+
     let mut results = Vec::new();
-    for set in load_sets() {
+    for set in sets {
         let model = finds_what_was_planted(&set);
         let reviewed = review_set(model, &set, true).await.unwrap();
         results.push((set, reviewed));
@@ -590,10 +648,10 @@ async fn the_runner_scores_a_model_that_finds_every_planted_defect_at_full_marks
 
     let report = report("script", true, &results);
 
-    assert_eq!(report["total"]["defects"], 14);
+    assert_eq!(report["total"]["defects"], expected_defects);
     assert_eq!(report["recall"], 1.0);
     assert_eq!(report["precision"], 1.0);
-    assert_eq!(report["total"]["kind_agrees"], 14);
+    assert_eq!(report["total"]["kind_agrees"], expected_defects);
     assert_eq!(report["clean_sets_with_drafts"], 0);
     assert_eq!(report["model"], "script");
     let languages = report["by_language"].as_array().unwrap();
@@ -612,14 +670,24 @@ async fn a_model_that_adds_a_wrong_comment_for_each_right_one_has_half_the_preci
         .filter(|set| !set.defects.is_empty())
     {
         let defects = set.defects.clone();
+        let line_counts: BTreeMap<String, u32> = set
+            .head
+            .iter()
+            .map(|file| (file.path.clone(), line_count(&file.text)))
+            .collect();
         let model = FakeModel::new(move |ask: &Asked| {
             let shown = files_asked(&ask.question);
             let comments: Vec<String> = defects
                 .iter()
                 .filter(|defect| shown.contains(&defect.path))
                 .flat_map(|defect| {
-                    // The right lines, and a line 30 lines past them, which no file here has.
-                    [defect.start, defect.start.saturating_add(30)].map(|line| {
+                    // The right lines, and a line past the end of the file.
+                    let past_end = line_counts
+                        .get(&defect.path)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_add(5);
+                    [defect.start, past_end].map(|line| {
                         serde_json::json!({
                             "path": defect.path,
                             "start_line": line,

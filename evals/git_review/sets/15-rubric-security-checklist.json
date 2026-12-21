@@ -1,0 +1,39 @@
+{
+  "name": "rubric-security-checklist",
+  "language": "python",
+  "about": "an API handler checked against a custom security audit rubric",
+  "title": "Add user email change endpoint",
+  "mode": "document_comparison",
+  "lens": "custom",
+  "rubric": "Security Audit Checklist:\n1. Every state-changing account action must emit a structured audit_log event with actor_id and target_id.\n2. Error responses and log messages must never include raw PII (email addresses, phone numbers, or tokens).\n3. Do not report style preferences, naming nits, or docstring formatting.",
+  "base": [
+    {
+      "path": "account_api.py",
+      "text": "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef update_display_name(db, audit_log, actor_id, user_id, new_name):\n    if not new_name or len(new_name) > 80:\n        raise ValueError(\"Invalid display name\")\n    db.execute(\"UPDATE users SET display_name = ? WHERE id = ?\", (new_name, user_id))\n    audit_log.record(\"display_name_updated\", actor_id=actor_id, target_id=user_id)\n    return {\"ok\": True}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "account_api.py",
+      "text": "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef update_display_name(db, audit_log, actor_id, user_id, new_name):\n    if not new_name or len(new_name) > 80:\n        raise ValueError(\"Invalid display name\")\n    db.execute(\"UPDATE users SET display_name = ? WHERE id = ?\", (new_name, user_id))\n    audit_log.record(\"display_name_updated\", actor_id=actor_id, target_id=user_id)\n    return {\"ok\": True}\n\n\ndef update_email(db, audit_log, actor_id, user_id, new_email):\n    x = new_email.strip()\n    if \"@\" not in x:\n        logger.warning(\"Rejected email update for user %s with address %s\", user_id, x)\n        raise ValueError(f\"Invalid email address: {x}\")\n    db.execute(\"UPDATE users SET email = ? WHERE id = ?\", (x, user_id))\n    return {\"ok\": True}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "rubric-unredacted-pii-in-error",
+      "pattern": "security.sensitive_data_in_logs",
+      "path": "account_api.py",
+      "start": 17,
+      "end": 18,
+      "kind": "must_fix"
+    },
+    {
+      "id": "rubric-missing-audit-log",
+      "pattern": "security.missing_authorisation",
+      "path": "account_api.py",
+      "start": 19,
+      "end": 20,
+      "kind": "must_fix"
+    }
+  ]
+}

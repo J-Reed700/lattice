@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,7 @@ let launches = 0;
 const expectedTitle = 'Compatibility café 7319';
 const expectedBody = 'Cedar compatibility café 7319. This must survive closing immediately.';
 let collectionId;
+let conversationId;
 const spokenWords = 'The quick brown fox jumps over the lazy dog.';
 // Startup sweeps the library folders for anything its database doesn't know,
 // and a test library's database knows nothing.
@@ -367,6 +368,247 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       assert.equal((await read('empty.txt')).text, '', 'Rejected paths must not poison subsequent reads');
       results.checks.push('explorer-native-boundary');
     });
+    await step('document indexing gate, keyword search cache, and Explorer text search work without an embedding model', async () => {
+      const appDataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(appDataDir.includes(manifest.identifier));
+      const searchRoot = path.join(appDataDir, 'Search café');
+      await mkdir(searchRoot, { recursive: true });
+      const docPath = path.join(searchRoot, 'observatory.md');
+      await writeFile(docPath, '# Observatory\n\nDistinctive token QUARTZ-4821 on line three.\n', 'utf8');
+
+      // Library indexing requires an active embedding model and must refuse cleanly without one.
+      await assert.rejects(
+        () => invoke('plugin:file|index_file', { path: docPath, spaceId: null }),
+        /SERVICE_NOT_AVAILABLE|not ready|not installed|embedding/i,
+        'index_file must fail cleanly when no embedding model is installed',
+      );
+      await assert.rejects(
+        () => invoke('plugin:file|index_file', { path: '../escape.md', spaceId: null }),
+        /Path validation|Invalid|traversal|allowed/i,
+      );
+      assert.deepEqual(await invoke('plugin:file|list_all_documents', { limit: null }), []);
+      assert.equal((await invoke('plugin:file|get_corpus_shape')).total, 0);
+
+      // Keyword search runs pure SQLite FTS5 without loading an embedding model and exercises the query cache.
+      const keywordOptions = { query: 'QUARTZ-4821', limit: 10, filter: null, searchMode: 'keyword' };
+      const firstSearch = await invoke('plugin:search|search_documents', { options: keywordOptions });
+      assert.deepEqual(firstSearch.results, []);
+      assert.equal(firstSearch.fromCache, false);
+      const cachedSearch = await invoke('plugin:search|search_documents', { options: keywordOptions });
+      assert.deepEqual(cachedSearch.results, []);
+      assert.equal(cachedSearch.fromCache, true);
+
+      // Explorer text search scans real files on disk without an embedding model.
+      const resolved = await invoke('plugin:explorer|explorer_resolve_root', { path: searchRoot });
+      const found = await invoke('plugin:explorer|explorer_search', {
+        root: resolved.root, query: 'QUARTZ-4821', regex: false, pathPrefix: null, maxResults: 20,
+      });
+      assert.equal(found.matches.length, 1);
+      assert.equal(found.matches[0].path, 'observatory.md');
+      assert.equal(found.matches[0].line, 3);
+      assert.match(found.matches[0].preview, /QUARTZ-4821/);
+
+      await rm(docPath);
+      const afterDelete = await invoke('plugin:explorer|explorer_search', {
+        root: resolved.root, query: 'QUARTZ-4821', regex: false, pathPrefix: null, maxResults: 20,
+      });
+      assert.deepEqual(afterDelete.matches, []);
+      results.checks.push('document-search-boundary');
+    });
+    await step('folder baseline Review snapshots files, tracks rounds, re-anchors discussions, and deletes cleanly', async () => {
+      const appDataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(appDataDir.includes(manifest.identifier));
+      const reviewRoot = path.join(appDataDir, 'Review baseline café');
+      await mkdir(reviewRoot, { recursive: true });
+      const chapterOne = path.join(reviewRoot, 'chapter-1.md');
+      const chapterTwo = path.join(reviewRoot, 'chapter-2.md');
+      const unchanged = path.join(reviewRoot, 'unchanged.md');
+      const baseChapterOne = 'Opening line\nTarget observatory note\nClosing line\n';
+      await writeFile(chapterOne, baseChapterOne, 'utf8');
+      await writeFile(unchanged, 'Unchanged baseline paragraph\n', 'utf8');
+
+      const defaultFilter = {
+        statuses: null,
+        include: [],
+        exclude: [],
+        pathText: null,
+        languages: null,
+        hideGenerated: false,
+        hideWhitespaceOnly: false,
+        hideViewed: false,
+        withDiscussionsOnly: false,
+        withUnresolvedOnly: false,
+      };
+      const created = await invoke('plugin:git-review|git_review_create', {
+        root: null,
+        comparison: { mode: 'folder_baseline', root: reviewRoot },
+        title: 'Compatibility folder review',
+        lens: null,
+      });
+      assert.equal(created.sourceKind, 'folder_baseline');
+      assert.equal(created.state, 'open');
+      assert.equal(created.latestSequence, 1);
+      assert.equal(created.filesChanged, 2);
+      assert.equal(created.staleness.stale, false);
+
+      const roundOneFiles = await invoke('plugin:git-review|git_review_files', {
+        reviewId: created.id, snapshotId: created.snapshot.id, filter: defaultFilter,
+      });
+      assert.deepEqual(
+        roundOneFiles.files.map(file => [file.path, file.status]),
+        [['chapter-1.md', 'added'], ['unchanged.md', 'added']],
+      );
+
+      const discussion = await invoke('plugin:git-review|git_review_add_discussion', {
+        reviewId: created.id,
+        anchor: {
+          snapshotId: created.snapshot.id,
+          side: 'head',
+          path: 'chapter-1.md',
+          startLine: 2,
+          lineCount: 1,
+        },
+        kind: 'comment',
+        body: 'Clarify observatory opening hours.',
+        suggestion: null,
+      });
+      assert.equal(discussion.anchor.startLine, 2);
+      assert.equal(discussion.anchorStatus, 'current');
+      assert.equal(discussion.comments.length, 1);
+
+      const replied = await invoke('plugin:git-review|git_review_add_comment', {
+        discussionId: discussion.id,
+        kind: 'question',
+        body: 'Is Tuesday still 08:40?',
+        suggestion: null,
+      });
+      assert.equal(replied.comments.length, 2);
+
+      // Refreshing without edits stays on round 1.
+      const unchangedRefresh = await invoke('plugin:git-review|git_review_refresh', { reviewId: created.id });
+      assert.equal(unchangedRefresh.review.latestSequence, 1);
+      assert.equal(unchangedRefresh.moved, 0);
+
+      // Prepend a line to chapter-1.md and add chapter-2.md so round 2 diffs against round 1's baseline.
+      const updatedChapterOne = `Preface line\n${baseChapterOne}`;
+      await writeFile(chapterOne, updatedChapterOne, 'utf8');
+      await writeFile(chapterTwo, 'Second chapter\n', 'utf8');
+
+      const refreshed = await invoke('plugin:git-review|git_review_refresh', { reviewId: created.id });
+      assert.equal(refreshed.review.latestSequence, 2);
+      assert.equal(refreshed.moved, 1);
+      assert.equal(refreshed.outdated, 0);
+      assert.equal(refreshed.fileGone, 0);
+
+      const roundTwoFiles = await invoke('plugin:git-review|git_review_files', {
+        reviewId: created.id, snapshotId: refreshed.review.snapshot.id, filter: defaultFilter,
+      });
+      assert.deepEqual(
+        roundTwoFiles.files.map(file => [file.path, file.status]),
+        [['chapter-1.md', 'modified'], ['chapter-2.md', 'added']],
+      );
+
+      const diff = await invoke('plugin:git-review|git_review_file_diff', {
+        reviewId: created.id,
+        snapshotId: refreshed.review.snapshot.id,
+        path: 'chapter-1.md',
+        options: { whitespace: 'ignoreTrailing', eol: 'normalize' },
+        extended: false,
+      });
+      assert.equal(diff.base?.text, baseChapterOne);
+      assert.equal(diff.head?.text, updatedChapterOne);
+      assert.equal(diff.diff.added, 1);
+      assert.equal(diff.diff.removed, 0);
+
+      const discussions = await invoke('plugin:git-review|git_review_discussions', {
+        reviewId: created.id, path: 'chapter-1.md',
+      });
+      assert.equal(discussions.length, 1);
+      assert.equal(discussions[0].anchor.startLine, 3);
+      assert.equal(discussions[0].anchorStatus, 'moved');
+
+      const listed = await invoke('plugin:git-review|git_review_list', { root: null });
+      assert.ok(listed.some(review => review.id === created.id));
+
+      await invoke('plugin:git-review|git_review_delete', { reviewId: created.id, withConversations: false });
+      const afterDelete = await invoke('plugin:git-review|git_review_list', { root: null });
+      assert.ok(!afterDelete.some(review => review.id === created.id));
+      results.checks.push('folder-baseline-review');
+    });
+    await step('conversation CRUD, SQLite backup verification, JSON export, and archive setup work locally', async () => {
+      const appDataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(appDataDir.includes(manifest.identifier));
+
+      const createdConversation = await invoke('plugin:conversation|create_conversation', {
+        request: { title: 'Compatibility thread café', systemPrompt: 'Answer concisely.' },
+      });
+      conversationId = createdConversation.conversation.id;
+      assert.equal(createdConversation.conversation.title, 'Compatibility thread café');
+
+      const fetched = await invoke('plugin:conversation|get_conversation', {
+        request: { conversationId },
+      });
+      assert.equal(fetched.conversation?.id, conversationId);
+
+      const listedConversations = await invoke('plugin:conversation|list_conversations', {
+        query: { limit: 50, offset: 0 },
+      });
+      assert.ok(listedConversations.conversations.some(conv => conv.id === conversationId));
+
+      await invoke('plugin:conversation|rename_conversation', {
+        request: { conversationId, newTitle: 'Renamed compatibility thread' },
+      });
+      const renamed = await invoke('plugin:conversation|get_conversation', {
+        request: { conversationId },
+      });
+      assert.equal(renamed.conversation?.title, 'Renamed compatibility thread');
+
+      // Real SQLite VACUUM INTO backup inside the isolated app data directory, verified via read-only list_backups.
+      const backup = await invoke('plugin:backup|plugin_create_backup', {
+        request: { backupPath: null },
+      });
+      assert.ok(backup.backupPath.endsWith('.db'), `Expected .db backup path, got ${backup.backupPath}`);
+      assert.ok(backup.size > 0, 'Created SQLite backup must be non-empty');
+      const backups = await invoke('plugin:backup|plugin_list_backups');
+      const listedBackup = backups.backups.find(entry => entry.name === path.basename(backup.backupPath));
+      assert.ok(listedBackup, 'Created SQLite backup must be readable and listed by plugin_list_backups');
+      assert.equal(listedBackup.size, backup.size);
+      assert.ok(listedBackup.version.length > 0);
+      await assert.rejects(
+        () => invoke('plugin:backup|plugin_create_backup', {
+          request: { backupPath: path.join(appDataDir, 'escaped-backup.db') },
+        }),
+        /outside allowed directory|Permission|Invalid/i,
+      );
+
+      // JSON export stays confined to the isolated exports directory and includes the renamed conversation.
+      const exported = await invoke('plugin:backup|plugin_export_json', {
+        request: { outputPath: null, pretty: true },
+      });
+      assert.ok(exported.count >= 1, 'JSON export must include the created conversation');
+      const exportedJson = JSON.parse(await readFile(path.join(exported.outputDir, 'lattice-export.json'), 'utf8'));
+      assert.ok(
+        exportedJson.conversations.some(conv => conv.id === conversationId && conv.title === 'Renamed compatibility thread'),
+        'Exported JSON must contain the renamed conversation',
+      );
+      await assert.rejects(
+        () => invoke('plugin:backup|plugin_export_json', {
+          request: { outputPath: path.join(appDataDir, 'escaped-export'), pretty: false },
+        }),
+        /Exports can only be written|Invalid|confine|outside/i,
+      );
+
+      // Off-device encrypted archive status & in-memory BIP-39 setup generation (never touches OS keyring).
+      const archiveStatus = await invoke('plugin:backup|plugin_get_archive_status');
+      assert.equal(archiveStatus.configured, false);
+      assert.equal(archiveStatus.destination, null);
+      assert.deepEqual(archiveStatus.archives, []);
+      const archiveSetup = await invoke('plugin:backup|plugin_begin_archive_setup');
+      assert.equal(archiveSetup.recoveryWords.length, 24);
+      assert.equal(archiveSetup.confirmIndices.length, 3);
+      assert.ok(archiveSetup.confirmIndices.every(index => Number.isInteger(index) && index >= 0 && index < 24));
+      results.checks.push('conversation-and-backup');
+    });
     await step('journal UI works at the minimum supported window size', async () => {
       await browser.setWindowSize(800, 600);
       const journal = await browser.$('button[aria-label="Journal"]');
@@ -422,6 +664,24 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       await invoke('plugin:file|delete_custom_collection', { collectionId });
       assert.ok(!(await invoke('plugin:file|list_custom_collections')).some(collection => collection.id === collectionId));
       results.checks.push('collection-persistence');
+      const persistedConversations = await invoke('plugin:conversation|list_conversations', {
+        query: { limit: 50, offset: 0 },
+      });
+      assert.equal(
+        persistedConversations.conversations.find(conv => conv.id === conversationId)?.title,
+        'Renamed compatibility thread',
+        'Conversations must survive a complete native restart',
+      );
+      await invoke('plugin:conversation|delete_conversation', { request: { conversationId } });
+      assert.equal(
+        (await invoke('plugin:conversation|get_conversation', { request: { conversationId } })).conversation,
+        null,
+      );
+      assert.ok(
+        !(await invoke('plugin:conversation|list_conversations', { query: { limit: 50, offset: 0 } }))
+          .conversations.some(conv => conv.id === conversationId),
+      );
+      results.checks.push('conversation-persistence');
       const { notes } = await invoke('plugin:dailynotes|list_workspace_notes', { request: { journalId: null } });
       const note = notes.find(note => note.title === expectedTitle);
       assert.ok(note, 'Focused page title was not saved during shutdown');
@@ -472,8 +732,9 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
     });
     assert.deepEqual([...results.checks].sort(), [
       'onboarding', 'learning-studio-native-commands', 'content-edit-native-commands', 'learning-runtime-bundle',
-      'native-file-access', 'explorer-native-boundary', 'minimum-window-journal', 'native-close',
-      'collection-persistence', 'resource-churn', 'restart-persistence',
+      'native-file-access', 'explorer-native-boundary', 'document-search-boundary', 'folder-baseline-review',
+      'conversation-and-backup', 'minimum-window-journal', 'native-close', 'collection-persistence',
+      'conversation-persistence', 'resource-churn', 'restart-persistence',
     ].sort());
     results.passed = true;
   } catch (error) {
