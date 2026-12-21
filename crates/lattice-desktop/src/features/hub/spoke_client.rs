@@ -23,7 +23,9 @@ use reqwest::{redirect, Client, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
@@ -32,10 +34,14 @@ use zeroize::Zeroizing;
 /// TCP/TLS connect timeout applied to spoke-to-hub requests (fails fast when
 /// the hub host is unreachable or firewalled).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Per-chunk idle read timeout for streaming blob uploads and downloads.
+/// Per-chunk idle timeout for streaming blob uploads and downloads.
 ///
-/// Resets whenever bytes arrive so multi-gigabyte streaming transfers never hit
-/// an arbitrary total-duration ceiling while stalled sockets still abort cleanly.
+/// For `GET` downloads this is enforced by `reqwest`'s `read_timeout` (which
+/// resets on every received response chunk). For streaming `PUT` uploads
+/// (`reqwest`'s `read_timeout` does NOT reset while transmitting the request
+/// body), a dedicated client without `read_timeout` is paired with an explicit
+/// chunk-progress watchdog so multi-gigabyte uploads never hit a total-duration
+/// ceiling while stalled sockets still abort cleanly.
 const IDLE_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
 /// Total request timeout applied strictly to small non-streaming metadata
 /// calls (`HEAD`, `POST /mcp`, `GET /v1/sync/documents`, `GET /v1/sync/memories`)
@@ -115,6 +121,17 @@ pub struct SpokeRememberOutcome {
     pub queue_reason: Option<String>,
 }
 
+/// Outcome of withdrawing a pending proposal via `DELETE /v1/proposals/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokeWithdrawOutcome {
+    /// Proposal state after the call (`"rejected"` or `"accepted"`).
+    pub state: String,
+    /// `true` when this call transitioned a `pending` proposal to `rejected`.
+    pub withdrawn: bool,
+    /// Resulting hub memory ID when the proposal had already been accepted.
+    pub memory_id: Option<String>,
+}
+
 /// Effective caller scope reported by `GET /v1/sync/memories` for spoke-side
 /// scope-revocation pruning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +174,12 @@ fn is_loopback_host(host: &str) -> bool {
 pub struct SpokeHttpClient {
     base_url: Url,
     token: Zeroizing<String>,
+    /// Client with per-chunk `read_timeout` for metadata calls and `GET` blob downloads.
     http: Client,
+    /// Client without `read_timeout` strictly for streaming `PUT` blob uploads
+    /// guarded by an explicit chunk-progress stall watchdog.
+    upload_http: Client,
+    upload_idle_timeout: Duration,
 }
 
 impl SpokeHttpClient {
@@ -224,11 +246,25 @@ impl SpokeHttpClient {
             .build()
             .map_err(|err| SpokeError::Transport(err.to_string()))?;
 
+        let upload_http = Client::builder()
+            .redirect(redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| SpokeError::Transport(err.to_string()))?;
+
         Ok(Self {
             base_url: hub_url,
             token: bearer_token,
             http,
+            upload_http,
+            upload_idle_timeout: IDLE_STREAM_TIMEOUT,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_upload_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.upload_idle_timeout = timeout;
+        self
     }
 
     /// Resolves `suffix` relative to `base_url`'s path, preserving any
@@ -313,28 +349,59 @@ impl SpokeHttpClient {
             .metadata()
             .await
             .map_err(|err| SpokeError::Io(format!("failed to stat {}: {err}", path.display())))?;
-        let stream = try_unfold(file, |mut file| async move {
-            let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
-            let read_len = file.read(&mut buf).await?;
-            if read_len == 0 {
-                Ok::<Option<(Vec<u8>, tokio::fs::File)>, std::io::Error>(None)
-            } else {
-                buf.truncate(read_len);
-                Ok(Some((buf, file)))
-            }
-        });
+        let started = Instant::now();
+        let last_progress_ms = Arc::new(AtomicU64::new(0));
+        let stream_progress = Arc::clone(&last_progress_ms);
+        let stream = try_unfold(
+            (file, stream_progress),
+            move |(mut file, progress)| async move {
+                let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
+                let read_len = file.read(&mut buf).await?;
+                let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                progress.store(now_ms, Ordering::Release);
+                if read_len == 0 {
+                    Ok::<Option<(Vec<u8>, (tokio::fs::File, Arc<AtomicU64>))>, std::io::Error>(None)
+                } else {
+                    buf.truncate(read_len);
+                    Ok(Some((buf, (file, progress))))
+                }
+            },
+        );
         let body = reqwest::Body::wrap_stream(stream);
+        let idle_timeout = self.upload_idle_timeout;
+        let watchdog_progress = Arc::clone(&last_progress_ms);
+        let watchdog = async move {
+            loop {
+                let last_ms = watchdog_progress.load(Ordering::Acquire);
+                let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let elapsed = Duration::from_millis(now_ms.saturating_sub(last_ms));
+                if elapsed >= idle_timeout {
+                    return;
+                }
+                tokio::time::sleep(idle_timeout.saturating_sub(elapsed)).await;
+            }
+        };
 
-        let resp = self
-            .http
+        let send_fut = self
+            .upload_http
             .put(url)
             .header(auth_header_name(), auth)
             .header(CONTENT_TYPE, "application/octet-stream")
             .header(reqwest::header::CONTENT_LENGTH, metadata.len())
             .body(body)
-            .send()
-            .await
-            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+            .send();
+
+        let resp = tokio::select! {
+            result = send_fut => {
+                result.map_err(|err| SpokeError::Transport(err.without_url().to_string()))?
+            }
+            () = watchdog => {
+                return Err(SpokeError::Transport(format!(
+                    "blob upload stalled (no progress for {}ms)",
+                    idle_timeout.as_millis()
+                )));
+            }
+        };
 
         match resp.status() {
             StatusCode::OK | StatusCode::CREATED => Ok(()),
@@ -578,6 +645,65 @@ impl SpokeHttpClient {
         parse_proposal_outcome("revise", &structured)
     }
 
+    /// Withdraws a caller-owned pending proposal (`DELETE /v1/proposals/{id}`),
+    /// returning its post-call state (and `memory_id` if already accepted).
+    pub async fn withdraw_proposal(
+        &self,
+        proposal_id: &str,
+    ) -> Result<SpokeWithdrawOutcome, SpokeError> {
+        let url = self.endpoint(&format!("/v1/proposals/{proposal_id}"))?;
+        let auth = build_auth_header(&self.token)?;
+        let resp = self
+            .http
+            .delete(url)
+            .header(auth_header_name(), auth)
+            .timeout(METADATA_REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
+            StatusCode::FORBIDDEN => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::Forbidden(body));
+            }
+            status => {
+                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                return Err(SpokeError::HttpStatus {
+                    status: status.as_u16(),
+                    body,
+                });
+            }
+        }
+
+        let raw_bytes = read_bounded_bytes(resp, MAX_RESPONSE_BYTES).await?;
+        let payload: Value = serde_json::from_slice(&raw_bytes).map_err(|err| {
+            SpokeError::Protocol(format!("invalid proposal withdraw JSON: {err}"))
+        })?;
+        let state = payload
+            .get("state")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| SpokeError::Protocol("withdraw response missing state".into()))?
+            .to_owned();
+        let withdrawn = payload
+            .get("withdrawn")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let memory_id = payload
+            .get("memoryId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        Ok(SpokeWithdrawOutcome {
+            state,
+            withdrawn,
+            memory_id,
+        })
+    }
+
     /// Executes the full deduplicated spoke uplink sequence:
     /// `HEAD` → conditional streaming `PUT` → `import`.
     pub async fn uplink_file(
@@ -660,17 +786,16 @@ impl SpokeHttpClient {
                 MAX_MANIFEST_RESPONSE_BYTES,
             )
             .await?;
-        let (hub_instance_id, items_arr, next_cursor, watermark) =
-            extract_envelope_fields(&payload, "manifest")?;
-        let mut items = Vec::with_capacity(items_arr.len());
-        for entry in items_arr {
-            items.push(parse_manifest_doc(entry, &hub_instance_id)?);
+        let envelope = extract_envelope_fields(&payload, "manifest")?;
+        let mut items = Vec::with_capacity(envelope.items.len());
+        for entry in envelope.items {
+            items.push(parse_manifest_doc(entry, &envelope.hub_instance_id)?);
         }
         Ok(RemoteManifestPage {
-            hub_instance_id,
+            hub_instance_id: envelope.hub_instance_id,
             items,
-            next_cursor,
-            watermark,
+            next_cursor: envelope.next_cursor,
+            watermark: envelope.watermark,
         })
     }
 
@@ -790,27 +915,33 @@ impl SpokeHttpClient {
                 MAX_MEMORY_SYNC_RESPONSE_BYTES,
             )
             .await?;
-        let (hub_instance_id, items_arr, next_cursor, watermark) =
-            extract_envelope_fields(&payload, "memory sync")?;
+        let envelope = extract_envelope_fields(&payload, "memory sync")?;
         let scope_summary = parse_scope_summary(&payload)?;
-        let mut items = Vec::with_capacity(items_arr.len());
-        for entry in items_arr {
+        let mut items = Vec::with_capacity(envelope.items.len());
+        for entry in envelope.items {
             items.push(parse_remote_memory_sync_entry(entry)?);
         }
         Ok(RemoteMemorySyncPage {
-            hub_instance_id,
+            hub_instance_id: envelope.hub_instance_id,
             items,
-            next_cursor,
-            watermark,
+            next_cursor: envelope.next_cursor,
+            watermark: envelope.watermark,
             scope_summary,
         })
     }
 }
 
+struct SyncEnvelope<'a> {
+    hub_instance_id: String,
+    items: &'a [Value],
+    next_cursor: Option<String>,
+    watermark: Option<String>,
+}
+
 fn extract_envelope_fields<'a>(
     payload: &'a Value,
     label: &str,
-) -> Result<(String, &'a [Value], Option<String>, Option<String>), SpokeError> {
+) -> Result<SyncEnvelope<'a>, SpokeError> {
     let hub_instance_id = payload
         .get("hubInstanceId")
         .and_then(Value::as_str)
@@ -832,7 +963,12 @@ fn extract_envelope_fields<'a>(
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .ok_or_else(|| SpokeError::Protocol(format!("{label} missing items array")))?;
-    Ok((hub_instance_id, items, next_cursor, watermark))
+    Ok(SyncEnvelope {
+        hub_instance_id,
+        items,
+        next_cursor,
+        watermark,
+    })
 }
 
 fn encode_evidence(evidence: &[lattice_hub::domain::EvidenceRef]) -> Value {

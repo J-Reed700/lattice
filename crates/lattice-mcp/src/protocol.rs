@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lattice_hub::domain::{
@@ -34,7 +34,7 @@ use crate::schema::{
     TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
-use crate::sync::{handle_sync_documents, handle_sync_memories};
+use crate::sync::{handle_proposal_withdraw, handle_sync_documents, handle_sync_memories};
 use crate::version::{self, ProtocolVersion};
 
 /// Server identifier advertised in `initialize`.
@@ -104,6 +104,7 @@ pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy
         )
         .route("/v1/sync/documents", get(handle_sync_documents))
         .route("/v1/sync/memories", get(handle_sync_memories))
+        .route("/v1/proposals/{id}", delete(handle_proposal_withdraw))
         .layer(middleware::from_fn_with_state(auth, require_auth));
 
     Router::new()

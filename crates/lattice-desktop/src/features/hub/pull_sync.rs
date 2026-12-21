@@ -19,7 +19,9 @@ use crate::features::hub::repository::pull_sync_store::{
     self, CommitPulledDocumentParams, PullSyncState, RemoteManifestDoc,
 };
 use crate::features::hub::repository::spoke_store;
-use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
+use crate::features::hub::spoke_client::{
+    RemoteMemorySyncScopeSummary, SpokeError, SpokeHttpClient,
+};
 use crate::features::hub::uplink::SpokeTokenProvider;
 use crate::infrastructure::storage::file_intents::{FileIntents, FileStore, IntentKind};
 use async_trait::async_trait;
@@ -34,6 +36,7 @@ use lattice_hub::domain::{
     DEFAULT_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -132,108 +135,171 @@ impl HubPullSyncService {
         disconnect_on_complete: bool,
     ) -> HubResult<PullSyncState> {
         let mut hub_instance_id = state.hub_instance_id.clone();
+        let started_with_cursors = state.doc_cursor.is_some() || state.memory_cursor.is_some();
+        let mut scope_restarted = false;
 
-        // Phase 1: document manifest + conditional blob downloads.
-        while !state.docs_complete {
-            let page = client
-                .fetch_manifest_page(state.doc_cursor.as_deref(), DEFAULT_MANIFEST_LIMIT)
-                .await
-                .map_err(map_spoke_to_hub_err)?;
+        loop {
+            // Phase 1: document manifest + conditional blob downloads.
+            while !state.docs_complete {
+                let page = client
+                    .fetch_manifest_page(state.doc_cursor.as_deref(), DEFAULT_MANIFEST_LIMIT)
+                    .await
+                    .map_err(map_spoke_to_hub_err)?;
 
-            pull_sync_store::record_hub_instance_id(&self.database, &page.hub_instance_id).await?;
-            if let Some(ref prev) = hub_instance_id {
-                if prev != &page.hub_instance_id {
+                if let Some(ref next) = page.next_cursor {
+                    if state.doc_cursor.as_deref() == Some(next.as_str()) {
+                        return Err(HubError::InvalidQuery(
+                            "hub document manifest pagination did not advance cursor".into(),
+                        ));
+                    }
+                }
+
+                pull_sync_store::record_hub_instance_id(&self.database, &page.hub_instance_id)
+                    .await?;
+                if let Some(ref prev) = hub_instance_id {
+                    if prev != &page.hub_instance_id {
+                        return Err(HubError::InvalidQuery(format!(
+                            "hub instance identity changed mid-sync (expected {prev}, got {})",
+                            page.hub_instance_id
+                        )));
+                    }
+                } else {
+                    hub_instance_id = Some(page.hub_instance_id.clone());
+                }
+
+                let mut synced_delta: u64 = 0;
+                let mut deduped_delta: u64 = 0;
+                for doc in page.items {
+                    if self.reconcile_document(client, doc).await? {
+                        synced_delta = synced_delta.saturating_add(1);
+                    } else {
+                        deduped_delta = deduped_delta.saturating_add(1);
+                    }
+                }
+
+                let complete = page.next_cursor.is_none();
+                let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
+                pull_sync_store::save_doc_progress(
+                    &self.database,
+                    cursor_to_save,
+                    complete,
+                    synced_delta,
+                    deduped_delta,
+                )
+                .await?;
+
+                if let Some(next) = cursor_to_save {
+                    state.doc_cursor = Some(next.to_owned());
+                }
+                state.docs_complete = complete;
+            }
+
+            // Guarantee we have the hub's stable identity before keying `hub_pulled_memories`.
+            let resolved_instance_id = match hub_instance_id.clone() {
+                Some(id) => id,
+                None => {
+                    let probe = client
+                        .fetch_manifest_page(None, 1)
+                        .await
+                        .map_err(map_spoke_to_hub_err)?;
+                    pull_sync_store::record_hub_instance_id(&self.database, &probe.hub_instance_id)
+                        .await?;
+                    hub_instance_id = Some(probe.hub_instance_id.clone());
+                    probe.hub_instance_id
+                }
+            };
+
+            // Phase 2: tombstone-capable memory sync feed (`GET /v1/sync/memories`).
+            // Ledger updates (including explicit `forgotten`/`resolved`/`superseded`
+            // tombstones and reactivations) commit atomically with `memory_cursor`.
+            let mut last_scope_summary = None;
+            while !state.memories_complete {
+                let page = client
+                    .fetch_memory_sync_page(
+                        state.memory_cursor.as_deref(),
+                        DEFAULT_MEMORY_SYNC_LIMIT,
+                    )
+                    .await
+                    .map_err(map_spoke_to_hub_err)?;
+                if page.hub_instance_id != resolved_instance_id {
                     return Err(HubError::InvalidQuery(format!(
-                        "hub instance identity changed mid-sync (expected {prev}, got {})",
+                        "hub instance identity changed during memory sync (expected {resolved_instance_id}, got {})",
                         page.hub_instance_id
                     )));
                 }
-            } else {
-                hub_instance_id = Some(page.hub_instance_id.clone());
+                if let Some(ref next) = page.next_cursor {
+                    if state.memory_cursor.as_deref() == Some(next.as_str()) {
+                        return Err(HubError::InvalidQuery(
+                            "hub memory sync pagination did not advance cursor".into(),
+                        ));
+                    }
+                }
+                let complete = page.next_cursor.is_none();
+                let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
+
+                pull_sync_store::reconcile_memory_page(
+                    &self.database,
+                    &resolved_instance_id,
+                    &page.items,
+                    cursor_to_save,
+                    complete,
+                )
+                .await?;
+
+                if let Some(next) = cursor_to_save {
+                    state.memory_cursor = Some(next.to_owned());
+                }
+                last_scope_summary = Some(page.scope_summary);
+                state.memories_complete = complete;
             }
 
-            let mut synced_delta: u64 = 0;
-            let mut deduped_delta: u64 = 0;
-            for doc in page.items {
-                if self.reconcile_document(client, doc).await? {
-                    synced_delta = synced_delta.saturating_add(1);
-                } else {
-                    deduped_delta = deduped_delta.saturating_add(1);
+            // If a resumed pass already finished Phase 2 earlier, probe one page
+            // to obtain the latest `scope_summary` so scope changes and
+            // revocations are never skipped on resume.
+            let scope_summary = match last_scope_summary {
+                Some(summary) => summary,
+                None => {
+                    let probe = client
+                        .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
+                        .await
+                        .map_err(map_spoke_to_hub_err)?;
+                    if probe.hub_instance_id != resolved_instance_id {
+                        return Err(HubError::InvalidQuery(format!(
+                            "hub instance identity changed during scope check (expected {resolved_instance_id}, got {})",
+                            probe.hub_instance_id
+                        )));
+                    }
+                    probe.scope_summary
+                }
+            };
+
+            let current_fp = compute_scope_fingerprint(&scope_summary);
+            if state.last_scope_fingerprint.as_deref() != Some(current_fp.as_str()) {
+                let should_reset = started_with_cursors && !scope_restarted;
+                pull_sync_store::update_scope_fingerprint_and_maybe_reset(
+                    &self.database,
+                    &current_fp,
+                    should_reset,
+                )
+                .await?;
+                state.last_scope_fingerprint = Some(current_fp);
+                if should_reset {
+                    scope_restarted = true;
+                    state.doc_cursor = None;
+                    state.docs_complete = false;
+                    state.memory_cursor = None;
+                    state.memories_complete = false;
+                    continue;
                 }
             }
 
-            let complete = page.next_cursor.is_none();
-            let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
-            pull_sync_store::save_doc_progress(
-                &self.database,
-                cursor_to_save,
-                complete,
-                synced_delta,
-                deduped_delta,
-            )
-            .await?;
-
-            if let Some(next) = cursor_to_save {
-                state.doc_cursor = Some(next.to_owned());
-            }
-            state.docs_complete = complete;
-        }
-
-        // Guarantee we have the hub's stable identity before keying `hub_pulled_memories`.
-        let resolved_instance_id = match hub_instance_id {
-            Some(id) => id,
-            None => {
-                let probe = client
-                    .fetch_manifest_page(None, 1)
-                    .await
-                    .map_err(map_spoke_to_hub_err)?;
-                pull_sync_store::record_hub_instance_id(&self.database, &probe.hub_instance_id)
-                    .await?;
-                probe.hub_instance_id
-            }
-        };
-
-        // Phase 2: tombstone-capable memory sync feed (`GET /v1/sync/memories`).
-        // Ledger updates (including explicit `forgotten`/`resolved`/`superseded`
-        // tombstones and reactivations) commit atomically with `memory_cursor`.
-        let mut last_scope_summary = None;
-        while !state.memories_complete {
-            let page = client
-                .fetch_memory_sync_page(state.memory_cursor.as_deref(), DEFAULT_MEMORY_SYNC_LIMIT)
-                .await
-                .map_err(map_spoke_to_hub_err)?;
-            if page.hub_instance_id != resolved_instance_id {
-                return Err(HubError::InvalidQuery(format!(
-                    "hub instance identity changed during memory sync (expected {resolved_instance_id}, got {})",
-                    page.hub_instance_id
-                )));
-            }
-            let complete = page.next_cursor.is_none();
-            let cursor_to_save = page.next_cursor.as_deref().or(page.watermark.as_deref());
-
-            pull_sync_store::reconcile_memory_page(
-                &self.database,
-                &resolved_instance_id,
-                &page.items,
-                cursor_to_save,
-                complete,
-            )
-            .await?;
-
-            if let Some(next) = cursor_to_save {
-                state.memory_cursor = Some(next.to_owned());
-            }
-            last_scope_summary = Some(page.scope_summary);
-            state.memories_complete = complete;
-        }
-
-        if let Some(ref scope_summary) = last_scope_summary {
             pull_sync_store::reconcile_scope_revocations(
                 &self.database,
                 &resolved_instance_id,
-                scope_summary,
+                &scope_summary,
             )
             .await?;
+            break;
         }
 
         // Phase 3: atomic completion + optional safe disconnect.
@@ -431,6 +497,30 @@ fn map_spoke_to_hub_err(err: SpokeError) -> HubError {
         }
         other => HubError::Internal(other.to_string()),
     }
+}
+
+/// Deterministic SHA-256 fingerprint of the caller's visible memory/vault scope
+/// so any grant expansion, personal-memory toggle, sensitivity lowering, or
+/// vault re-grant automatically triggers a full cursor reset.
+fn compute_scope_fingerprint(summary: &RemoteMemorySyncScopeSummary) -> String {
+    let mut vaults: Vec<&str> = summary
+        .accessible_vaults
+        .iter()
+        .map(String::as_str)
+        .collect();
+    vaults.sort_unstable();
+    vaults.dedup();
+    let mut hasher = Sha256::new();
+    hasher.update(if summary.include_personal_memory {
+        b"1\0"
+    } else {
+        b"0\0"
+    });
+    for vault in vaults {
+        hasher.update(vault.as_bytes());
+        hasher.update(b"\0");
+    }
+    hex::encode(hasher.finalize())
 }
 
 /// Removes temporary `.part` download files on completion, error, or cancellation.

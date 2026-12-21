@@ -178,6 +178,19 @@ pub trait ProvenanceLookup: Send + Sync {
 pub trait ReviewQueue: Send + Sync {
     /// Persists `proposal` idempotently on `(client_id, operation_id)`.
     async fn enqueue(&self, proposal: Proposal) -> HubResult<QueueReceipt>;
+
+    /// Atomically withdraws a caller-owned `pending` proposal (`WHERE id = ?
+    /// AND client_id = ?`).
+    ///
+    /// Returns [`crate::domain::HubError::NotFound`] identically for missing
+    /// proposals and proposals owned by other clients (zero existence oracle).
+    async fn withdraw(
+        &self,
+        _client: &ClientId,
+        _proposal_id: &ProposalId,
+    ) -> HubResult<crate::domain::WithdrawReceipt> {
+        Err(crate::domain::HubError::FeatureDisabled)
+    }
 }
 
 /// Applies auto-accepted space-scoped memory additions directly to the ledger.

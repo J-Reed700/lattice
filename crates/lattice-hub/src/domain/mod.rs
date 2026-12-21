@@ -30,8 +30,8 @@ pub use ingest::{
 pub use proposal::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, ParseProposalStateError, Proposal,
     ProposalDisposition, ProposalPayload, ProposalReceipt, ProposalState, ProposalValidationError,
-    ProposeRequest, QueueReason, QueueReceipt, ReviseRequest, RevisionAction, MAX_EVIDENCE_REFS,
-    MAX_MEMORY_STATEMENT_BYTES, MAX_REVISION_REASON_BYTES,
+    ProposeRequest, QueueReason, QueueReceipt, ReviseRequest, RevisionAction, WithdrawReceipt,
+    MAX_EVIDENCE_REFS, MAX_MEMORY_STATEMENT_BYTES, MAX_REVISION_REASON_BYTES,
 };
 pub use records::{
     Cursor, Degradation, DocumentRef, EvidenceRef, FactKind, FactScope, InvalidCursorError,
@@ -41,7 +41,7 @@ pub use records::{
     MAX_RECALL_LIMIT, MAX_SEARCH_LIMIT,
 };
 pub use sync::{
-    BlobDescriptor, ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncPage, MemorySyncQuery,
+    ManifestEntry, ManifestQuery, MemorySyncEntry, MemorySyncPage, MemorySyncQuery,
     MemorySyncScopeSummary, MemorySyncStatus, ParseMemorySyncStatusError, VaultSummary,
     DEFAULT_MANIFEST_LIMIT, DEFAULT_MEMORY_SYNC_LIMIT, MAX_MANIFEST_LIMIT, MAX_MEMORY_SYNC_LIMIT,
 };

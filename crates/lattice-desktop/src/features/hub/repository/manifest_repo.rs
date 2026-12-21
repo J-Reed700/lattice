@@ -25,8 +25,12 @@ use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-/// Lists a deterministic `(created_at, id)` keyset page of readable documents
+/// Lists a deterministic `(updated_at, id)` keyset page of readable documents
 /// strictly inside `scope`, inside **one** SQLite read transaction.
+///
+/// Ordering by `updated_at` (which advances when an older document is added to
+/// a granted vault via `trg_hub_doc_space_touch_updated_at`) ensures incremental
+/// spoke sync picks up newly linked documents without missing older rows.
 pub async fn list_manifest_page(
     db: &Database,
     query: &ManifestQuery,
@@ -50,18 +54,18 @@ pub async fn list_manifest_page(
     push_document_scope(&mut qb, "d", scope, default_sensitivity)?;
 
     if let Some(ref cursor) = query.cursor {
-        let (after_created_at, after_id) = decode_manifest_cursor(cursor)?;
-        qb.push(" AND (d.created_at > ");
-        qb.push_bind(after_created_at.clone());
-        qb.push(" OR (d.created_at = ");
-        qb.push_bind(after_created_at);
+        let (after_updated_at, after_id) = decode_manifest_cursor(cursor)?;
+        qb.push(" AND (d.updated_at > ");
+        qb.push_bind(after_updated_at.clone());
+        qb.push(" OR (d.updated_at = ");
+        qb.push_bind(after_updated_at);
         qb.push(" AND d.id > ");
         qb.push_bind(after_id);
         qb.push("))");
     }
 
     let fetch = query.limit.saturating_add(1) as i64;
-    qb.push(" ORDER BY d.created_at ASC, d.id ASC LIMIT ");
+    qb.push(" ORDER BY d.updated_at ASC, d.id ASC LIMIT ");
     qb.push_bind(fetch);
 
     let mut read = db
@@ -93,7 +97,7 @@ pub async fn list_manifest_page(
         let checksum_raw: String = row.get("checksum");
         let created_raw: String = row.get("created_at");
         let updated_raw: String = row.get("updated_at");
-        last_key = Some((created_raw.clone(), doc_id.clone()));
+        last_key = Some((updated_raw.clone(), doc_id.clone()));
 
         let Ok(sha256) = ContentDigest::from_str(&checksum_raw) else {
             // Skip rows with non-hex legacy checksums without aborting the page.

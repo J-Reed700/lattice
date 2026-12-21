@@ -1,0 +1,1155 @@
+//! Round-3 regression tests for upload stall watchdog, scope-change cursor
+//! reset, locally authored `spoke_forwarded` ownership protection,
+//! pending-proposal withdrawal/revision, resolved-copy hub forgets, forward-
+//! compatible sync parsing, and non-creating admin DB opens.
+
+use crate::features::hub::audit_log::BatchedAuditLog;
+use crate::features::hub::blob_reader::CasBlobReader;
+use crate::features::hub::manifest_adapter::SqlDocumentManifest;
+use crate::features::hub::memory_forwarding::{
+    HubMemoryForwardJobHandler, HUB_MEMORY_FORWARD_JOB_KIND,
+};
+use crate::features::hub::memory_recall::HubMemoryRecall;
+use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
+use crate::features::hub::memory_writer::SqlMemoryWriter;
+use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
+use crate::features::hub::pull_sync::HubPullSyncService;
+use crate::features::hub::repository::{grant_store, proposal_store, pull_sync_store, spoke_store};
+use crate::features::hub::review_queue::SqlReviewQueue;
+use crate::features::hub::scope::encode_vault_selector;
+use crate::features::hub::source_reader::HubSourceReader;
+use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
+use crate::features::hub::spoke_trigger::JobRuntimeSpokeTrigger;
+use crate::features::hub::uplink::SpokeTokenProvider;
+use crate::infrastructure::persistence::memory_ledger::{self, CorrectParams};
+use crate::infrastructure::setup::database::open_existing_database_no_migrate;
+use crate::infrastructure::storage::ContentAddressedStorage;
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::http::StatusCode;
+use axum::routing::put;
+use axum::Router;
+use futures::StreamExt;
+use lattice_core::application::ports::{
+    ContentAddressedStoragePort, HubSpokeTriggerPort, MemoryRevisionForwardKind,
+};
+use lattice_core::shared::persistence::Database;
+use lattice_core::shared::runtime::jobs::JobRuntime;
+use lattice_core::shared::testing::sqlite::migrated_in_memory;
+use lattice_hub::domain::{
+    Capability, CapabilitySet, ContentDigest, Grant, GrantableSensitivity, HubResult, InstanceId,
+    Passage, PassageQuery, SearchPage, Sensitivity, VaultId, VaultSelector,
+};
+use lattice_hub::policy::EffectiveScope;
+use lattice_hub::ports::{
+    AuditLog, BlobReader, DocumentManifest, MemorySyncFeed, MemoryWriter, PassageSearch,
+    ProvenanceLookup, ReviewQueue,
+};
+use lattice_hub::{Hub, MemoryWritePorts, ReadPorts, SyncPorts};
+use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+use url::Url;
+use zeroize::Zeroizing;
+
+struct EmptyPassageSearch;
+
+#[async_trait]
+impl PassageSearch for EmptyPassageSearch {
+    async fn search(
+        &self,
+        _q: &PassageQuery,
+        _scope: &EffectiveScope,
+    ) -> HubResult<SearchPage<Passage>> {
+        Ok(SearchPage::ok(Vec::new()))
+    }
+}
+
+struct StaticToken(Zeroizing<String>);
+
+#[async_trait]
+impl SpokeTokenProvider for StaticToken {
+    async fn resolve(
+        &self,
+        _credential_ref: Option<&str>,
+    ) -> lattice_core::shared::error::Result<Zeroizing<String>> {
+        Ok(self.0.clone())
+    }
+}
+
+async fn test_db() -> (SqlitePool, Database) {
+    let pool = migrated_in_memory().await.unwrap();
+    let db = Database::new(pool.clone());
+    (pool, db)
+}
+
+async fn seed_space(pool: &SqlitePool, id: &str, name: &str, sensitivity: &str) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversation_spaces (id, name, sensitivity, created_at, updated_at) \
+         VALUES (?, ?, ?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(sensitivity)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_memory(
+    pool: &SqlitePool,
+    conv_id: &str,
+    space_id: &str,
+    item_id: &str,
+    kind: &str,
+    label: &str,
+    scope_kind: Option<&str>,
+    scope_key: Option<&str>,
+    state: &str,
+    ts: &str,
+) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversations (id, title, space_id, created_at, updated_at) \
+         VALUES (?, 'Conv', ?, ?, ?)",
+    )
+    .bind(conv_id)
+    .bind(space_id)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversation_memory_state \
+            (conversation_id, memory_revision, validity, schema_version) \
+         VALUES (?, 1, 'ready', 1)",
+    )
+    .bind(conv_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let next_seq: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(created_at_sequence), 0) + 1 \
+         FROM conversation_memory_items WHERE conversation_id = ?",
+    )
+    .bind(conv_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, label, state, created_at_sequence, changed_at_sequence, \
+             created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(item_id)
+    .bind(conv_id)
+    .bind(kind)
+    .bind(label)
+    .bind(state)
+    .bind(next_seq)
+    .bind(next_seq)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO conversation_memory_attributes \
+            (item_id, scope_kind, scope_key, forgotten) \
+         VALUES (?, ?, ?, 0)",
+    )
+    .bind(item_id)
+    .bind(scope_kind)
+    .bind(scope_key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_doc(
+    pool: &SqlitePool,
+    cas_root: &std::path::Path,
+    doc_id: &str,
+    filename: &str,
+    bytes: &[u8],
+    space_id: Option<&str>,
+    ts: &str,
+) -> String {
+    let sha = hex::encode(Sha256::digest(bytes));
+    let dir = cas_root.join(&sha);
+    tokio::fs::create_dir_all(&dir).await.unwrap();
+    let file_path = dir.join(filename);
+    tokio::fs::write(&file_path, bytes).await.unwrap();
+
+    sqlx::query(
+        "INSERT INTO documents \
+            (id, file_path, file_name, size_bytes, modified_at, indexed_at, \
+             checksum, status, created_at, updated_at, source_type, owner_conversation_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed', ?, ?, 'local', NULL)",
+    )
+    .bind(doc_id)
+    .bind(file_path.to_string_lossy().as_ref())
+    .bind(filename)
+    .bind(bytes.len() as i64)
+    .bind(ts)
+    .bind(ts)
+    .bind(&sha)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    if let Some(sid) = space_id {
+        sqlx::query("INSERT INTO document_space_memberships (document_id, space_id) VALUES (?, ?)")
+            .bind(doc_id)
+            .bind(sid)
+            .execute(pool)
+            .await
+            .unwrap();
+        // Reset `updated_at` back to the requested fixture timestamp after the
+        // `trg_hub_doc_space_touch_updated_at` trigger fires during setup.
+        sqlx::query("UPDATE documents SET updated_at = ? WHERE id = ?")
+            .bind(ts)
+            .bind(doc_id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    sha
+}
+
+async fn spawn_full_hub(
+    hub_db: Database,
+    instance_id: &str,
+) -> (Url, tokio::task::JoinHandle<()>, BatchedAuditLog) {
+    let inst = InstanceId::new(instance_id).unwrap();
+    let audit_writer = BatchedAuditLog::start(hub_db.clone());
+    let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());
+    let hub = Hub::builder(
+        inst.clone(),
+        ReadPorts {
+            search: Arc::new(EmptyPassageSearch),
+            reader: Arc::new(HubSourceReader::new(
+                hub_db.clone(),
+                Sensitivity::Personal,
+                inst.clone(),
+            )),
+            recall: Arc::new(HubMemoryRecall::new(hub_db.clone(), inst.clone())),
+        },
+        audit,
+    )
+    .with_memory_writes(MemoryWritePorts {
+        queue: Arc::new(SqlReviewQueue::new(hub_db.clone())) as Arc<dyn ReviewQueue>,
+        provenance: Arc::new(SqlProvenanceLookup::new(
+            hub_db.clone(),
+            Sensitivity::Personal,
+        )) as Arc<dyn ProvenanceLookup>,
+        writer: Some(
+            Arc::new(SqlMemoryWriter::new(hub_db.clone(), inst.clone())) as Arc<dyn MemoryWriter>
+        ),
+    })
+    .with_sync(SyncPorts {
+        manifest: Arc::new(SqlDocumentManifest::new(
+            hub_db.clone(),
+            Sensitivity::Personal,
+            inst,
+        )) as Arc<dyn DocumentManifest>,
+        memory_feed: Arc::new(SqlMemorySyncFeed::new(hub_db.clone())) as Arc<dyn MemorySyncFeed>,
+        blobs: Arc::new(CasBlobReader::new(hub_db.clone(), Sensitivity::Personal))
+            as Arc<dyn BlobReader>,
+    })
+    .build();
+
+    let grant_store_impl = Arc::new(grant_store::SqlGrantStore::new(hub_db));
+    let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(grant_store_impl));
+    let app = lattice_mcp::router(hub, auth, OriginHostPolicy::loopback());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = Url::parse(&format!("http://{addr}")).unwrap();
+    (url, handle, audit_writer)
+}
+
+#[tokio::test]
+async fn upload_succeeds_past_idle_timeout_when_flowing_and_aborts_when_stalled() {
+    let app = Router::new()
+        .route(
+            "/slow/v1/blobs/{sha}",
+            put(|body: Body| async move {
+                let mut stream = body.into_data_stream();
+                let mut total = 0usize;
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk.unwrap();
+                    total += bytes.len();
+                    // Slow consumer: pause 8ms per chunk over a 4 MiB payload
+                    // (exceeding loopback socket buffers) so total transfer
+                    // lasts > 450ms (> 200ms idle timeout) while actively flowing.
+                    tokio::time::sleep(Duration::from_millis(8)).await;
+                }
+                assert!(total >= 4 * 1024 * 1024);
+                StatusCode::CREATED
+            }),
+        )
+        .route(
+            "/stall/v1/blobs/{sha}",
+            put(|_body: Body| async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                StatusCode::CREATED
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let payload = vec![b'A'; 4 * 1024 * 1024]; // 64 × 64 KiB chunks (> loopback TCP buffer)
+    let file_path = tmp.path().join("blob.bin");
+    tokio::fs::write(&file_path, &payload).await.unwrap();
+    let digest = ContentDigest::from_bytes(Sha256::digest(&payload).into());
+
+    // 1. Slow-but-active upload lasting > upload_idle_timeout MUST succeed.
+    let slow_url = Url::parse(&format!("http://{addr}/slow")).unwrap();
+    let slow_client = SpokeHttpClient::new(slow_url, Zeroizing::new("tok".to_owned()))
+        .unwrap()
+        .with_upload_idle_timeout(Duration::from_millis(200));
+    slow_client
+        .put_blob_file(&file_path, &digest)
+        .await
+        .expect("actively flowing upload exceeding idle timeout must succeed");
+
+    // 2. Genuinely stalled upload MUST abort cleanly with a transient Transport error.
+    let stall_url = Url::parse(&format!("http://{addr}/stall")).unwrap();
+    let stall_client = SpokeHttpClient::new(stall_url, Zeroizing::new("tok".to_owned()))
+        .unwrap()
+        .with_upload_idle_timeout(Duration::from_millis(100));
+    let err = stall_client
+        .put_blob_file(&file_path, &digest)
+        .await
+        .expect_err("stalled upload must abort at idle timeout");
+    assert!(
+        matches!(err, SpokeError::Transport(_)) && err.is_transient(),
+        "expected transient Transport error, got {err:?}"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn scope_change_and_new_doc_link_pull_older_items_and_revoke_regrant_recovers() {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+    let hub_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_tmp_dir = tempfile::tempdir().unwrap();
+
+    seed_space(&hub_pool, "v_a", "Alpha", "personal").await;
+    seed_space(&hub_pool, "v_b", "Beta", "personal").await;
+
+    // Seed newer item in `v_a` and OLDER items in `v_b` + `personal` + unfiled.
+    let sha_a = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_a",
+        "alpha.txt",
+        b"alpha body",
+        Some("v_a"),
+        "2026-12-05T00:00:00.000Z",
+    )
+    .await;
+    let sha_b = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_b",
+        "beta.txt",
+        b"beta body",
+        Some("v_b"),
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    let sha_later = seed_doc(
+        &hub_pool,
+        hub_cas_dir.path(),
+        "doc_later",
+        "later.txt",
+        b"linked later",
+        None,
+        "2026-11-01T00:00:00.000Z",
+    )
+    .await;
+
+    seed_memory(
+        &hub_pool,
+        "c_a",
+        "v_a",
+        "mem_a",
+        "user_fact",
+        "Alpha memory",
+        Some("space"),
+        Some("v_a"),
+        "active",
+        "2026-12-05T00:00:00.000Z",
+    )
+    .await;
+    seed_memory(
+        &hub_pool,
+        "c_b",
+        "v_b",
+        "mem_b",
+        "goal",
+        "Beta goal",
+        Some("space"),
+        Some("v_b"),
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    seed_memory(
+        &hub_pool,
+        "c_p",
+        "v_a",
+        "mem_personal",
+        "preference",
+        "Personal preference",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+
+    // Initial grant: ONLY `v_a`, `include_personal_memory = false`.
+    let initial_grant = Grant::builder()
+        .read_vaults(VaultSelector::only([VaultId::new("v_a").unwrap()]))
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(false)
+        .capabilities(CapabilitySet::single(Capability::Sync))
+        .build()
+        .unwrap();
+    let client = grant_store::create_client(&hub_db, "spoke", &initial_grant)
+        .await
+        .unwrap();
+
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-scope").await;
+    let spoke_cas = Arc::new(ContentAddressedStorage::with_root(
+        spoke_cas_dir.path().to_path_buf(),
+    )) as Arc<dyn ContentAddressedStoragePort>;
+    let sync = HubPullSyncService::new(spoke_db.clone(), spoke_cas, spoke_tmp_dir.path());
+
+    // Sync 1: pulls `doc_a` + `mem_a`, advances cursors to 2026-12-05.
+    let s1 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(s1.docs_synced, 1);
+    assert_eq!(s1.memories_synced, 1);
+    assert!(s1.last_scope_fingerprint.is_some());
+
+    // Expand grant to include `v_b` AND `include_personal_memory = true`.
+    let both_vaults_json = encode_vault_selector(&VaultSelector::only([
+        VaultId::new("v_a").unwrap(),
+        VaultId::new("v_b").unwrap(),
+    ]))
+    .unwrap();
+    let only_a_json =
+        encode_vault_selector(&VaultSelector::only([VaultId::new("v_a").unwrap()])).unwrap();
+    sqlx::query(
+        "UPDATE hub_grants SET read_vaults_json = ?, include_personal_memory = 1 \
+         WHERE client_id = ?",
+    )
+    .bind(&both_vaults_json)
+    .bind(client.id.as_str())
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    // Sync 2: scope fingerprint changed -> cursors reset automatically -> older
+    // `doc_b`, `mem_b`, and `mem_personal` are ALL pulled!
+    let s2 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        s2.docs_synced, 1,
+        "older doc_b must be pulled on scope change"
+    );
+    assert_eq!(
+        s2.memories_synced, 2,
+        "older mem_b and mem_personal must both be pulled on scope change"
+    );
+
+    let has_doc_a: Option<String> =
+        sqlx::query_scalar("SELECT id FROM documents WHERE checksum = ?")
+            .bind(&sha_a)
+            .fetch_optional(&spoke_pool)
+            .await
+            .unwrap();
+    let has_doc_b: Option<String> =
+        sqlx::query_scalar("SELECT id FROM documents WHERE checksum = ?")
+            .bind(&sha_b)
+            .fetch_optional(&spoke_pool)
+            .await
+            .unwrap();
+    assert!(has_doc_a.is_some() && has_doc_b.is_some());
+
+    // Link the older unfiled `doc_later` into already-granted `v_a`.
+    // Trigger `trg_hub_doc_space_touch_updated_at` bumps `documents.updated_at`.
+    sqlx::query(
+        "INSERT INTO document_space_memberships (document_id, space_id) VALUES ('doc_later', 'v_a')",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    // Sync 3 (no scope change): incremental manifest picks up `doc_later`!
+    let s3 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        s3.docs_synced, 1,
+        "older doc newly linked into granted vault must sync"
+    );
+    let has_doc_later: Option<String> =
+        sqlx::query_scalar("SELECT id FROM documents WHERE checksum = ?")
+            .bind(&sha_later)
+            .fetch_optional(&spoke_pool)
+            .await
+            .unwrap();
+    assert!(has_doc_later.is_some());
+
+    // Resolve `mem_b` on the hub and sync so the spoke copy is in `resolved`
+    // state before `v_b` is revoked.
+    sqlx::query(
+        "UPDATE conversation_memory_items \
+         SET state = 'resolved', updated_at = '2026-12-06T00:00:00.000Z' \
+         WHERE id = 'mem_b'",
+    )
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+    sync.run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+
+    // Sync 4: revoke `v_b`. Even though `mem_b` is `resolved` (not `active`),
+    // revocation MUST forget it on the spoke!
+    sqlx::query("UPDATE hub_grants SET read_vaults_json = ? WHERE client_id = ?")
+        .bind(&only_a_json)
+        .bind(client.id.as_str())
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sync.run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    let mem_b_forgotten: i64 = sqlx::query_scalar(
+        "SELECT a.forgotten FROM conversation_memory_attributes a \
+         JOIN hub_pulled_memories p ON p.local_memory_id = a.item_id \
+         WHERE p.remote_memory_id = 'mem_b'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        mem_b_forgotten, 1,
+        "resolved hub copy must be forgotten when its vault is revoked"
+    );
+
+    // Sync 5: re-grant `v_b` later (with an active memory `mem_b2` older than cursor).
+    seed_memory(
+        &hub_pool,
+        "c_b",
+        "v_b",
+        "mem_b2",
+        "user_fact",
+        "Beta active fact",
+        Some("space"),
+        Some("v_b"),
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    sqlx::query("UPDATE hub_grants SET read_vaults_json = ? WHERE client_id = ?")
+        .bind(&both_vaults_json)
+        .bind(client.id.as_str())
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sync.run_pull_sync(hub_url, Zeroizing::new(client.token), false)
+        .await
+        .unwrap();
+    let mem_b2_present: Option<String> = sqlx::query_scalar(
+        "SELECT local_memory_id FROM hub_pulled_memories WHERE remote_memory_id = 'mem_b2'",
+    )
+    .fetch_optional(&spoke_pool)
+    .await
+    .unwrap();
+    assert!(
+        mem_b2_present.is_some(),
+        "re-granting a previously revoked vault must pull its older memories"
+    );
+
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn hub_never_overwrites_or_forgets_locally_authored_spoke_forwarded_memories() {
+    let (spoke_pool, spoke_db) = test_db().await;
+    seed_space(&spoke_pool, "sp_local", "Local", "personal").await;
+    seed_memory(
+        &spoke_pool,
+        "conv_local",
+        "sp_local",
+        "m_local",
+        "user_fact",
+        "My local phrasing",
+        Some("conversation"),
+        None,
+        "active",
+        "2026-12-01T00:00:00.000Z",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE conversation_memory_attributes \
+         SET valid_from = '2026-01-01T00:00:00.000Z', valid_until = '2026-12-31T00:00:00.000Z' \
+         WHERE item_id = 'm_local'",
+    )
+    .execute(&spoke_pool)
+    .await
+    .unwrap();
+
+    // Mark `m_local` as locally forwarded with `op_fwd_local`.
+    spoke_store::record_forwarded_memory(
+        &spoke_db,
+        "m_local",
+        "op_fwd_local",
+        Some("prop_1"),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // 1. Hub sends active update with different text, shared space scope, and different dates.
+    let active_entry = pull_sync_store::RemoteMemorySyncEntry {
+        id: "hub_m_1".into(),
+        statement: "Hub edited phrasing".into(),
+        kind: "user_fact".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_local".into()),
+        status: "active".into(),
+        valid_from: Some("2025-01-01T00:00:00.000Z".into()),
+        valid_until: None,
+        verified_at: Some("2026-12-10T00:00:00.000Z".into()),
+        origin_operation_id: Some("op_fwd_local".into()),
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: "2026-12-10T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-own", &[active_entry], None, true)
+        .await
+        .unwrap();
+
+    // Local statement, private scope, and validity dates MUST remain untouched,
+    // while `verified_at` advances monotonically and `remote_memory_id` backfills.
+    let (label, scope_kind, valid_from, valid_until, verified_at, forgotten): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT i.label, a.scope_kind, a.valid_from, a.valid_until, a.verified_at, a.forgotten \
+         FROM conversation_memory_items i \
+         JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.id = 'm_local'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(label, "My local phrasing");
+    assert_eq!(scope_kind.as_deref(), Some("conversation"));
+    assert_eq!(valid_from.as_deref(), Some("2026-01-01T00:00:00.000Z"));
+    assert_eq!(valid_until.as_deref(), Some("2026-12-31T00:00:00.000Z"));
+    assert_eq!(verified_at.as_deref(), Some("2026-12-10T00:00:00.000Z"));
+    assert_eq!(forgotten, 0);
+
+    let backfilled_remote = spoke_store::lookup_remote_memory_id(&spoke_db, "m_local")
+        .await
+        .unwrap();
+    assert_eq!(backfilled_remote.as_deref(), Some("hub_m_1"));
+
+    // 2. Hub later forgets/deletes `hub_m_1` (or another client calls `revise forget`).
+    // Spoke's locally authored original `m_local` MUST NOT be forgotten!
+    let tombstone = pull_sync_store::RemoteMemorySyncEntry {
+        id: "hub_m_1".into(),
+        statement: String::new(),
+        kind: "user_fact".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_local".into()),
+        status: "forgotten".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: Some("op_fwd_local".into()),
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: "2026-12-11T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-own", &[tombstone], None, true)
+        .await
+        .unwrap();
+
+    let (still_state, still_forgotten): (String, i64) = sqlx::query_as(
+        "SELECT i.state, a.forgotten \
+         FROM conversation_memory_items i \
+         JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.id = 'm_local'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(still_state, "active");
+    assert_eq!(still_forgotten, 0);
+}
+
+#[tokio::test]
+async fn forget_and_correct_while_hub_proposal_pending_withdraws_or_revises_cleanly() {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+
+    seed_space(&hub_pool, "sp_shared", "Shared", "personal").await;
+    seed_space(&spoke_pool, "sp_shared", "Shared", "personal").await;
+
+    let spoke_grant = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .write_vaults(VaultSelector::all())
+        .capabilities(CapabilitySet::from_iter([
+            Capability::Recall,
+            Capability::Propose,
+            Capability::Revise,
+            Capability::Sync,
+        ]))
+        .build()
+        .unwrap();
+    let spoke_client = grant_store::create_client(&hub_db, "spoke-a", &spoke_grant)
+        .await
+        .unwrap();
+    let other_client = grant_store::create_client(&hub_db, "spoke-b", &spoke_grant)
+        .await
+        .unwrap();
+
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-pending").await;
+
+    spoke_store::save_spoke_settings(
+        &spoke_db,
+        &spoke_store::SpokeSettings {
+            role: spoke_store::SpokeRole::Spoke,
+            hub_url: Some(hub_url.to_string()),
+            credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    let jobs = JobRuntime::with_poll_interval(spoke_db.clone(), Duration::from_millis(20));
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        spoke_db.clone(),
+        InstanceId::new("spoke-inst").unwrap(),
+        Arc::new(StaticToken(Zeroizing::new(spoke_client.token.clone()))),
+    ));
+    let reg = handler.registration();
+    jobs.register(&reg.kind, reg.handler, reg.config)
+        .await
+        .unwrap();
+    let trigger = JobRuntimeSpokeTrigger::new(spoke_db.clone(), Arc::clone(&jobs));
+
+    // Seed 3 `user_fact` items (user_facts ALWAYS queue for owner review).
+    for (id, label) in [
+        ("m1", "Forgotten before accept"),
+        ("m2", "Corrected before accept"),
+        ("m3", "Accepted right before forget"),
+    ] {
+        seed_memory(
+            &spoke_pool,
+            "c1",
+            "sp_shared",
+            id,
+            "user_fact",
+            label,
+            Some("space"),
+            Some("sp_shared"),
+            "active",
+            "2026-12-01T00:00:00.000Z",
+        )
+        .await;
+        trigger.on_memory_committed(id).await;
+    }
+
+    // Wait for all 3 `Remember` jobs to complete and queue pending proposals on hub.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let pending: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM hub_proposals WHERE state = 'pending'")
+                    .fetch_one(&hub_pool)
+                    .await
+                    .unwrap();
+            let recorded: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM hub_forwarded_memories WHERE proposal_id IS NOT NULL",
+            )
+            .fetch_one(&spoke_pool)
+            .await
+            .unwrap();
+            if pending == 3 && recorded == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("all 3 initial remember jobs must queue pending proposals");
+
+    let p1: String = sqlx::query_scalar(
+        "SELECT proposal_id FROM hub_forwarded_memories WHERE local_memory_id = 'm1'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    let p2: String = sqlx::query_scalar(
+        "SELECT proposal_id FROM hub_forwarded_memories WHERE local_memory_id = 'm2'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    let p3: String = sqlx::query_scalar(
+        "SELECT proposal_id FROM hub_forwarded_memories WHERE local_memory_id = 'm3'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+
+    // Cross-client isolation: `spoke-b` MUST NOT withdraw `spoke-a`'s proposal!
+    let other_http =
+        SpokeHttpClient::new(hub_url.clone(), Zeroizing::new(other_client.token)).unwrap();
+    let other_err = other_http
+        .withdraw_proposal(&p2)
+        .await
+        .expect_err("other client must not withdraw spoke-a's proposal");
+    assert!(matches!(
+        other_err,
+        SpokeError::HttpStatus { status: 404, .. }
+    ));
+
+    // (a) Forget `m1` while `p1` is still pending -> withdraws `p1` to `rejected`.
+    {
+        let mut tx = spoke_db.begin_write().await.unwrap();
+        memory_ledger::forget_memory_tx(
+            &mut tx,
+            "m1",
+            &["c1"],
+            "2026-12-02T00:00:00.000Z",
+            "user_forget",
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    trigger
+        .on_memory_revised("m1", MemoryRevisionForwardKind::Forget, None, None)
+        .await;
+
+    // (b) Correct `m2` -> `m2_new` while `p2` is still pending -> withdraws `p2`
+    // and submits ONLY `m2_new` (never keeps both old and new pending!).
+    let m2_new_id = {
+        let mut tx = spoke_db.begin_write().await.unwrap();
+        let new_id = memory_ledger::correct_memory_tx(
+            &mut tx,
+            CorrectParams {
+                write_conv_id: "c1",
+                target_id: "m2",
+                target_owner_conv_id: "c1",
+                text: "Corrected statement only",
+                scope_kind: None,
+                scope_key: None,
+                keep_target_scope_if_none: true,
+                valid_from: None,
+                valid_until: None,
+                verified_at: None,
+                now: "2026-12-02T00:00:00.000Z",
+                operation: "user_correct",
+                event_operation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        new_id
+    };
+    trigger
+        .on_memory_revised(
+            "m2",
+            MemoryRevisionForwardKind::Correct,
+            Some(&m2_new_id),
+            Some("Corrected statement only"),
+        )
+        .await;
+
+    // (c) Race: hub owner accepts `p3` BEFORE spoke forgets `m3`.
+    let accepted_p3 = proposal_store::accept_proposal(&hub_db, &p3).await.unwrap();
+    let hub_m3_id = accepted_p3.memory_id.unwrap();
+    let orig_op_m3: String = sqlx::query_scalar(
+        "SELECT operation_id FROM hub_forwarded_memories WHERE local_memory_id = 'm3'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    trigger
+        .on_memory_revised("m3", MemoryRevisionForwardKind::Forget, None, None)
+        .await;
+
+    // Wait for all 3 revision jobs to finish.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let unfinished: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM jobs \
+                 WHERE kind = ? AND status NOT IN ('completed', 'failed', 'cancelled')",
+            )
+            .bind(HUB_MEMORY_FORWARD_JOB_KIND)
+            .fetch_one(&spoke_pool)
+            .await
+            .unwrap();
+            if unfinished == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("pending revision jobs must finish");
+
+    // Verify (a): `p1` is rejected (withdrawn before acceptance).
+    let p1_state: String = sqlx::query_scalar("SELECT state FROM hub_proposals WHERE id = ?")
+        .bind(&p1)
+        .fetch_one(&hub_pool)
+        .await
+        .unwrap();
+    assert_eq!(p1_state, "rejected");
+
+    // Verify (b): `p2` is rejected and ONLY `m2_new` is pending as a `remember`.
+    let p2_state: String = sqlx::query_scalar("SELECT state FROM hub_proposals WHERE id = ?")
+        .bind(&p2)
+        .fetch_one(&hub_pool)
+        .await
+        .unwrap();
+    assert_eq!(p2_state, "rejected");
+    let pending_payloads: Vec<String> = sqlx::query_scalar(
+        "SELECT payload_json FROM hub_proposals WHERE state = 'pending' ORDER BY created_at ASC",
+    )
+    .fetch_all(&hub_pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        pending_payloads.len(),
+        2,
+        "expected exactly 1 replacement remember (`m2_new`) + 1 revise-forget (`hub_m3_id`), got {pending_payloads:?}"
+    );
+    assert!(
+        pending_payloads
+            .iter()
+            .any(|j| j.contains("Corrected statement only")),
+        "replacement remember proposal missing"
+    );
+    assert!(
+        pending_payloads
+            .iter()
+            .any(|j| j.contains(&hub_m3_id) && j.contains("forget")),
+        "follow-up revise(Forget) for already-accepted p3 missing"
+    );
+
+    // Verify (e): `m3`'s original `operation_id` was NEVER overwritten by `Forget`!
+    let after_op_m3: String = sqlx::query_scalar(
+        "SELECT operation_id FROM hub_forwarded_memories WHERE local_memory_id = 'm3'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(after_op_m3, orig_op_m3);
+
+    jobs.close();
+    jobs.drain().await;
+    server.abort();
+    audit.shutdown().await;
+}
+
+#[tokio::test]
+async fn unknown_sync_entries_skip_cleanly_and_resolved_hub_copy_honors_forget() {
+    let (spoke_pool, spoke_db) = test_db().await;
+    seed_space(&spoke_pool, "sp_1", "Space 1", "personal").await;
+
+    let page1 = vec![
+        pull_sync_store::RemoteMemorySyncEntry {
+            id: "future_status".into(),
+            statement: "Future status".into(),
+            kind: "user_fact".into(),
+            scope_kind: "space".into(),
+            vault_id: Some("sp_1".into()),
+            status: "archived_v2".into(),
+            valid_from: None,
+            valid_until: None,
+            verified_at: None,
+            origin_operation_id: None,
+            created_at: "2026-12-01T00:00:00.000Z".into(),
+            updated_at: "2026-12-01T00:00:00.000Z".into(),
+        },
+        pull_sync_store::RemoteMemorySyncEntry {
+            id: "future_scope".into(),
+            statement: "Future scope".into(),
+            kind: "user_fact".into(),
+            scope_kind: "organization".into(),
+            vault_id: Some("sp_1".into()),
+            status: "active".into(),
+            valid_from: None,
+            valid_until: None,
+            verified_at: None,
+            origin_operation_id: None,
+            created_at: "2026-12-01T00:00:01.000Z".into(),
+            updated_at: "2026-12-01T00:00:01.000Z".into(),
+        },
+        pull_sync_store::RemoteMemorySyncEntry {
+            id: "future_kind".into(),
+            statement: "Future kind".into(),
+            kind: "future_kind_v2".into(),
+            scope_kind: "space".into(),
+            vault_id: Some("sp_1".into()),
+            status: "active".into(),
+            valid_from: None,
+            valid_until: None,
+            verified_at: None,
+            origin_operation_id: None,
+            created_at: "2026-12-01T00:00:02.000Z".into(),
+            updated_at: "2026-12-01T00:00:02.000Z".into(),
+        },
+        pull_sync_store::RemoteMemorySyncEntry {
+            id: "valid_goal".into(),
+            statement: "Finish release".into(),
+            kind: "goal".into(),
+            scope_kind: "space".into(),
+            vault_id: Some("sp_1".into()),
+            status: "active".into(),
+            valid_from: None,
+            valid_until: None,
+            verified_at: None,
+            origin_operation_id: None,
+            created_at: "2026-12-01T00:00:03.000Z".into(),
+            updated_at: "2026-12-01T00:00:03.000Z".into(),
+        },
+    ];
+
+    let counts =
+        pull_sync_store::reconcile_memory_page(&spoke_db, "hub-fwd", &page1, Some("cur_1"), true)
+            .await
+            .expect("unknown future entries must be skipped without stalling page");
+    assert_eq!(counts.synced, 1);
+
+    let state_after = pull_sync_store::load_sync_state(&spoke_db).await.unwrap();
+    assert_eq!(state_after.memory_cursor.as_deref(), Some("cur_1"));
+
+    // Resolve `valid_goal`, then forget it on the hub -> resolved copy MUST become forgotten.
+    let resolve_entry = pull_sync_store::RemoteMemorySyncEntry {
+        id: "valid_goal".into(),
+        statement: "Finish release".into(),
+        kind: "goal".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_1".into()),
+        status: "resolved".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:03.000Z".into(),
+        updated_at: "2026-12-02T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-fwd", &[resolve_entry], None, true)
+        .await
+        .unwrap();
+
+    let (mid_state, mid_forgotten): (String, i64) = sqlx::query_as(
+        "SELECT i.state, a.forgotten \
+         FROM conversation_memory_items i \
+         JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         JOIN hub_pulled_memories p ON p.local_memory_id = i.id \
+         WHERE p.remote_memory_id = 'valid_goal'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(mid_state, "resolved");
+    assert_eq!(mid_forgotten, 0);
+
+    let forget_entry = pull_sync_store::RemoteMemorySyncEntry {
+        id: "valid_goal".into(),
+        statement: String::new(),
+        kind: "goal".into(),
+        scope_kind: "space".into(),
+        vault_id: Some("sp_1".into()),
+        status: "forgotten".into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:03.000Z".into(),
+        updated_at: "2026-12-03T00:00:00.000Z".into(),
+    };
+    pull_sync_store::reconcile_memory_page(&spoke_db, "hub-fwd", &[forget_entry], None, true)
+        .await
+        .unwrap();
+
+    let final_forgotten: i64 = sqlx::query_scalar(
+        "SELECT a.forgotten \
+         FROM conversation_memory_attributes a \
+         JOIN hub_pulled_memories p ON p.local_memory_id = a.item_id \
+         WHERE p.remote_memory_id = 'valid_goal'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        final_forgotten, 1,
+        "resolved hub copy must become forgotten when hub later forgets it"
+    );
+}
+
+#[tokio::test]
+async fn open_existing_database_no_migrate_refuses_missing_db_without_creating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing_db = dir.path().join("typo_dir").join("lattice.db");
+    assert!(
+        open_existing_database_no_migrate(missing_db.clone())
+            .await
+            .is_err(),
+        "must refuse non-existent database"
+    );
+    assert!(
+        !missing_db.exists(),
+        "admin DB open must never create a database on a missing path"
+    );
+}

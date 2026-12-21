@@ -579,12 +579,14 @@ flow from spoke → hub automatically so nothing is stranded locally:
 | `hub_staged_blobs(sha256, size_bytes, client_id, uploaded_at)` | Tracks staged uploads for atomic adoption and 24h TTL cleanup. |
 | `document_provenance(document_id, instance_id, client_id, trust, observed_at)` | Side table so the hot `documents` table keeps its shape. |
 | `hub_proposals(id, client_id, operation_id, payload_json, provenance_json, state, created_at, decided_at)`, `UNIQUE(client_id, operation_id)` | Idempotent review queue, surfaced in the existing memory panel. |
-| `hub_pull_sync_state(id, hub_url, hub_instance_id, doc_cursor, memory_cursor, docs_complete, memories_complete, state, last_error, completed_at, updated_at)` | Resumable P3.5 pull-sync checkpoint guarding atomic safe disconnect and incremental cursor watermarks. |
+| `hub_pull_sync_state(id, hub_url, hub_instance_id, doc_cursor, memory_cursor, docs_complete, memories_complete, last_scope_fingerprint, state, last_error, completed_at, updated_at)` | Resumable P3.5 pull-sync checkpoint guarding atomic safe disconnect, incremental cursor watermarks, and scope-change cursor resets. |
 | `hub_pulled_memories(hub_instance_id, remote_memory_id, local_memory_id, last_synced_at, last_remote_updated_at, tombstoned_by_hub, origin, remote_scope_kind, remote_vault_id)` | Relational idempotency ledger mapping remote hub facts to local rows while tracking origin, remote scope, and hub-driven tombstones. |
-| `hub_memory_origins(item_id, client_id, operation_id, observed_at)` | Records provenance for hub-ingested memory items (for `Trust::Client` recall and caller-scoped `originOperationId`). |
-| `hub_forwarded_memories(local_memory_id, operation_id, remote_memory_id, forwarded_at)` | Tracks spoke-forwarded memories and their remote hub IDs so subsequent forgets/corrections/verifications forward via `revise`. |
+| `hub_memory_origins(item_id, client_id, operation_id, created_at)` | Records provenance for hub-ingested memory items (for `Trust::Client` recall and caller-scoped `originOperationId`). |
+| `hub_forwarded_memories(local_memory_id, operation_id, proposal_id, remote_memory_id, forwarded_at)` | Tracks spoke-forwarded memories, their pending hub `proposal_id` (for `DELETE /v1/proposals/{id}` withdrawal before hub review), and their accepted `remote_memory_id` (for `revise`). |
 | `hub_memory_tombstones(item_id, scope_kind, scope_key, origin_client_id, origin_operation_id, tombstoned_at)` | Standalone tombstone ledger (no cascading FK) populated by `forget_memory_tx`, un-sharing `set_scope_tx`, and `BEFORE DELETE` triggers on `conversation_memory_items` and `conversations`. |
 | `hub_audit(id, at, client_id, operation, outcome, result_ids_json, latency_ms)` | IDs and outcomes only, never query text or document content. |
+
+> **Default General space mapping:** Every Lattice install starts with `space_general`. Unmapped spokes deliberately map `space_general` directly to the hub's `space_general` vault so default-space knowledge converges across devices; set an explicit `hub_uplink_spaces.remote_vault_id` mapping to isolate a spoke's General space into a separate hub vault.
 
 The hub adds no new database or writer: everything goes through the existing
 write connection and transactions.

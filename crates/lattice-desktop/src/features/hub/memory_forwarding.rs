@@ -40,6 +40,14 @@ pub enum MemoryForwardAction {
         target_remote_memory_id: String,
         revision: RevisionAction,
     },
+    /// Withdraw a still-pending hub proposal (forgetting or replacing it) or,
+    /// if the hub owner accepted it in the meantime, immediately follow up with
+    /// `tools/call` `revise` against the resulting hub memory ID.
+    RevisePending {
+        target_local_memory_id: String,
+        proposal_id: String,
+        revision: RevisionAction,
+    },
 }
 
 /// Payload persisted in the `jobs` table for a single `hub.memory_forward` item.
@@ -157,15 +165,52 @@ impl HubMemoryForwardJobHandler {
             Ok(outcome) => {
                 // Propagate persistence errors so `JobRuntime` retries (hub
                 // `remember` is idempotent on `operation_id`), ensuring
-                // `hub_forwarded_memories` is recorded for pull-sync dedup and
-                // subsequent `revise` forwarding.
+                // `hub_forwarded_memories` is recorded for pull-sync dedup,
+                // pending-proposal withdrawal, and subsequent `revise` forwarding.
                 spoke_store::record_forwarded_memory(
                     &self.database,
                     &item.id,
                     operation_id.as_str(),
+                    outcome.proposal_id.as_deref(),
                     outcome.memory_id.as_deref(),
                 )
                 .await?;
+
+                // Close the in-flight race: if the local memory was forgotten
+                // or superseded while `remember` was over the wire, immediately
+                // withdraw the pending proposal (or revise-forget the applied
+                // hub fact) so it never leaks to other spokes.
+                let still_active =
+                    spoke_store::load_memory_item_for_forwarding(&self.database, &item.id)
+                        .await?
+                        .is_some_and(|fresh| !fresh.forgotten && fresh.state == "active");
+                if !still_active {
+                    if let Some(remote_id) = outcome.memory_id.clone() {
+                        return self
+                            .run_revise(
+                                context,
+                                client,
+                                &item.id,
+                                remote_id,
+                                RevisionAction::Forget,
+                                None,
+                            )
+                            .await;
+                    }
+                    if let Some(proposal_id) = outcome.proposal_id.clone() {
+                        return Box::pin(self.run_revise_pending(
+                            context,
+                            client,
+                            &item.id,
+                            item.id.clone(),
+                            proposal_id,
+                            RevisionAction::Forget,
+                            None,
+                        ))
+                        .await;
+                    }
+                }
+
                 let result_ref = outcome
                     .proposal_id
                     .clone()
@@ -211,14 +256,16 @@ impl HubMemoryForwardJobHandler {
 
         match result {
             Ok(outcome) => {
-                // Always record `operation_id` for `Correct` even when queued
-                // (`outcome.memory_id == None`) so accepting the proposal on
-                // the hub correlates back to `memory_item_id` instead of duplicating.
-                if is_correct || outcome.memory_id.is_some() {
+                // Only record `hub_forwarded_memories` for `Correct` (where
+                // `memory_item_id` is the new replacement item) so accepting
+                // the correction on the hub correlates back without duplicating.
+                // Never overwrite the original `operation_id` on `Verify` or `Forget`.
+                if is_correct {
                     spoke_store::record_forwarded_memory(
                         &self.database,
                         memory_item_id,
                         operation_id.as_str(),
+                        outcome.proposal_id.as_deref(),
                         outcome.memory_id.as_deref(),
                     )
                     .await?;
@@ -239,6 +286,86 @@ impl HubMemoryForwardJobHandler {
             }
             Err(err) => Err(map_spoke_err(err)),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_revise_pending(
+        &self,
+        context: &JobContext,
+        client: &SpokeHttpClient,
+        memory_item_id: &str,
+        target_local_memory_id: String,
+        proposal_id: String,
+        revision: RevisionAction,
+        revision_nonce: Option<&str>,
+    ) -> Result<JobOutcome> {
+        let Some(result) = context
+            .until_cancelled(client.withdraw_proposal(&proposal_id))
+            .await
+        else {
+            return Ok(JobOutcome::Stopped);
+        };
+
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(SpokeError::HttpStatus { status: 404, .. }) => {
+                // Proposal no longer exists on the hub (e.g., deleted or pruned).
+                if matches!(revision, RevisionAction::Correct { .. }) {
+                    return self.run_remember(context, client, memory_item_id).await;
+                }
+                return Ok(JobOutcome::Completed {
+                    result_ref: proposal_id,
+                    message: "Pending hub proposal already absent".to_owned(),
+                });
+            }
+            Err(err) => return Err(map_spoke_err(err)),
+        };
+
+        if outcome.state == "accepted" {
+            if let Some(remote_id) = outcome.memory_id {
+                spoke_store::link_forwarded_remote_memory_id(
+                    &self.database,
+                    &target_local_memory_id,
+                    &remote_id,
+                )
+                .await?;
+                return self
+                    .run_revise(
+                        context,
+                        client,
+                        memory_item_id,
+                        remote_id,
+                        revision,
+                        revision_nonce,
+                    )
+                    .await;
+            }
+            // Accepted and already hard-deleted on hub: nothing to forget, or
+            // forward the replacement as a fresh `remember`.
+            if matches!(revision, RevisionAction::Correct { .. }) {
+                return self.run_remember(context, client, memory_item_id).await;
+            }
+            return Ok(JobOutcome::Completed {
+                result_ref: proposal_id,
+                message: "Accepted hub proposal no longer exists on hub".to_owned(),
+            });
+        }
+
+        // Proposal was withdrawn (or already rejected) before hub acceptance.
+        if matches!(revision, RevisionAction::Correct { .. }) {
+            return self.run_remember(context, client, memory_item_id).await;
+        }
+        Ok(JobOutcome::Completed {
+            result_ref: proposal_id,
+            message: if outcome.withdrawn {
+                "Withdrew pending hub proposal after local forget".to_owned()
+            } else {
+                format!(
+                    "Pending hub proposal already {} (no hub forget needed)",
+                    outcome.state
+                )
+            },
+        })
     }
 }
 
@@ -293,6 +420,22 @@ impl JobHandler for HubMemoryForwardJobHandler {
                     &client,
                     &payload.memory_item_id,
                     target_remote_memory_id,
+                    revision,
+                    payload.revision_nonce.as_deref(),
+                )
+                .await
+            }
+            MemoryForwardAction::RevisePending {
+                target_local_memory_id,
+                proposal_id,
+                revision,
+            } => {
+                self.run_revise_pending(
+                    context,
+                    &client,
+                    &payload.memory_item_id,
+                    target_local_memory_id,
+                    proposal_id,
                     revision,
                     payload.revision_nonce.as_deref(),
                 )
@@ -393,6 +536,68 @@ impl HubMemoryForwardingService {
             .enqueue_revise(memory_item_id, target_remote_memory_id, revision)
             .await?;
         Ok(Some(job_id))
+    }
+
+    /// Enqueues a `hub.memory_forward` `RevisePending` job only when running in
+    /// `spoke` mode with `MemoryForwarding::ProposeToHub` and a configured hub URL.
+    pub async fn enqueue_revise_pending_if_configured(
+        &self,
+        memory_item_id: &str,
+        target_local_memory_id: &str,
+        proposal_id: &str,
+        revision: RevisionAction,
+    ) -> Result<Option<String>> {
+        if !self.is_configured().await? {
+            return Ok(None);
+        }
+        let job_id = self
+            .enqueue_revise_pending(
+                memory_item_id,
+                target_local_memory_id,
+                proposal_id,
+                revision,
+            )
+            .await?;
+        Ok(Some(job_id))
+    }
+
+    /// Explicitly enqueues a `hub.memory_forward` `RevisePending` job.
+    pub async fn enqueue_revise_pending(
+        &self,
+        memory_item_id: &str,
+        target_local_memory_id: &str,
+        proposal_id: &str,
+        revision: RevisionAction,
+    ) -> Result<String> {
+        let (action_tag, nonce) = match &revision {
+            RevisionAction::Correct { .. } => ("correct", memory_item_id.to_owned()),
+            RevisionAction::Forget => ("forget", Uuid::new_v4().to_string()),
+            RevisionAction::Verify => ("verify", Uuid::new_v4().to_string()),
+        };
+        let payload = MemoryForwardJobPayload {
+            memory_item_id: memory_item_id.to_owned(),
+            action: MemoryForwardAction::RevisePending {
+                target_local_memory_id: target_local_memory_id.to_owned(),
+                proposal_id: proposal_id.to_owned(),
+                revision,
+            },
+            revision_nonce: Some(nonce.clone()),
+        };
+        let payload_hash = hex::encode(Sha256::digest(
+            serde_json::to_string(&payload)
+                .map_err(|err| {
+                    AppError::InternalError(format!(
+                        "Failed to encode pending memory revise job: {err}"
+                    ))
+                })?
+                .as_bytes(),
+        ));
+        let short_hash = payload_hash.get(..16).unwrap_or(payload_hash.as_str());
+        let operation_id = format!(
+            "hub.memory_revise_pending:{target_local_memory_id}:{action_tag}:{nonce}:{short_hash}"
+        );
+        self.submit_payload(memory_item_id, &operation_id, &payload)
+            .await
     }
 
     /// Explicitly enqueues a `hub.memory_forward` `Remember` job for `memory_item_id`.
