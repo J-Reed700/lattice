@@ -616,7 +616,7 @@ async fn fetch_threads_and_root_comment_read_64_bit_full_database_id_strings() {
                 ],
                 2,
             )],
-            false,
+            None,
         )))
         .mount(&server)
         .await;
@@ -690,12 +690,12 @@ async fn fetch_threads_and_root_comment_fall_back_to_database_id_on_older_ghes()
             if after.is_none() {
                 ResponseTemplate::new(200).set_body_json(threads_page(
                     vec![thread_json("T1", vec![comment(101, "Page 1")], 1)],
-                    true,
+                    Some("page-2"),
                 ))
             } else {
                 ResponseTemplate::new(200).set_body_json(threads_page(
                     vec![thread_json("T2", vec![comment(102, "Page 2")], 1)],
-                    false,
+                    None,
                 ))
             }
         })

@@ -10,7 +10,9 @@ use super::{ApiClient, MAX_RATE_LIMIT_RETRIES};
 use crate::failures::{clean, rate_limit_wait, DEFAULT_RATE_LIMIT_WAIT};
 
 impl ApiClient {
-    /// A GraphQL query. Reads go straight out; see [`Self::graphql_mutation`].
+    /// [`Self::graphql_query_counted`] without the length, for tests of the
+    /// request and its failures.
+    #[cfg(test)]
     pub(crate) async fn graphql_query<T: DeserializeOwned>(
         &self,
         query: &str,
@@ -21,8 +23,9 @@ impl ApiClient {
             .map(|(data, _)| data)
     }
 
-    /// [`Self::graphql_query`] also returning raw response byte length so
-    /// multi-page GraphQL walks can enforce [`super::PAGES_BODY_LIMIT`].
+    /// A GraphQL query, with the raw response's byte length so multi-page walks
+    /// can enforce [`super::PAGES_BODY_LIMIT`]. Reads go straight out; see
+    /// [`Self::graphql_mutation`].
     pub(crate) async fn graphql_query_counted<T: DeserializeOwned>(
         &self,
         query: &str,

@@ -193,7 +193,7 @@ impl DailyNotesRepository {
 
     /// Same as [`Self::capture_journal_id`], reusing an active write transaction.
     pub async fn capture_journal_id_in(tx: &mut WriteTx) -> Result<Option<String>> {
-        Self::capture_journal_id_on(&mut **tx).await
+        Self::capture_journal_id_on(tx).await
     }
 
     async fn capture_journal_id_on(conn: &mut sqlx::SqliteConnection) -> Result<Option<String>> {
