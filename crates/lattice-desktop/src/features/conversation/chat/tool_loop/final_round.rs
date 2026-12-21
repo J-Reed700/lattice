@@ -27,10 +27,6 @@ pub(super) enum LastRound {
     OutOfTime,
     /// The model kept making a call that brought back the same result.
     RepeatedCalls,
-    /// Every tool call failed across consecutive rounds.
-    ConsecutiveErrors,
-    /// Every search call returned zero matches across consecutive rounds.
-    ConsecutiveEmptySearches,
 }
 
 impl LastRound {
@@ -41,8 +37,6 @@ impl LastRound {
             Self::WindowFull => WINDOW_FULL_INSTRUCTION,
             Self::OutOfTime => OUT_OF_TIME_INSTRUCTION,
             Self::RepeatedCalls => REPEATED_CALLS_INSTRUCTION,
-            Self::ConsecutiveErrors => CONSECUTIVE_ERRORS_INSTRUCTION,
-            Self::ConsecutiveEmptySearches => CONSECUTIVE_EMPTY_SEARCHES_INSTRUCTION,
         }
     }
 
@@ -54,8 +48,6 @@ impl LastRound {
             Self::WindowFull => super::WINDOW_FULL_NOTE,
             Self::OutOfTime => super::OUT_OF_TIME_NOTE,
             Self::RepeatedCalls => super::REPEATED_CALLS_NOTE,
-            Self::ConsecutiveErrors => super::CONSECUTIVE_ERRORS_NOTE,
-            Self::ConsecutiveEmptySearches => super::CONSECUTIVE_EMPTY_SEARCHES_NOTE,
         }
     }
 }
@@ -72,13 +64,6 @@ pub(super) const OUT_OF_TIME_INSTRUCTION: &str = "This turn has run out of time.
 /// Said instead when the model kept making a call that brought back the same
 /// result.
 pub(super) const REPEATED_CALLS_INSTRUCTION: &str = "You have repeated a tool call that keeps bringing back the same result. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered. If you could not find enough to answer fully, say what you covered and what is left.";
-
-/// Said instead when consecutive tool rounds all failed without returning
-/// usable results.
-pub(super) const CONSECUTIVE_ERRORS_INSTRUCTION: &str = "Your recent tool calls all failed without returning usable results. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered, and explain what could not be retrieved.";
-
-/// Said instead when consecutive search rounds all returned zero matches.
-pub(super) const CONSECUTIVE_EMPTY_SEARCHES_INSTRUCTION: &str = "Your recent searches all returned no matching results. Tools can no longer be used, so do not write any tool calls. Answer my question now from what you have already gathered, and say what you searched for that was not found.";
 
 /// The result of a call that never ran because the turn's deadline passed.
 pub(super) const OUT_OF_TIME_RESULT: &str =
@@ -461,8 +446,6 @@ mod tests {
             LastRound::WindowFull,
             LastRound::OutOfTime,
             LastRound::RepeatedCalls,
-            LastRound::ConsecutiveErrors,
-            LastRound::ConsecutiveEmptySearches,
         ] {
             for mut request in [request_with_a_tool(), {
                 let mut next = request_with_a_tool();

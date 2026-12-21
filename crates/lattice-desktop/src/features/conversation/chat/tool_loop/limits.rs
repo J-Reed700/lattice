@@ -10,6 +10,7 @@ use super::room::{self, Window};
 use lattice_core::application::ports::llm_port::{CompletionInput, CompletionRequest};
 use lattice_core::application::services::model_contract::legacy;
 use lattice_core::shared::error::{AppError, Result};
+use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -54,11 +55,13 @@ pub(super) fn recover(
             } else {
                 sent_chars.saturating_sub(window.chars())
             };
-            shed(legacy::says(request).input, loop_start, excess, calls).then_some(if out_of_time {
-                LastRound::OutOfTime
-            } else {
-                LastRound::WindowFull
-            })
+            shed(legacy::says(request).input, loop_start, excess, calls)
+                .is_some()
+                .then_some(if out_of_time {
+                    LastRound::OutOfTime
+                } else {
+                    LastRound::WindowFull
+                })
         }
         _ => None,
     };
@@ -69,29 +72,30 @@ pub(super) fn recover(
     Ok(next)
 }
 
-/// Shed the oldest results first (and older preserved reasoning traces if
-/// needed) to free about `excess` characters while keeping the newest (most
-/// relevant) results intact, and forget the pages they carried so a repeat
-/// request for one is read again. Whether anything was reclaimed.
+/// Shed the newest results first (and older preserved reasoning traces if
+/// needed) to free about `excess` characters while keeping the warm KV-cache
+/// prefix and earliest-cited evidence intact, and forget the shed IDs so a
+/// repeat request for one is read again. Returns `Some(shed_result_ids)` when
+/// anything was reclaimed, or `None` when nothing could be shed.
 pub(super) fn shed(
     input: &mut [CompletionInput],
     loop_start: usize,
     excess: usize,
     calls: &mut ToolCalls<'_>,
-) -> bool {
-    let outcome = room::shed_oldest_results(input, loop_start, excess);
+) -> Option<HashSet<String>> {
+    let outcome = room::shed_newest_results(input, loop_start, excess);
     if outcome.is_empty() {
-        return false;
+        return None;
     }
     warn!(
         results = outcome.shed_result_ids.len(),
         stripped_reasoning = outcome.stripped_reasoning_messages,
         chars_freed = outcome.chars_freed,
         excess,
-        "The prompt no longer fit the window; shed its oldest results/reasoning to answer"
+        "The prompt no longer fit the window; shed its newest results/older reasoning to answer"
     );
     if !outcome.shed_result_ids.is_empty() {
         calls.results_condensed(&outcome.shed_result_ids);
     }
-    true
+    Some(outcome.shed_result_ids)
 }

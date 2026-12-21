@@ -22,7 +22,9 @@ mod written_calls;
 use crate::features::conversation::chat::ports::ChatRuntime;
 use lattice_core::application::contracts::settings::ToolOutputSettingsDto;
 use lattice_core::application::contracts::sources::SourceDto;
-use lattice_core::application::ports::llm_port::{CompletionInput, ThinkingMode};
+use lattice_core::application::ports::llm_port::{
+    CompletionInput, CompletionRequest, ThinkingMode,
+};
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::legacy;
@@ -305,16 +307,16 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 tokens,
             );
             calls.set_window_chars(window.chars());
-            if tokens > window.tokens()
-                && limits::shed(
-                    legacy::says(&mut native_request).input,
+            if tokens > window.tokens() {
+                if let Some(shed_ids) = limits::shed(
+                    request_input(&mut native_request),
                     planned_len,
                     window.chars_in(tokens - window.tokens()),
                     &mut calls,
-                )
-            {
-                stagnation.on_results_masked();
-                forced = Some(LastRound::WindowFull);
+                ) {
+                    stagnation.on_results_masked(&shed_ids);
+                    forced = Some(LastRound::WindowFull);
+                }
             }
         }
         // Before judging the window full, condense results that outgrew their
@@ -383,7 +385,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         {
             let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
             let masked = observation_masker.mask_oldest_batch(
-                legacy::says(&mut native_request).input,
+                request_input(&mut native_request),
                 planned_len,
                 window.chars(),
                 in_flight,
@@ -397,7 +399,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                     "Masked aged tool results in a discrete watermark fallback batch"
                 );
                 calls.results_condensed(&masked.masked_ids);
-                stagnation.on_results_masked();
+                stagnation.on_results_masked(&masked.masked_ids);
             }
         }
         // A window with no room left for another result is the last round too:
@@ -586,9 +588,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         // The model's turn goes back in the provider's own shape — its
         // tool calls, and any signed or opaque reasoning, included — so
         // the results below answer calls the provider recognises.
-        legacy::says(&mut native_request)
-            .input
-            .append(&mut response.replay);
+        request_input(&mut native_request).append(&mut response.replay);
         let tool_calls = response
             .tool_calls
             .into_iter()
@@ -669,8 +669,6 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                     LastRound::WindowFull => "window_full",
                     LastRound::OutOfTime => "out_of_time",
                     LastRound::RepeatedCalls => "repeated_calls",
-                    LastRound::ConsecutiveErrors => "consecutive_errors",
-                    LastRound::ConsecutiveEmptySearches => "consecutive_empty_searches",
                 };
                 calls.set_stop_reason(stop_label);
             }
@@ -704,7 +702,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         match calls
             .run_round(
                 &tool_calls,
-                legacy::says(&mut native_request).input,
+                request_input(&mut native_request),
                 &mut timings,
                 sources,
                 retrieval_trace,
@@ -717,7 +715,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 }
                 warn!(%error, "The turn ran out of time running its tools; answering from what they found");
                 final_round::answer_open_calls(
-                    legacy::says(&mut native_request).input,
+                    request_input(&mut native_request),
                     tool_calls.iter().map(|call| call.id.as_str()),
                     final_round::OUT_OF_TIME_RESULT,
                 );
@@ -733,42 +731,22 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                     LoopAction::Steer(notice) => {
                         warn!(
                             conversation_id = conv_id,
-                            tool = ?notice.tool,
+                            tool = %notice.tool,
                             "Tool loop stagnation warning; injecting mid-loop steering hint"
                         );
                         final_round::say_last(
-                            legacy::says(&mut native_request).input,
+                            request_input(&mut native_request),
                             &notice.message,
                         );
                     }
-                    LoopAction::Stop(reason) => {
-                        forced = Some(match reason {
-                            LoopStopReason::RepeatedResult { tool, occurrences } => {
-                                warn!(
-                                    conversation_id = conv_id,
-                                    tool = %tool,
-                                    occurrences,
-                                    "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
-                                );
-                                LastRound::RepeatedCalls
-                            }
-                            LoopStopReason::ConsecutiveErrors { streak } => {
-                                warn!(
-                                    conversation_id = conv_id,
-                                    streak,
-                                    "Consecutive tool-error rounds reached limit; transitioning to answering round"
-                                );
-                                LastRound::ConsecutiveErrors
-                            }
-                            LoopStopReason::ConsecutiveEmptySearches { streak } => {
-                                warn!(
-                                    conversation_id = conv_id,
-                                    streak,
-                                    "Consecutive empty search rounds reached limit; transitioning to answering round"
-                                );
-                                LastRound::ConsecutiveEmptySearches
-                            }
-                        });
+                    LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences }) => {
+                        warn!(
+                            conversation_id = conv_id,
+                            tool = %tool,
+                            occurrences,
+                            "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
+                        );
+                        forced = Some(LastRound::RepeatedCalls);
                     }
                 }
             }
@@ -859,18 +837,15 @@ pub(in crate::features::conversation::chat) const WINDOW_FULL_NOTE: &str =
 pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
     "\n\n_(Stopped here: the turn ran out of time before the model finished — say \"continue\" to let it keep going.)_";
 
+/// Mutable access to the in-flight request transcript via one central seam.
+fn request_input(request: &mut CompletionRequest) -> &mut Vec<CompletionInput> {
+    legacy::says(request).input
+}
+
 /// The same, when the model kept making a call that brought back the same
 /// result.
 pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
     "\n\n_(Stopped here: the model kept repeating a tool call that brought back the same result — rewording the question or saying \"continue\" may help.)_";
-
-/// The same, when consecutive tool rounds all failed without usable results.
-pub(in crate::features::conversation::chat) const CONSECUTIVE_ERRORS_NOTE: &str =
-    "\n\n_(Stopped here: recent tool calls kept failing before the model finished — retrying or rewording the question may help.)_";
-
-/// The same, when consecutive search rounds all returned zero matches.
-pub(in crate::features::conversation::chat) const CONSECUTIVE_EMPTY_SEARCHES_NOTE: &str =
-    "\n\n_(Stopped here: recent searches returned no matching results — broadening or rewording the question may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.
