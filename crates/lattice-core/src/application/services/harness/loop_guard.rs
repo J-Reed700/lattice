@@ -1,39 +1,64 @@
-//! Orthogonal tool-loop stagnation and error-streak guard.
+//! Orthogonal tool-loop stagnation, error-streak, and empty-search guard.
 //!
-//! Tracks exact and normalized near-duplicate tool calls, consecutive
-//! all-failed tool rounds, and consecutive all-empty search rounds. Emits a
-//! mid-loop [`LoopAction::Steer`] notice at the warning threshold (default 2)
-//! before escalating to [`LoopAction::Stop`] at the hard limit (default 3), and
-//! survives mid-loop condensation without losing error streaks or blindly
-//! wiping repetition history.
+//! A repeat is judged by **what came back**, not only by what was asked: a
+//! paginated tool called again with the same arguments brings back new text
+//! (a different `result_fingerprint`) and is still progress. Only the same
+//! `(tool, exact_sorted_args, result_fingerprint)` returning identically
+//! counts toward [`SAME_RESULT_LIMIT`].
+//!
+//! In addition, consecutive rounds where **every** call failed, or where
+//! **every** search call returned empty, steer at occurrence 2 and transition
+//! to answering at occurrence 3 with distinct stop reasons so the answering
+//! round never blames the wrong cause.
+//!
+//! This module is domain-pure: tool-name canonicalization, search-tool
+//! classification, and empty-result classification are supplied by the caller
+//! adapter rather than hardcoded here.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Default occurrence count that triggers a mid-loop steering notice.
+/// How many times one call may bring back the exact same result before a round
+/// made of nothing but such repeats ends the research.
+///
+/// Three is the first result plus two identical returns: the first repeat may
+/// be the model re-checking a result it lost track of; by the second identical
+/// return it has been shown the exact same payload twice and another round
+/// cannot add anything the transcript does not already hold.
+pub const SAME_RESULT_LIMIT: usize = 3;
+
+/// Occurrence count of an identical `(call, result)` pair that emits a
+/// mid-loop steering notice before hard termination at [`SAME_RESULT_LIMIT`].
+///
+/// Two is the first identical repeat — one round before the hard stop, giving
+/// the model one chance to pivot its query, path, or tool.
 pub const DEFAULT_WARN_AT: usize = 2;
 
-/// Default occurrence count that forces transition to the answering round.
-pub const DEFAULT_STOP_AT: usize = 3;
-
-/// Default consecutive all-error rounds that trigger a steering notice.
+/// Consecutive all-error rounds that trigger a mid-loop steering notice before
+/// hard termination at [`DEFAULT_ERROR_STOP_STREAK`].
 pub const DEFAULT_ERROR_WARN_STREAK: usize = 2;
 
-/// Default consecutive all-error rounds that stop the tool loop.
+/// Consecutive all-error rounds that end the tool loop: one initial failure,
+/// one failed retry after recovery, and a third failure after the steering
+/// hint at round 2.
 pub const DEFAULT_ERROR_STOP_STREAK: usize = 3;
 
-/// Default consecutive all-empty-search rounds that trigger a steering notice.
+/// Consecutive all-empty search rounds that trigger a mid-loop steering notice
+/// before hard termination at [`DEFAULT_EMPTY_STOP_STREAK`].
 pub const DEFAULT_EMPTY_WARN_STREAK: usize = 2;
 
-/// Default consecutive all-empty-search rounds that stop the tool loop.
+/// Consecutive all-empty search rounds that end the tool loop: two zero-hit
+/// search rounds trigger a steering hint to broaden terms, and a third
+/// consecutive zero-hit round ends research cleanly.
 pub const DEFAULT_EMPTY_STOP_STREAK: usize = 3;
 
-/// Outcome of a single executed tool call as observed by [`LoopGuard`].
+/// Outcome of a single executed tool call as classified by the caller adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolOutcome {
-    /// Tool succeeded and returned non-empty substantive output.
-    Succeeded,
-    /// Tool succeeded (typically a search/list) but returned zero matches/items.
+    /// Tool succeeded and returned substantive output.
+    Progress,
+    /// Tool succeeded (typically a search/discovery call) with zero matches.
     Empty,
     /// Tool execution failed, was malformed, or returned an error.
     Failed,
@@ -42,9 +67,29 @@ pub enum ToolOutcome {
 /// One tool call observed in a completed round.
 #[derive(Debug, Clone, Copy)]
 pub struct ObservedCall<'a> {
+    /// Canonical tool name as resolved by the caller adapter.
     pub tool: &'a str,
+    /// Exact JSON arguments requested by the model.
     pub arguments: &'a Value,
+    /// Fingerprint of the tool result text appended for this call, or `None`
+    /// when no matching result could be paired (unmatched calls claim no
+    /// repeat).
+    pub result_fingerprint: Option<u64>,
+    /// Adapter-classified outcome of this call.
     pub outcome: ToolOutcome,
+    /// Whether this call is a search/discovery tool eligible for consecutive
+    /// empty-search tracking (classified by the caller adapter).
+    pub is_search: bool,
+}
+
+/// Hash a tool result's exact text into a compact 64-bit fingerprint.
+///
+/// A result can be a whole page or file, and the guard only asks whether two
+/// results are identical.
+pub fn fingerprint_output(output: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    output.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Steering notice injected into the loop before hard termination.
@@ -57,8 +102,12 @@ pub struct SteeringNotice {
 /// Why [`LoopGuard`] decided to stop the tool loop and move to answering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoopStopReason {
-    RepeatedCall { tool: String, occurrences: usize },
+    /// Every call in the round brought back a result that same call had already
+    /// brought back, and at least one reached [`SAME_RESULT_LIMIT`].
+    RepeatedResult { tool: String, occurrences: usize },
+    /// Every call failed for `streak` consecutive rounds.
     ConsecutiveErrors { streak: usize },
+    /// Every call was a search that returned empty for `streak` consecutive rounds.
     ConsecutiveEmptySearches { streak: usize },
 }
 
@@ -85,7 +134,7 @@ impl Default for LoopGuardConfig {
     fn default() -> Self {
         Self {
             warn_at: DEFAULT_WARN_AT,
-            stop_at: DEFAULT_STOP_AT,
+            stop_at: SAME_RESULT_LIMIT,
             error_warn_streak: DEFAULT_ERROR_WARN_STREAK,
             error_stop_streak: DEFAULT_ERROR_STOP_STREAK,
             empty_warn_streak: DEFAULT_EMPTY_WARN_STREAK,
@@ -94,20 +143,23 @@ impl Default for LoopGuardConfig {
     }
 }
 
-/// Normalized identity of a tool call for exact & near-duplicate detection.
+/// One call as the model asked for it: its canonical tool name and its exact
+/// arguments with every JSON object's keys sorted recursively, so key order
+/// never hides a repeat while case-sensitive and whitespace-sensitive values
+/// (such as code search patterns) stay exact.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CallSignature {
     tool: String,
-    normalized_arguments: String,
+    arguments: String,
 }
 
 impl CallSignature {
     fn from_observed(tool: &str, arguments: &Value) -> Self {
-        let normalized_tool = tool.trim().to_ascii_lowercase();
-        let canonical = normalize_json_for_dedup(&normalized_tool, arguments);
+        let mut sorted = arguments.clone();
+        sorted.sort_all_objects();
         Self {
-            tool: normalized_tool,
-            normalized_arguments: canonical.to_string(),
+            tool: tool.to_owned(),
+            arguments: sorted.to_string(),
         }
     }
 }
@@ -116,8 +168,10 @@ impl CallSignature {
 #[derive(Debug, Clone)]
 pub struct LoopGuard {
     config: LoopGuardConfig,
-    counts: HashMap<CallSignature, usize>,
-    warned_signatures: HashSet<CallSignature>,
+    /// Sightings of each `(CallSignature, result_fingerprint)` pair.
+    counts: HashMap<(CallSignature, u64), usize>,
+    /// Pairs that have already triggered a mid-loop steering hint.
+    warned: HashSet<(CallSignature, u64)>,
     consecutive_error_rounds: usize,
     consecutive_empty_rounds: usize,
 }
@@ -143,7 +197,7 @@ impl LoopGuard {
         Self {
             config,
             counts: HashMap::new(),
-            warned_signatures: HashSet::new(),
+            warned: HashSet::new(),
             consecutive_error_rounds: 0,
             consecutive_empty_rounds: 0,
         }
@@ -151,15 +205,20 @@ impl LoopGuard {
 
     /// Record one completed round of tool calls and return the next policy
     /// action (`Continue`, `Steer`, or `Stop`).
+    ///
+    /// Repetition is only triggered when **every** call in the round produced a
+    /// `(tool, exact_sorted_args, result_fingerprint)` already seen before. Any
+    /// call that returns new text (different fingerprint) or whose result could
+    /// not be matched (`result_fingerprint: None`) counts as novel progress.
     pub fn record_round(&mut self, calls: &[ObservedCall<'_>]) -> LoopAction {
         if calls.is_empty() {
             return LoopAction::Continue;
         }
 
         let all_failed = calls.iter().all(|call| call.outcome == ToolOutcome::Failed);
-        let all_empty = calls
+        let all_empty_search = calls
             .iter()
-            .all(|call| call.outcome == ToolOutcome::Empty && is_search_like_tool(call.tool));
+            .all(|call| call.outcome == ToolOutcome::Empty && call.is_search);
 
         if all_failed {
             self.consecutive_error_rounds = self.consecutive_error_rounds.saturating_add(1);
@@ -167,45 +226,49 @@ impl LoopGuard {
             self.consecutive_error_rounds = 0;
         }
 
-        if all_empty {
+        if all_empty_search {
             self.consecutive_empty_rounds = self.consecutive_empty_rounds.saturating_add(1);
         } else {
             self.consecutive_empty_rounds = 0;
         }
 
-        let mut all_previously_seen = true;
+        let mut all_repeats = true;
         let mut worst_stop: Option<(String, usize)> = None;
-        let mut steer_candidate: Option<(CallSignature, usize)> = None;
+        let mut steer_candidate: Option<((CallSignature, u64), usize)> = None;
 
         for call in calls {
-            let sig = CallSignature::from_observed(call.tool, call.arguments);
-            let count = self.counts.entry(sig.clone()).or_insert(0);
-            if *count == 0 {
-                all_previously_seen = false;
-            }
+            let Some(fp) = call.result_fingerprint else {
+                // Results that cannot be paired with their calls claim no repeat.
+                all_repeats = false;
+                continue;
+            };
+            let key = (CallSignature::from_observed(call.tool, call.arguments), fp);
+            let count = self.counts.entry(key.clone()).or_insert(0);
             *count = count.saturating_add(1);
             let seen_count = *count;
-
+            if seen_count == 1 {
+                all_repeats = false;
+            }
             if seen_count >= self.config.stop_at
                 && worst_stop
                     .as_ref()
                     .is_none_or(|(_, best)| seen_count > *best)
             {
-                worst_stop = Some((sig.tool.clone(), seen_count));
+                worst_stop = Some((key.0.tool.clone(), seen_count));
             } else if seen_count >= self.config.warn_at
-                && !self.warned_signatures.contains(&sig)
+                && !self.warned.contains(&key)
                 && steer_candidate
                     .as_ref()
                     .is_none_or(|(_, best)| seen_count > *best)
             {
-                steer_candidate = Some((sig, seen_count));
+                steer_candidate = Some((key, seen_count));
             }
         }
 
         // 1. Hard stop conditions (highest priority).
-        if all_previously_seen {
+        if all_repeats {
             if let Some((tool, occurrences)) = worst_stop {
-                return LoopAction::Stop(LoopStopReason::RepeatedCall { tool, occurrences });
+                return LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences });
             }
         }
         if self.consecutive_error_rounds >= self.config.error_stop_streak {
@@ -220,14 +283,14 @@ impl LoopGuard {
         }
 
         // 2. Mid-loop steering notices before hard stop.
-        if all_previously_seen {
-            if let Some((sig, occurrences)) = steer_candidate {
-                self.warned_signatures.insert(sig.clone());
+        if all_repeats {
+            if let Some((key, occurrences)) = steer_candidate {
+                let tool = key.0.tool.clone();
+                self.warned.insert(key);
                 return LoopAction::Steer(SteeringNotice {
-                    tool: Some(sig.tool.clone()),
+                    tool: Some(tool.clone()),
                     message: format!(
-                        "Note: you have called `{}` with equivalent arguments {} times. Try a different query, path, or tool, or answer from what you already have.",
-                        sig.tool, occurrences
+                        "Note: `{tool}` has returned the same result {occurrences} times with those arguments. Try a different query, path, or tool, or answer from what you already have."
                     ),
                 });
             }
@@ -254,19 +317,21 @@ impl LoopGuard {
         LoopAction::Continue
     }
 
-    /// Called when mid-loop condensation summarizes earlier results.
-    ///
-    /// Unlike a blind `reset()`, this preserves consecutive error and empty
-    /// streaks intact and decays previously seen counts by at most 1 (never
-    /// erasing history completely), allowing one legitimate re-read of
-    /// condensed detail without letting a doomed loop run forever.
+    /// Forget previously seen result fingerprints after mid-loop condensation
+    /// into research notes so asking again to recover detail the notes omitted
+    /// is never falsely counted as a repeat, while keeping consecutive error
+    /// and empty-search streaks intact.
     pub fn on_condensation(&mut self) {
-        for count in self.counts.values_mut() {
-            *count = count.saturating_sub(1);
-        }
-        self.counts.retain(|_, count| *count > 0);
-        self.warned_signatures
-            .retain(|sig| self.counts.contains_key(sig));
+        self.counts.clear();
+        self.warned.clear();
+    }
+
+    /// Forget previously seen result fingerprints after earlier tool results
+    /// were masked or shed out of the prompt, so re-reading a masked result is
+    /// never falsely counted as a repeat, while preserving error/empty streaks.
+    pub fn on_results_masked(&mut self) {
+        self.counts.clear();
+        self.warned.clear();
     }
 
     /// Current consecutive all-error round streak.
@@ -280,298 +345,343 @@ impl LoopGuard {
     }
 }
 
-/// Heuristic classifier for whether a successful tool result carries no
-/// matches / zero results (used for empty-search streak detection).
-pub fn is_empty_search_output(tool: &str, output: &str) -> bool {
-    if !is_search_like_tool(tool) {
-        return false;
-    }
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("no results")
-        || lower.starts_with("no matches")
-        || lower.starts_with("no files found")
-        || lower.starts_with("no documents found")
-        || lower.starts_with("nothing found")
-        || lower.starts_with("0 results")
-        || lower.starts_with("0 matches")
-        || lower.contains("\n0 results")
-        || lower.starts_with("found 0 ")
-        || lower.contains("\nfound 0 ")
-}
-
-fn is_search_like_tool(tool: &str) -> bool {
-    matches!(
-        tool.trim().to_ascii_lowercase().as_str(),
-        "web_search"
-            | "find_sources"
-            | "wiki_search"
-            | "semantic_search"
-            | "search_files"
-            | "find_files"
-            | "search_folder"
-            | "search_conversation_history"
-            | "search_saved_knowledge"
-    )
-}
-
-/// Recursively sorts JSON object keys and normalizes whitespace/casing in
-/// search query/pattern fields so near-duplicate calls collide cleanly.
-fn normalize_json_for_dedup(tool: &str, value: &Value) -> Value {
-    let search_tool = is_search_like_tool(tool);
-    normalize_value(value, search_tool, None)
-}
-
-fn normalize_value(value: &Value, search_tool: bool, key: Option<&str>) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by_key(|(a, _)| *a);
-            let mut sorted = Map::with_capacity(entries.len());
-            for (k, v) in entries {
-                sorted.insert(k.clone(), normalize_value(v, search_tool, Some(k.as_str())));
-            }
-            Value::Object(sorted)
-        }
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| normalize_value(item, search_tool, None))
-                .collect(),
-        ),
-        Value::String(s) => {
-            let collapsed = collapse_whitespace(s);
-            let is_query_key = matches!(key, Some("query" | "pattern"));
-            if search_tool && is_query_key {
-                Value::String(collapsed.to_ascii_lowercase())
-            } else if matches!(key, Some("path")) {
-                Value::String(normalize_path(&collapsed))
-            } else {
-                Value::String(collapsed)
-            }
-        }
-        other => other.clone(),
-    }
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn normalize_path(path: &str) -> String {
-    let trimmed = path.trim().replace('\\', "/");
-    let without_dot = trimmed.strip_prefix("./").unwrap_or(&trimmed);
-    without_dot.trim_end_matches('/').to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    fn obs<'a>(
+        tool: &'a str,
+        arguments: &'a Value,
+        output: &str,
+        outcome: ToolOutcome,
+        is_search: bool,
+    ) -> ObservedCall<'a> {
+        ObservedCall {
+            tool,
+            arguments,
+            result_fingerprint: Some(fingerprint_output(output)),
+            outcome,
+            is_search,
+        }
+    }
+
     #[test]
-    fn steers_at_occurrence_two_and_stops_at_three() {
+    fn identical_call_and_result_steers_at_two_and_stops_at_same_result_limit() {
         let mut guard = LoopGuard::default();
-        let args = json!({"query": "Rust   DDD", "limit": 5});
-        let near_dup = json!({"limit": 5, "query": "rust ddd"});
+        let a1 = json!({"b": 2, "a": {"y": true, "x": [{"q": 1, "p": 0}]}});
+        let a2 = json!({"a": {"x": [{"p": 0, "q": 1}], "y": true}, "b": 2});
 
-        let r1 = guard.record_round(&[ObservedCall {
-            tool: "web_search",
-            arguments: &args,
-            outcome: ToolOutcome::Succeeded,
-        }]);
-        assert_eq!(r1, LoopAction::Continue);
+        assert_eq!(
+            guard.record_round(&[obs(
+                "search_tool",
+                &a1,
+                "Page A says 1932.",
+                ToolOutcome::Progress,
+                true,
+            )]),
+            LoopAction::Continue
+        );
 
-        let r2 = guard.record_round(&[ObservedCall {
-            tool: "web_search",
-            arguments: &near_dup,
-            outcome: ToolOutcome::Succeeded,
-        }]);
-        assert!(matches!(r2, LoopAction::Steer(ref n) if n.tool.as_deref() == Some("web_search")));
+        let r2 = guard.record_round(&[obs(
+            "search_tool",
+            &a2,
+            "Page A says 1932.",
+            ToolOutcome::Progress,
+            true,
+        )]);
+        assert!(matches!(
+            r2,
+            LoopAction::Steer(ref n) if n.tool.as_deref() == Some("search_tool")
+        ));
 
-        let r3 = guard.record_round(&[ObservedCall {
-            tool: "web_search",
-            arguments: &args,
-            outcome: ToolOutcome::Succeeded,
-        }]);
+        let r3 = guard.record_round(&[obs(
+            "search_tool",
+            &a1,
+            "Page A says 1932.",
+            ToolOutcome::Progress,
+            true,
+        )]);
         assert_eq!(
             r3,
-            LoopAction::Stop(LoopStopReason::RepeatedCall {
-                tool: "web_search".into(),
-                occurrences: 3,
+            LoopAction::Stop(LoopStopReason::RepeatedResult {
+                tool: "search_tool".into(),
+                occurrences: SAME_RESULT_LIMIT,
             })
         );
     }
 
     #[test]
-    fn mixed_round_with_novel_call_does_not_trip() {
+    fn repeated_call_returning_new_paginated_text_never_counts_as_repeat() {
         let mut guard = LoopGuard::default();
-        let repeated = json!({"path": "./src/lib.rs"});
-        let novel = json!({"path": "src/main.rs"});
+        let args = json!({"url": "https://pages.example/a"});
+
+        for part in 1..=(SAME_RESULT_LIMIT * 3) {
+            let payload = format!("Part {part} of page A.");
+            assert_eq!(
+                guard.record_round(&[obs(
+                    "fetch_tool",
+                    &args,
+                    &payload,
+                    ToolOutcome::Progress,
+                    false,
+                )]),
+                LoopAction::Continue,
+                "paginated part {part} must never steer or stop"
+            );
+        }
+    }
+
+    #[test]
+    fn identical_notice_after_paginated_reads_exhaust_does_stop_at_limit() {
+        let mut guard = LoopGuard::default();
+        let args = json!({"url": "https://pages.example/a"});
 
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "read_file",
-                arguments: &repeated,
-                outcome: ToolOutcome::Succeeded,
-            }]),
+            guard.record_round(&[obs(
+                "fetch_tool",
+                &args,
+                "Page A, all of it.",
+                ToolOutcome::Progress,
+                false,
+            )]),
             LoopAction::Continue
         );
         assert_eq!(
+            guard.record_round(&[obs(
+                "fetch_tool",
+                &args,
+                "Page A is already above.",
+                ToolOutcome::Progress,
+                false,
+            )]),
+            LoopAction::Continue
+        );
+        assert!(matches!(
+            guard.record_round(&[obs(
+                "fetch_tool",
+                &args,
+                "Page A is already above.",
+                ToolOutcome::Progress,
+                false,
+            )]),
+            LoopAction::Steer(_)
+        ));
+        assert_eq!(
+            guard.record_round(&[obs(
+                "fetch_tool",
+                &args,
+                "Page A is already above.",
+                ToolOutcome::Progress,
+                false,
+            )]),
+            LoopAction::Stop(LoopStopReason::RepeatedResult {
+                tool: "fetch_tool".into(),
+                occurrences: SAME_RESULT_LIMIT,
+            })
+        );
+    }
+
+    #[test]
+    fn case_and_whitespace_sensitive_arguments_never_collide() {
+        let mut guard = LoopGuard::default();
+        let upper = json!({"pattern": "FooBar"});
+        let lower = json!({"pattern": "foobar"});
+        let spaced = json!({"pattern": "Foo  Bar"});
+
+        for args in [&upper, &lower, &spaced] {
+            assert_eq!(
+                guard.record_round(&[obs(
+                    "grep_tool",
+                    args,
+                    "same output",
+                    ToolOutcome::Progress,
+                    true,
+                )]),
+                LoopAction::Continue
+            );
+        }
+    }
+
+    #[test]
+    fn unmatched_results_with_none_fingerprint_claim_no_repeat() {
+        let mut guard = LoopGuard::default();
+        let args = json!({"query": "same"});
+
+        for _ in 0..(SAME_RESULT_LIMIT * 2) {
+            assert_eq!(
+                guard.record_round(&[ObservedCall {
+                    tool: "search_tool",
+                    arguments: &args,
+                    result_fingerprint: None,
+                    outcome: ToolOutcome::Progress,
+                    is_search: true,
+                }]),
+                LoopAction::Continue
+            );
+        }
+        assert_eq!(
+            guard.record_round(&[obs(
+                "search_tool",
+                &args,
+                "same result",
+                ToolOutcome::Progress,
+                true,
+            )]),
+            LoopAction::Continue
+        );
+    }
+
+    #[test]
+    fn mixed_round_with_one_novel_result_does_not_trip() {
+        let mut guard = LoopGuard::default();
+        let repeated = json!({"query": "same"});
+        let novel = json!({"query": "different"});
+
+        for _ in 0..(SAME_RESULT_LIMIT - 1) {
+            let _ = guard.record_round(&[obs(
+                "search_tool",
+                &repeated,
+                "same result",
+                ToolOutcome::Progress,
+                true,
+            )]);
+        }
+        assert_eq!(
             guard.record_round(&[
-                ObservedCall {
-                    tool: "read_file",
-                    arguments: &repeated,
-                    outcome: ToolOutcome::Succeeded,
-                },
-                ObservedCall {
-                    tool: "read_file",
-                    arguments: &novel,
-                    outcome: ToolOutcome::Succeeded,
-                },
+                obs(
+                    "search_tool",
+                    &repeated,
+                    "same result",
+                    ToolOutcome::Progress,
+                    true,
+                ),
+                obs(
+                    "search_tool",
+                    &novel,
+                    "another result",
+                    ToolOutcome::Progress,
+                    true,
+                ),
             ]),
             LoopAction::Continue
         );
     }
 
     #[test]
-    fn tracks_consecutive_error_rounds_and_resets_on_success() {
+    fn tracks_consecutive_error_rounds_and_resets_on_progress() {
         let mut guard = LoopGuard::default();
         let a1 = json!({"path": "a.rs"});
         let a2 = json!({"path": "b.rs"});
         let a3 = json!({"path": "c.rs"});
 
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "read_file",
-                arguments: &a1,
-                outcome: ToolOutcome::Failed,
-            }]),
+            guard.record_round(&[obs("read_tool", &a1, "err1", ToolOutcome::Failed, false)]),
             LoopAction::Continue
         );
         assert!(matches!(
-            guard.record_round(&[ObservedCall {
-                tool: "read_file",
-                arguments: &a2,
-                outcome: ToolOutcome::Failed,
-            }]),
-            LoopAction::Steer(_)
+            guard.record_round(&[obs("read_tool", &a2, "err2", ToolOutcome::Failed, false)]),
+            LoopAction::Steer(ref n) if n.tool.is_none()
         ));
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "read_file",
-                arguments: &a3,
-                outcome: ToolOutcome::Failed,
-            }]),
+            guard.record_round(&[obs("read_tool", &a3, "err3", ToolOutcome::Failed, false)]),
             LoopAction::Stop(LoopStopReason::ConsecutiveErrors { streak: 3 })
         );
 
         let a4 = json!({"path": "d.rs"});
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "read_file",
-                arguments: &a4,
-                outcome: ToolOutcome::Succeeded,
-            }]),
+            guard.record_round(&[obs("read_tool", &a4, "ok", ToolOutcome::Progress, false)]),
             LoopAction::Continue
         );
         assert_eq!(guard.consecutive_error_rounds(), 0);
     }
 
     #[test]
-    fn tracks_consecutive_empty_search_rounds() {
+    fn tracks_consecutive_empty_search_rounds_and_ignores_non_search_empty() {
         let mut guard = LoopGuard::default();
-        let q1 = json!({"query": "nonexistent_a"});
-        let q2 = json!({"query": "nonexistent_b"});
-        let q3 = json!({"query": "nonexistent_c"});
+        let q1 = json!({"query": "missing_a"});
+        let q2 = json!({"query": "missing_b"});
+        let q3 = json!({"query": "missing_c"});
+
+        // Non-search empty output must not count toward empty-search streak.
+        for i in 0..4 {
+            let distinct = json!({"path": format!("empty_{i}.txt")});
+            assert_eq!(
+                guard.record_round(&[obs("other_tool", &distinct, "", ToolOutcome::Empty, false)]),
+                LoopAction::Continue
+            );
+        }
+        assert_eq!(guard.consecutive_empty_rounds(), 0);
 
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "search_files",
-                arguments: &q1,
-                outcome: ToolOutcome::Empty,
-            }]),
+            guard.record_round(&[obs("search_tool", &q1, "e1", ToolOutcome::Empty, true)]),
             LoopAction::Continue
         );
         assert!(matches!(
-            guard.record_round(&[ObservedCall {
-                tool: "search_files",
-                arguments: &q2,
-                outcome: ToolOutcome::Empty,
-            }]),
-            LoopAction::Steer(_)
+            guard.record_round(&[obs("search_tool", &q2, "e2", ToolOutcome::Empty, true)]),
+            LoopAction::Steer(ref n) if n.tool.is_none()
         ));
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "search_files",
-                arguments: &q3,
-                outcome: ToolOutcome::Empty,
-            }]),
+            guard.record_round(&[obs("search_tool", &q3, "e3", ToolOutcome::Empty, true)]),
             LoopAction::Stop(LoopStopReason::ConsecutiveEmptySearches { streak: 3 })
         );
     }
 
     #[test]
-    fn survives_mid_loop_condensation_without_wiping_streaks_or_history() {
+    fn condensation_and_masking_forget_result_repeats_but_keep_error_streaks() {
         let mut guard = LoopGuard::default();
-        let args = json!({"query": "tokio runtime"});
+        let args = json!({"query": "same"});
 
-        // Two failed identical calls -> streak=2, count=2
-        assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "web_search",
-                arguments: &args,
-                outcome: ToolOutcome::Failed,
-            }]),
-            LoopAction::Continue
-        );
-        assert!(matches!(
-            guard.record_round(&[ObservedCall {
-                tool: "web_search",
-                arguments: &args,
-                outcome: ToolOutcome::Failed,
-            }]),
-            LoopAction::Steer(_)
-        ));
-
-        guard.on_condensation();
-        // Error streak is NOT wiped!
+        for _ in 0..(SAME_RESULT_LIMIT - 1) {
+            let _ = guard.record_round(&[obs(
+                "search_tool",
+                &args,
+                "same result",
+                ToolOutcome::Failed,
+                true,
+            )]);
+        }
         assert_eq!(guard.consecutive_error_rounds(), 2);
 
-        // Next failure stops immediately (streak 3) instead of starting over.
+        // Condensation clears repeat fingerprints (allowing re-reads of
+        // condensed detail) while preserving the consecutive error streak.
+        guard.on_condensation();
+        assert_eq!(guard.consecutive_error_rounds(), 2);
+
+        // Next failure stops immediately on ConsecutiveErrors (streak 3).
         let other = json!({"query": "another failing query"});
         assert_eq!(
-            guard.record_round(&[ObservedCall {
-                tool: "web_search",
-                arguments: &other,
-                outcome: ToolOutcome::Failed,
-            }]),
+            guard.record_round(&[obs(
+                "search_tool",
+                &other,
+                "still failing",
+                ToolOutcome::Failed,
+                true,
+            )]),
             LoopAction::Stop(LoopStopReason::ConsecutiveErrors { streak: 3 })
         );
-    }
 
-    #[test]
-    fn empty_search_output_classifier_recognizes_zero_hit_outputs() {
-        assert!(is_empty_search_output("search_files", "No matches found."));
-        assert!(is_empty_search_output("web_search", "0 results returned"));
-        assert!(is_empty_search_output("find_files", "   "));
-        assert!(is_empty_search_output("search_files", "Found 0 matches."));
-        assert!(is_empty_search_output(
-            "search_files",
-            "Search complete\nFound 0 items."
-        ));
-        // Mid-line code matches containing "found 0 " must not false-positive.
-        assert!(!is_empty_search_output(
-            "search_files",
-            "src/checker.rs:42: log::info!(\"found 0 errors in pass\");"
-        ));
-        assert!(!is_empty_search_output(
-            "search_files",
-            "src/lib.rs:10: fn foo()"
-        ));
-        assert!(!is_empty_search_output("read_file", "No results"));
+        // And after masking, re-reading a previously seen result starts fresh.
+        let mut repeat_guard = LoopGuard::default();
+        for _ in 0..(SAME_RESULT_LIMIT - 1) {
+            let _ = repeat_guard.record_round(&[obs(
+                "read_tool",
+                &args,
+                "body",
+                ToolOutcome::Progress,
+                false,
+            )]);
+        }
+        repeat_guard.on_results_masked();
+        assert_eq!(
+            repeat_guard.record_round(&[obs(
+                "read_tool",
+                &args,
+                "body",
+                ToolOutcome::Progress,
+                false,
+            )]),
+            LoopAction::Continue
+        );
     }
 }

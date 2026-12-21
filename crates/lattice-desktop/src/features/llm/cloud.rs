@@ -393,6 +393,9 @@ impl ModelBackend for CloudLlm {
     fn thinking(&self, request: &CompletionRequest) -> Thinking {
         self.protocol.thinking(&self.model, request)
     }
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        true
+    }
     fn output_limits(&self) -> OutputLimits {
         OutputLimits::of(self.model_ceiling)
     }

@@ -46,6 +46,9 @@ pub(crate) trait ModelBackend: Send + Sync {
     fn supports_native_thinking(&self) -> bool {
         self.thinking(&CompletionRequest::probe()).is_on()
     }
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        false
+    }
     fn output_limits(&self) -> OutputLimits;
     fn supports_tool_calling(&self) -> bool;
     fn vision(&self) -> Option<VisionGeometry>;

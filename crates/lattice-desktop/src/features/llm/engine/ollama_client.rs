@@ -83,9 +83,11 @@ const FALLBACK_CONTEXT_WINDOW: usize = 131_072;
 
 impl OllamaClient {
     /// The mode the model runs `request` in: the user's pin, or the request
-    /// with tool rounds held off.
+    /// with tool rounds held off (and every Qwen 3.5 size guarded per `track-a.md`).
     fn thinking_mode(&self, request: &CompletionRequest) -> ThinkingMode {
-        self.config.thinking_override.mode_for(request)
+        self.config
+            .thinking_override
+            .mode_for_model(&self.model_name, request)
     }
 
     /// Behind the scheduler of this server's endpoint on `schedulers`.
@@ -911,6 +913,13 @@ impl ModelBackend for OllamaClient {
 
     fn thinking(&self, request: &CompletionRequest) -> Thinking {
         Thinking::from(self.thinking_mode(request))
+    }
+
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        matches!(
+            self.config.thinking_override,
+            lattice_core::application::ports::llm_port::ThinkingPolicy::InterleavedTools
+        ) && !lattice_core::application::ports::llm_port::is_qwen35_model(&self.model_name)
     }
 
     fn output_limits(&self) -> OutputLimits {

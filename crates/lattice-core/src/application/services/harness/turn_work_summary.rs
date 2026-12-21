@@ -4,9 +4,9 @@
 //! history, a turn that stops early (e.g. hitting `OUT_OF_ROUNDS_NOTE` or
 //! `OUT_OF_TIME_NOTE`) would otherwise lose all record of what files, ranges,
 //! URLs, queries, and dead-end errors it already tried when the user replies
-//! `"continue"`. [`TurnWorkSummary`] captures a bounded, deterministic record
-//! that persists cleanly in assistant message metadata and replays into the
-//! next turn's context.
+//! `"continue"`. [`TurnWorkSummary`] captures a bounded, newest-first working
+//! state that persists in assistant message metadata and replays into the next
+//! turn's context.
 
 use super::loop_guard::ToolOutcome;
 use serde::{Deserialize, Serialize};
@@ -16,10 +16,17 @@ use serde_json::Value;
 /// messages.
 pub const WORK_SUMMARY_METADATA_KEY: &str = "workSummary";
 
+/// Maximum rendered characters for one replayed continuation summary (~300
+/// tokens at 4 chars/token — under 8% of the smallest 4,096-token context
+/// window, so replaying working state never starves the continuation turn).
+const MAX_RENDERED_CHARS: usize = 1_200;
+
+/// Retention windows per category sized to fit comfortably within
+/// [`MAX_RENDERED_CHARS`] while keeping the **newest** actions that a
+/// `"continue"` turn needs most urgently.
 const MAX_INSPECTED_ITEMS: usize = 24;
 const MAX_QUERIES: usize = 12;
 const MAX_FAILED_ATTEMPTS: usize = 10;
-const MAX_RENDERED_CHARS: usize = 1_200;
 
 /// One failed tool attempt recorded so a follow-up `"continue"` turn avoids
 /// repeating the same dead end.
@@ -63,7 +70,8 @@ impl TurnWorkSummary {
         self.stop_reason = Some(reason.into());
     }
 
-    /// Record one tool call's target, query, or failure outcome.
+    /// Record one tool call's target, query, or failure outcome, retaining the
+    /// **newest** entries when a category reaches its retention window.
     pub fn record_call(
         &mut self,
         tool: &str,
@@ -87,9 +95,7 @@ impl TurnWorkSummary {
                 },
                 reason,
             };
-            if self.failed.len() < MAX_FAILED_ATTEMPTS && !self.failed.contains(&attempt) {
-                self.failed.push(attempt);
-            }
+            push_newest_unique(&mut self.failed, attempt, MAX_FAILED_ATTEMPTS);
             return;
         }
 
@@ -106,11 +112,11 @@ impl TurnWorkSummary {
                 ""
             };
             let entry = format!("{tool}: {}{suffix}", truncate_one_line(query, 80));
-            push_unique_bounded(&mut self.queries, entry, MAX_QUERIES);
+            push_newest_unique(&mut self.queries, entry, MAX_QUERIES);
         }
 
         if !target.is_empty() {
-            push_unique_bounded(
+            push_newest_unique(
                 &mut self.inspected,
                 format!("{tool}({target})"),
                 MAX_INSPECTED_ITEMS,
@@ -156,9 +162,16 @@ impl TurnWorkSummary {
     }
 }
 
-fn push_unique_bounded(list: &mut Vec<String>, item: String, max_len: usize) {
-    if list.len() < max_len && !list.contains(&item) {
-        list.push(item);
+/// Insert `item` at the newest (tail) position, deduplicating any earlier
+/// occurrence and evicting the oldest (head) entry when exceeding `max_len`.
+fn push_newest_unique<T: PartialEq>(list: &mut Vec<T>, item: T, max_len: usize) {
+    if let Some(existing) = list.iter().position(|entry| *entry == item) {
+        list.remove(existing);
+    }
+    list.push(item);
+    if list.len() > max_len {
+        let overflow = list.len() - max_len;
+        list.drain(..overflow);
     }
 }
 
@@ -198,7 +211,7 @@ fn describe_target(tool: &str, arguments: &Value) -> String {
             return truncate_one_line(doc, 60);
         }
     }
-    if tool == "list_directory" {
+    if obj.is_empty() && !tool.is_empty() {
         return ".".to_owned();
     }
     String::new()
@@ -235,7 +248,7 @@ mod tests {
         summary.record_call(
             "read_file",
             &json!({"path": "src/parser.rs", "start_line": 1, "end_line": 120}),
-            ToolOutcome::Succeeded,
+            ToolOutcome::Progress,
             None,
         );
         summary.record_call(
@@ -262,11 +275,49 @@ mod tests {
             assert!(text.contains("out_of_rounds"), "{text}");
         }
 
-        let meta = json!({
+        // Simulate full JSON metadata persistence + continuation replay decode.
+        let persisted = serde_json::to_string(&json!({
+            "sources": [],
             WORK_SUMMARY_METADATA_KEY: summary,
-        });
-        let parsed = TurnWorkSummary::from_metadata(&meta);
-        assert_eq!(parsed, Some(summary));
+        }));
+        assert!(persisted.is_ok());
+        if let Ok(raw) = persisted {
+            let decoded: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            let parsed = TurnWorkSummary::from_metadata(&decoded);
+            assert_eq!(parsed, Some(summary));
+            let replayed = parsed.and_then(|s| s.render_for_continuation());
+            assert!(replayed.as_deref().is_some_and(
+                |text| text.contains("src/parser.rs:L1-120") && text.contains("out_of_rounds")
+            ));
+        }
+    }
+
+    #[test]
+    fn keeps_newest_entries_and_evicts_oldest_when_over_retention_window() {
+        let mut summary = TurnWorkSummary::new();
+        for idx in 0..(MAX_INSPECTED_ITEMS + 5) {
+            summary.record_call(
+                "read_file",
+                &json!({"path": format!("src/file_{idx}.rs")}),
+                ToolOutcome::Progress,
+                None,
+            );
+        }
+        assert_eq!(summary.inspected.len(), MAX_INSPECTED_ITEMS);
+        assert!(
+            !summary
+                .inspected
+                .iter()
+                .any(|item| item.contains("file_0.rs")),
+            "oldest entry must be evicted"
+        );
+        assert!(
+            summary
+                .inspected
+                .last()
+                .is_some_and(|item| item.contains(&format!("file_{}.rs", MAX_INSPECTED_ITEMS + 4))),
+            "newest entry must be retained"
+        );
     }
 
     #[test]
@@ -281,11 +332,17 @@ mod tests {
     }
 
     #[test]
-    fn deduplicates_and_bounds_entries() {
+    fn deduplicates_and_refreshes_position() {
         let mut summary = TurnWorkSummary::new();
-        let args = json!({"path": "a.rs", "start_line": 1, "end_line": 10});
-        summary.record_call("read_file", &args, ToolOutcome::Succeeded, None);
-        summary.record_call("read_file", &args, ToolOutcome::Succeeded, None);
-        assert_eq!(summary.inspected.len(), 1);
+        let a = json!({"path": "a.rs", "start_line": 1, "end_line": 10});
+        let b = json!({"path": "b.rs", "start_line": 1, "end_line": 10});
+        summary.record_call("read_file", &a, ToolOutcome::Progress, None);
+        summary.record_call("read_file", &b, ToolOutcome::Progress, None);
+        summary.record_call("read_file", &a, ToolOutcome::Progress, None);
+        assert_eq!(summary.inspected.len(), 2);
+        assert!(summary
+            .inspected
+            .last()
+            .is_some_and(|item| item.contains("a.rs")));
     }
 }

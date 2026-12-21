@@ -236,6 +236,10 @@ impl LLMPort for Tagged<'_> {
         self.llm.supports_native_thinking()
     }
 
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        self.llm.supports_interleaved_tool_thinking()
+    }
+
     fn provider_name(&self) -> &str {
         self.llm.provider_name()
     }

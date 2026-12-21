@@ -55,7 +55,7 @@ fn token_estimates_round_up_and_character_budgets_err_short() {
 }
 
 #[test]
-fn a_pinned_policy_overrides_the_request_and_interleaved_tool_thinking_is_allowed() {
+fn a_pinned_policy_overrides_the_request_and_interleaved_tools_is_explicit_opt_in() {
     let tool = ToolDefinition {
         name: "search".into(),
         description: "Search".into(),
@@ -71,27 +71,49 @@ fn a_pinned_policy_overrides_the_request_and_interleaved_tool_thinking_is_allowe
     let per_request = ThinkingPolicy::PerRequest;
     assert_eq!(per_request.mode_for(&plain), ThinkingMode::Off);
     assert_eq!(per_request.mode_for(&thinking), ThinkingMode::On);
-    assert_eq!(per_request.mode_for(&tool_round), ThinkingMode::On);
+    // Safe default: PerRequest holds tool rounds off per track-a.md.
+    assert_eq!(per_request.mode_for(&tool_round), ThinkingMode::Off);
     assert_eq!(
-        ThinkingPolicy::AnswerOnly.mode_for(&tool_round),
+        ThinkingMode::for_answer(true, &tool_round),
+        ThinkingMode::Off
+    );
+    assert_eq!(ThinkingMode::for_answer(true, &thinking), ThinkingMode::On);
+    assert_eq!(
+        ThinkingMode::for_round(true, false, &tool_round),
         ThinkingMode::Off
     );
     assert_eq!(
-        ThinkingPolicy::AnswerOnly.mode_for(&thinking),
+        ThinkingMode::for_round(true, true, &tool_round),
+        ThinkingMode::On
+    );
+
+    // Explicit opt-in enables interleaved thinking on tool rounds for non-Qwen-3.5 models.
+    let interleaved = ThinkingPolicy::InterleavedTools;
+    assert_eq!(interleaved.mode_for(&tool_round), ThinkingMode::On);
+    assert_eq!(
+        interleaved.mode_for_model("Qwen3.8-27B-Q4_K_M.gguf", &tool_round),
         ThinkingMode::On
     );
     assert_eq!(
-        per_request.mode_for_model("Qwen3.5-9B-Q4_K_M.gguf", &tool_round),
-        ThinkingMode::Off
-    );
-    assert_eq!(
-        per_request.mode_for_model("Qwen3.8-27B-Q4_K_M.gguf", &tool_round),
+        interleaved.mode_for_model("Glimmer-1.5-30B", &tool_round),
         ThinkingMode::On
     );
-    assert_eq!(
-        per_request.mode_for_model("Glimmer-1.5-30B", &tool_round),
-        ThinkingMode::On
-    );
+    // All Qwen 3.5 sizes are guarded across every provider.
+    for qwen35 in [
+        "Qwen3.5-9B-Q4_K_M.gguf",
+        "qwen3.5:27b",
+        "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+        "qwen3_5-14b",
+        "qwen-3.5-4b",
+    ] {
+        assert!(is_qwen35_model(qwen35), "{qwen35}");
+        assert_eq!(
+            interleaved.mode_for_model(qwen35, &tool_round),
+            ThinkingMode::Off,
+            "{qwen35} must hold tool rounds off"
+        );
+    }
+
     assert_eq!(ThinkingPolicy::AlwaysOn.mode_for(&plain), ThinkingMode::On);
     assert_eq!(
         ThinkingPolicy::AlwaysOn.mode_for(&tool_round),
