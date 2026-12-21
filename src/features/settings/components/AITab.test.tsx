@@ -245,7 +245,7 @@ describe('PromptsTab verification', () => {
 
   it('explains why a verdict is deterministic', () => {
     render(<PromptsTab />);
-    expect(screen.getByText(/A verdict is a classification/)).toBeInTheDocument();
+    expect(screen.getByText(/Keep temperature at 0 for consistent checks/)).toBeInTheDocument();
   });
 
   it('disables the knobs when verification is off, because they do nothing then', () => {
