@@ -12,7 +12,9 @@ use super::document_evidence::DocumentEvidence;
 use super::document_progress::DocumentProgress;
 use super::images::{self, FIND_IMAGE};
 use super::research_notes::Labels;
-use super::stagnation::{RoundCallObservation, ToolOutcome};
+use super::stagnation::{
+    is_empty_search_output, is_search_like_tool, RoundCallObservation, ToolOutcome,
+};
 use super::tool_sources::{collect_tool_sources, passage_sources, render_with_citations};
 use super::{
     chars_in_flight, elapsed_ms, scoped_document_tools, tool_result_allowance, RequestedCall,
@@ -39,8 +41,9 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
-use lattice_core::application::services::harness::loop_guard::is_empty_search_output;
-use lattice_core::application::services::harness::read_dedup::ReadDedupCache;
+use lattice_core::application::services::harness::read_dedup::{
+    canonical_json_args, normalize_relative_path, parse_u32_arg, ReadDedupCache, ReadDedupKey,
+};
 use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::tool_handles::{
@@ -499,7 +502,9 @@ impl<'a> ToolCalls<'a> {
             );
         }
         let call_arguments = &called.arguments;
-        if let Some(hit) = self.read_dedup.check(tool, call_arguments) {
+        if let Some(hit) =
+            read_dedup_key(tool, call_arguments).and_then(|key| self.read_dedup.check(&key))
+        {
             info!(
                 requested_function = call.name.as_str(),
                 resolved_function = tool,
@@ -510,7 +515,7 @@ impl<'a> ToolCalls<'a> {
                 tool,
                 call_arguments.clone(),
                 hit.notice,
-                ToolOutcome::Succeeded,
+                ToolOutcome::Progress,
             );
         }
         let mut reread_from = None;
@@ -563,7 +568,7 @@ impl<'a> ToolCalls<'a> {
                         tool,
                         call_arguments.clone(),
                         recalled_page_notice(url, &recall, &view)?,
-                        ToolOutcome::Succeeded,
+                        ToolOutcome::Progress,
                     );
                 }
                 None => {}
@@ -752,11 +757,17 @@ impl<'a> ToolCalls<'a> {
                     self.work_summary
                         .record_call(&tool, &arguments, outcome, Some(&output));
                 }
-                input.push(CompletionInput::ToolResult { id, output });
+                input.push(CompletionInput::ToolResult {
+                    id: id.clone(),
+                    output,
+                });
+                let is_search = is_search_like_tool(&tool);
                 return Ok(RoundCallObservation {
+                    id,
                     tool,
                     arguments,
                     outcome,
+                    is_search,
                 });
             }
             Planned::Run(pending) => pending,
@@ -801,16 +812,19 @@ impl<'a> ToolCalls<'a> {
                     Some(&error_text),
                 );
                 input.push(CompletionInput::ToolResult {
-                    id,
+                    id: id.clone(),
                     output: format!("Tool failed: {error}"),
                 });
                 if let Some(url) = page_read_target(tool, &arguments) {
                     self.fetch_memory.record_failure(url, &error_text);
                 }
+                let is_search = is_search_like_tool(tool);
                 return Ok(RoundCallObservation {
+                    id,
                     tool: tool_name,
                     arguments,
                     outcome: ToolOutcome::Failed,
+                    is_search,
                 });
             }
         };
@@ -913,19 +927,20 @@ impl<'a> ToolCalls<'a> {
         } else if is_empty_search_output(tool, &rendered.text) {
             ToolOutcome::Empty
         } else {
-            ToolOutcome::Succeeded
+            ToolOutcome::Progress
         };
         if result.success {
-            let covered_end_line = read.as_ref().and_then(|src| {
-                src.read_on
-                    .as_ref()
-                    .and_then(|resume| resume.arguments.get("start_line"))
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|next| u32::try_from(next).ok())
-                    .map(|next| next.saturating_sub(1))
-            });
-            self.read_dedup
-                .record(&id, tool, &arguments, covered_end_line);
+            if let Some(key) = read_dedup_key(tool, &arguments) {
+                let covered_end_line = read.as_ref().and_then(|src| {
+                    src.read_on
+                        .as_ref()
+                        .and_then(|resume| resume.arguments.get("start_line"))
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|next| u32::try_from(next).ok())
+                        .map(|next| next.saturating_sub(1))
+                });
+                self.read_dedup.record(&id, key, covered_end_line);
+            }
         }
         self.work_summary.record_call(
             tool,
@@ -972,7 +987,7 @@ impl<'a> ToolCalls<'a> {
                 };
                 self.fetch_memory.record_page(url, text, delivery);
                 self.fetched.push(url.to_string());
-                self.pages_in_results.push((identity(url), id));
+                self.pages_in_results.push((identity(url), id.clone()));
                 // A live read becomes the conversation's permanent archive; an
                 // archived one already is.
                 source_snapshots::archive_page_for_url(
@@ -1001,11 +1016,95 @@ impl<'a> ToolCalls<'a> {
             success = result.success,
             "Tool call executed"
         );
+        let is_search = is_search_like_tool(tool);
         Ok(RoundCallObservation {
+            id,
             tool: tool_name,
             arguments,
             outcome: observed_outcome,
+            is_search,
         })
+    }
+}
+
+/// Default line span covered by `blame_lines` when `end_line` is omitted or 0
+/// (matches `git_review::tools::blame::BLAME_LINES_DEFAULT`).
+const BLAME_LINES_DEFAULT_SPAN: u32 = 200;
+
+/// Build a domain-pure [`ReadDedupKey`] for Explorer and Git Review read tools.
+/// Non-dedup tools and malformed/inverted ranges return `None` so they bypass
+/// deduplication and reach the tool's own validation/execution path.
+fn read_dedup_key(tool: &str, arguments: &serde_json::Value) -> Option<ReadDedupKey> {
+    let obj = arguments.as_object()?;
+    match tool {
+        "read_file" | "read_version" | "blame_lines" => {
+            let path = normalize_relative_path(obj.get("path")?.as_str()?);
+            if path.is_empty() {
+                return None;
+            }
+            let start_line = obj
+                .get("start_line")
+                .and_then(parse_u32_arg)
+                .filter(|v| *v >= 1)
+                .unwrap_or(1);
+            let raw_end = obj.get("end_line").and_then(parse_u32_arg).unwrap_or(0);
+            let end_line = if raw_end == 0 {
+                if tool == "blame_lines" {
+                    start_line.saturating_add(BLAME_LINES_DEFAULT_SPAN - 1)
+                } else {
+                    u32::MAX
+                }
+            } else if raw_end < start_line {
+                return None;
+            } else {
+                raw_end
+            };
+            let scope = match tool {
+                "read_version" => {
+                    let side = obj
+                        .get("side")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let commit = obj
+                        .get("commit")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
+                    format!("side={side}|commit={commit}")
+                }
+                "blame_lines" => {
+                    let side = obj
+                        .get("side")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "head".to_owned());
+                    format!("side={side}")
+                }
+                _ => String::new(),
+            };
+            Some(ReadDedupKey::Range {
+                tool: tool.to_owned(),
+                resource: path,
+                scope,
+                start_line,
+                end_line,
+            })
+        }
+        "search_files" | "list_directory" | "find_files" | "search_folder" | "review_diff" => {
+            let label = obj
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(normalize_relative_path)
+                .filter(|p| !p.is_empty());
+            Some(ReadDedupKey::Exact {
+                tool: tool.to_owned(),
+                label,
+                canonical_args: canonical_json_args(obj),
+            })
+        }
+        _ => None,
     }
 }
 

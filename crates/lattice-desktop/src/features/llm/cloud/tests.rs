@@ -253,6 +253,93 @@ fn anthropic_caches_the_system_prompt_and_a_continued_exchange_whole() {
     assert!(one_off.get("cache_control").is_none());
 }
 
+/// Round-0 whole-prompt caching is enabled for interactive tool-capable turns
+/// (which will read the prefix back on round 1+), but skipped on one-off
+/// structured or background utility calls that never read back the write.
+#[test]
+fn anthropic_caches_round_zero_prompt_only_for_interactive_tool_turns() {
+    use lattice_core::application::ports::llm_port::InferencePriority;
+    use lattice_core::application::ports::ToolDefinition;
+
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Anthropic,
+        ..Default::default()
+    };
+    let anthropic = CloudLlm::new(&settings, "test".into(), Some(settings.max_tokens)).unwrap();
+    let base_input = vec![
+        CompletionInput::Message {
+            role: "system".into(),
+            content: "You are helpful.".into(),
+        },
+        CompletionInput::Message {
+            role: "user".into(),
+            content: "Inspect the repository.".into(),
+        },
+    ];
+    let search_tool = ToolDefinition {
+        name: "search_files".into(),
+        description: "Search files".into(),
+        parameters: json!({"type": "object", "properties": {}}),
+    };
+
+    let interactive_tools = anthropic
+        .uncut_body(
+            &legacy::completion(legacy::Completion {
+                priority: InferencePriority::Interactive,
+                cache_key: Some("conv-1".into()),
+                input: base_input.clone(),
+                tools: vec![search_tool.clone()],
+                ..Default::default()
+            }),
+            false,
+        )
+        .unwrap();
+    assert_eq!(interactive_tools["cache_control"]["type"], "ephemeral");
+
+    // One-off structured call even with tools/cache_key must NOT pay a whole-prompt write.
+    let structured_one_off = anthropic
+        .uncut_body(
+            &legacy::completion(legacy::Completion {
+                priority: InferencePriority::Interactive,
+                cache_key: Some("conv-1".into()),
+                input: base_input.clone(),
+                tools: vec![search_tool.clone()],
+                json_schema: Some(
+                    json!({"type": "object", "properties": {"ok": {"type": "boolean"}}}),
+                ),
+                ..Default::default()
+            }),
+            false,
+        )
+        .unwrap();
+    assert!(
+        structured_one_off.get("cache_control").is_none(),
+        "{structured_one_off}"
+    );
+    assert_eq!(
+        structured_one_off["system"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+
+    // Background non-interactive tool call must NOT pay a round-0 whole-prompt write.
+    let background_tools = anthropic
+        .uncut_body(
+            &legacy::completion(legacy::Completion {
+                priority: InferencePriority::Background,
+                cache_key: Some("course-1".into()),
+                input: base_input,
+                tools: vec![search_tool],
+                ..Default::default()
+            }),
+            false,
+        )
+        .unwrap();
+    assert!(
+        background_tools.get("cache_control").is_none(),
+        "{background_tools}"
+    );
+}
+
 /// The breakpoint goes on the system prompt as sent, after a schema too large
 /// to compile was added to it in words.
 #[test]

@@ -297,9 +297,15 @@ fn shedding_frees_the_oldest_results_first_and_then_nothing() {
         result("b"),
     ];
     let shed = room::shed_oldest_results(&mut input, 1, 100);
-    assert_eq!(shed, std::collections::HashSet::from(["a".to_string()]));
+    assert_eq!(
+        shed.shed_result_ids,
+        std::collections::HashSet::from(["a".to_string()])
+    );
     let shed = room::shed_oldest_results(&mut input, 1, 100_000);
-    assert_eq!(shed, std::collections::HashSet::from(["b".to_string()]));
+    assert_eq!(
+        shed.shed_result_ids,
+        std::collections::HashSet::from(["b".to_string()])
+    );
     assert!(room::shed_oldest_results(&mut input, 1, 100).is_empty());
     assert!(input.iter().skip(1).all(|item| matches!(
         item,

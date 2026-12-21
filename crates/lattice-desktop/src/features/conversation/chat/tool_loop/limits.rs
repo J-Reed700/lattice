@@ -69,24 +69,29 @@ pub(super) fn recover(
     Ok(next)
 }
 
-/// Shed the oldest results first to free about `excess` characters while
-/// keeping the newest (most relevant) results intact, and forget the pages
-/// they carried so a repeat request for one is read again. Whether anything
-/// was shed.
+/// Shed the oldest results first (and older preserved reasoning traces if
+/// needed) to free about `excess` characters while keeping the newest (most
+/// relevant) results intact, and forget the pages they carried so a repeat
+/// request for one is read again. Whether anything was reclaimed.
 pub(super) fn shed(
     input: &mut [CompletionInput],
     loop_start: usize,
     excess: usize,
     calls: &mut ToolCalls<'_>,
 ) -> bool {
-    let shed = room::shed_oldest_results(input, loop_start, excess);
-    if shed.is_empty() {
+    let outcome = room::shed_oldest_results(input, loop_start, excess);
+    if outcome.is_empty() {
         return false;
     }
     warn!(
-        results = shed.len(),
-        excess, "The prompt no longer fit the window; shed its oldest results to answer"
+        results = outcome.shed_result_ids.len(),
+        stripped_reasoning = outcome.stripped_reasoning_messages,
+        chars_freed = outcome.chars_freed,
+        excess,
+        "The prompt no longer fit the window; shed its oldest results/reasoning to answer"
     );
-    calls.results_condensed(&shed);
+    if !outcome.shed_result_ids.is_empty() {
+        calls.results_condensed(&outcome.shed_result_ids);
+    }
     true
 }

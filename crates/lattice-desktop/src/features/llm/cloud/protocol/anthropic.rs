@@ -3,8 +3,8 @@
 use lattice_core::application::{
     contracts::settings::ModelWindowDto,
     ports::llm_port::{
-        CompletionInput, CompletionRequest, CompletionResponse, ContentPart, ThinkingMode,
-        ToolChoice,
+        CompletionInput, CompletionRequest, CompletionResponse, ContentPart, InferencePriority,
+        ThinkingMode, ToolChoice,
     },
 };
 use lattice_core::domain::models::model_ref::CloudProvider;
@@ -404,29 +404,18 @@ fn with_cache_breakpoints(mut body: Value, continues: bool) -> Result<Value> {
     Ok(body)
 }
 
-/// Character threshold (~1024+ tokens) above which a round-0 RAG prompt is
-/// worth caching whole on Anthropic so follow-up turns or tool rounds hit cache.
-const ANTHROPIC_HEAVY_PROMPT_CHARS: usize = 4_096;
-
+/// Whether Anthropic should write a whole-prompt ephemeral cache breakpoint:
+/// - Any request continuing an exchange (multi-turn or round 1+ tool loop), OR
+/// - Round 0 of an interactive tool-capable chat turn (without a one-off
+///   structured JSON schema), since subsequent tool rounds will read back this
+///   exact prefix. One-off structured or background utility calls skip the
+///   whole-prompt write so they never pay a 1.25x cache write premium that is
+///   never read back.
 fn should_cache_whole_prompt(request: &CompletionRequest) -> bool {
     continues_an_exchange(request.input())
-        || !request.tools().is_empty()
-        || prompt_text_chars(request.input()) >= ANTHROPIC_HEAVY_PROMPT_CHARS
-}
-
-fn prompt_text_chars(input: &[CompletionInput]) -> usize {
-    input
-        .iter()
-        .map(|item| match item {
-            CompletionInput::Message { content, .. } => content.len(),
-            CompletionInput::Multimodal { .. } => item.text().len(),
-            CompletionInput::ToolResult { output, .. } => output.len(),
-            CompletionInput::ToolCall {
-                name, arguments, ..
-            } => name.len() + arguments.to_string().len(),
-            CompletionInput::Native { value } => value.to_string().len(),
-        })
-        .sum()
+        || (!request.tools().is_empty()
+            && request.schema().is_none()
+            && request.priority == InferencePriority::Interactive)
 }
 
 fn continues_an_exchange(input: &[CompletionInput]) -> bool {

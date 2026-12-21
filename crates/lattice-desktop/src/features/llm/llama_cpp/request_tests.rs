@@ -141,40 +141,49 @@ fn a_thinking_request_turns_it_on_and_passes_only_a_real_effort_through() {
     assert!(thinking(Some("none")).get("reasoning_effort").is_none());
 }
 
-/// Modern reasoning models support interleaved thinking across tool rounds;
-/// legacy Qwen 3.5 9B (`AnswerOnly`) holds tool rounds off (llama.cpp #20837).
+/// A round that can call tools holds thinking off under the safe default
+/// `PerRequest` policy (per `track-a.md`), while a withdrawn round (`tool_choice:
+/// none`) may think; explicit `InterleavedTools` enables tool-round thinking for
+/// non-Qwen-3.5 models while still guarding all Qwen 3.5 sizes.
 #[test]
-fn interleaved_tool_thinking_works_for_modern_models_and_answer_only_holds_tool_rounds_off() {
-    let modern = client();
+fn a_round_that_can_call_tools_never_thinks_but_a_withdrawn_one_may() {
+    let client = client();
     let request = legacy::completion(legacy::Completion {
         input: user("Find it"),
         tools: vec![search_tool()],
         thinking: ThinkingMode::On,
         ..Default::default()
     });
-    let body = body_of(&modern, &request).unwrap();
-    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
-    assert!(body.get("tool_choice").is_none(), "no choice leaves auto");
-
-    let qwen9b = local_client(ThinkingPolicy::AnswerOnly, ThinkingOverrideDto::Auto);
-    let body = body_of(&qwen9b, &request).unwrap();
+    let body = body_of(&client, &request).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
     assert!(body.get("reasoning_effort").is_none());
+    assert!(body.get("tool_choice").is_none(), "no choice leaves auto");
 
-    let mut withdrawn = request;
+    let mut withdrawn = request.clone();
     *legacy::says(&mut withdrawn).tool_choice = Some(ToolChoice::None);
-    let body = body_of(&qwen9b, &withdrawn).unwrap();
+    let body = body_of(&client, &withdrawn).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
     assert_eq!(body["tool_choice"], "none");
     assert_eq!(body["tools"][0]["function"]["name"], "search");
     assert_eq!(ThinkingMode::for_answer(true, &withdrawn), ThinkingMode::On);
     let mut auto = withdrawn.clone();
     *legacy::says(&mut auto).tool_choice = Some(ToolChoice::Auto);
-    assert_eq!(ThinkingMode::for_answer(true, &auto), ThinkingMode::On);
+    assert_eq!(ThinkingMode::for_answer(true, &auto), ThinkingMode::Off);
     assert_eq!(
         ThinkingMode::for_answer(false, &withdrawn),
         ThinkingMode::Off
     );
+
+    // Explicit `InterleavedTools` allows tool-round thinking on non-Qwen-3.5
+    // models, while still holding all Qwen 3.5 sizes off.
+    let interleaved = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::Auto);
+    let body = body_of(&interleaved, &request).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+
+    let mut qwen35 = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::Auto);
+    qwen35.config.model = "Qwen3.5-27B-Q4_K_M.gguf".into();
+    let body = body_of(&qwen35, &request).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
 }
 
 #[test]

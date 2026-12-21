@@ -136,6 +136,10 @@ impl LLMPort for PinnedLlm {
         self.inner().supports_native_thinking()
     }
 
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        self.inner().supports_interleaved_tool_thinking()
+    }
+
     fn vision(&self) -> Option<lattice_core::domain::models::vision::VisionGeometry> {
         self.inner().vision()
     }

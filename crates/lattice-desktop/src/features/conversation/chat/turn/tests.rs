@@ -49,6 +49,7 @@ fn prompt() -> RenderedPrompt {
         short_circuit_response: None,
         pages_read: Default::default(),
         has_grounded_context: false,
+        can_open_pages: false,
         attachment_names: Vec::new(),
         attachment_ids: Vec::new(),
         pictures: Default::default(),
@@ -1010,6 +1011,7 @@ fn a_source_that_offers_the_library_keeps_its_tools() {
         SearchFlags::from_preferences(None),
         None,
         super::assemble::Grounding {
+            can_open_pages: false,
             has_grounded_context: false,
         },
     )
@@ -1052,6 +1054,7 @@ fn a_custom_tool_named_after_a_source_tool_gives_way_in_its_turns() {
             SearchFlags::from_preferences(None),
             None,
             super::assemble::Grounding {
+                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1101,6 +1104,7 @@ fn a_saved_custom_tool_named_after_a_shipped_tool_is_not_offered() {
         SearchFlags::from_preferences(None),
         None,
         super::assemble::Grounding {
+            can_open_pages: false,
             has_grounded_context: false,
         },
     );
@@ -1151,6 +1155,7 @@ fn an_explorer_turn_searches_the_library_only_when_the_user_turns_it_on() {
             flags,
             None,
             super::assemble::Grounding {
+                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1213,6 +1218,7 @@ fn a_source_that_reads_what_others_wrote_is_offered_no_tool_that_reaches_outside
             SearchFlags::from_preferences(None),
             None,
             super::assemble::Grounding {
+                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1229,8 +1235,17 @@ fn a_source_that_reads_what_others_wrote_is_offered_no_tool_that_reaches_outside
     for name in ["semantic_search", "list_documents", "read_more"] {
         assert!(has(&sealed, name), "{name} missing from {sealed:?}");
     }
-
+    // Non-web / vault-only turns with `can_open_pages: false` must never offer
+    // `fetch_url_content` or `follow_links`, and offered tools must always be
+    // deterministically sorted by name for KV-cache stability.
     let open = offered(&open);
+    assert!(
+        !has(&open, "fetch_url_content") && !has(&open, "follow_links"),
+        "URL fetch tools must not be offered when web is disabled and can_open_pages is false: {open:?}"
+    );
+    let mut sorted = open.clone();
+    sorted.sort();
+    assert_eq!(open, sorted, "offered tools must be sorted by name");
     for name in ["get_document", "list_attachments"] {
         assert!(has(&open, name), "{name} missing from {open:?}");
     }

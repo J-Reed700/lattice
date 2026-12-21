@@ -284,6 +284,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     let mut stagnation = stagnation::StagnationGuard::default();
     let mut observation_masker = ObservationMasker::default();
     let mut condensed = 0;
+    let mut successful_condenses = 0usize;
     let mut iteration = first_round;
     // A reply with nothing in it is asked for once more: Claude's classifiers
     // can stop one after its thinking, and the next may not be.
@@ -312,35 +313,17 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                     &mut calls,
                 )
             {
+                stagnation.on_results_masked();
                 forced = Some(LastRound::WindowFull);
             }
         }
-        // Deterministic, KV-cache-safe discrete-watermark observation masking
-        // runs BEFORE LLM condensation: aged ToolResult payloads beyond the
-        // newest K rounds collapse into compact 1-line stubs in pinned batches,
-        // freeing room without paying a condensation inference call or busting
-        // the cached prefix on subsequent rounds.
-        if iteration > 0 && !out_of_rounds && forced.is_none() {
-            let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
-            let masked = observation_masker.mask_oldest_batch(
-                legacy::says(&mut native_request).input,
-                planned_len,
-                window.chars(),
-                in_flight,
-            );
-            if !masked.masked_ids.is_empty() {
-                info!(
-                    iteration,
-                    masked_results = masked.masked_ids.len(),
-                    chars_freed = masked.chars_freed,
-                    watermark = masked.new_watermark,
-                    "Masked aged tool results in a discrete watermark batch"
-                );
-                calls.results_condensed(&masked.masked_ids);
-            }
-        }
-        // Before judging the window full, condense results that still outgrew
-        // their share into notes; the full-window ending below is the last resort.
+        // Before judging the window full, condense results that outgrew their
+        // share into research notes FIRST (condensation preserves facts and
+        // citation labels). Only when condensation's budget is exhausted on a
+        // later round does discrete-watermark observation masking activate as
+        // a KV-cache-safe fallback; the full-window ending below is the last
+        // resort.
+        let mut ran_condense_this_round = false;
         if iteration > 0
             && !out_of_rounds
             && forced.is_none()
@@ -351,6 +334,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 condensed,
             )
         {
+            ran_condense_this_round = true;
             condensed += 1;
             let condense_start = Instant::now();
             match research_notes::condense(
@@ -365,6 +349,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             .await
             {
                 Ok(Some(notes)) => {
+                    successful_condenses += 1;
                     info!(
                         iteration,
                         chars_before = notes.chars_before,
@@ -386,6 +371,35 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 .llm_stream_ms
                 .saturating_add(elapsed_ms(condense_start));
         }
+        // Fallback discrete-watermark observation masking: runs ONLY once the
+        // condensation budget has been exhausted on earlier rounds so
+        // condensation always gets first crack at preserving facts/citations
+        // and a refused condensation still reports `WindowFull` cleanly.
+        if iteration > 0
+            && !out_of_rounds
+            && forced.is_none()
+            && !ran_condense_this_round
+            && successful_condenses >= research_notes::MAX_CONDENSES_PER_TURN
+        {
+            let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
+            let masked = observation_masker.mask_oldest_batch(
+                legacy::says(&mut native_request).input,
+                planned_len,
+                window.chars(),
+                in_flight,
+            );
+            if !masked.masked_ids.is_empty() {
+                info!(
+                    iteration,
+                    masked_results = masked.masked_ids.len(),
+                    chars_freed = masked.chars_freed,
+                    watermark = masked.new_watermark,
+                    "Masked aged tool results in a discrete watermark fallback batch"
+                );
+                calls.results_condensed(&masked.masked_ids);
+                stagnation.on_results_masked();
+            }
+        }
         // A window with no room left for another result is the last round too:
         // calls made now would come back cut to nothing.
         let window_full = iteration > 0
@@ -401,6 +415,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             .or(window_full.then_some(LastRound::WindowFull));
         // The last round is for answering: a model still calling tools would end the
         // turn with an error and lose what it gathered, so it may call none.
+        let interleaved_thinking = llm.supports_interleaved_tool_thinking();
         let answer_only = last_round.filter(|_| tools_ref.is_some_and(|tools| !tools.is_empty()));
         if let Some(last_round) = answer_only {
             info!(
@@ -408,18 +423,21 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 ?last_round,
                 "Last tool round: asking for the answer with calls forbidden"
             );
-            // A round asked again after the firmer retry has no tools left
-            // to forbid, and a provider refuses a choice that names none.
-            // When tools are present, keep them in the prompt with
-            // `tool_choice: none` (even with `answer_thinking` enabled) so the
-            // KV prefix cache stays warm into the answering round.
-            if native_request.tools().is_empty() {
+            // A round asked again after the firmer retry has no tools left to
+            // forbid, and a provider refuses a choice that names none. When
+            // `answer_thinking` is on for a model that does not support
+            // interleaved tool thinking (e.g. Qwen 3.5 per `track-a.md`),
+            // withdraw tools so thinking with `tool_choice: none` cannot emit
+            // tool calls as text; verified interleaved-thinking models keep
+            // tools with `tool_choice: none` so the KV prefix cache stays warm.
+            if (answer_thinking && !interleaved_thinking) || native_request.tools().is_empty() {
                 final_round::ask_for_answer_without_tools(&mut native_request, last_round);
             } else {
                 final_round::ask_for_answer(&mut native_request, last_round);
             }
         }
-        native_request.thinking = ThinkingMode::for_answer(answer_thinking, &native_request);
+        native_request.thinking =
+            ThinkingMode::for_round(answer_thinking, interleaved_thinking, &native_request);
         if turn_cancel.is_cancelled() {
             return Err(cancellation_error());
         }
@@ -651,6 +669,8 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                     LastRound::WindowFull => "window_full",
                     LastRound::OutOfTime => "out_of_time",
                     LastRound::RepeatedCalls => "repeated_calls",
+                    LastRound::ConsecutiveErrors => "consecutive_errors",
+                    LastRound::ConsecutiveEmptySearches => "consecutive_empty_searches",
                 };
                 calls.set_stop_reason(stop_label);
             }
@@ -678,6 +698,9 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         }
 
         emitter.discard_round_partial();
+        // Where this round's results start, for pairing each call with its
+        // exact appended ToolResult fingerprint so paginated reads stay progress.
+        let results_from = native_request.input().len();
         match calls
             .run_round(
                 &tool_calls,
@@ -700,41 +723,55 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 );
                 forced = Some(LastRound::OutOfTime);
             }
-            Ok(observations) if forced.is_none() => match stagnation.record_round(&observations) {
-                LoopAction::Continue => {}
-                LoopAction::Steer(notice) => {
-                    warn!(
-                        conversation_id = conv_id,
-                        tool = ?notice.tool,
-                        "Tool loop stagnation warning; injecting mid-loop steering hint"
-                    );
-                    final_round::say_last(
-                        legacy::says(&mut native_request).input,
-                        &notice.message,
-                    );
-                }
-                LoopAction::Stop(reason) => {
-                    match &reason {
-                        LoopStopReason::RepeatedCall { tool, occurrences } => warn!(
+            Ok(observations) if forced.is_none() => {
+                let appended = native_request
+                    .input()
+                    .get(results_from..)
+                    .unwrap_or_default();
+                match stagnation.record_round(&observations, appended) {
+                    LoopAction::Continue => {}
+                    LoopAction::Steer(notice) => {
+                        warn!(
                             conversation_id = conv_id,
-                            tool = %tool,
-                            occurrences = *occurrences,
-                            "Model repeated identical/equivalent tool calls without new progress; transitioning to answering round"
-                        ),
-                        LoopStopReason::ConsecutiveErrors { streak } => warn!(
-                            conversation_id = conv_id,
-                            streak = *streak,
-                            "Consecutive tool-error rounds reached limit; transitioning to answering round"
-                        ),
-                        LoopStopReason::ConsecutiveEmptySearches { streak } => warn!(
-                            conversation_id = conv_id,
-                            streak = *streak,
-                            "Consecutive empty search rounds reached limit; transitioning to answering round"
-                        ),
+                            tool = ?notice.tool,
+                            "Tool loop stagnation warning; injecting mid-loop steering hint"
+                        );
+                        final_round::say_last(
+                            legacy::says(&mut native_request).input,
+                            &notice.message,
+                        );
                     }
-                    forced = Some(LastRound::RepeatedCalls);
+                    LoopAction::Stop(reason) => {
+                        forced = Some(match reason {
+                            LoopStopReason::RepeatedResult { tool, occurrences } => {
+                                warn!(
+                                    conversation_id = conv_id,
+                                    tool = %tool,
+                                    occurrences,
+                                    "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
+                                );
+                                LastRound::RepeatedCalls
+                            }
+                            LoopStopReason::ConsecutiveErrors { streak } => {
+                                warn!(
+                                    conversation_id = conv_id,
+                                    streak,
+                                    "Consecutive tool-error rounds reached limit; transitioning to answering round"
+                                );
+                                LastRound::ConsecutiveErrors
+                            }
+                            LoopStopReason::ConsecutiveEmptySearches { streak } => {
+                                warn!(
+                                    conversation_id = conv_id,
+                                    streak,
+                                    "Consecutive empty search rounds reached limit; transitioning to answering round"
+                                );
+                                LastRound::ConsecutiveEmptySearches
+                            }
+                        });
+                    }
                 }
-            },
+            }
             Ok(_) => {}
         }
         names.save().await?;
@@ -826,6 +863,14 @@ pub(in crate::features::conversation::chat) const OUT_OF_TIME_NOTE: &str =
 /// result.
 pub(in crate::features::conversation::chat) const REPEATED_CALLS_NOTE: &str =
     "\n\n_(Stopped here: the model kept repeating a tool call that brought back the same result — rewording the question or saying \"continue\" may help.)_";
+
+/// The same, when consecutive tool rounds all failed without usable results.
+pub(in crate::features::conversation::chat) const CONSECUTIVE_ERRORS_NOTE: &str =
+    "\n\n_(Stopped here: recent tool calls kept failing before the model finished — retrying or rewording the question may help.)_";
+
+/// The same, when consecutive search rounds all returned zero matches.
+pub(in crate::features::conversation::chat) const CONSECUTIVE_EMPTY_SEARCHES_NOTE: &str =
+    "\n\n_(Stopped here: recent searches returned no matching results — broadening or rewording the question may help.)_";
 
 /// The tool definitions as the provider receives them, for budgeting: the
 /// JSON `parameters` of each tool are sent and read like any other prompt text.

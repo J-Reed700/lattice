@@ -273,6 +273,17 @@ pub trait LLMPort: Send + Sync {
         self.thinks_before_answering()
     }
 
+    /// Whether this backend is verified to support turn-scoped interleaved
+    /// thinking across tool rounds AND thinking with `tool_choice: none` on
+    /// the answering round (without writing tool calls as text, as Qwen 3.5
+    /// does per `track-a.md`).
+    ///
+    /// Default: `false` (conservative — holds tool rounds off and withdraws
+    /// tools on a thinking answering round unless explicitly supported).
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        false
+    }
+
     /// The provider behind this port (e.g. "ollama", "llamacpp",
     /// "local-sidecar"), for logs and diagnostics.
     ///
@@ -425,14 +436,16 @@ pub enum ThinkingMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPolicy {
-    /// Each request's [`ThinkingMode`], including interleaved thinking on tool
-    /// rounds when the request asks for it.
+    /// Each request's [`ThinkingMode`], held off while tools can be called
+    /// (safe default per `track-a.md`: prevents Qwen 3.5 and similar templates
+    /// from stalling or leaking tool calls inside thinking blocks).
     #[default]
     PerRequest,
-    /// Each request's [`ThinkingMode`], held off while tools can be called.
-    /// Scoped narrowly for models whose tool-call grammar conflicts with
-    /// thinking blocks (notably Qwen 3.5 9B under llama.cpp #20837).
-    AnswerOnly,
+    /// Explicit opt-in for models verified to support turn-scoped interleaved
+    /// thinking across tool rounds without grammar/template conflicts. Still
+    /// downgraded to [`Self::PerRequest`] for any Qwen 3.5 model via
+    /// [`Self::mode_for_model`].
+    InterleavedTools,
     /// Every request thinks, tool rounds and utility calls included. For a
     /// model whose output breaks with thinking off: Laguna XS 2.1 repeats one
     /// special token until the output limit.
@@ -441,21 +454,13 @@ pub enum ThinkingPolicy {
     AlwaysOff,
 }
 
-/// Whether `model_name` identifies legacy Qwen 3.5 9B, whose chat template
-/// writes tool calls inside the thinking block where llama.cpp's tool grammar
-/// ends generation (llama.cpp #20837). Newer and larger models (Qwen 3.5 27B,
-/// Qwen 3.6, Qwen 3.8, Glimmer 1.5, Flash-Next, etc.) support interleaved
-/// thinking across tool rounds and must NOT be throttled by this workaround.
-pub fn is_legacy_tool_thinking_bug_model(model_name: &str) -> bool {
+/// Whether `model_name` identifies any Qwen 3.5 model (across all parameter
+/// sizes and providers — both llama.cpp and Ollama). Per `track-a.md`, Qwen
+/// 3.5 conflicts with thinking during tool rounds and writes tool calls as
+/// text when `tool_choice: "none"` is sent with thinking enabled.
+pub fn is_qwen35_model(model_name: &str) -> bool {
     let lower = model_name.to_ascii_lowercase();
-    let is_qwen35 =
-        lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5");
-    if !is_qwen35 {
-        return false;
-    }
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| token == "9b")
+    lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5")
 }
 
 impl ThinkingPolicy {
@@ -472,22 +477,22 @@ impl ThinkingPolicy {
         match self {
             Self::AlwaysOn => ThinkingMode::On,
             Self::AlwaysOff => ThinkingMode::Off,
-            Self::PerRequest => request.thinking,
-            Self::AnswerOnly
+            Self::InterleavedTools => request.thinking,
+            Self::PerRequest
                 if request.thinking == ThinkingMode::On && !request.may_call_tools() =>
             {
                 ThinkingMode::On
             }
-            Self::AnswerOnly => ThinkingMode::Off,
+            Self::PerRequest => ThinkingMode::Off,
         }
     }
 
-    /// The mode `request` is sent with for `model_name`, applying the narrow
-    /// [`Self::AnswerOnly`] workaround only to legacy Qwen 3.5 9B when the
-    /// policy is [`Self::PerRequest`].
+    /// The mode `request` is sent with for `model_name`, ensuring every Qwen
+    /// 3.5 model (all sizes, all providers) holds thinking off on tool rounds
+    /// even if [`Self::InterleavedTools`] was requested.
     pub fn mode_for_model(self, model_name: &str, request: &CompletionRequest) -> ThinkingMode {
-        if matches!(self, Self::PerRequest) && is_legacy_tool_thinking_bug_model(model_name) {
-            Self::AnswerOnly.mode_for(request)
+        if matches!(self, Self::InterleavedTools) && is_qwen35_model(model_name) {
+            Self::PerRequest.mode_for(request)
         } else {
             self.mode_for(request)
         }
@@ -495,12 +500,26 @@ impl ThinkingPolicy {
 }
 
 impl ThinkingMode {
-    /// The mode for one turn round when the user enabled thinking. Modern
-    /// reasoning models use turn-scoped interleaved thinking across tool
-    /// rounds; legacy Qwen 3.5 9B is held off on tool rounds by
-    /// [`ThinkingPolicy::mode_for_model`].
-    pub fn for_answer(answer_thinking: bool, _request: &CompletionRequest) -> Self {
-        if answer_thinking {
+    /// The mode for an answer round: `On` only when the user asked for a
+    /// thinking answer and the request cannot call tools.
+    pub fn for_answer(answer_thinking: bool, request: &CompletionRequest) -> Self {
+        if answer_thinking && !request.may_call_tools() {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+
+    /// The mode for one turn round when the user enabled thinking: allows
+    /// interleaved thinking on tool rounds ONLY when the active backend
+    /// explicitly supports it (`interleaved_tools == true`); otherwise holds
+    /// tool rounds off like [`Self::for_answer`].
+    pub fn for_round(
+        answer_thinking: bool,
+        interleaved_tools: bool,
+        request: &CompletionRequest,
+    ) -> Self {
+        if answer_thinking && (interleaved_tools || !request.may_call_tools()) {
             Self::On
         } else {
             Self::Off

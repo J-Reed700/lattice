@@ -28,6 +28,8 @@ pub(super) struct RenderedPrompt {
     pub(super) short_circuit_response: Option<String>,
     /// Every page retrieval opened, so the tool loop never fetches one again.
     pub(super) pages_read: FetchMemory,
+    /// Web context is in the prompt, so the model may open pages.
+    pub(super) can_open_pages: bool,
     pub(super) has_grounded_context: bool,
     pub(super) attachment_names: Vec<String>,
     pub(super) attachment_ids: Vec<String>,
@@ -51,6 +53,7 @@ impl RenderedPrompt {
             retrieval_trace,
             short_circuit_response,
             pages_read,
+            can_open_pages: false,
             has_grounded_context: false,
             attachment_names: Vec::new(),
             attachment_ids: Vec::new(),
@@ -301,6 +304,7 @@ pub(super) fn render_prompt(
         flags,
         tool_preferences,
         Grounding {
+            can_open_pages,
             has_grounded_context,
         },
     );
@@ -339,6 +343,7 @@ pub(super) fn render_prompt(
         retrieval_trace,
         short_circuit_response: retrieval.short_circuit_response.take(),
         pages_read: std::mem::take(&mut retrieval.pages_read),
+        can_open_pages,
         has_grounded_context,
         attachment_names,
         attachment_ids,
@@ -628,6 +633,7 @@ pub(super) fn grounded_tool_budget(
         flags,
         tool_preferences,
         Grounding {
+            can_open_pages: true,
             has_grounded_context: true,
         },
     );
@@ -693,6 +699,7 @@ pub(super) fn with_tool_guidance(system_prompt: &str, tools: &[ToolDefinition]) 
 /// What the prompt carries, as far as the choice of tools goes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Grounding {
+    pub(super) can_open_pages: bool,
     pub(super) has_grounded_context: bool,
 }
 
@@ -704,6 +711,7 @@ fn select_tools(
     prompt: &RenderedPrompt,
 ) -> Vec<ToolDefinition> {
     let grounding = Grounding {
+        can_open_pages: prompt.can_open_pages,
         has_grounded_context: prompt.has_grounded_context,
     };
     let turn_tools = offered_tools(
@@ -747,21 +755,20 @@ pub(super) fn offered_tools(
     source: Option<&TurnSource>,
     flags: SearchFlags,
     tool_preferences: Option<&ToolPreferences>,
-    _grounding: Grounding,
+    grounding: Grounding,
 ) -> Vec<ToolDefinition> {
     let supports_tools = llm.supports_tool_calling();
-    // Keep the offered tool schema set fixed per conversation/mode rather than
-    // adding/removing schemas based on per-turn retrieval hits (`can_open_pages`
-    // or `has_grounded_context`), so llama-server and cloud prompt caches stay
-    // byte-identical at token 0 across turns.
-    let allow_url_fetch =
-        !flags.closed_book && source.is_none_or(|source| source.policy().offers_outside_tools);
+    // Enforce the security boundary: `fetch_url_content` and `follow_links`
+    // are offered only when web tools are explicitly enabled or the turn
+    // already carries allowed web pages (`grounding.can_open_pages`), never on
+    // non-web / vault-only turns where prompt-injected documents could attempt
+    // URL exfiltration.
     let tool_definitions = build_llm_tool_definitions(
         container,
         llm,
         tool_preferences,
         custom_tools,
-        allow_url_fetch,
+        grounding.can_open_pages,
     );
     let enabled_custom_names: HashSet<&str> = offerable_custom_tools(custom_tools)
         .map(|tool| tool.name.as_str())
@@ -801,5 +808,8 @@ pub(super) fn offered_tools(
         });
         source.add_tools(&mut turn_tools);
     }
+    // Keep the final offered tool list deterministically sorted by name so the
+    // rendered tool-schema prefix stays byte-identical at token 0 across turns.
+    turn_tools.sort_by(|a, b| a.name.cmp(&b.name));
     turn_tools
 }
