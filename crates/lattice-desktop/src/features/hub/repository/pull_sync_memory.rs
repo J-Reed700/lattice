@@ -144,13 +144,16 @@ pub async fn reconcile_scope_revocations(
             continue;
         }
 
-        let mut forgotten_by_revocation = false;
-        if let Some((conv_id, _state_raw, forgotten, _, _)) =
+        let mut mark_tombstoned_by_hub = false;
+        if let Some((conv_id, state_raw, forgotten, _, _)) =
             load_item_sync_snapshot_tx(&mut tx, &local_memory_id).await?
         {
             // Forget any non-forgotten hub copy (including `resolved` and
             // `superseded` copies) when its scope is revoked so revoked facts
-            // never remain readable on disk.
+            // never remain readable on disk. Never mark an already-superseded
+            // (locally corrected) item as `tombstoned_by_hub = 1`, or a later
+            // vault re-grant would resurrect the corrected text alongside the
+            // user's correction (`forget_memory_tx` sets `state = 'resolved'`).
             if forgotten == 0 {
                 memory_ledger::forget_memory_tx(
                     &mut tx,
@@ -162,14 +165,15 @@ pub async fn reconcile_scope_revocations(
                 )
                 .await
                 .map_err(|err| HubError::Internal(err.to_string()))?;
-                forgotten_by_revocation = true;
+                mark_tombstoned_by_hub = state_raw != "superseded";
+                pruned = pruned.saturating_add(1);
             }
         }
 
-        // Only mark `tombstoned_by_hub = 1` when revocation actually forgot an
-        // active item. Never overwrite a user's earlier local forget override,
-        // or a later vault re-grant would resurrect it.
-        if forgotten_by_revocation {
+        // Only mark `tombstoned_by_hub = 1` when revocation actually forgot a
+        // non-superseded item. Never overwrite a user's earlier local forget or
+        // correction override, or a later vault re-grant would resurrect it.
+        if mark_tombstoned_by_hub {
             sqlx::query(
                 "UPDATE hub_pulled_memories \
                  SET tombstoned_by_hub = 1, last_synced_at = ? \
@@ -183,7 +187,6 @@ pub async fn reconcile_scope_revocations(
             .map_err(|err| {
                 HubError::Internal(format!("failed to mark revoked pulled memory: {err}"))
             })?;
-            pruned = pruned.saturating_add(1);
         }
     }
 
@@ -591,6 +594,11 @@ async fn apply_terminal_status_tx(
             "forgotten" if forgotten == 0 => {
                 // Apply hub forget to active, resolved, and superseded hub
                 // copies alike so retracted facts never remain readable.
+                // Preserve `tombstoned_by_hub = false` when the local copy was
+                // already `superseded` (locally corrected), because
+                // `forget_memory_tx` sets `state = 'resolved'` and marking
+                // `tombstoned_by_hub = true` would let a later re-grant or
+                // reactivation resurrect the corrected text.
                 memory_ledger::forget_memory_tx(
                     tx,
                     meta.local_memory_id,
@@ -601,7 +609,7 @@ async fn apply_terminal_status_tx(
                 )
                 .await
                 .map_err(|err| HubError::Internal(err.to_string()))?;
-                meta.tombstoned_by_hub = true;
+                meta.tombstoned_by_hub = state_raw != "superseded";
             }
             "resolved" if state_raw == "active" && forgotten == 0 => {
                 memory_ledger::resolve_memory_tx(

@@ -121,6 +121,15 @@ pub async fn mount_headless_hub(
     .await
     .map_err(|err| format!("failed to build headless container: {err}"))?;
 
+    if let Err(err) =
+        crate::features::hub::repository::manifest_repo::sync_default_vault_sensitivity(
+            container.database(),
+            config.default_vault_sensitivity,
+        )
+        .await
+    {
+        tracing::warn!(error = %err, "Failed to sync default_vault_sensitivity state");
+    }
     let instance_id = config.instance_id.clone();
     let handle = mount_hub(&container, config);
     register_hub_uplink_job(&container, instance_id, handle.shutdown_token.clone()).await;

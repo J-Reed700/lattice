@@ -74,7 +74,6 @@ pub async fn adopt_document_tx(
         return Err(HubError::Denied(Denied::NoWriteAccess));
     }
 
-    let now = now_utc_millis();
     let size_i64 = i64::try_from(params.size_bytes)
         .map_err(|_| HubError::Internal("document size overflows i64".into()))?;
     let source_type = if params
@@ -91,6 +90,8 @@ pub async fn adopt_document_tx(
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    // Capture timestamp AFTER acquiring SQLite's write lock.
+    let now = now_utc_millis();
 
     // Verify target space exists before mutating anything.
     if let Some(ref vault_id) = params.target_vault {
@@ -156,7 +157,7 @@ pub async fn adopt_document_tx(
         let existing_path: String = row.get("file_path");
         let existing_url: Option<String> = row.get("canonical_url");
         let existing_status: Option<String> = row.get("status");
-        let needs_indexing = !matches!(existing_status.as_deref(), Some("indexed" | "indexing"));
+        let needs_indexing = !matches!(existing_status.as_deref(), Some("indexed" | "processing"));
         let mut already_in_vault = true;
         if let Some(ref vault_id) = params.target_vault {
             let linked = sqlx::query(
@@ -359,7 +360,7 @@ pub async fn find_existing_document_for_import(
         let file_path: String = row.get("file_path");
         let url: Option<String> = row.get("canonical_url");
         let status: Option<String> = row.get("status");
-        let needs_indexing = !matches!(status.as_deref(), Some("indexed" | "indexing"));
+        let needs_indexing = !matches!(status.as_deref(), Some("indexed" | "processing"));
         let path_or_url = url
             .filter(|u| !u.trim().is_empty())
             .or_else(|| (!file_path.trim().is_empty()).then(|| file_path.clone()));

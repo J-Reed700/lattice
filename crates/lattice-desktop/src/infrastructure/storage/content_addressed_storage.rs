@@ -272,8 +272,9 @@ impl ContentAddressedStorage {
             fs::copy(source_path, &tmp_path).await.map_err(|e| {
                 AppError::FileStorage(format!("Failed to copy file to library staging: {}", e))
             })?;
+            // `.write(true)` is required for `sync_all()` (`FlushFileBuffers`) on Windows.
             let staged = fs::OpenOptions::new()
-                .read(true)
+                .write(true)
                 .open(&tmp_path)
                 .await
                 .map_err(|e| {
@@ -974,27 +975,25 @@ mod tests {
         fs::create_dir_all(&library_root).await.unwrap();
         let storage = ContentAddressedStorage::with_root(library_root.clone());
 
-        let stale_tmp = library_root.join(".tmp-deadbeef-1");
-        let fresh_tmp = library_root.join(".tmp-deadbeef-2");
-        let normal_file = library_root.join("keep.txt");
-        fs::write(&stale_tmp, b"partial").await.unwrap();
-        fs::write(&fresh_tmp, b"in-flight").await.unwrap();
-        fs::write(&normal_file, b"keep").await.unwrap();
-
-        use std::fs::OpenOptions;
-        use std::time::{Duration, SystemTime};
-        let past = SystemTime::now() - Duration::from_secs(60);
-        let stale_file = OpenOptions::new().write(true).open(&stale_tmp).unwrap();
-        stale_file.set_modified(past).unwrap();
-        drop(stale_file);
-
+        let (stale_tmp, fresh_tmp, normal_file) = (
+            library_root.join(".tmp-deadbeef-1"),
+            library_root.join(".tmp-deadbeef-2"),
+            library_root.join("keep.txt"),
+        );
+        for (p, data) in [
+            (&stale_tmp, b"partial".as_slice()),
+            (&fresh_tmp, b"in-flight"),
+            (&normal_file, b"keep"),
+        ] {
+            fs::write(p, data).await.unwrap();
+        }
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let f = std::fs::OpenOptions::new().write(true).open(&stale_tmp);
+        f.unwrap().set_modified(past).unwrap();
         let removed = storage
-            .sweep_stale_tmp_files(Duration::from_secs(10))
-            .await
-            .unwrap();
-        assert_eq!(removed, 1);
-        assert!(!stale_tmp.exists());
-        assert!(fresh_tmp.exists());
-        assert!(normal_file.exists());
+            .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
+            .await;
+        assert_eq!(removed.unwrap(), 1);
+        assert!(!stale_tmp.exists() && fresh_tmp.exists() && normal_file.exists());
     }
 }

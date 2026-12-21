@@ -40,8 +40,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// resets on every received response chunk). For streaming `PUT` uploads
 /// (`reqwest`'s `read_timeout` does NOT reset while transmitting the request
 /// body), a dedicated client without `read_timeout` is paired with an explicit
-/// chunk-progress watchdog so multi-gigabyte uploads never hit a total-duration
-/// ceiling while stalled sockets still abort cleanly.
+/// chunk-progress watchdog so legitimately slow uploads outlive 60s (up to the
+/// hub server's own `HubSettings::upload_timeout`, 10 minutes by default) while
+/// stalled sockets abort cleanly after 60s of inactivity.
 const IDLE_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
 /// Total request timeout applied strictly to small non-streaming metadata
 /// calls (`HEAD`, `POST /mcp`, `GET /v1/sync/documents`, `GET /v1/sync/memories`)
@@ -74,6 +75,8 @@ pub enum SpokeError {
     Unauthorized,
     #[error("hub denied permission (HTTP 403): {0}")]
     Forbidden(String),
+    #[error("hub resource not found (HTTP 404): {0}")]
+    NotFound(String),
     #[error("hub rejected upload (HTTP {status}): {body}")]
     HttpStatus { status: u16, body: String },
     #[error("hub {tool} tool returned error ({code}): {message}")]
@@ -407,11 +410,23 @@ impl SpokeHttpClient {
             StatusCode::OK | StatusCode::CREATED => Ok(()),
             StatusCode::UNAUTHORIZED => Err(SpokeError::Unauthorized),
             StatusCode::FORBIDDEN => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                // `upload_http` has no `read_timeout`, so bound reading error
+                // response bodies explicitly with `METADATA_REQUEST_TIMEOUT`.
+                let body = tokio::time::timeout(
+                    METADATA_REQUEST_TIMEOUT,
+                    read_bounded_text(resp, MAX_RESPONSE_BYTES),
+                )
+                .await
+                .unwrap_or_else(|_| "<error body timed out>".to_owned());
                 Err(SpokeError::Forbidden(body))
             }
             status => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+                let body = tokio::time::timeout(
+                    METADATA_REQUEST_TIMEOUT,
+                    read_bounded_text(resp, MAX_RESPONSE_BYTES),
+                )
+                .await
+                .unwrap_or_else(|_| "<error body timed out>".to_owned());
                 Err(SpokeError::HttpStatus {
                     status: status.as_u16(),
                     body,
@@ -451,21 +466,7 @@ impl SpokeHttpClient {
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
 
-        match resp.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
-            StatusCode::FORBIDDEN => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::Forbidden(body));
-            }
-            status => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
-        }
+        let resp = ensure_ok_response(resp, false).await?;
 
         let raw_bytes = read_bounded_bytes(resp, MAX_RESPONSE_BYTES).await?;
         let envelope: Value = serde_json::from_slice(&raw_bytes)
@@ -662,21 +663,7 @@ impl SpokeHttpClient {
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
 
-        match resp.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
-            StatusCode::FORBIDDEN => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::Forbidden(body));
-            }
-            status => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
-        }
+        let resp = ensure_ok_response(resp, true).await?;
 
         let raw_bytes = read_bounded_bytes(resp, MAX_RESPONSE_BYTES).await?;
         let payload: Value = serde_json::from_slice(&raw_bytes).map_err(|err| {
@@ -750,21 +737,7 @@ impl SpokeHttpClient {
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
 
-        match resp.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
-            StatusCode::FORBIDDEN => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::Forbidden(body));
-            }
-            status => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
-        }
+        let resp = ensure_ok_response(resp, false).await?;
 
         let raw_bytes = read_bounded_bytes(resp, max_bytes).await?;
         serde_json::from_slice(&raw_bytes)
@@ -810,7 +783,7 @@ impl SpokeHttpClient {
     ) -> Result<u64, SpokeError> {
         let url = self.endpoint(&format!("/v1/blobs/{}", sha256.to_hex()))?;
         let auth = build_auth_header(&self.token)?;
-        let mut resp = self
+        let resp = self
             .http
             .get(url)
             .header(auth_header_name(), auth)
@@ -818,21 +791,7 @@ impl SpokeHttpClient {
             .await
             .map_err(|err| SpokeError::Transport(err.without_url().to_string()))?;
 
-        match resp.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED => return Err(SpokeError::Unauthorized),
-            StatusCode::FORBIDDEN => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::Forbidden(body));
-            }
-            status => {
-                let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
-                return Err(SpokeError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
-        }
+        let mut resp = ensure_ok_response(resp, false).await?;
 
         if let Some(len) = resp.content_length() {
             if len > max_bytes {
@@ -928,6 +887,44 @@ impl SpokeHttpClient {
             watermark: envelope.watermark,
             scope_summary,
         })
+    }
+}
+
+async fn ensure_ok_response(
+    resp: reqwest::Response,
+    parse_domain_not_found: bool,
+) -> Result<reqwest::Response, SpokeError> {
+    match resp.status() {
+        StatusCode::OK => Ok(resp),
+        StatusCode::UNAUTHORIZED => Err(SpokeError::Unauthorized),
+        StatusCode::FORBIDDEN => {
+            let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+            Err(SpokeError::Forbidden(body))
+        }
+        StatusCode::NOT_FOUND if parse_domain_not_found => {
+            let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+            // Only treat 404 as a domain `NotFound` when the hub returned its
+            // structured `{"code":"not_found"}` payload. Plain 404s from an
+            // older hub lacking `/v1/proposals/{id}` remain `HttpStatus { 404 }`.
+            if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                if val.get("code").and_then(Value::as_str) == Some("not_found") {
+                    let msg = val
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("resource not found")
+                        .to_owned();
+                    return Err(SpokeError::NotFound(msg));
+                }
+            }
+            Err(SpokeError::HttpStatus { status: 404, body })
+        }
+        status => {
+            let body = read_bounded_text(resp, MAX_RESPONSE_BYTES).await;
+            Err(SpokeError::HttpStatus {
+                status: status.as_u16(),
+                body,
+            })
+        }
     }
 }
 
