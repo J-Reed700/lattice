@@ -801,8 +801,8 @@ pub(super) fn offered_tools(
         });
         source.add_tools(&mut turn_tools);
     }
-    // Keep the final offered tool list deterministically sorted by name so the
-    // rendered tool-schema prefix stays byte-identical at token 0 across turns.
+    // Sort the final offered tool list by name so turns offering the same tool
+    // set emit a deterministic tool-schema prefix.
     turn_tools.sort_by(|a, b| a.name.cmp(&b.name));
     turn_tools
 }

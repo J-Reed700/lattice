@@ -106,12 +106,7 @@ impl TurnWorkSummary {
             .map(str::trim)
             .filter(|q| !q.is_empty())
         {
-            let suffix = if outcome == ToolOutcome::Empty {
-                " (0 matches)"
-            } else {
-                ""
-            };
-            let entry = format!("{tool}: {}{suffix}", truncate_one_line(query, 80));
+            let entry = format!("{tool}: {}", truncate_one_line(query, 80));
             push_newest_unique(&mut self.queries, entry, MAX_QUERIES);
         }
 
@@ -254,7 +249,7 @@ mod tests {
         summary.record_call(
             "search_files",
             &json!({"query": "parse_token"}),
-            ToolOutcome::Empty,
+            ToolOutcome::Progress,
             None,
         );
         summary.record_call(
@@ -269,7 +264,7 @@ mod tests {
         assert!(rendered.is_some());
         if let Some(text) = rendered {
             assert!(text.contains("src/parser.rs:L1-120"), "{text}");
-            assert!(text.contains("parse_token (0 matches)"), "{text}");
+            assert!(text.contains("search_files: parse_token"), "{text}");
             assert!(text.contains("https://example.test/broken"), "{text}");
             assert!(text.contains("404 Not Found"), "{text}");
             assert!(text.contains("out_of_rounds"), "{text}");

@@ -28,8 +28,13 @@ impl CallMemo {
         Self::default()
     }
 
-    pub(super) fn check_read(&self, tool: &str, arguments: &Value) -> Option<DedupHit> {
-        read_dedup_key(tool, arguments).and_then(|key| self.read_dedup.check(&key))
+    pub(super) fn check_read(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        freshness: Option<&str>,
+    ) -> Option<DedupHit> {
+        read_dedup_key(tool, arguments, freshness).and_then(|key| self.read_dedup.check(&key))
     }
 
     pub(super) fn record_success(
@@ -37,9 +42,10 @@ impl CallMemo {
         id: &str,
         tool: &str,
         arguments: &Value,
+        freshness: Option<&str>,
         source_read: Option<&SourceResult>,
     ) {
-        if let Some(key) = read_dedup_key(tool, arguments) {
+        if let Some(key) = read_dedup_key(tool, arguments, freshness) {
             let covered_end_line = source_read.and_then(|src| {
                 src.read_on
                     .as_ref()
@@ -81,7 +87,7 @@ impl CallMemo {
 /// Build a domain-pure [`ReadDedupKey`] for Explorer and Git Review read tools.
 /// Non-dedup tools and malformed/inverted ranges return `None` so they bypass
 /// deduplication and reach the tool's own validation/execution path.
-fn read_dedup_key(tool: &str, arguments: &Value) -> Option<ReadDedupKey> {
+fn read_dedup_key(tool: &str, arguments: &Value, freshness: Option<&str>) -> Option<ReadDedupKey> {
     let obj = arguments.as_object()?;
     match tool {
         "read_file" | "read_version" | "blame_lines" => {
@@ -106,7 +112,7 @@ fn read_dedup_key(tool: &str, arguments: &Value) -> Option<ReadDedupKey> {
             } else {
                 raw_end
             };
-            let scope = match tool {
+            let mut scope = match tool {
                 "read_version" => {
                     let side = obj
                         .get("side")
@@ -131,6 +137,13 @@ fn read_dedup_key(tool: &str, arguments: &Value) -> Option<ReadDedupKey> {
                 }
                 _ => String::new(),
             };
+            if let Some(stamp) = freshness {
+                if !scope.is_empty() {
+                    scope.push('|');
+                }
+                scope.push_str("fresh=");
+                scope.push_str(stamp);
+            }
             Some(ReadDedupKey::Range {
                 tool: tool.to_owned(),
                 resource: path,
@@ -145,12 +158,40 @@ fn read_dedup_key(tool: &str, arguments: &Value) -> Option<ReadDedupKey> {
                 .and_then(Value::as_str)
                 .map(normalize_relative_path)
                 .filter(|p| !p.is_empty());
+            let mut canonical_args = canonical_json_args(obj);
+            if let Some(stamp) = freshness {
+                canonical_args.push_str("|fresh=");
+                canonical_args.push_str(stamp);
+            }
             Some(ReadDedupKey::Exact {
                 tool: tool.to_owned(),
                 label,
-                canonical_args: canonical_json_args(obj),
+                canonical_args,
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn live_file_edit_invalidates_cached_read_when_freshness_changes() {
+        let mut memo = CallMemo::new();
+        let args = json!({"path": "src/main.rs", "start_line": 1, "end_line": 50});
+        memo.record_success("c1", "read_file", &args, Some("120:1000:0"), None);
+
+        // Same freshness stamp hits the dedup cache.
+        assert!(memo
+            .check_read("read_file", &args, Some("120:1000:0"))
+            .is_some());
+
+        // Edited file produces a new freshness stamp -> cache miss.
+        assert!(memo
+            .check_read("read_file", &args, Some("145:1005:0"))
+            .is_none());
     }
 }

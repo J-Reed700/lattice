@@ -227,8 +227,9 @@ pub(super) fn build_llm_tool_definitions(
             }),
     );
 
-    // Deterministic tool ordering keeps token 0 byte-identical across turns
-    // regardless of HashMap / registry insertion order.
+    // Sort deterministically by name so HashMap / registry insertion order
+    // does not introduce spurious tool-schema drift across turns offering the
+    // same tool set.
     definitions.sort_by(|a, b| a.name.cmp(&b.name));
     definitions
 }
