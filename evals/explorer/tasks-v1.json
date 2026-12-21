@@ -293,7 +293,15 @@
           "path": "src/billing/mod.rs",
           "start_line": 1,
           "end_line": 1,
-          "snippet": "//! Invoice totals, overdue checks, and dunning orchestration."
+          "snippet": "//! Invoice totals, overdue checks, and dunning orchestration.",
+          "alternatives": [
+            {
+              "path": "src/billing/mod.rs",
+              "start_line": 28,
+              "end_line": 66,
+              "snippet": "pub fn compute_invoice_total_cents"
+            }
+          ]
         },
         {
           "path": "src/ledger/mod.rs",
@@ -473,7 +481,15 @@
           "path": "config/defaults.toml",
           "start_line": 11,
           "end_line": 11,
-          "snippet": "retry_base_delay_secs = 30"
+          "snippet": "retry_base_delay_secs = 30",
+          "alternatives": [
+            {
+              "path": "src/config.rs",
+              "start_line": 28,
+              "end_line": 28,
+              "snippet": "retry_base_delay_secs: 30,"
+            }
+          ]
         },
         {
           "path": "src/config.rs",

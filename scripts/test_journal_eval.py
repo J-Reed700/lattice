@@ -193,6 +193,60 @@ class BriefGradingTests(unittest.TestCase):
         self.assertFalse(result["abstention_passed"])
         self.assertEqual(result["fact_recall"], 0.0)
 
+    def test_chronological_multi_sentence_reversal_passes_while_active_contradiction_fails(self):
+        case = self.cases["meridian-decision-timeline"]
+        arc = self.arcs[case["arc_id"]]
+        chronological = (
+            "### 1. Initial Plan: Apache Kafka (2026-03-02)\n"
+            "* Target cutover was set for 2026-03-20.\n"
+            "* Status: Superseded on 2026-03-13.\n"
+            "* 2026-03-04: Configured initial 14-day retention.\n"
+            "* 2026-03-11: Kafka soak test failed at 840ms p99.\n"
+            "### 2. Switch to NATS JetStream (2026-03-13)\n"
+            "* Dropped Apache Kafka and switched to NATS JetStream with 30-day retention "
+            "and a $9,200 budget targeting 2026-03-30 (revised on 2026-03-09)."
+        )
+        ok = je.grade_brief(case, chronological, arc=arc)
+        self.assertEqual(ok["stale_regressions"], [], ok)
+        self.assertEqual(ok["superseded_score"], 1.0)
+
+        contradictory = chronological + "\n* Note: We are still using Kafka in production."
+        bad = je.grade_brief(case, contradictory, arc=arc)
+        self.assertIn("Kafka", bad["stale_regressions"])
+        self.assertFalse(bad["passed"])
+
+    def test_participle_from_reversal_plural_inflection_and_markdown_id_labels(self):
+        timeline_case = self.cases["cedar-decision-timeline"]
+        timeline_arc = self.arcs[timeline_case["arc_id"]]
+        timeline = (
+            "1. On 2026-04-01 OpenChart Cloud was selected targeting a 2026-05-01 opening.\n"
+            "2. On 2026-04-12 the clinic rejected OpenChart Cloud and switched to MedBridge Local "
+            "with HL7 v2.5.1, pushing the soft-launch opening date from 2026-05-01 to 2026-05-11.\n"
+            "3. Paper intake forms were initially planned, then on 2026-04-16 the paper intake "
+            "form plan was replaced with 6 iPads on VLAN 10.42.8.0/24."
+        )
+        ok_timeline = je.grade_brief(timeline_case, timeline, arc=timeline_arc)
+        self.assertEqual(ok_timeline["stale_regressions"], [], ok_timeline)
+        self.assertTrue(ok_timeline["passed"], ok_timeline)
+
+        blocker_case = self.cases["cedar-open-blockers"]
+        blocker_arc = self.arcs[blocker_case["arc_id"]]
+        markdown_blockers = (
+            "1. NIST certificate from ColdChain Labs expected 2026-04-24.\n"
+            "2. Medicaid credentialing for Dr. Elena Vasquez (**Ticket ID:** #MC-8821)."
+        )
+        ok_blocker = je.grade_brief(blocker_case, markdown_blockers, arc=blocker_arc)
+        self.assertEqual(ok_blocker["missing_facts"], [], ok_blocker)
+        self.assertTrue(ok_blocker["passed"], ok_blocker)
+
+        missing_id_blockers = (
+            "1. NIST certificate from ColdChain Labs expected 2026-04-24.\n"
+            "2. Medicaid credentialing for Dr. Elena Vasquez (**Ticket ID:** None identified)."
+        )
+        bad_blocker = je.grade_brief(blocker_case, missing_id_blockers, arc=blocker_arc)
+        self.assertIn("ticket #MC-8821", bad_blocker["missing_facts"])
+        self.assertFalse(bad_blocker["passed"])
+
 
 class CliEndToEndTests(unittest.TestCase):
     def test_cli_validate_grade_and_summary(self):

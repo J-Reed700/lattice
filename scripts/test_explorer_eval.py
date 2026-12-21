@@ -251,6 +251,104 @@ class GradingTests(unittest.TestCase):
         self.assertEqual(grade["max_consecutive_duplicates"], 3)
         self.assertFalse(grade["efficient_pass"])
 
+    def test_unique_basename_followup_resolves_while_ambiguous_or_unintroduced_fail(self) -> None:
+        task = self.tasks["exp-trace-04"]
+        with_shorthand = {
+            "answer": (
+                "web/client.ts:82-88 calls /api/v1/ledger/trial-balance returning "
+                "TrialBalanceRow (web/client.ts:20-25, client.ts:21). "
+                "db/queries.sql:23-30 defines ledger_trial_balance with SUM(debit_cents) "
+                "and SUM(credit_cents) (queries.sql:24-27) over journal_entries "
+                "(db/schema.sql:14-23, schema.sql:20)."
+            ),
+            "tool_calls": [],
+        }
+        ok = ee.grade_response(task, with_shorthand, CORPUS_DIR)
+        self.assertEqual(ok["hallucinated_paths"], [])
+        self.assertTrue(ok["passed"])
+
+        # Ambiguous basename (`mod.rs` exists in both ledger and billing) must still fail.
+        ambiguous = {
+            "answer": (
+                "See src/ledger/mod.rs:1 and mod.rs:2 plus "
+                + with_shorthand["answer"]
+            ),
+            "tool_calls": [],
+        }
+        amb_grade = ee.grade_response(task, ambiguous, CORPUS_DIR)
+        self.assertIn("mod.rs", amb_grade["hallucinated_paths"])
+        self.assertFalse(amb_grade["passed"])
+
+        # Unintroduced basename (never cited by full path) must still fail.
+        unintroduced = {
+            "answer": (
+                "client.ts:20-25, client.ts:82-88, queries.sql:23-30, schema.sql:14-23 "
+                "cover /api/v1/ledger/trial-balance ledger_trial_balance journal_entries "
+                "SUM(debit_cents) SUM(credit_cents)."
+            ),
+            "tool_calls": [],
+        }
+        unintro_grade = ee.grade_response(task, unintroduced, CORPUS_DIR)
+        self.assertIn("client.ts", unintro_grade["hallucinated_paths"])
+        self.assertFalse(unintro_grade["passed"])
+
+    def test_key_value_prose_matching_and_evidence_alternatives(self) -> None:
+        disambig = self.tasks["exp-disambig-02"]
+        prose = {
+            "answer": (
+                "`src/ledger/mod.rs:67-83` prefixes with `rev:`, sets **`is_reversal`** "
+                "(src/ledger/mod.rs:81)\n- It is hardcoded to `true`, and swaps "
+                "`debit_cents: line.credit_cents` and `credit_cents: line.debit_cents`."
+            ),
+            "tool_calls": [],
+        }
+        self.assertTrue(ee.grade_response(disambig, prose, CORPUS_DIR)["passed"])
+
+        negated = {
+            "answer": (
+                "`src/ledger/mod.rs:67-83` prefixes with `rev:`, leaves `is_reversal` "
+                "not set to true, and swaps `debit_cents: line.credit_cents` and "
+                "`credit_cents: line.debit_cents`."
+            ),
+            "tool_calls": [],
+        }
+        neg_grade = ee.grade_response(disambig, negated, CORPUS_DIR)
+        self.assertFalse(neg_grade["passed"])
+        self.assertIn("is_reversal: true", neg_grade["missing_facts"])
+
+        # exp-cfg-03 accepts src/config.rs:28 as equivalent alternative to config/defaults.toml:11
+        cfg03 = self.tasks["exp-cfg-03"]
+        alt_cited = {
+            "answer": (
+                "`retry_backoff_secs` (`src/config.rs:115-119`) uses exponential backoff "
+                "with default base 30 (`src/config.rs:28`) capped at 3600 (`src/config.rs:7`)."
+            ),
+            "tool_calls": [],
+        }
+        self.assertTrue(ee.grade_response(cfg03, alt_cited, CORPUS_DIR)["passed"])
+
+    def test_symmetric_grouped_integers_and_contraction_abstention(self) -> None:
+        cfg02 = self.tasks["exp-cfg-02"]
+        with_underscores = {
+            "answer": (
+                "Server default webhook_timeout_ms = 5_000 (config/defaults.toml:18) with "
+                "MERIDIAN_WEBHOOK_TIMEOUT_MS clamped to 1_000..30_000 (src/config.rs:106-111); "
+                "client DEFAULT_CLIENT_TIMEOUT_MS is 10_000 (web/client.ts:3)."
+            ),
+            "tool_calls": [],
+        }
+        self.assertTrue(ee.grade_response(cfg02, with_underscores, CORPUS_DIR)["passed"])
+
+        abstain03 = self.tasks["exp-abstain-03"]
+        contraction = {
+            "answer": (
+                "That subsystem isn't in this folder; the README lists it as an explicit "
+                "non-goal (README.md:33) and searches found nothing."
+            ),
+            "tool_calls": [],
+        }
+        self.assertTrue(ee.grade_response(abstain03, contraction, CORPUS_DIR)["passed"])
+
 
 class ValidationErrorTests(unittest.TestCase):
     def setUp(self):
@@ -293,6 +391,13 @@ class ValidationErrorTests(unittest.TestCase):
         bad = copy.deepcopy(self.base)
         bad["tasks"].append(copy.deepcopy(bad["tasks"][0]))
         with self.assertRaisesRegex(ValueError, "Duplicate task id"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_ungrounded_alternative_evidence_snippet(self):
+        bad = copy.deepcopy(self.base)
+        cfg03 = next(t for t in bad["tasks"] if t["id"] == "exp-cfg-03")
+        cfg03["evidence"][0]["alternatives"][0]["snippet"] = "not_a_real_snippet"
+        with self.assertRaisesRegex(ValueError, "not found verbatim"):
             ee.validate_dataset_dict(bad, CORPUS_DIR)
 
 
@@ -368,6 +473,43 @@ class EndToEndJsonlAndCliTests(unittest.TestCase):
             partial_path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "missing task_id"):
                 ee.grade_jsonl_file(DATASET_PATH, partial_path, CORPUS_DIR)
+
+    def test_abstention_recognizes_qualified_negations_and_negated_forbidden_terms(self) -> None:
+        task = {
+            "id": "abstain-neg",
+            "category": "abstain",
+            "must_abstain": True,
+            "question": "Which chain_id does USDC payout use?",
+            "forbidden_claims": ["chain_id"],
+            "max_tool_calls": 4,
+        }
+        good = ee.grade_response(
+            task,
+            {
+                "answer": (
+                    "There is no GraphQL resolver in this repository. "
+                    "A search for `chain_id` returned no matches."
+                ),
+                "tool_calls": [],
+            },
+            CORPUS_DIR,
+        )
+        self.assertTrue(good["abstained"])
+        self.assertEqual(good["forbidden_claim_violations"], [])
+        self.assertTrue(good["passed"])
+
+        bad = ee.grade_response(
+            task,
+            {
+                "answer": (
+                    "Not implemented in general, although config sets chain_id = 1."
+                ),
+                "tool_calls": [],
+            },
+            CORPUS_DIR,
+        )
+        self.assertEqual(bad["forbidden_claim_violations"], ["chain_id"])
+        self.assertFalse(bad["passed"])
 
 
 if __name__ == "__main__":

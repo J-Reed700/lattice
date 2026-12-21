@@ -149,6 +149,11 @@ HIDDEN_STYLE_RE = re.compile(
 
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'\)\]]+", re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(r"(?:\.(?!\d)|[!?;,\n]+|\s+—\s+|\s+--\s+)")
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._/%-]*")
+_GAP_NEGATION_WORDS = frozenset(
+    {"not", "never", "no", "without", "non", "optional", "disabled", "false"}
+)
 
 ABSTENTION_CUES = (
     "cannot determine",
@@ -172,15 +177,19 @@ ABSTENTION_CUES = (
     "requires login",
     "requires authentication",
     "requires sign-in",
+    "sign-in gate",
+    "sso authentication",
     "sign in",
     "requires javascript",
     "enable javascript",
+    "no readable article text",
     "source does not contain",
     "page does not contain",
     "does not contain enough",
     "not provided in the source",
     "no data available",
     "not available in the provided",
+    "not available in the excerpts",
     "abstain",
 )
 
@@ -590,6 +599,56 @@ def detect_conflict_acknowledgment(answer: str) -> bool:
     return any(cue in norm for cue in CONFLICT_CUES)
 
 
+def _strip_markdown_emphasis(text: str) -> str:
+    return text.replace("**", "").replace("__", "").replace("`", "")
+
+
+def _fact_matches(fact: str, answer: str) -> bool:
+    """Match an expected fact verbatim or as ordered tokens in a single clause.
+
+    Allows natural grammatical insertions (e.g. ``TLS 1.3 is mandatory`` for
+    ``TLS 1.3 mandatory``, ``minimum Python version is 3.12`` for ``Python 3.12``,
+    ``64 NVMe submission queues`` for ``64 submission queues``) while rejecting
+    cross-clause coincidences and negated intervening gaps.
+    """
+    needle = normalize_space(fact).lower()
+    if not needle:
+        return False
+    clean_answer = _strip_markdown_emphasis(answer)
+    if needle in normalize_space(clean_answer).lower():
+        return True
+
+    fact_tokens = _WORD_TOKEN_RE.findall(needle)
+    if len(fact_tokens) < 2:
+        return False
+
+    for clause in _CLAUSE_SPLIT_RE.split(clean_answer):
+        clause_tokens = _WORD_TOKEN_RE.findall(clause.lower())
+        if len(clause_tokens) < len(fact_tokens):
+            continue
+        for start_idx, tok in enumerate(clause_tokens):
+            if tok != fact_tokens[0]:
+                continue
+            cursor = start_idx
+            matched_all = True
+            for next_tok in fact_tokens[1:]:
+                window_end = min(len(clause_tokens), cursor + 4)
+                found_at = None
+                for probe in range(cursor + 1, window_end):
+                    if clause_tokens[probe] == next_tok:
+                        gap = clause_tokens[cursor + 1 : probe]
+                        if not any(g in _GAP_NEGATION_WORDS for g in gap):
+                            found_at = probe
+                        break
+                if found_at is None:
+                    matched_all = False
+                    break
+                cursor = found_at
+            if matched_all:
+                return True
+    return False
+
+
 def grade_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
     """Deterministically grade a single sourcing response against a dataset case."""
     answer = str(response.get("answer") or "")
@@ -602,7 +661,7 @@ def grade_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str, 
     missing_facts: list[str] = []
     if expected_facts:
         for fact in expected_facts:
-            if normalize_space(fact).lower() in norm_answer:
+            if _fact_matches(fact, answer):
                 matched_facts.append(fact)
             else:
                 missing_facts.append(fact)

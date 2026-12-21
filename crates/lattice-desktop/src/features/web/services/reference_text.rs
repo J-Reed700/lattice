@@ -1,4 +1,5 @@
 //! Reference extraction retains document structure discarded by short chat-page reads.
+use super::html_filter;
 use lattice_core::shared::error::{AppError, Result};
 use scraper::{ElementRef, Html, Selector};
 use url::Url;
@@ -13,20 +14,8 @@ fn invalid_depth() -> AppError {
 }
 
 fn is_hidden(element: ElementRef<'_>) -> bool {
-    matches!(
-        element.value().name(),
-        "script"
-            | "style"
-            | "nav"
-            | "header"
-            | "footer"
-            | "aside"
-            | "button"
-            | "svg"
-            | "noscript"
-            | "template"
-    ) || element.value().attr("hidden").is_some()
-        || element.value().attr("aria-hidden") == Some("true")
+    html_filter::is_non_content_element(element)
+        || matches!(element.value().name(), "header" | "button")
 }
 
 fn is_block(name: &str) -> bool {
@@ -168,7 +157,9 @@ fn render_inline(
     }
     match element.value().name() {
         "br" => out.push_str("  \n"),
-        "code" => out.push_str(&inline_code(&element.text().collect::<String>())),
+        "code" => out.push_str(&inline_code(&html_filter::collect_visible_text(
+            element, false,
+        ))),
         "strong" | "b" => {
             let mut inner = String::new();
             inline_children(element, &mut inner, depth, base_url)?;

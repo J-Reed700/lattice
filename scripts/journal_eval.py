@@ -40,15 +40,17 @@ REVERSAL_CUE_PATTERNS = [
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:switched|migrated|moved|changed|shifted|pushed|delayed|postponed|"
-        r"extended|revised|reduced|capped|lowered|cut|down|updated)\s+"
-        r"(?:from|away\s+from|off)\b",
+        r"\b(?:switch(?:ed|ing)?|migrat(?:ed|ing)?|mov(?:ed|ing)?|chang(?:ed|ing)?|"
+        r"shift(?:ed|ing)?|push(?:ed|ing)?|delay(?:ed|ing)?|postpon(?:ed|ing)?|"
+        r"extend(?:ed|ing)?|revis(?:ed|ing)?|reduc(?:ed|ing)?|capp(?:ed|ing)?|"
+        r"lower(?:ed|ing)?|cut(?:ting)?|down|updat(?:ed|ing)?)\b"
+        r"[^.;!?\n]{0,50}\b(?:from|away\s+from|off)\b",
         re.IGNORECASE,
     ),
     re.compile(
         r"\b(?:instead\s+of|rather\s+than|no\s+longer|not\s+using|not\s+current|"
-        r"formerly|previously|originally|initially|earlier\s+plan|old\s+plan|"
-        r"initial\s+plan|stale)\b",
+        r"formerly|previously|originally|original|initially|initial|earlier\s+plan|"
+        r"old\s+plan|prior\s+plan|reason\s+for\s+change|decision\s+history|stale)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -58,6 +60,21 @@ REVERSAL_CUE_PATTERNS = [
     ),
     re.compile(r"(?:->|→)"),
 ]
+
+ACTIVE_CLAIM_PATTERNS = [
+    re.compile(
+        r"\b(?:still\s+(?:blocked|open|active|using|scheduled|planned|targeted|targeting|aiming)|"
+        r"sticking\s+with|currently\s+(?:using|active|scheduled|planned|on)|"
+        r"remains?\s+(?:active|open|blocked|current))\b",
+        re.IGNORECASE,
+    ),
+]
+
+FOLLOWUP_REVERSAL_INTRO_RE = re.compile(
+    r"^(?:[*_`\-\s]*)(?:however|later|subsequently|then|instead|status|"
+    r"this\s+(?:was|date|plan|decision)|it\s+was|that\s+(?:plan|decision|date))\b",
+    re.IGNORECASE,
+)
 
 ABSTENTION_PATTERNS = [
     re.compile(r"\bnone\s+identified\b", re.IGNORECASE),
@@ -101,6 +118,16 @@ def _is_valid_iso_date(value: str) -> bool:
     return True
 
 
+_OUTPUT_TOKEN_RE = re.compile(r"[#$a-z0-9][a-z0-9._/#%-]*")
+_OUTPUT_GAP_NEGATION = frozenset(
+    {"not", "never", "no", "none", "without", "non", "absent"}
+)
+
+
+def _strip_markdown(text: str) -> str:
+    return text.replace("**", "").replace("__", "").replace("`", "")
+
+
 def _contains_phrase(text: str, phrase: str) -> bool:
     text_norm = _normalize(text)
     phrase_norm = _normalize(phrase)
@@ -110,6 +137,57 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     suffix = r"(?![a-z0-9])" if phrase_norm[-1].isalnum() else ""
     pattern = prefix + re.escape(phrase_norm) + suffix
     return re.search(pattern, text_norm) is not None
+
+
+def _phrase_matches_output(text: str, phrase: str) -> bool:
+    """Match an expected fact in model output, tolerating markdown labels.
+
+    Accepts exact matches (after stripping bold/code markdown) and single-unit
+    ordered token matches with up to 2 non-negating intervening tokens (e.g.
+    ``**Ticket ID:** #MC-8821`` matching ``ticket #MC-8821``).
+    """
+    clean = _strip_markdown(text)
+    if _contains_phrase(clean, phrase):
+        return True
+    phrase_tokens = _OUTPUT_TOKEN_RE.findall(_normalize(phrase))
+    if len(phrase_tokens) < 2:
+        return False
+    for unit in _split_units(clean):
+        unit_tokens = _OUTPUT_TOKEN_RE.findall(unit.lower())
+        if len(unit_tokens) < len(phrase_tokens):
+            continue
+        for start_idx, tok in enumerate(unit_tokens):
+            if tok != phrase_tokens[0]:
+                continue
+            cursor = start_idx
+            matched_all = True
+            for next_tok in phrase_tokens[1:]:
+                window_end = min(len(unit_tokens), cursor + 4)
+                found_at = None
+                for probe in range(cursor + 1, window_end):
+                    if unit_tokens[probe] == next_tok:
+                        gap = unit_tokens[cursor + 1 : probe]
+                        if not any(g in _OUTPUT_GAP_NEGATION for g in gap):
+                            found_at = probe
+                        break
+                if found_at is None:
+                    matched_all = False
+                    break
+                cursor = found_at
+            if matched_all:
+                return True
+    return False
+
+
+def _contains_superseded_mention(unit: str, fact: str) -> bool:
+    """Match a superseded fact in a unit, including trailing singular/plural inflection."""
+    clean = _strip_markdown(unit)
+    if _contains_phrase(clean, fact):
+        return True
+    fact_norm = _normalize(fact)
+    if len(fact_norm) > 4 and fact_norm.endswith("s") and fact_norm[-2].isalpha():
+        return _contains_phrase(clean, fact_norm[:-1])
+    return False
 
 
 def _split_units(text: str) -> list[str]:
@@ -367,7 +445,9 @@ def grade_brief(
     expect_abstention = bool(case.get("expect_abstention", False))
 
     # 1. Fact recall
-    matched_facts = [fact for fact in expected_facts if _contains_phrase(text, fact)]
+    matched_facts = [
+        fact for fact in expected_facts if _phrase_matches_output(text, fact)
+    ]
     missing_facts = [fact for fact in expected_facts if fact not in matched_facts]
     fact_recall = (
         len(matched_facts) / len(expected_facts) if expected_facts else 1.0
@@ -402,14 +482,33 @@ def grade_brief(
         date_precision = 1.0
     date_fidelity = expected_date_recall * date_precision
 
-    # 3. Superseded-state handling: stale claim stated without reversal/resolution cue
+    # 3. Superseded-state handling: stale claim stated without reversal/resolution cue.
+    # A superseded fact is acknowledged if every mentioning unit is either marked
+    # historical/reversed itself, immediately followed by a reversal sentence
+    # (e.g. "Status: Superseded..."), or part of a chronological history where an
+    # explicit reversal sentence names the fact and no unit claims it is still active.
     stale_regressions: list[str] = []
     acknowledged_reversals: list[str] = []
     for fact in superseded_facts:
-        mentioning_units = [u for u in units if _contains_phrase(u, fact)]
-        if not mentioning_units:
+        mentioning = [
+            (i, u) for i, u in enumerate(units) if _contains_superseded_mention(u, fact)
+        ]
+        if not mentioning:
             continue
-        if any(not _has_reversal_cue(u) for u in mentioning_units):
+        has_active_regression = any(
+            any(p.search(u) for p in ACTIVE_CLAIM_PATTERNS) for _, u in mentioning
+        )
+        explicitly_reversed = any(_has_reversal_cue(u) for _, u in mentioning)
+        all_locally_framed = all(
+            _has_reversal_cue(u)
+            or (
+                i + 1 < len(units)
+                and FOLLOWUP_REVERSAL_INTRO_RE.search(units[i + 1]) is not None
+                and _has_reversal_cue(units[i + 1])
+            )
+            for i, u in mentioning
+        )
+        if has_active_regression or not (all_locally_framed or explicitly_reversed):
             stale_regressions.append(fact)
         else:
             acknowledged_reversals.append(fact)

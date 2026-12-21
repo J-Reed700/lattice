@@ -880,3 +880,97 @@ async fn cancelling_a_job_that_does_not_exist_is_an_error() {
 
     assert!(refused.is_err());
 }
+
+#[tokio::test]
+async fn heading_prefixed_paths_and_quote_refused_comments_are_recovered_without_weakening_checks()
+{
+    let model = FakeModel::new(|ask| {
+        if ask.is_a_check() {
+            let drafts = ask.question.matches("\n[").count();
+            let verdicts: Vec<String> = (1..=drafts)
+                .map(|n| format!(r#"{{"n": {n}, "keep": true}}"#))
+                .collect();
+            return format!("[{}]", verdicts.join(","));
+        }
+        if ask.system.contains("revise review comments") {
+            // Repair call: rewrite without quoting the nonexistent replacement symbol.
+            let repaired: Vec<String> = ask
+                .question
+                .lines()
+                .filter_map(|line| {
+                    let rest = line.strip_prefix('[')?;
+                    let (_, after) = rest.split_once("] ")?;
+                    let path = after.split(',').next()?;
+                    let n = path.trim_start_matches('f').trim_end_matches(".rs");
+                    Some(format!(
+                        r#"{{"path": "{path}", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "`let x = {n};` is unused; remove it or use helper()."}}"#
+                    ))
+                })
+                .collect();
+            return format!("[{}]", repaired.join(","));
+        }
+        // Initial read: emit heading-formatted paths (`M f0.rs +1 −0`) and quote a fix symbol
+        // (`helper()`) in single backticks so check_quotes triggers one repair call.
+        let comments: Vec<String> = files_asked(&ask.question)
+            .iter()
+            .map(|path| {
+                format!(
+                    r#"{{"path": "M {path} +1 −0", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "Replace this with `helper()`."}}"#
+                )
+            })
+            .collect();
+        format!("[{}]", comments.join(","))
+    });
+    let run = running(12, Arc::clone(&model)).await;
+
+    let answer = run.start(true).await;
+    let job = run.finished(answer.job_id.as_deref().unwrap()).await;
+
+    assert_eq!(job.status, JobStatus::Completed, "{job:?}");
+    assert_eq!(run.drafts().await.len(), 12);
+    assert!(
+        job.progress_message.contains("Wrote 12 drafts"),
+        "{}",
+        job.progress_message
+    );
+    assert!(
+        !job.progress_message.contains("refused"),
+        "{}",
+        job.progress_message
+    );
+}
+
+#[tokio::test]
+async fn a_quote_refused_comment_dropped_during_repair_is_still_refused_and_never_written() {
+    let model = FakeModel::new(|ask| {
+        if ask.system.contains("revise review comments") {
+            return "[]".to_owned();
+        }
+        let comments: Vec<String> = files_asked(&ask.question)
+            .iter()
+            .map(|path| {
+                format!(
+                    r#"{{"path": "{path}", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "`invented_call()` fails here."}}"#
+                )
+            })
+            .collect();
+        format!("[{}]", comments.join(","))
+    });
+    let run = running(12, Arc::clone(&model)).await;
+
+    let answer = run.start(false).await;
+    let job = run.finished(answer.job_id.as_deref().unwrap()).await;
+
+    assert_eq!(job.status, JobStatus::Completed, "{job:?}");
+    assert!(run.drafts().await.is_empty());
+    assert!(
+        job.progress_message.contains("12 comments were refused"),
+        "{}",
+        job.progress_message
+    );
+    assert!(
+        job.progress_message.contains("invented_call()"),
+        "{}",
+        job.progress_message
+    );
+}

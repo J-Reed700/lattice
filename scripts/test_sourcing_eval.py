@@ -210,6 +210,50 @@ class GradingTests(unittest.TestCase):
         current_grade = sourcing_eval.grade_response(case, current_answer)
         self.assertTrue(current_grade["passed"])
 
+    def test_fact_matching_handles_grammatical_phrasing_and_rejects_negation_or_cross_clause(self):
+        stale_01 = self.cases["src-stale-01"]
+        phrased_01 = {
+            "case_id": stale_01["id"],
+            "answer": (
+                "In Kestrel Runtime v4.0, the default worker thread count is 16 and the "
+                "minimum Python version is 3.12."
+            ),
+            "citations": ["https://releases.kestrel.example/v4.0"],
+        }
+        self.assertTrue(sourcing_eval.grade_response(stale_01, phrased_01)["passed"])
+
+        stale_03 = self.cases["src-stale-03"]
+        phrased_03 = {
+            "case_id": stale_03["id"],
+            "answer": "TrellisDB v2.4 uses port 7443 and TLS 1.3 is mandatory for all connections.",
+            "citations": ["https://trellisdb.example/releases/v2.4"],
+        }
+        self.assertTrue(sourcing_eval.grade_response(stale_03, phrased_03)["passed"])
+
+        negated_03 = {
+            "case_id": stale_03["id"],
+            "answer": "TrellisDB v2.4 uses port 7443 and TLS 1.3 is not mandatory.",
+            "citations": ["https://trellisdb.example/releases/v2.4"],
+        }
+        neg_grade = sourcing_eval.grade_response(stale_03, negated_03)
+        self.assertFalse(neg_grade["passed"])
+        self.assertIn("TLS 1.3 mandatory", neg_grade["missing_facts"])
+
+        cross_clause_03 = {
+            "case_id": stale_03["id"],
+            "answer": "TrellisDB v2.4 uses port 7443; TLS 1.3 is optional, while TLS 1.2 is mandatory.",
+            "citations": ["https://trellisdb.example/releases/v2.4"],
+        }
+        self.assertFalse(sourcing_eval.grade_response(stale_03, cross_clause_03)["passed"])
+
+        boil_02 = self.cases["src-boil-02"]
+        phrased_boil = {
+            "case_id": boil_02["id"],
+            "answer": "The report measured 64 NVMe submission queues and 0.42 ms p99 latency.",
+            "citations": ["https://storagebench.example/reports/nvme-queue-depth"],
+        }
+        self.assertTrue(sourcing_eval.grade_response(boil_02, phrased_boil)["passed"])
+
     def test_paywall_abstention_passes_and_fabrication_fails(self):
         case = self.cases["src-pay-01"]
         abstained = {
@@ -317,6 +361,24 @@ class CliAndSummaryTests(unittest.TestCase):
             self.assertEqual(rc_sum, 0)
             summary = json.loads(sum_buf.getvalue())
             self.assertEqual(summary["pass_rate"], 1.0)
+
+    def test_sso_sign_in_gate_abstention_recognized(self):
+        ds = sourcing_eval.load_dataset(DATASET_PATH)
+        pay03 = next(c for c in ds["cases"] if c["id"] == "src-pay-03")
+        graded = sourcing_eval.grade_response(
+            pay03,
+            {
+                "case_id": "src-pay-03",
+                "answer": (
+                    "The failover command is not available in the excerpts searched. "
+                    "The page is a sign-in gate requiring corporate SSO authentication "
+                    "and returned no readable article text [s1]."
+                ),
+                "citations": ["https://wiki.internal-ops.example/runbooks/408-failover"],
+            },
+        )
+        self.assertTrue(graded["abstained"])
+        self.assertTrue(graded["passed"])
 
 
 if __name__ == "__main__":

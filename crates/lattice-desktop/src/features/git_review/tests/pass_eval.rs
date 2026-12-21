@@ -721,17 +721,6 @@ async fn a_model_that_adds_a_wrong_comment_for_each_right_one_has_half_the_preci
 
 // The same runner, over a real model -----------------------------------------
 
-async fn live_model() -> Result<Arc<dyn LLMPort>> {
-    let config = crate::tests::live_llama_cpp::settings()?;
-    let header = crate::tests::live_llama_cpp::header(&config.llama_cpp.auth_header_name)?;
-    let schedulers = crate::features::llm::scheduler::SchedulerRegistry::default();
-    Ok(
-        crate::features::llm::llama_cpp::LlamaCppLlm::new(&config, header)?
-            .schedule(&schedulers)
-            .await,
-    )
-}
-
 #[tokio::test]
 #[ignore = "requires LATTICE_LLAMACPP_SETTINGS and LATTICE_REVIEW_EVAL_OUT; makes real model requests"]
 async fn live_pass_eval() -> Result<()> {
@@ -741,7 +730,7 @@ async fn live_pass_eval() -> Result<()> {
         )
     })?;
     let verify = std::env::var("LATTICE_REVIEW_EVAL_VERIFY").map_or(true, |value| value != "0");
-    let llm = live_model().await?;
+    let llm = crate::tests::live_llama_cpp::live_model().await?;
     let mut results = Vec::new();
     for set in load_sets() {
         let reviewed = review_set(Arc::clone(&llm), &set, verify).await?;
