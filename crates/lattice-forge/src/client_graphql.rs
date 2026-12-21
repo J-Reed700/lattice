@@ -193,11 +193,15 @@ fn is_missing_field_error(errors: &[GraphqlError], field: &str) -> bool {
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|code| code.eq_ignore_ascii_case("undefinedField"));
             if is_undefined {
-                let names_field = extensions
+                // The error names the field it is about, so its words are not
+                // searched for another.
+                if let Some(name) = extensions
                     .get("fieldName")
                     .and_then(serde_json::Value::as_str)
-                    .map_or_else(|| error.message.contains(field), |name| name == field);
-                if names_field {
+                {
+                    return name == field;
+                }
+                if error.message.contains(field) {
                     return true;
                 }
             }

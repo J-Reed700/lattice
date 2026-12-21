@@ -1,7 +1,8 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::model_file::ModelFile;
 use lattice_core::domain::value_objects::model_status::FileStatus;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::SqliteConnection;
 use std::str::FromStr;
@@ -31,6 +32,8 @@ pub async fn create(tx: &mut WriteTx, model_file: &ModelFile) -> Result<()> {
     let created_at_str = model_file.created_at.to_rfc3339();
     let updated_at_str = model_file.updated_at.to_rfc3339();
 
+    // `checksum` is the column older versions wrote, read when `checksum_sha256`
+    // is empty: left behind, it would be taken for the new file's.
     let result = sqlx::query(
         r#"
         INSERT INTO model_files (
@@ -45,6 +48,7 @@ pub async fn create(tx: &mut WriteTx, model_file: &ModelFile) -> Result<()> {
             size_bytes = excluded.size_bytes,
             downloaded_bytes = excluded.downloaded_bytes,
             checksum_sha256 = excluded.checksum_sha256,
+            checksum = NULL,
             download_url = excluded.download_url,
             status = excluded.status,
             updated_at = excluded.updated_at,
@@ -327,7 +331,7 @@ fn parse_model_file_from_row(row: ModelFileRow) -> Result<ModelFile> {
 
 fn parse_required_db_timestamp(value: &str, field_name: &str) -> Result<DateTime<Utc>> {
     parse_db_timestamp(value)
-        .ok_or_else(|| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
+        .map_err(|_| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
 }
 
 fn parse_optional_db_timestamp(
@@ -340,23 +344,12 @@ fn parse_optional_db_timestamp(
             if trimmed.is_empty() {
                 return Ok(None);
             }
-            parse_db_timestamp(trimmed).map(Some).ok_or_else(|| {
+            parse_db_timestamp(trimmed).map(Some).map_err(|_| {
                 AppError::InvalidData(format!("Invalid {} timestamp format", field_name))
             })
         }
         None => Ok(None),
     }
-}
-
-fn parse_db_timestamp(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-                .ok()
-                .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
-        })
 }
 
 #[cfg(test)]

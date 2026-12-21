@@ -248,9 +248,13 @@ pub async fn find_similar_documents(
     let rep_chunk_id = representative.id().to_string();
 
     // Over-fetch: many hits collapse onto the same document.
-    let hits = find_similar_impl(container.inner(), rep_chunk_id, Some(limit * 6))
-        .await
-        .map_err(ApiError::from)?;
+    let hits = find_similar_impl(
+        container.inner(),
+        rep_chunk_id,
+        Some(limit.saturating_mul(6)),
+    )
+    .await
+    .map_err(ApiError::from)?;
 
     let mut best: std::collections::HashMap<String, (f32, String, Option<String>)> =
         std::collections::HashMap::new();

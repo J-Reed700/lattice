@@ -4,10 +4,11 @@
 //! These functions can be used with both connection pools and transactions.
 
 use super::mapper::{EmbeddingDTO, EmbeddingMapper};
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::Embedding as DomainEmbedding;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::bind_limit::rows_per_statement;
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::SqliteConnection;
 
@@ -25,15 +26,7 @@ struct EmbeddingRow {
 }
 
 fn parse_embedding_timestamp(value: &str) -> Result<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
-        return Ok(dt.with_timezone(&Utc));
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
-        return Ok(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
-    }
-    Err(AppError::Parsing(format!(
-        "Invalid embedding timestamp: {value}"
-    )))
+    parse_db_timestamp(value).map_err(AppError::Parsing)
 }
 
 fn validate_persisted_vector(vector: &[f32], dimension: i64) -> Result<()> {

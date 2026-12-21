@@ -398,4 +398,12 @@ async fn architecture_description_nullable_columns_checksum_and_utility_guard() 
         legacy_files[0].checksum_sha256.as_deref(),
         Some("legacy-hash")
     );
+
+    // Saved again without a checksum, the file has none: the legacy one was
+    // for what it held before.
+    let mut without = legacy_files[0].clone();
+    without.checksum_sha256 = None;
+    ops::upsert_model_file(&mut conn, &without).await.unwrap();
+    let files = ops::get_model_files(&mut conn, "gemma-3").await.unwrap();
+    assert_eq!(files[0].checksum_sha256, None);
 }

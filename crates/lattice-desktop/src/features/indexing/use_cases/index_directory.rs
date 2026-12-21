@@ -208,34 +208,64 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     pattern.iter().skip(at).all(|rest| *rest == '*')
 }
 
-fn matches_exclude_patterns(root: &Path, entry_path: &Path, exclude_patterns: &[String]) -> bool {
-    if exclude_patterns.is_empty() {
-        return false;
-    }
-    let file_name = entry_path.file_name().and_then(|n| n.to_str());
-    let rel_path = entry_path
-        .strip_prefix(root)
-        .ok()
-        .map(|p| p.to_string_lossy().replace('\\', "/"));
+/// One exclude pattern as the user wrote it. One with a `/` before its end is
+/// matched against the path inside the imported folder, any other against a file
+/// or folder name at any depth.
+struct ExcludePattern {
+    text: String,
+    whole_path: bool,
+    /// Written with a `/` at the end, which names folders and never a file.
+    folders_only: bool,
+}
 
-    for raw in exclude_patterns {
-        let pattern = raw.trim().trim_end_matches('/');
-        if pattern.is_empty() {
-            continue;
+impl ExcludePattern {
+    fn parse(raw: &str) -> Option<Self> {
+        // Windows spells paths with `\`, and people write patterns the same way.
+        let written = raw.trim().replace('\\', "/");
+        let named = written.trim_end_matches('/');
+        // `./x` and `/x` both mean `x` at the top of the imported folder.
+        let text = named.strip_prefix("./").unwrap_or(named);
+        let text = text.trim_start_matches('/');
+        if text.is_empty() {
+            return None;
         }
-        if pattern.contains('/') {
-            if let Some(rel) = rel_path.as_deref() {
-                if wildcard_match(pattern, rel) {
-                    return true;
-                }
-            }
-        } else if let Some(name) = file_name {
-            if wildcard_match(pattern, name) {
-                return true;
-            }
-        }
+        Some(Self {
+            text: text.to_owned(),
+            whole_path: named.contains('/'),
+            folders_only: written.ends_with('/'),
+        })
     }
-    false
+
+    fn matches(&self, rel_path: &str, name: &str, is_folder: bool) -> bool {
+        if self.folders_only && !is_folder {
+            return false;
+        }
+        if !self.whole_path {
+            return wildcard_match(&self.text, name);
+        }
+        // `**/` covers any number of folders, none included.
+        wildcard_match(&self.text, rel_path)
+            || self
+                .text
+                .strip_prefix("**/")
+                .is_some_and(|rest| wildcard_match(rest, rel_path))
+    }
+}
+
+fn is_excluded(root: &Path, entry: &walkdir::DirEntry, patterns: &[ExcludePattern]) -> bool {
+    let (Ok(rel_path), Some(name)) = (entry.path().strip_prefix(root), entry.file_name().to_str())
+    else {
+        return false;
+    };
+    let rel_path = rel_path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    let is_folder = entry.file_type().is_dir();
+    patterns
+        .iter()
+        .any(|pattern| pattern.matches(&rel_path, name, is_folder))
 }
 
 /// Discover the files to index under `path`.
@@ -257,6 +287,10 @@ fn discover_files(
         )));
     }
 
+    let excluded: Vec<ExcludePattern> = exclude_patterns
+        .iter()
+        .filter_map(|raw| ExcludePattern::parse(raw))
+        .collect();
     let walker = walkdir::WalkDir::new(path)
         .follow_links(false)
         .max_depth(if recursive { usize::MAX } else { 1 })
@@ -264,7 +298,7 @@ fn discover_files(
         .filter_entry(|entry| {
             entry.depth() == 0
                 || (!entry.file_name().to_str().is_some_and(is_skipped_name)
-                    && !matches_exclude_patterns(path, entry.path(), exclude_patterns))
+                    && !is_excluded(path, entry, &excluded))
         });
 
     let mut files = Vec::new();
@@ -313,6 +347,51 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn exclude_patterns_match_however_the_path_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["Drafts", "notes/Drafts", "notes/old"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in [
+            "top.md",
+            "Drafts/a.md",
+            "notes/Drafts/b.md",
+            "notes/old/c.md",
+            "notes/top.md",
+        ] {
+            std::fs::write(root.join(file), "text").unwrap();
+        }
+        let kept = |pattern: &str| {
+            let files = discover_files(root, true, None, &[pattern.to_string()]).unwrap();
+            names(&files, root)
+                .iter()
+                .map(|name| name.to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+
+        for one_folder in ["notes/old", "notes\\old", "./notes/old", "/notes/old"] {
+            assert_eq!(
+                kept(one_folder),
+                ["Drafts/a.md", "notes/Drafts/b.md", "notes/top.md", "top.md"],
+                "{one_folder}"
+            );
+        }
+        assert_eq!(
+            kept("**/top.md"),
+            ["Drafts/a.md", "notes/Drafts/b.md", "notes/old/c.md"]
+        );
+        assert_eq!(
+            kept("Drafts/"),
+            ["notes/old/c.md", "notes/top.md", "top.md"]
+        );
+
+        // `Drafts/` names a folder: a file of that name stays.
+        std::fs::write(root.join("notes/old/Drafts"), "text").unwrap();
+        assert!(kept("Drafts/").contains(&"notes/old/Drafts".to_string()));
     }
 
     #[test]
