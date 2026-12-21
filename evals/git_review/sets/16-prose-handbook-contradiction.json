@@ -1,0 +1,46 @@
+{
+  "name": "prose-handbook-contradiction",
+  "language": "markdown",
+  "about": "a handbook revision introducing numeric and date policy contradictions",
+  "title": "Update travel and home-office expense policy",
+  "mode": "document_comparison",
+  "lens": "editorial",
+  "base": [
+    {
+      "path": "expense-handbook.md",
+      "text": "# Engineering Expense Handbook\n\n## 1. Home-Office Stipend\nNew hires receive a one-time $1,000 home-office stipend usable within their first ninety (90) days of employment.\nEquipment purchased with the stipend remains company property and must be returned upon departure.\n\n## 2. Meal Reimbursement\nDuring company travel, employees may expense up to $75 per day for meals.\nReceipts are required for any single expense of $25 or more.\n\n## 3. Submission Deadlines\nAll expense reports must be submitted within thirty (30) days of the purchase date.\nFinance reimburses approved reports on the next biweekly payroll cycle.\n\n## 4. Approval Thresholds\nExpenses under $500 are auto-approved; expenses of $500 or more require manager approval before purchase.\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "expense-handbook.md",
+      "text": "# Engineering Expense Handbook\n\n## 1. Home-Office Stipend\nNew hires receive a one-time $1,500 home-office stipend usable within their first sixty (60) days of employment.\nAny equipment purchased above the $1,000 stipend cap requires VP approval before purchase.\nEquipment purchased with the stipend remains company property and must be returned upon departure.\n\n## 2. Meal Reimbursement\nDuring company travel, employees may expense up to $75 per day for meals.\nReceipts are required for any single expense of $50 or more; purchases under $25 require an itemized receipt only when alcohol is included.\n\n## 3. Submission Deadlines\nAll expense reports must be submitted within fourteen (14) days of the purchase date.\nReports submitted after thirty (30) days remain eligible for standard reimbursement on the next biweekly payroll cycle without exception.\n\n## 4. Approval Thresholds\nExpenses under $500 are auto-approved; expenses of $500 or more require manager approval before purchase.\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "handbook-stipend-amount-contradiction",
+      "pattern": "consistency.self_contradiction",
+      "path": "expense-handbook.md",
+      "start": 5,
+      "end": 5,
+      "kind": "must_fix"
+    },
+    {
+      "id": "handbook-receipt-threshold-gap",
+      "pattern": "fidelity.misquoted_figure",
+      "path": "expense-handbook.md",
+      "start": 10,
+      "end": 10,
+      "kind": "must_fix"
+    },
+    {
+      "id": "handbook-deadline-contradiction",
+      "pattern": "fidelity.wrong_date_or_order",
+      "path": "expense-handbook.md",
+      "start": 13,
+      "end": 14,
+      "kind": "must_fix"
+    }
+  ]
+}

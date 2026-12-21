@@ -1,0 +1,21 @@
+{
+  "name": "prose-policy-clean",
+  "language": "markdown",
+  "about": "clarity and formatting edits to an incident response policy with no defects",
+  "title": "Tighten wording in incident response policy",
+  "mode": "document_comparison",
+  "lens": "editorial",
+  "base": [
+    {
+      "path": "incident-response-policy.md",
+      "text": "# Incident Response Policy\n\n## Severity Levels\n- **SEV-1**: Complete outage of a customer-facing service or confirmed unauthorized access to customer data. On-call responds within 15 minutes.\n- **SEV-2**: Degraded performance or partial feature outage affecting multiple customers. On-call responds within 1 hour.\n\n## Communication\nFor every SEV-1 incident, the incident commander posts a status update to the status page within 30 minutes of declaration and at least once every hour thereafter until the incident is resolved.\n\n## Post-Incident Review\nA blameless post-incident review must be published within five (5) business days after a SEV-1 or SEV-2 incident is closed.\nEvery post-incident review includes a timeline, root cause, customer impact, and tracked remediation actions with owners and due dates.\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "incident-response-policy.md",
+      "text": "# Incident Response Policy\n\n## Severity Levels\n- **SEV-1**: Complete outage of a customer-facing service or confirmed unauthorized access to customer data. Target initial response: 15 minutes.\n- **SEV-2**: Degraded performance or partial feature outage affecting multiple customers. Target initial response: 1 hour.\n\n## Customer Communication\nFor every SEV-1 incident, the incident commander publishes an initial status page update within 30 minutes of declaration, followed by hourly updates until resolution.\n\n## Post-Incident Review\nPublish a blameless post-incident review within five (5) business days of closing any SEV-1 or SEV-2 incident.\nEach review must document:\n- Incident timeline, root cause, and customer impact.\n- Remediation tasks with an assigned owner and target due date.\n"
+    }
+  ],
+  "defects": []
+}

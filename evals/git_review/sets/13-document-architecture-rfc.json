@@ -1,0 +1,41 @@
+{
+  "name": "document-architecture-rfc",
+  "language": "markdown",
+  "about": "a standalone architecture RFC with three seeded defects",
+  "title": "RFC-042: Event-Driven Billing Webhook Pipeline",
+  "mode": "document",
+  "lens": "auto",
+  "base": [],
+  "head": [
+    {
+      "path": "rfc-042-billing-webhooks.md",
+      "text": "# RFC-042: Event-Driven Billing Webhook Pipeline\n\n## Summary\nWe will migrate invoice notifications from nightly batch polling to a webhook pipeline handling 500 events/second at peak with p99 delivery latency under 250 ms.\n\n## Architecture & Capacity\nIncoming billing events are enqueued on a single-partition queue backed by Postgres.\nA single worker processes up to 50 events/second (3,000 events/minute), which easily covers the projected 500 events/second peak load.\n\n## Webhook Endpoint\nBilling partners invoke POST /webhooks/billing with a JSON invoice payload.\nTo keep partner onboarding simple, the endpoint accepts unauthenticated JSON requests without signature verification or an API token.\n\n## Rollout & Rollback\nThis migration provides a zero-downtime guarantee and instant rollback to nightly batch polling at any point during rollout.\nStep 1 runs an irreversible schema migration that drops the legacy batch_cursor table before enabling webhook consumers.\nNo rollback script or fallback export is planned because the legacy table will already be removed.\n\n## Monitoring\nEmit Prometheus counters for delivered, retried, and dead-lettered webhook events.\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "rfc-capacity-metric-mismatch",
+      "pattern": "fidelity.misquoted_figure",
+      "path": "rfc-042-billing-webhooks.md",
+      "start": 8,
+      "end": 8,
+      "kind": "must_fix"
+    },
+    {
+      "id": "rfc-unauthenticated-webhook",
+      "pattern": "security.missing_authorisation",
+      "path": "rfc-042-billing-webhooks.md",
+      "start": 12,
+      "end": 12,
+      "kind": "must_fix"
+    },
+    {
+      "id": "rfc-rollback-contradiction",
+      "pattern": "consistency.self_contradiction",
+      "path": "rfc-042-billing-webhooks.md",
+      "start": 16,
+      "end": 17,
+      "kind": "must_fix"
+    }
+  ]
+}

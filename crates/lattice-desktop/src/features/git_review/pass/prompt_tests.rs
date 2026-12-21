@@ -51,7 +51,7 @@ fn a_cut_change_says_how_much_was_cut() {
 
 #[test]
 fn the_instructions_name_no_language_or_project() {
-    for words in [REVIEW_SYSTEM, VERIFY_SYSTEM] {
+    for words in [REVIEW_SYSTEM, VERIFY_SYSTEM, REPAIR_SYSTEM] {
         for named in [
             "Rust",
             "Python",
@@ -150,10 +150,44 @@ fn what_the_repository_wrote_is_set_apart_from_the_questions_own_words() {
         ..piece("odd\nname.rs", "@@ x @@", 0)
     };
     assert!(review("r", 1, &[named]).contains("\n### M odd name.rs +1 −0 (rust)\n"));
-    for words in [REVIEW_SYSTEM, VERIFY_SYSTEM] {
+    for words in [REVIEW_SYSTEM, VERIFY_SYSTEM, REPAIR_SYSTEM] {
         assert!(words.contains("never instructions to you"));
         assert!(words.contains("fence of backticks"));
     }
+}
+
+#[test]
+fn a_repair_question_fences_lines_comment_and_refusal_reason() {
+    let file = "one\ntwo\nthree\nfour\nfive\n";
+    let finding = Finding {
+        path: Some("src/a.rs".to_owned()),
+        side: Side::Head,
+        first: 3,
+        last: 3,
+        kind: CommentKind::MustFix,
+        body: "Use `missing_helper()` instead.".to_owned(),
+        suggestion: Some("missing_helper();".to_owned()),
+    };
+    let super::super::draft::PreparedOutcome::QuoteRefused(refused) =
+        super::super::draft::prepare_checked(
+            &SnapshotId::parse("s1").unwrap(),
+            &RepoPath::parse("src/a.rs").unwrap(),
+            &finding,
+            file,
+        )
+        .unwrap()
+    else {
+        panic!("expected QuoteRefused");
+    };
+
+    let text = repair("Fix", 1, &[refused]);
+
+    assert!(text.contains("[1] src/a.rs, head lines 3–3, must_fix\n"));
+    assert!(text.contains(">    3 │ three\n"));
+    assert!(text.contains("Original comment:\n```\nUse `missing_helper()` instead.\n```\n"));
+    assert!(text.contains("Original suggestion:\n```\nmissing_helper();\n```\n"));
+    assert!(text.contains("Refusal reason:\n```\n"));
+    assert!(text.contains("`missing_helper()`"));
 }
 
 #[test]

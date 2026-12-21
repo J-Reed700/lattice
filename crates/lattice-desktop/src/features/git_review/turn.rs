@@ -333,6 +333,15 @@ impl TurnSourcePort for ReviewTurn {
         }
     }
 
+    fn read_freshness(&self, tool: &str, arguments: &Value) -> Option<String> {
+        if tools::is_review_tool(tool) {
+            return None;
+        }
+        self.inner
+            .as_ref()
+            .and_then(|inner| inner.read_freshness(tool, arguments))
+    }
+
     async fn execute_tool(&self, call: FunctionCall, max_chars: usize) -> Result<FunctionResult> {
         if tools::is_review_tool(&call.name) {
             return self.run_tool(call, max_chars).await;

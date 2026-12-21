@@ -1,0 +1,18 @@
+# Default runtime settings for Meridian Ledger.
+# Runtime code in src/config.rs applies plan overrides and safety bounds.
+
+[billing]
+grace_period_days = 7
+tax_rate_bps = 825
+default_currency = "USD"
+
+[scheduler]
+max_retry_attempts = 5
+retry_base_delay_secs = 30
+batch_size = 250
+
+[payouts]
+payout_cutoff_hour_utc = 16
+
+[webhooks]
+webhook_timeout_ms = 5000

@@ -1,58 +1,204 @@
-#![allow(clippy::panic)]
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::expect_used)]
-#![allow(clippy::assertions_on_constants)]
-#![allow(clippy::useless_vec)]
-#![allow(clippy::indexing_slicing)]
-#![allow(unused_variables)]
-#![allow(unused_imports)]
-
 //! Integration Tests: Embedding Persistence
 //!
-//! Tests to verify that embeddings are correctly persisted during indexing
-//! and can be used for vector similarity search.
-//!
-//! # Test Coverage
-//! - Embeddings stored after indexing
-//! - Embedding dimensions are correct
-//! - Vector search returns results
-//! - Reindexing updates embeddings
-//! - Cascade deletion works
-use anyhow::Result;
+//! Exercises the real production indexing, embedding persistence, USearch vector index,
+//! reindexing, and deletion pipeline end-to-end:
+//! - Embeddings stored in SQLite (`text_embeddings`) and published to `USearchVectorIndex`
+//! - Stored embedding dimensions, encoding, model identity, and unit-norm validity
+//! - Dense vector similarity search and hybrid search via `HybridSearchUseCase`
+//! - Reindexing replaces persisted embeddings and evicts stale USearch vectors
+//! - Document deletion via `DeleteDocumentUseCase` removes chunks, embeddings, FTS5 rows,
+//!   USearch vectors, and the content-addressed library blob
+
+#[path = "common/slice_helpers.rs"]
+mod slice_helpers;
+
+use anyhow::{anyhow, Result};
+use lattice::features::embedding::repository::EmbeddingRepository;
+use lattice::features::indexing::content_extraction_adapter::ContentExtractionAdapter;
+use lattice::features::indexing::dto::{
+    ChunkingStrategyDto, IndexFileRequestDto, IndexFileResponseDto,
+};
+use lattice::features::indexing::engine::extraction::{ContentExtractor, ExtractionWorkers};
+use lattice::features::indexing::use_cases::{
+    DeleteDocumentUseCase, IndexFileUseCase, ReindexDocumentUseCase,
+};
+use lattice::features::indexing::LibraryGc;
+use lattice::features::search::engine::text_search::SqliteTextSearch;
+use lattice::features::search::use_cases::HybridSearchUseCase;
+use lattice::infrastructure::file_system::SecureFileStorage;
+use lattice::infrastructure::persistence::repositories::{ChunkRepository, DocumentRepositoryImpl};
+use lattice::infrastructure::storage::{ContentAddressedStorage, FileIntents};
+use lattice::infrastructure::vector_index::USearchVectorIndex;
+use lattice_core::application::contracts::search::{SearchModeDto, SearchRequestDto};
+use lattice_core::application::ports::{
+    ChunkRepositoryPort, ContentAddressedStoragePort, ContentExtractionPort,
+    DocumentRepositoryPort, EmbeddingPort, EmbeddingRepositoryPort, FileStoragePort,
+    TextSearchPort, VectorSearchPort,
+};
+use lattice_core::shared::fs::SweepGate;
+use lattice_core::shared::persistence::embedding_encoding::decode_embedding;
 use lattice_core::shared::persistence::Database;
+use slice_helpers::{HashedTextEmbedder, NonWebArchive, DEFAULT_EMBEDDING_DIM as EMBEDDING_DIM};
 use sqlx::{Row, SqlitePool};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
-// Simple test context
+const MODEL_IDENTITY: &str = "test-hashed-ngram-384";
+
 struct TestContext {
-    pool: SqlitePool,
     temp_dir: TempDir,
+    pool: SqlitePool,
+    vector_index: Arc<USearchVectorIndex>,
+    index_file: IndexFileUseCase,
+    reindex_document: ReindexDocumentUseCase,
+    delete_document: DeleteDocumentUseCase,
+    hybrid_search: HybridSearchUseCase,
 }
 
 impl TestContext {
     async fn new() -> Result<Self> {
         let temp_dir = tempfile::tempdir()?;
         let db_path = temp_dir.path().join("test.db");
+        let library_root = temp_dir.path().join("library");
+        let index_path = temp_dir.path().join("vectors").join("test.usearch");
+        fs::create_dir_all(&library_root)?;
 
+        lattice_core::shared::testing::sqlite::write_migrated(&db_path).await?;
         let pool = SqlitePool::connect_with(lattice_core::shared::testing::sqlite::file_options(
             &db_path,
         ))
         .await?;
+        let database = Database::new(pool.clone());
 
-        let db = Database::new(pool.clone());
-        lattice::infrastructure::persistence::database::init::initialize_database(&db).await?;
+        let cas = Arc::new(ContentAddressedStorage::with_root(library_root));
+        let file_storage = Arc::new(SecureFileStorage::new()) as Arc<dyn FileStoragePort>;
+        let content_extractor = Arc::new(
+            ContentExtractionAdapter::new()
+                .with_extractor(ContentExtractor::new().with_workers(ExtractionWorkers::new())),
+        ) as Arc<dyn ContentExtractionPort>;
+        let embedder = Arc::new(HashedTextEmbedder::new(EMBEDDING_DIM, MODEL_IDENTITY))
+            as Arc<dyn EmbeddingPort>;
+        let doc_repo = Arc::new(DocumentRepositoryImpl::new(database.clone()));
+        let chunk_repo =
+            Arc::new(ChunkRepository::new(database.clone())) as Arc<dyn ChunkRepositoryPort>;
+        let embedding_repo = Arc::new(EmbeddingRepository::new(database.clone()))
+            as Arc<dyn EmbeddingRepositoryPort>;
+        let vector_index = Arc::new(USearchVectorIndex::open_or_create(
+            EMBEDDING_DIM,
+            index_path,
+        )?);
+        let vector_port = Arc::clone(&vector_index) as Arc<dyn VectorSearchPort>;
+        let text_search =
+            Arc::new(SqliteTextSearch::new(database.clone())) as Arc<dyn TextSearchPort>;
 
-        Ok(Self { pool, temp_dir })
+        let sweep_gate = Arc::new(SweepGate::default());
+        sweep_gate.open();
+        let library_gc = Arc::new(
+            LibraryGc::new(
+                Arc::clone(&cas) as Arc<dyn ContentAddressedStoragePort>,
+                Arc::clone(&doc_repo) as Arc<dyn DocumentRepositoryPort>,
+                sweep_gate,
+            )
+            .with_intents(FileIntents::new(database.clone())),
+        );
+
+        let index_file = IndexFileUseCase::new(
+            Arc::clone(&cas) as Arc<dyn ContentAddressedStoragePort>,
+            Arc::clone(&file_storage),
+            Arc::clone(&content_extractor),
+            Arc::clone(&embedder),
+            Arc::clone(&doc_repo) as Arc<dyn DocumentRepositoryPort>,
+            embedding_repo,
+            database.clone(),
+        )
+        .with_vector_search(Arc::clone(&vector_port))
+        .with_library_gc(Arc::clone(&library_gc));
+
+        let reindex_document = ReindexDocumentUseCase::new(
+            file_storage,
+            Arc::clone(&embedder),
+            Arc::clone(&doc_repo) as Arc<dyn DocumentRepositoryPort>,
+            database.clone(),
+            Arc::clone(&vector_port),
+        )
+        .with_content_extractor(content_extractor);
+
+        let delete_document = DeleteDocumentUseCase::new(
+            Arc::clone(&vector_port),
+            database.clone(),
+            Arc::clone(&cas) as Arc<dyn ContentAddressedStoragePort>,
+            library_gc,
+            Arc::new(NonWebArchive),
+        );
+
+        let hybrid_search = HybridSearchUseCase::new(embedder, vector_port, text_search)
+            .with_chunk_repository(chunk_repo);
+
+        Ok(Self {
+            temp_dir,
+            pool,
+            vector_index,
+            index_file,
+            reindex_document,
+            delete_document,
+            hybrid_search,
+        })
     }
+
+    async fn index_file(&self, path: &Path) -> Result<IndexFileResponseDto> {
+        Ok(self
+            .index_file
+            .execute(IndexFileRequestDto {
+                path: path.to_string_lossy().into_owned(),
+                chunking_strategy: ChunkingStrategyDto::Semantic { max_tokens: 512 },
+                tags: None,
+                metadata: None,
+                space_id: None,
+            })
+            .await?)
+    }
+}
+
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let norm_a = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b = b.iter().map(|y| y * y).sum::<f32>().sqrt();
+    if norm_a <= f32::EPSILON || norm_b <= f32::EPSILON {
+        0.0
+    } else {
+        dot / (norm_a * norm_b)
+    }
+}
+
+async fn get_document_embeddings(pool: &SqlitePool, doc_id: &str) -> Result<Vec<Vec<f32>>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT e.embedding
+        FROM text_embeddings e
+        JOIN text_chunks c ON e.chunk_id = c.id
+        WHERE c.document_id = ?
+        ORDER BY c.chunk_index
+        "#,
+    )
+    .bind(doc_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut embeddings = Vec::with_capacity(rows.len());
+    for row in rows {
+        let bytes: Vec<u8> = row.try_get("embedding")?;
+        embeddings.push(decode_embedding(&bytes)?);
+    }
+
+    Ok(embeddings)
 }
 
 #[tokio::test]
 async fn test_embeddings_persisted_after_indexing() -> Result<()> {
     let ctx = TestContext::new().await?;
 
-    // Create test file with substantive content
     let test_content = r#"
 # Machine Learning Fundamentals
 
@@ -72,31 +218,28 @@ Each type has different applications and use cases in industry.
     let test_file = ctx.temp_dir.path().join("ml_fundamentals.md");
     fs::write(&test_file, test_content)?;
 
-    // Index the file
-    let doc_id = index_test_file(&ctx.pool, &test_file).await?;
+    let response = ctx.index_file(&test_file).await?;
+    let doc_id = response.document_id;
+    assert_eq!(response.status, "imported");
 
-    // Verify document was created
-    let doc_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM documents WHERE id = ?")
-        .bind(&doc_id)
-        .fetch_one(&ctx.pool)
-        .await?;
+    let doc_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM documents WHERE id = ? AND status = 'indexed'")
+            .bind(&doc_id)
+            .fetch_one(&ctx.pool)
+            .await?;
+    assert_eq!(doc_count, 1, "Indexed document row should exist");
 
-    assert_eq!(doc_count, 1, "Document should be created");
-
-    // Verify chunks were created
     let chunk_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM text_chunks WHERE document_id = ?")
             .bind(&doc_id)
             .fetch_one(&ctx.pool)
             .await?;
-
     assert!(
         chunk_count > 0,
-        "Should have at least one chunk, found {}",
-        chunk_count
+        "Should have at least one chunk, found {chunk_count}"
     );
+    assert_eq!(chunk_count, i64::try_from(response.chunks_created)?);
 
-    // Verify embeddings were created for all chunks
     let embedding_count: i64 = sqlx::query_scalar(
         r#"
         SELECT COUNT(*) FROM text_embeddings e
@@ -107,14 +250,11 @@ Each type has different applications and use cases in industry.
     .bind(&doc_id)
     .fetch_one(&ctx.pool)
     .await?;
-
     assert_eq!(
         embedding_count, chunk_count,
-        "Every chunk should have an embedding: {} chunks but {} embeddings",
-        chunk_count, embedding_count
+        "Every chunk should have an embedding: {chunk_count} chunks vs {embedding_count} embeddings"
     );
 
-    // Verify embeddings are not empty/null
     let null_embeddings: i64 = sqlx::query_scalar(
         r#"
         SELECT COUNT(*) FROM text_embeddings e
@@ -125,8 +265,13 @@ Each type has different applications and use cases in industry.
     .bind(&doc_id)
     .fetch_one(&ctx.pool)
     .await?;
-
     assert_eq!(null_embeddings, 0, "No embeddings should be null or empty");
+
+    assert_eq!(
+        ctx.vector_index.count(),
+        response.chunks_created,
+        "USearch index should hold one published vector per chunk"
+    );
 
     Ok(())
 }
@@ -135,78 +280,61 @@ Each type has different applications and use cases in industry.
 async fn test_embedding_dimensions_correct() -> Result<()> {
     let ctx = TestContext::new().await?;
 
-    // Create test file
-    let test_content = "This is a test document for embedding dimension verification.";
     let test_file = ctx.temp_dir.path().join("test_dimensions.txt");
-    fs::write(&test_file, test_content)?;
+    fs::write(
+        &test_file,
+        "This is a test document for embedding dimension verification.",
+    )?;
 
-    // Index the file
-    let doc_id = index_test_file(&ctx.pool, &test_file).await?;
+    let response = ctx.index_file(&test_file).await?;
+    let expected_bytes = EMBEDDING_DIM * 4;
 
-    // Get embedding dimensions
-    // The fixture writes 384-dimensional vectors
-    let expected_dims = 384;
-    let expected_bytes = expected_dims * 4; // f32 = 4 bytes
+    assert_eq!(ctx.vector_index.dimension(), EMBEDDING_DIM);
 
     let rows = sqlx::query(
         r#"
-        SELECT e.embedding, e.model_name
+        SELECT e.embedding, e.model_name, e.dimension
         FROM text_embeddings e
         JOIN text_chunks c ON e.chunk_id = c.id
         WHERE c.document_id = ?
         "#,
     )
-    .bind(&doc_id)
+    .bind(&response.document_id)
     .fetch_all(&ctx.pool)
     .await?;
 
     assert!(!rows.is_empty(), "Should have at least one embedding");
 
     for row in rows {
-        let embedding_bytes: Vec<u8> = row.get("embedding");
-        let model_name: String = row.get("model_name");
+        let embedding_bytes: Vec<u8> = row.try_get("embedding")?;
+        let model_name: String = row.try_get("model_name")?;
+        let recorded_dim: i64 = row.try_get("dimension")?;
 
-        // Verify byte length
+        assert_eq!(model_name, MODEL_IDENTITY);
+        assert_eq!(recorded_dim, i64::try_from(EMBEDDING_DIM)?);
         assert_eq!(
             embedding_bytes.len(),
             expected_bytes,
-            "Embedding byte length should be {} ({}x4 bytes), got {} for model {}",
-            expected_bytes,
-            expected_dims,
-            embedding_bytes.len(),
-            model_name
+            "Embedding byte length should be {expected_bytes} ({EMBEDDING_DIM}x4 bytes)"
         );
 
-        // Convert to f32 and verify count
-        let floats: Vec<f32> = embedding_bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| f32::from_le_bytes(*chunk))
-            .collect();
+        let floats = decode_embedding(&embedding_bytes)?;
+        assert_eq!(floats.len(), EMBEDDING_DIM);
 
-        assert_eq!(
-            floats.len(),
-            expected_dims,
-            "Should have exactly {} float values, got {}",
-            expected_dims,
-            floats.len()
-        );
-
-        // Verify values are reasonable (not all zeros, not NaN)
         let non_zero_count = floats.iter().filter(|&&f| f != 0.0).count();
         assert!(
-            non_zero_count > expected_dims / 2,
-            "Embedding should have substantial non-zero values, only {}/{} non-zero",
-            non_zero_count,
-            expected_dims
+            non_zero_count > EMBEDDING_DIM / 2,
+            "Embedding should have populated coordinates, found {non_zero_count}/{EMBEDDING_DIM}"
         );
-
-        let nan_count = floats.iter().filter(|f| f.is_nan()).count();
-        assert_eq!(nan_count, 0, "Embedding should not contain NaN values");
-
-        let inf_count = floats.iter().filter(|f| f.is_infinite()).count();
-        assert_eq!(inf_count, 0, "Embedding should not contain infinite values");
+        assert!(
+            floats.iter().all(|f| f.is_finite()),
+            "Embedding must not contain NaN or infinite values"
+        );
+        let l2_norm = floats.iter().map(|f| f * f).sum::<f32>().sqrt();
+        assert!(
+            (l2_norm - 1.0).abs() < 1e-3,
+            "Stored embedding should be L2-normalized, got norm {l2_norm}"
+        );
     }
 
     Ok(())
@@ -216,57 +344,73 @@ async fn test_embedding_dimensions_correct() -> Result<()> {
 async fn test_vector_search_returns_results() -> Result<()> {
     let ctx = TestContext::new().await?;
 
-    // Create test documents with known content
-    let documents = vec![
-        (
-            "python.md",
-            "Python programming language for data science and machine learning",
-        ),
-        (
-            "rust.md",
-            "Rust systems programming language with memory safety guarantees",
-        ),
-        (
-            "javascript.md",
-            "JavaScript for web development and frontend applications",
-        ),
-    ];
+    let python_file = ctx.temp_dir.path().join("python.md");
+    fs::write(
+        &python_file,
+        "Python programming language for data science and machine learning",
+    )?;
+    let rust_file = ctx.temp_dir.path().join("rust.md");
+    fs::write(
+        &rust_file,
+        "Rust systems programming language with memory safety guarantees",
+    )?;
+    let js_file = ctx.temp_dir.path().join("javascript.md");
+    fs::write(
+        &js_file,
+        "JavaScript for web development and frontend applications",
+    )?;
 
-    for (filename, content) in &documents {
-        let test_file = ctx.temp_dir.path().join(filename);
-        fs::write(&test_file, content)?;
-        index_test_file(&ctx.pool, &test_file).await?;
-    }
+    let python_doc = ctx.index_file(&python_file).await?;
+    let _rust_doc = ctx.index_file(&rust_file).await?;
+    let _js_doc = ctx.index_file(&js_file).await?;
 
-    // Perform search for semantically similar content
-    let search_results = perform_vector_search(&ctx.pool, "machine learning programming").await?;
+    // Pure dense vector search through USearchVectorIndex via HybridSearchUseCase.
+    let vector_response = ctx
+        .hybrid_search
+        .execute(SearchRequestDto {
+            query: "machine learning programming".to_owned(),
+            limit: Some(10),
+            threshold: Some(0.15),
+            mode: SearchModeDto::Vector,
+        })
+        .await?;
 
-    // Verify results are returned
     assert!(
-        !search_results.is_empty(),
-        "Search should return results (proves embeddings are in index)"
+        !vector_response.results.is_empty(),
+        "USearch vector search should return results"
     );
 
-    // Verify results have similarity scores
-    for result in &search_results {
+    for result in &vector_response.results {
         assert!(
-            result.similarity_score > 0.0,
-            "Similarity score should be positive, got {}",
-            result.similarity_score
-        );
-
-        assert!(
-            result.similarity_score <= 1.0,
-            "Similarity score should be <= 1.0, got {}",
-            result.similarity_score
+            result.score > 0.0 && result.score <= 1.0,
+            "Cosine similarity score should lie in (0.0, 1.0], got {}",
+            result.score
         );
     }
 
-    // Verify most relevant result (should be python.md based on content)
-    let top_result = &search_results[0];
-    assert!(
-        top_result.file_name.contains("python") || top_result.content.contains("machine learning"),
-        "Top result should be most semantically similar"
+    let top_vector = vector_response
+        .results
+        .first()
+        .ok_or_else(|| anyhow!("expected at least one vector search hit"))?;
+    assert_eq!(
+        top_vector.document_id.as_deref(),
+        Some(python_doc.document_id.as_str()),
+        "Top vector result should be python.md"
+    );
+    assert!(top_vector.content.contains("machine learning"));
+
+    // Full hybrid search (vector + FTS5 BM25 fusion) agrees on top-1.
+    let hybrid_response = ctx
+        .hybrid_search
+        .execute(SearchRequestDto::hybrid("machine learning programming", 5))
+        .await?;
+    let top_hybrid = hybrid_response
+        .results
+        .first()
+        .ok_or_else(|| anyhow!("expected at least one hybrid search hit"))?;
+    assert_eq!(
+        top_hybrid.document_id.as_deref(),
+        Some(python_doc.document_id.as_str())
     );
 
     Ok(())
@@ -276,55 +420,71 @@ async fn test_vector_search_returns_results() -> Result<()> {
 async fn test_reindexing_updates_embeddings() -> Result<()> {
     let ctx = TestContext::new().await?;
 
-    // Create and index initial file
     let test_file = ctx.temp_dir.path().join("mutable_doc.txt");
-    let initial_content = "This is the original content about cats and dogs.";
-    fs::write(&test_file, initial_content)?;
+    fs::write(
+        &test_file,
+        "Feline grooming habits, canine agility courses, veterinary clinic schedules, and kennel nutrition.",
+    )?;
 
-    let doc_id = index_test_file(&ctx.pool, &test_file).await?;
+    let indexed = ctx.index_file(&test_file).await?;
+    let doc_id = indexed.document_id.clone();
 
-    // Get original embeddings
     let original_embeddings = get_document_embeddings(&ctx.pool, &doc_id).await?;
-    assert!(
-        !original_embeddings.is_empty(),
-        "Should have original embeddings"
-    );
+    let orig_vec = original_embeddings
+        .first()
+        .ok_or_else(|| anyhow!("should have original embedding"))?;
 
-    // Modify file content (completely different topic)
-    let new_content = "This is completely new content about quantum physics and relativity theory.";
-    fs::write(&test_file, new_content)?;
+    // Modify the indexed document's stored file on disk to a completely different topic.
+    fs::write(
+        Path::new(&indexed.file_path),
+        "Quantum entanglement experiments, relativistic spacetime curvature, muon decay detectors, and synchrotron optics.",
+    )?;
 
-    // Wait a bit to ensure timestamp changes
-    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    let reindexed = ctx.reindex_document.execute(doc_id.clone()).await?;
+    assert_eq!(reindexed.status, "reindexed");
 
-    // Reindex the file
-    reindex_test_file(&ctx.pool, &test_file).await?;
-
-    // Get new embeddings
     let new_embeddings = get_document_embeddings(&ctx.pool, &doc_id).await?;
-    assert!(!new_embeddings.is_empty(), "Should have new embeddings");
+    let new_vec = new_embeddings
+        .first()
+        .ok_or_else(|| anyhow!("should have updated embedding after reindex"))?;
 
-    // Verify embeddings changed (different vectors for different content)
-    assert_eq!(
-        original_embeddings.len(),
-        new_embeddings.len(),
-        "Should have same number of embeddings"
+    assert_eq!(new_embeddings.len(), reindexed.chunks_created);
+    assert_eq!(ctx.vector_index.count(), reindexed.chunks_created);
+
+    let similarity = cosine_similarity(orig_vec, new_vec);
+    assert!(
+        similarity < 0.5,
+        "Reindexed embedding for an unrelated topic should diverge from original (cosine={similarity})"
     );
 
-    // Compare first embedding vectors
-    let orig_vec = &original_embeddings[0];
-    let new_vec = &new_embeddings[0];
+    // USearch vector search reflects the updated topic and drops the old one.
+    let new_topic_hits = ctx
+        .hybrid_search
+        .execute(SearchRequestDto {
+            query: "quantum entanglement relativistic spacetime".to_owned(),
+            limit: Some(5),
+            threshold: Some(0.15),
+            mode: SearchModeDto::Vector,
+        })
+        .await?;
+    assert_eq!(
+        new_topic_hits
+            .results
+            .first()
+            .and_then(|r| r.document_id.as_deref()),
+        Some(doc_id.as_str())
+    );
 
-    let differences = orig_vec
-        .iter()
-        .zip(new_vec.iter())
-        .filter(|(a, b)| (*a - *b).abs() > 0.001) // Allow for small floating point differences
-        .count();
-
+    let stale_topic_hits = ctx
+        .hybrid_search
+        .execute(SearchRequestDto::hybrid(
+            "feline canine veterinary kennel",
+            5,
+        ))
+        .await?;
     assert!(
-        differences > 100, // Should have substantial differences (more than 25% of 384 dims)
-        "Embeddings should be substantially different after content change, only {} dims changed",
-        differences
+        stale_topic_hits.results.is_empty(),
+        "Stale topic must no longer match after reindex"
     );
 
     Ok(())
@@ -334,13 +494,17 @@ async fn test_reindexing_updates_embeddings() -> Result<()> {
 async fn test_embedding_deletion_on_document_delete() -> Result<()> {
     let ctx = TestContext::new().await?;
 
-    // Create and index test file
     let test_file = ctx.temp_dir.path().join("deletable.txt");
-    fs::write(&test_file, "This document will be deleted.")?;
+    fs::write(
+        &test_file,
+        "This archival document about paleobotany will be deleted through DeleteDocumentUseCase.",
+    )?;
 
-    let doc_id = index_test_file(&ctx.pool, &test_file).await?;
+    let indexed = ctx.index_file(&test_file).await?;
+    let doc_id = indexed.document_id.clone();
+    let blob_path = PathBuf::from(&indexed.file_path);
+    assert!(blob_path.exists());
 
-    // Verify embeddings exist
     let embedding_count_before: i64 = sqlx::query_scalar(
         r#"
         SELECT COUNT(*) FROM text_embeddings e
@@ -351,244 +515,72 @@ async fn test_embedding_deletion_on_document_delete() -> Result<()> {
     .bind(&doc_id)
     .fetch_one(&ctx.pool)
     .await?;
-
     assert!(
         embedding_count_before > 0,
         "Should have embeddings before deletion"
     );
+    assert!(
+        ctx.vector_index.count() > 0,
+        "USearch index should hold vectors before deletion"
+    );
 
-    // Get chunk IDs for verification
     let chunk_ids: Vec<String> =
         sqlx::query_scalar("SELECT id FROM text_chunks WHERE document_id = ?")
             .bind(&doc_id)
             .fetch_all(&ctx.pool)
             .await?;
+    assert!(!chunk_ids.is_empty(), "Should have chunks before deletion");
 
-    assert!(!chunk_ids.is_empty(), "Should have chunks");
+    let deleted = ctx.delete_document.execute(doc_id.clone()).await?;
+    assert_eq!(deleted.status, "deleted");
 
-    // Delete the document (should cascade to chunks and embeddings)
-    sqlx::query("DELETE FROM documents WHERE id = ?")
-        .bind(&doc_id)
-        .execute(&ctx.pool)
-        .await?;
-
-    // Verify document deleted
     let doc_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM documents WHERE id = ?")
         .bind(&doc_id)
         .fetch_one(&ctx.pool)
         .await?;
+    assert_eq!(doc_exists, 0, "Document row should be deleted");
 
-    assert_eq!(doc_exists, 0, "Document should be deleted");
-
-    // Verify chunks deleted (cascade)
     let chunks_exist: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM text_chunks WHERE document_id = ?")
             .bind(&doc_id)
             .fetch_one(&ctx.pool)
             .await?;
+    assert_eq!(chunks_exist, 0, "Chunks should be deleted");
 
-    assert_eq!(chunks_exist, 0, "Chunks should be cascade deleted");
-
-    // Verify embeddings deleted (cascade through chunks)
-    for chunk_id in chunk_ids {
+    for chunk_id in &chunk_ids {
         let embedding_exists: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM text_embeddings WHERE chunk_id = ?")
-                .bind(&chunk_id)
+                .bind(chunk_id)
                 .fetch_one(&ctx.pool)
                 .await?;
-
         assert_eq!(
             embedding_exists, 0,
-            "Embedding for chunk {} should be cascade deleted",
-            chunk_id
+            "Embedding for chunk {chunk_id} should be deleted"
         );
     }
 
-    Ok(())
-}
-
-/// Index a test file and return document ID
-async fn index_test_file(pool: &SqlitePool, file_path: &PathBuf) -> Result<String> {
-    // This would call the actual indexing service
-    // For now, we'll simulate the indexing process
-
-    use chrono::Utc;
-    use uuid::Uuid;
-
-    let doc_id = Uuid::new_v4().to_string();
-    let file_name = file_path.file_name().unwrap().to_str().unwrap();
-    let content = fs::read_to_string(file_path)?;
-    let checksum = format!("{:x}", md5::compute(&content));
-
-    // Create document
-    sqlx::query(
-        r#"
-        INSERT INTO documents (
-            id, file_path, file_name, file_type, size_bytes,
-            modified_at, checksum, status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed')
-        "#,
-    )
-    .bind(&doc_id)
-    .bind(file_path.to_str().unwrap())
-    .bind(file_name)
-    .bind("txt")
-    .bind(content.len() as i64)
-    .bind(Utc::now().to_rfc3339())
-    .bind(&checksum)
-    .execute(pool)
-    .await?;
-
-    // Create chunk
-    let chunk_id = Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"
-        INSERT INTO text_chunks (id, document_id, content, chunk_index)
-        VALUES (?, ?, ?, 0)
-        "#,
-    )
-    .bind(&chunk_id)
-    .bind(&doc_id)
-    .bind(&content)
-    .execute(pool)
-    .await?;
-
-    // Create embedding (mock 384-dim vector)
-    let embedding: Vec<f32> = (0..384).map(|i| (i as f32) / 384.0).collect();
-    let embedding_bytes: Vec<u8> = embedding.iter().flat_map(|f| f.to_le_bytes()).collect();
-
-    sqlx::query(
-        r#"
-        INSERT INTO text_embeddings (id, chunk_id, embedding, model_name, dimension)
-        VALUES (?, ?, ?, 'all-MiniLM-L6-v2', 384)
-        "#,
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(&chunk_id)
-    .bind(&embedding_bytes)
-    .execute(pool)
-    .await?;
-
-    Ok(doc_id)
-}
-
-/// Reindex a file (update embeddings)
-async fn reindex_test_file(pool: &SqlitePool, file_path: &std::path::Path) -> Result<()> {
-    // Find existing document
-    let doc_id: String = sqlx::query_scalar("SELECT id FROM documents WHERE file_path = ?")
-        .bind(file_path.to_str().unwrap())
-        .fetch_one(pool)
+    let fts_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunks_fts")
+        .fetch_one(&ctx.pool)
         .await?;
+    assert_eq!(fts_count, 0, "FTS5 entries should be cleaned up on delete");
+    assert_eq!(
+        ctx.vector_index.count(),
+        0,
+        "USearch vectors should be evicted on delete"
+    );
+    assert!(
+        !blob_path.exists(),
+        "Imported library blob should be released on delete"
+    );
 
-    // Get chunk IDs
-    let chunk_ids: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM text_chunks WHERE document_id = ?")
-            .bind(&doc_id)
-            .fetch_all(pool)
-            .await?;
-
-    // Update embeddings with new vectors
-    for chunk_id in chunk_ids {
-        // Generate different embedding (based on new content)
-        let new_embedding: Vec<f32> = (0..384).map(|i| ((i + 100) as f32) / 384.0).collect();
-        let embedding_bytes: Vec<u8> = new_embedding.iter().flat_map(|f| f.to_le_bytes()).collect();
-
-        sqlx::query("UPDATE text_embeddings SET embedding = ? WHERE chunk_id = ?")
-            .bind(&embedding_bytes)
-            .bind(&chunk_id)
-            .execute(pool)
-            .await?;
-    }
+    let search_after_delete = ctx
+        .hybrid_search
+        .execute(SearchRequestDto::hybrid("paleobotany archival document", 5))
+        .await?;
+    assert!(
+        search_after_delete.results.is_empty(),
+        "Search should return no hits after document deletion"
+    );
 
     Ok(())
-}
-
-/// Get embeddings for a document
-async fn get_document_embeddings(pool: &SqlitePool, doc_id: &str) -> Result<Vec<Vec<f32>>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT e.embedding
-        FROM text_embeddings e
-        JOIN text_chunks c ON e.chunk_id = c.id
-        WHERE c.document_id = ?
-        ORDER BY c.chunk_index
-        "#,
-    )
-    .bind(doc_id)
-    .fetch_all(pool)
-    .await?;
-
-    let embeddings = rows
-        .into_iter()
-        .map(|row| {
-            let bytes: Vec<u8> = row.get("embedding");
-            bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|chunk| f32::from_le_bytes(*chunk))
-                .collect()
-        })
-        .collect();
-
-    Ok(embeddings)
-}
-
-#[derive(Debug)]
-struct SearchResult {
-    file_name: String,
-    content: String,
-    similarity_score: f32,
-}
-
-/// Perform vector similarity search
-///
-/// Stands in for the real vector search: ranks chunks by how many of the
-/// query's words they contain, so the order depends on content alone. The
-/// previous mock ordered by `indexed_at`, a second-resolution timestamp, and
-/// flipped whenever a slow runner spread the inserts across a second boundary.
-async fn perform_vector_search(pool: &SqlitePool, query: &str) -> Result<Vec<SearchResult>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT d.file_name, c.content
-        FROM documents d
-        JOIN text_chunks c ON d.id = c.document_id
-        "#,
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .map(|term| term.to_lowercase())
-        .collect();
-
-    let mut results: Vec<SearchResult> = rows
-        .into_iter()
-        .map(|row| {
-            let content: String = row.get("content");
-            let lowered = content.to_lowercase();
-            let hits = terms
-                .iter()
-                .filter(|term| lowered.contains(term.as_str()))
-                .count();
-            // Shifted by one so every result scores above zero and at most 1.0.
-            let similarity_score = (hits + 1) as f32 / (terms.len() + 1) as f32;
-            SearchResult {
-                file_name: row.get("file_name"),
-                content,
-                similarity_score,
-            }
-        })
-        .collect();
-
-    results.sort_by(|a, b| {
-        b.similarity_score
-            .total_cmp(&a.similarity_score)
-            .then_with(|| a.file_name.cmp(&b.file_name))
-    });
-    results.truncate(10);
-
-    Ok(results)
 }

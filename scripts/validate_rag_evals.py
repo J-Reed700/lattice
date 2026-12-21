@@ -8,6 +8,11 @@ from shipped_path_eval import validate_questions
 import terse_slice
 import course_eval_grading
 import tutor_eval
+import explorer_eval
+import journal_eval
+import flashcard_eval
+import sourcing_eval
+import voice_eval
 
 
 def main():
@@ -54,6 +59,31 @@ def main():
     if problems:
         raise ValueError('evals/tutor: ' + '; '.join(problems))
     print(f'evals/tutor: {len(sessions["sessions"])} sessions validated')
+
+    # Explorer codebase Q&A, journals, flashcard study, web sourcing, and voice eval datasets.
+    explorer_stats = explorer_eval.validate_dataset(explorer_eval.DEFAULT_DATASET, explorer_eval.DEFAULT_CORPUS)
+    print(f'evals/explorer/tasks-v1.json: {explorer_stats["tasks"]} tasks validated')
+
+    journals_data = journal_eval.validate_dataset(journal_eval.DEFAULT_DATASET)
+    print(f'evals/journals/entries-v1.json: {len(journals_data["cases"])} cases validated')
+
+    study_data = flashcard_eval.validate_dataset(flashcard_eval.DEFAULT_DATASET)
+    print(f'evals/study/flashcard-sources-v1.json: {len(study_data["sources"])} sources validated')
+
+    sourcing_data = sourcing_eval.load_dataset(sourcing_eval.DEFAULT_DATASET)
+    sourcing_problems = sourcing_eval.validate_dataset(sourcing_data)
+    if sourcing_problems:
+        raise ValueError('evals/sourcing/cases-v1.json: ' + '; '.join(sourcing_problems))
+    print(f'evals/sourcing/cases-v1.json: {len(sourcing_data["cases"])} cases validated')
+
+    voice_data = voice_eval.load_dataset(voice_eval.DEFAULT_DATASET)
+    voice_problems = voice_eval.validate_dataset(voice_data)
+    if voice_problems:
+        raise ValueError('evals/voice/cases-v1.json: ' + '; '.join(voice_problems))
+    print(
+        f'evals/voice/cases-v1.json: {len(voice_data["stt_cases"])} STT and '
+        f'{len(voice_data["tts_chunking_cases"])} TTS cases validated'
+    )
 
 
 if __name__ == '__main__':

@@ -180,6 +180,9 @@ impl LLMPort for PatientModel<'_> {
     fn supports_native_thinking(&self) -> bool {
         self.inner.supports_native_thinking()
     }
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        self.inner.supports_interleaved_tool_thinking()
+    }
     fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
         self.inner.pace()
     }

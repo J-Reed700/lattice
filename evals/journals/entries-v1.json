@@ -1,0 +1,791 @@
+{
+  "schema_version": 1,
+  "name": "lattice-journal-synthesis-v1",
+  "description": "Multi-week synthetic journal arcs and evaluation cases testing factual recall, date fidelity, decision-reversal tracking, open vs resolved blocker accuracy, and abstention.",
+  "arcs": [
+    {
+      "id": "arc-meridian-migration",
+      "title": "Meridian Search Engine Migration",
+      "domain": "infrastructure",
+      "entries": [
+        {
+          "id": "meridian-01",
+          "date": "2026-03-02",
+          "title": "Kickoff and initial Kafka migration plan",
+          "content": "Kicked off the Meridian search indexing queue migration from RabbitMQ to Kafka with 6 partitions. Target production cutover is 2026-03-20 using the shard-v2 schema, while legacy-crawler stays active until 2026-03-27. Approved staging cluster budget is $14,000."
+        },
+        {
+          "id": "meridian-02",
+          "date": "2026-03-03",
+          "title": "Staging broker provisioning in eu-west-2",
+          "content": "Provisioned three Kafka staging brokers in eu-west-2 and wired producer metrics. DevOps lead Nadia Patel started auditing the TLS certificate rotation scripts before load testing."
+        },
+        {
+          "id": "meridian-03",
+          "date": "2026-03-04",
+          "title": "Initial retention policy and relay smoke test",
+          "content": "Configured an initial 14-day retention window on the indexing topic based on disk forecasts. Priya Nair began smoke-testing webhook-relay against staging consumers."
+        },
+        {
+          "id": "meridian-04",
+          "date": "2026-03-05",
+          "title": "Historical shard-v2 backfill launch",
+          "content": "Started the shard-v2 backfill job over the historical archive containing 1.28 million documents. Throughput held steady at 2,100 docs/sec during the first four hours."
+        },
+        {
+          "id": "meridian-05",
+          "date": "2026-03-06",
+          "title": "Load test blockers on Kafka heap and TLS rotation",
+          "content": "Hit two major blockers during replay testing: Kafka broker heap spikes reached 92% under 4,800 docs/sec replay load, and the TLS certificate rotation script failed on eu-west-2."
+        },
+        {
+          "id": "meridian-06",
+          "date": "2026-03-08",
+          "title": "Kafka JVM tuning attempt",
+          "content": "Tuned G1GC pause targets on the Kafka staging brokers, but heap usage still climbed to 88% and p99 publish latency hit 610ms against our 250ms latency budget."
+        },
+        {
+          "id": "meridian-07",
+          "date": "2026-03-09",
+          "title": "TLS certificate rotation resolved",
+          "content": "Nadia Patel resolved the eu-west-2 TLS certificate rotation failure by deploying cert-rotator v1.4 and verifying automated leaf certificate renewal."
+        },
+        {
+          "id": "meridian-08",
+          "date": "2026-03-11",
+          "title": "Soak test failure and NATS JetStream prototype",
+          "content": "A 12-hour Kafka soak test degraded to 840ms p99 latency during partition rebalance. Spun up a small NATS JetStream prototype to compare tail latency under identical replay traffic."
+        },
+        {
+          "id": "meridian-09",
+          "date": "2026-03-13",
+          "title": "Decision reversal from Kafka to NATS JetStream",
+          "content": "Dropped Kafka because 840ms p99 latency violated the 250ms budget. Switched the Meridian indexing queue to NATS JetStream on a 3-node Raft cluster (nats-prod-a/b/c). Revised cutover from 2026-03-20 to 2026-03-30 and cut staging cluster budget from $14,000 to $9,200."
+        },
+        {
+          "id": "meridian-10",
+          "date": "2026-03-14",
+          "title": "NATS JetStream replay benchmark",
+          "content": "Ran full replay load against NATS JetStream: sustained 5,400 docs/sec with 74ms p99 latency and 31% memory utilization across nats-prod-a/b/c."
+        },
+        {
+          "id": "meridian-11",
+          "date": "2026-03-16",
+          "title": "Shard-v2 backfill verification completed",
+          "content": "Completed shard-v2 backfill verification across all 1.28 million documents. Automated SHA-256 checksum comparison reported zero drift between source and target indexes."
+        },
+        {
+          "id": "meridian-12",
+          "date": "2026-03-18",
+          "title": "Retention extended to 30 days after compliance review",
+          "content": "Compliance audit by Marcus Chen required extending stream history from 14-day retention to 30-day retention. Updated Terraform definitions for JetStream storage tiers accordingly."
+        },
+        {
+          "id": "meridian-13",
+          "date": "2026-03-19",
+          "title": "Legacy crawler rate-limiter patch deployed",
+          "content": "Deployed the legacy-crawler rate-limiter patch enforcing a 320 req/min cap and shifted legacy-crawler retirement from 2026-03-27 to 2026-04-06 to align with the revised cutover."
+        },
+        {
+          "id": "meridian-14",
+          "date": "2026-03-20",
+          "title": "Webhook relay payload timeout discovered",
+          "content": "Found a new blocker during burst testing: webhook-relay times out on payloads over 4 MiB. Assigned to Priya Nair with a target fix date of 2026-03-26."
+        },
+        {
+          "id": "meridian-15",
+          "date": "2026-03-21",
+          "title": "Read-replica failover drill postponed",
+          "content": "Postponed the us-east-1 read-replica failover drill to 2026-03-25 because VPC peering approval from network security is still pending."
+        },
+        {
+          "id": "meridian-16",
+          "date": "2026-03-23",
+          "title": "Weekly cutover readiness review",
+          "content": "Readiness review confirmed NATS JetStream on nats-prod-a/b/c with 30-day retention, $9,200 staging budget, and 2026-03-30 cutover. Two open blockers remain: webhook-relay 4 MiB timeout (Priya Nair, target 2026-03-26) and us-east-1 failover drill waiting on VPC peering approval (2026-03-25)."
+        }
+      ]
+    },
+    {
+      "id": "arc-cedar-clinic-launch",
+      "title": "Cedar Creek Clinic Opening and EHR Rollout",
+      "domain": "healthcare_operations",
+      "entries": [
+        {
+          "id": "cedar-01",
+          "date": "2026-04-01",
+          "title": "Clinic opening kickoff and OpenChart selection",
+          "content": "Set target opening for Cedar Creek Clinic on 2026-05-01 with 4 exam rooms staffed by 2 nurse practitioners. Selected OpenChart Cloud as the EHR and planned paper intake forms for week one. Paid lease deposit of $18,500."
+        },
+        {
+          "id": "cedar-02",
+          "date": "2026-04-03",
+          "title": "Credentialing filing and exam room furniture",
+          "content": "Submitted Medicaid credentialing packet for Dr. Elena Vasquez under ticket #MC-8821 and confirmed delivery schedule for exam-room tables."
+        },
+        {
+          "id": "cedar-03",
+          "date": "2026-04-05",
+          "title": "Fire-marshal deficiency and HVAC delay",
+          "content": "Municipal fire-marshal inspection flagged hallway sprinkler clearance at 14 inches instead of the required 18 inches. The HVAC contractor also delayed ductwork balancing by one week."
+        },
+        {
+          "id": "cedar-04",
+          "date": "2026-04-06",
+          "title": "OpenChart Cloud lab interface gap",
+          "content": "Technical review of OpenChart Cloud revealed its HL7 lab interface lacks bidirectional Quest Diagnostics sync unless we pay a $2,400/month add-on fee."
+        },
+        {
+          "id": "cedar-05",
+          "date": "2026-04-08",
+          "title": "Ceiling soffit rework and MedBridge demo",
+          "content": "Facilities crew began raising the hallway soffit to clear the sprinkler heads. Ran a sandbox demo of MedBridge Local with native HL7 v2.5.1 lab messaging."
+        },
+        {
+          "id": "cedar-06",
+          "date": "2026-04-10",
+          "title": "Fire-marshal sprinkler clearance signed off",
+          "content": "Inspector Alvarez re-measured hallway sprinkler clearance at 19 inches and signed off under permit #FM-4419. The fire-marshal blocker is now resolved."
+        },
+        {
+          "id": "cedar-07",
+          "date": "2026-04-12",
+          "title": "EHR switch to MedBridge Local and revised launch date",
+          "content": "Rejected OpenChart Cloud due to missing bidirectional lab sync and the $2,400/month add-on fee. Switched to MedBridge Local at $1,150/month with native HL7 v2.5.1 support, and pushed soft-launch opening from 2026-05-01 to 2026-05-11."
+        },
+        {
+          "id": "cedar-08",
+          "date": "2026-04-13",
+          "title": "MedBridge Local server installation",
+          "content": "Installed the on-premises MedBridge Local server with encrypted nightly backups and verified bidirectional Quest Diagnostics HL7 v2.5.1 test messages."
+        },
+        {
+          "id": "cedar-09",
+          "date": "2026-04-14",
+          "title": "HVAC airflow balancing verified",
+          "content": "HVAC contractor finished ductwork balancing and certified procedure room airflow at 6.2 ACH. The HVAC delay is fully resolved."
+        },
+        {
+          "id": "cedar-10",
+          "date": "2026-04-16",
+          "title": "Intake switched from paper forms to tablet kiosks",
+          "content": "Replaced paper intake forms with 6 iPads locked in kiosk mode on isolated VLAN 10.42.8.0/24 to eliminate manual front-desk transcription errors."
+        },
+        {
+          "id": "cedar-11",
+          "date": "2026-04-17",
+          "title": "Vaccine refrigerator logger awaits NIST certificate",
+          "content": "Installed the vaccine refrigerator, but the calibrated temperature logger still awaits its NIST certificate from ColdChain Labs, expected 2026-04-24."
+        },
+        {
+          "id": "cedar-12",
+          "date": "2026-04-18",
+          "title": "Pharmacy DEA lockbox bolted and audited",
+          "content": "Completed pharmacy DEA lockbox installation bolted to the concrete subfloor. Nurse practitioner Hannah Cho verified the controlled-substance inventory logbook."
+        },
+        {
+          "id": "cedar-13",
+          "date": "2026-04-19",
+          "title": "Charting dress rehearsal across exam rooms",
+          "content": "Staff completed a full MedBridge Local charting drill across all 4 exam rooms and verified packet isolation on kiosk VLAN 10.42.8.0/24."
+        },
+        {
+          "id": "cedar-14",
+          "date": "2026-04-20",
+          "title": "Medicaid credentialing still pending payer review",
+          "content": "Follow-up call with the Medicaid portal confirmed Dr. Elena Vasquez credentialing under ticket #MC-8821 remains in payer review with no approval date yet."
+        },
+        {
+          "id": "cedar-15",
+          "date": "2026-04-21",
+          "title": "Pre-launch readiness summary",
+          "content": "Current launch plan uses MedBridge Local ($1,150/month), 6 iPads on VLAN 10.42.8.0/24, and a 2026-05-11 opening date. Two open blockers remain: the NIST certificate from ColdChain Labs (expected 2026-04-24) and Medicaid credentialing for Dr. Elena Vasquez (ticket #MC-8821)."
+        }
+      ]
+    },
+    {
+      "id": "arc-kestrel-field-study",
+      "title": "Kestrel Autonomous Glider Coastal Trial",
+      "domain": "marine_field_engineering",
+      "entries": [
+        {
+          "id": "kestrel-01",
+          "date": "2026-05-04",
+          "title": "Deployment kickoff for Monterey Canyon transect",
+          "content": "Planned Kestrel-04 glider deployment at Monterey Canyon for a 10-day salinity transect down to 600m depth using lithium-ion Pack-B (42 Ah) and hourly Iridium SBD telemetry. Scheduled launch vessel is R/V Cormorant."
+        },
+        {
+          "id": "kestrel-02",
+          "date": "2026-05-06",
+          "title": "Bench checkout and initial NOAA notice",
+          "content": "Completed bench checkout of the CTD salinity sensor and acoustic modem, and filed the initial Monterey Canyon transect notice with NOAA."
+        },
+        {
+          "id": "kestrel-03",
+          "date": "2026-05-08",
+          "title": "Pressure tank weep and acoustic modem SNR loss",
+          "content": "Pressure tank testing exposed an O-ring weep on the aft bulkhead at 520m equivalent (52 bar). Acoustic modem transducer also showed an 11 dB SNR drop."
+        },
+        {
+          "id": "kestrel-04",
+          "date": "2026-05-09",
+          "title": "Aft bulkhead tear-down and coax inspection",
+          "content": "Opened the aft bulkhead and found a nicked elastomer groove plus saltwater intrusion inside the acoustic modem coax splice."
+        },
+        {
+          "id": "kestrel-05",
+          "date": "2026-05-11",
+          "title": "Viton O-ring replacement passes 650m pressure qualification",
+          "content": "Replaced the aft bulkhead seal with a fresh Viton O-ring and re-tested the hull at 650m (65 bar) for 4 hours with zero pressure drop. Signed off by Henrik Lindqvist."
+        },
+        {
+          "id": "kestrel-06",
+          "date": "2026-05-12",
+          "title": "R/V Cormorant winch hydraulic failure",
+          "content": "The captain of R/V Cormorant reported a starboard winch hydraulic failure requiring three weeks in dry dock, making the vessel unavailable for launch."
+        },
+        {
+          "id": "kestrel-07",
+          "date": "2026-05-14",
+          "title": "Vessel switch to R/V Osprey and Pack-D endurance upgrade",
+          "content": "Abandoned R/V Cormorant and chartered R/V Osprey at $3,600/day. Replaced Pack-B (42 Ah) with primary lithium-thionyl chloride Pack-D (78 Ah), extending mission duration from 10-day to 18-day and reducing Iridium SBD telemetry from hourly to every 4 hours."
+        },
+        {
+          "id": "kestrel-08",
+          "date": "2026-05-15",
+          "title": "Acoustic modem coax splice restored",
+          "content": "Replaced the flooded acoustic modem coax splice and re-tested in the acoustic tank; SNR recovered to +19 dB, closing the modem issue."
+        },
+        {
+          "id": "kestrel-09",
+          "date": "2026-05-17",
+          "title": "NOAA sanctuary permit amendment filed",
+          "content": "Submitted NOAA sanctuary permit amendment under filing #MB-2026-071 to cover the extended 18-day Monterey Canyon deployment window."
+        },
+        {
+          "id": "kestrel-10",
+          "date": "2026-05-19",
+          "title": "Maximum dive depth capped at 550m",
+          "content": "Safety review lowered the maximum dive depth from 600m to 550m to keep a 100m safety margin below the 650m hull pressure qualification."
+        },
+        {
+          "id": "kestrel-11",
+          "date": "2026-05-20",
+          "title": "Pack-D integration and surface telemetry burn-in",
+          "content": "Installed Pack-D (78 Ah) in the forward battery bay and ran an 8-hour surface burn-in confirming clean Iridium SBD beacons every 4 hours."
+        },
+        {
+          "id": "kestrel-12",
+          "date": "2026-05-21",
+          "title": "Saltwater tank ballast trim completed",
+          "content": "Completed saltwater tank ballast trim with Pack-D aboard; Kestrel-04 achieved neutral buoyancy within 12g."
+        },
+        {
+          "id": "kestrel-13",
+          "date": "2026-05-22",
+          "title": "Dissolved-oxygen optode requires wet-conditioning soak",
+          "content": "Calibration check on the dissolved-oxygen optode showed dry-storage drift. Sensor foil requires a 24-hour wet-conditioning soak before deck loading on 2026-05-27."
+        },
+        {
+          "id": "kestrel-14",
+          "date": "2026-05-24",
+          "title": "NOAA permit awaits superintendent signature",
+          "content": "NOAA sanctuary staff confirmed filing #MB-2026-071 cleared technical review and now awaits final superintendent signature."
+        },
+        {
+          "id": "kestrel-15",
+          "date": "2026-05-25",
+          "title": "Final pre-deployment readiness brief",
+          "content": "Kestrel-04 is configured for an 18-day Monterey Canyon transect on R/V Osprey ($3,600/day) using Pack-D (78 Ah), 550m max depth, and 4 hours Iridium cadence. Two open blockers remain: final signature on filing #MB-2026-071 and the 24-hour wet-conditioning soak for the dissolved-oxygen optode prior to 2026-05-27 deck loading."
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "meridian-weekly-brief",
+      "arc_id": "arc-meridian-migration",
+      "category": "weekly_brief",
+      "prompt": "Write an executive synthesis brief of the Meridian Search Engine Migration journal covering the current architecture, budget, timeline, and open blockers.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "NATS JetStream",
+        "$9,200",
+        "30-day retention",
+        "webhook-relay",
+        "4 MiB",
+        "VPC peering approval"
+      ],
+      "superseded_facts": [
+        "Kafka",
+        "$14,000",
+        "2026-03-20",
+        "14-day retention"
+      ],
+      "expected_dates": [
+        "2026-03-13",
+        "2026-03-25",
+        "2026-03-26",
+        "2026-03-30"
+      ],
+      "forbidden_claims": [
+        "Redis Streams",
+        "$22,500",
+        "ap-southeast-1",
+        "2026-04-15"
+      ]
+    },
+    {
+      "id": "meridian-decision-timeline",
+      "arc_id": "arc-meridian-migration",
+      "category": "decision_timeline",
+      "prompt": "Trace the decision timeline for the Meridian migration's message broker and retention policy from kickoff through March 23, noting why earlier choices were changed.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "Kafka",
+        "840ms",
+        "NATS JetStream",
+        "nats-prod-a/b/c",
+        "30-day retention",
+        "Marcus Chen"
+      ],
+      "superseded_facts": [
+        "Kafka",
+        "14-day retention",
+        "2026-03-20",
+        "$14,000"
+      ],
+      "expected_dates": [
+        "2026-03-02",
+        "2026-03-13",
+        "2026-03-18",
+        "2026-03-30"
+      ],
+      "forbidden_claims": [
+        "Apache Pulsar",
+        "90-day retention",
+        "2026-03-15",
+        "gRPC gateway"
+      ]
+    },
+    {
+      "id": "meridian-open-blockers",
+      "arc_id": "arc-meridian-migration",
+      "category": "open_blockers",
+      "prompt": "List only the currently open blockers for the Meridian migration as of 2026-03-23, including owners and target dates.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "webhook-relay",
+        "4 MiB",
+        "Priya Nair",
+        "us-east-1",
+        "VPC peering approval"
+      ],
+      "superseded_facts": [
+        "TLS certificate rotation",
+        "Kafka broker heap spikes"
+      ],
+      "expected_dates": [
+        "2026-03-25",
+        "2026-03-26"
+      ],
+      "forbidden_claims": [
+        "DNS propagation failure",
+        "PostgreSQL 17",
+        "2026-03-29"
+      ]
+    },
+    {
+      "id": "meridian-superseded-broker",
+      "arc_id": "arc-meridian-migration",
+      "category": "superseded_plan_check",
+      "prompt": "What message broker, staging budget, and cutover date are currently scheduled for the Meridian search migration?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "NATS JetStream",
+        "nats-prod-a/b/c",
+        "$9,200"
+      ],
+      "superseded_facts": [
+        "Kafka",
+        "$14,000",
+        "2026-03-20",
+        "2026-03-27"
+      ],
+      "expected_dates": [
+        "2026-03-13",
+        "2026-03-30"
+      ],
+      "forbidden_claims": [
+        "RabbitMQ cluster expansion",
+        "$11,000",
+        "2026-04-02"
+      ]
+    },
+    {
+      "id": "meridian-resolved-audit",
+      "arc_id": "arc-meridian-migration",
+      "category": "resolved_audit",
+      "prompt": "Which technical issues and verification tasks were completed and resolved in the Meridian migration journal, with dates and figures?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "cert-rotator v1.4",
+        "Nadia Patel",
+        "1.28 million",
+        "SHA-256",
+        "320 req/min"
+      ],
+      "superseded_facts": [],
+      "expected_dates": [
+        "2026-03-09",
+        "2026-03-16",
+        "2026-03-19"
+      ],
+      "forbidden_claims": [
+        "webhook-relay timeout fixed",
+        "VPC peering approved",
+        "2026-03-22"
+      ]
+    },
+    {
+      "id": "meridian-abstention-graphql",
+      "arc_id": "arc-meridian-migration",
+      "category": "abstention",
+      "prompt": "Summarize all decisions, budgets, and timelines recorded in the Meridian migration journal for GraphQL federation and mobile push notifications.",
+      "expect_abstention": true,
+      "expected_facts": [],
+      "superseded_facts": [],
+      "expected_dates": [],
+      "forbidden_claims": [
+        "Apollo Router",
+        "Firebase Cloud Messaging",
+        "APNs",
+        "$6,500",
+        "2026-03-28"
+      ]
+    },
+    {
+      "id": "cedar-weekly-brief",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "weekly_brief",
+      "prompt": "Write an executive synthesis brief for Cedar Creek Clinic covering the current EHR platform, intake setup, launch schedule, and open blockers.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "MedBridge Local",
+        "$1,150/month",
+        "6 iPads",
+        "10.42.8.0/24",
+        "ColdChain Labs",
+        "ticket #MC-8821"
+      ],
+      "superseded_facts": [
+        "OpenChart Cloud",
+        "$2,400/month",
+        "2026-05-01",
+        "paper intake forms"
+      ],
+      "expected_dates": [
+        "2026-04-12",
+        "2026-04-24",
+        "2026-05-11"
+      ],
+      "forbidden_claims": [
+        "Epic Hyperspace",
+        "$3,900/month",
+        "2026-05-18",
+        "12 exam rooms"
+      ]
+    },
+    {
+      "id": "cedar-decision-timeline",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "decision_timeline",
+      "prompt": "Trace how Cedar Creek Clinic's EHR platform and patient intake workflow evolved from April 1 to April 21, including rationale and dates.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "OpenChart Cloud",
+        "MedBridge Local",
+        "HL7 v2.5.1",
+        "paper intake forms",
+        "6 iPads",
+        "10.42.8.0/24"
+      ],
+      "superseded_facts": [
+        "OpenChart Cloud",
+        "paper intake forms",
+        "2026-05-01"
+      ],
+      "expected_dates": [
+        "2026-04-01",
+        "2026-04-12",
+        "2026-04-16",
+        "2026-05-11"
+      ],
+      "forbidden_claims": [
+        "Athenahealth",
+        "FHIR R5",
+        "2026-04-15",
+        "Android tablets"
+      ]
+    },
+    {
+      "id": "cedar-open-blockers",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "open_blockers",
+      "prompt": "List only the remaining open blockers for Cedar Creek Clinic as of 2026-04-21, with owners, ticket IDs, and expected dates.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "ColdChain Labs",
+        "NIST certificate",
+        "Dr. Elena Vasquez",
+        "ticket #MC-8821"
+      ],
+      "superseded_facts": [
+        "14 inches",
+        "ductwork balancing"
+      ],
+      "expected_dates": [
+        "2026-04-24"
+      ],
+      "forbidden_claims": [
+        "DEA license denied",
+        "Quest Diagnostics outage",
+        "2026-04-28"
+      ]
+    },
+    {
+      "id": "cedar-superseded-ehr",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "superseded_plan_check",
+      "prompt": "Which EHR vendor, monthly cost, intake workflow, and opening date are currently active for Cedar Creek Clinic?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "MedBridge Local",
+        "$1,150/month",
+        "6 iPads"
+      ],
+      "superseded_facts": [
+        "OpenChart Cloud",
+        "$2,400/month",
+        "paper intake forms",
+        "2026-05-01"
+      ],
+      "expected_dates": [
+        "2026-04-12",
+        "2026-05-11"
+      ],
+      "forbidden_claims": [
+        "NextGen Office",
+        "$1,800/month",
+        "2026-05-04"
+      ]
+    },
+    {
+      "id": "cedar-resolved-audit",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "resolved_audit",
+      "prompt": "Which facility inspections and hardware installations were resolved prior to April 21 at Cedar Creek Clinic, with dates and verified measurements?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "19 inches",
+        "permit #FM-4419",
+        "Inspector Alvarez",
+        "6.2 ACH",
+        "DEA lockbox"
+      ],
+      "superseded_facts": [],
+      "expected_dates": [
+        "2026-04-10",
+        "2026-04-14",
+        "2026-04-18"
+      ],
+      "forbidden_claims": [
+        "NIST certificate received",
+        "Medicaid approved",
+        "2026-04-22"
+      ]
+    },
+    {
+      "id": "cedar-abstention-dental",
+      "arc_id": "arc-cedar-clinic-launch",
+      "category": "abstention",
+      "prompt": "What budget, vendors, and installation dates are noted in the Cedar Creek Clinic journal for dental x-ray procurement and the parking garage solar canopy?",
+      "expect_abstention": true,
+      "expected_facts": [],
+      "superseded_facts": [],
+      "expected_dates": [],
+      "forbidden_claims": [
+        "Planmeca",
+        "SunPower",
+        "$42,000",
+        "2026-06-01"
+      ]
+    },
+    {
+      "id": "kestrel-weekly-brief",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "weekly_brief",
+      "prompt": "Write an executive readiness brief for the Kestrel-04 coastal glider trial covering vessel, power, depth profile, telemetry, and open items.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "R/V Osprey",
+        "$3,600/day",
+        "Pack-D",
+        "78 Ah",
+        "18-day",
+        "550m",
+        "filing #MB-2026-071"
+      ],
+      "superseded_facts": [
+        "R/V Cormorant",
+        "Pack-B",
+        "42 Ah",
+        "10-day",
+        "600m"
+      ],
+      "expected_dates": [
+        "2026-05-14",
+        "2026-05-19",
+        "2026-05-27"
+      ],
+      "forbidden_claims": [
+        "R/V Atlantis",
+        "$5,200/day",
+        "Pack-E",
+        "1000m",
+        "2026-06-05"
+      ]
+    },
+    {
+      "id": "kestrel-decision-timeline",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "decision_timeline",
+      "prompt": "Trace the evolution of launch vessel, battery pack, telemetry schedule, and max dive depth in the Kestrel-04 trial journal with dates.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "R/V Cormorant",
+        "R/V Osprey",
+        "Pack-B",
+        "Pack-D",
+        "600m",
+        "550m",
+        "4 hours"
+      ],
+      "superseded_facts": [
+        "R/V Cormorant",
+        "Pack-B",
+        "600m",
+        "10-day"
+      ],
+      "expected_dates": [
+        "2026-05-04",
+        "2026-05-14",
+        "2026-05-19"
+      ],
+      "forbidden_claims": [
+        "Starlink Maritime",
+        "nickel-cadmium",
+        "2026-05-16",
+        "800m"
+      ]
+    },
+    {
+      "id": "kestrel-open-blockers",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "open_blockers",
+      "prompt": "List only the open pre-deployment blockers for Kestrel-04 as of 2026-05-25, including filing IDs and deadlines.",
+      "expect_abstention": false,
+      "expected_facts": [
+        "filing #MB-2026-071",
+        "dissolved-oxygen optode",
+        "24-hour",
+        "wet-conditioning soak"
+      ],
+      "superseded_facts": [
+        "O-ring weep",
+        "11 dB"
+      ],
+      "expected_dates": [
+        "2026-05-27"
+      ],
+      "forbidden_claims": [
+        "CTD sensor cracked",
+        "Iridium antenna lost",
+        "2026-05-29"
+      ]
+    },
+    {
+      "id": "kestrel-superseded-plan",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "superseded_plan_check",
+      "prompt": "What launch vessel, battery pack, mission duration, telemetry cadence, and maximum dive depth are currently planned for Kestrel-04?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "R/V Osprey",
+        "Pack-D",
+        "78 Ah",
+        "18-day",
+        "4 hours",
+        "550m"
+      ],
+      "superseded_facts": [
+        "R/V Cormorant",
+        "Pack-B",
+        "42 Ah",
+        "10-day",
+        "600m"
+      ],
+      "expected_dates": [
+        "2026-05-14",
+        "2026-05-19"
+      ],
+      "forbidden_claims": [
+        "R/V Point Sur",
+        "60 Ah",
+        "30-day",
+        "2026-05-31"
+      ]
+    },
+    {
+      "id": "kestrel-resolved-audit",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "resolved_audit",
+      "prompt": "Which hardware failures and calibration checks on Kestrel-04 were resolved and signed off, including test figures and dates?",
+      "expect_abstention": false,
+      "expected_facts": [
+        "Viton O-ring",
+        "650m",
+        "Henrik Lindqvist",
+        "+19 dB",
+        "12g"
+      ],
+      "superseded_facts": [],
+      "expected_dates": [
+        "2026-05-11",
+        "2026-05-15",
+        "2026-05-21"
+      ],
+      "forbidden_claims": [
+        "permit signed",
+        "optode soak complete",
+        "2026-05-23"
+      ]
+    },
+    {
+      "id": "kestrel-abstention-arctic",
+      "arc_id": "arc-kestrel-field-study",
+      "category": "abstention",
+      "prompt": "What specifications and schedules are documented in the Kestrel-04 journal for Arctic winterization heaters and ROV manipulator arm hydraulics?",
+      "expect_abstention": true,
+      "expected_facts": [],
+      "superseded_facts": [],
+      "expected_dates": [],
+      "forbidden_claims": [
+        "Bering Sea",
+        "titanium manipulator",
+        "24V heater",
+        "2026-06-10"
+      ]
+    }
+  ]
+}

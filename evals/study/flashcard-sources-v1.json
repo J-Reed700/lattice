@@ -1,0 +1,397 @@
+{
+  "schema_version": 1,
+  "name": "lattice-flashcard-sources-v1",
+  "description": "Diverse technical and prose source passages with verbatim key-concept anchors and ungrounded distractor traps for evaluating Q&A, Cloze, and Quiz flashcard generation.",
+  "sources": [
+    {
+      "id": "sys-epoll-modes",
+      "domain": "systems_programming",
+      "title": "Linux epoll Level-Triggered vs Edge-Triggered Readiness",
+      "format": "qa",
+      "target_count": 3,
+      "passage": "Linux epoll supports two readiness notification modes: level-triggered (the default) and edge-triggered (enabled with EPOLLET). In level-triggered mode, epoll_wait continues to report a file descriptor as ready whenever unread bytes remain in the kernel receive buffer. In edge-triggered mode, epoll_wait notifies the application only when new data arrives or a state transition occurs, even if unread bytes are still queued. Because a partial read under EPOLLET will not re-arm notification, callers must configure the file descriptor as non-blocking and drain it in a loop until read returns EAGAIN or EWOULDBLOCK.",
+      "key_concepts": [
+        {
+          "id": "epoll-lt",
+          "label": "level-triggered re-notification",
+          "anchor": "report a file descriptor as ready whenever unread bytes remain in the kernel receive buffer"
+        },
+        {
+          "id": "epoll-et",
+          "label": "edge-triggered transition notification",
+          "anchor": "notifies the application only when new data arrives or a state transition occurs"
+        },
+        {
+          "id": "epoll-drain",
+          "label": "non-blocking EAGAIN drain loop",
+          "anchor": "configure the file descriptor as non-blocking and drain it in a loop until read returns EAGAIN or EWOULDBLOCK"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "EPOLLET requires POSIX AIO kernel threads to avoid blocking",
+        "epoll_wait automatically resizes the receive buffer to 64 KiB",
+        "level-triggered mode drops unread packets after 10 milliseconds"
+      ]
+    },
+    {
+      "id": "sys-rust-nll",
+      "domain": "systems_programming",
+      "title": "Rust Non-Lexical Lifetimes and Aliasing Rules",
+      "format": "cloze",
+      "target_count": 3,
+      "passage": "Rust's borrow checker enforces aliasing XOR mutability: a value may have either any number of shared immutable references (&T) or exactly one exclusive mutable reference (&mut T) active at the same time. Before non-lexical lifetimes (NLL), a borrow lasted until the closing brace of its lexical block even if the reference was never touched again. With NLL, the compiler tracks liveness over the control-flow graph so a borrow ends immediately after its last use rather than at the end of the enclosing scope. This allows a subsequent mutable borrow in the same block once all prior shared references are no longer live.",
+      "key_concepts": [
+        {
+          "id": "nll-aliasing",
+          "label": "aliasing XOR mutability",
+          "anchor": "any number of shared immutable references (&T) or exactly one exclusive mutable reference (&mut T)"
+        },
+        {
+          "id": "nll-cfg",
+          "label": "control-flow graph last use",
+          "anchor": "tracks liveness over the control-flow graph so a borrow ends immediately after its last use"
+        },
+        {
+          "id": "nll-mut-after-shared",
+          "label": "subsequent mutable borrow",
+          "anchor": "allows a subsequent mutable borrow in the same block once all prior shared references are no longer live"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "NLL inserts runtime reference counts using Arc",
+        "Rust allows two simultaneous &mut T references within unsafe-free blocks",
+        "NLL delays destructors until program exit"
+      ]
+    },
+    {
+      "id": "net-tcp-aimd",
+      "domain": "networking",
+      "title": "TCP Slow Start and AIMD Congestion Control",
+      "format": "quiz",
+      "target_count": 3,
+      "passage": "A TCP sender limits unacknowledged bytes in flight using its congestion window (cwnd). During slow start, cwnd grows exponentially—doubling approximately every round-trip time—until it reaches the slow-start threshold (ssthresh). Once cwnd reaches ssthresh, TCP enters congestion avoidance and applies Additive Increase Multiplicative Decrease (AIMD), increasing cwnd linearly by roughly one Maximum Segment Size (MSS) per round-trip time. On a mild loss signal indicated by three duplicate ACKs, fast recovery sets ssthresh to half the current cwnd rather than collapsing immediately to one MSS; by contrast, a retransmission timeout (RTO) treats congestion as severe and resets cwnd to one MSS before restarting slow start.",
+      "key_concepts": [
+        {
+          "id": "tcp-slow-start",
+          "label": "slow start exponential growth",
+          "anchor": "cwnd grows exponentially—doubling approximately every round-trip time—until it reaches the slow-start threshold (ssthresh)"
+        },
+        {
+          "id": "tcp-aimd",
+          "label": "AIMD linear increase",
+          "anchor": "increasing cwnd linearly by roughly one Maximum Segment Size (MSS) per round-trip time"
+        },
+        {
+          "id": "tcp-loss-signals",
+          "label": "triple duplicate ACK vs RTO",
+          "anchor": "retransmission timeout (RTO) treats congestion as severe and resets cwnd to one MSS"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "TCP slow start triples cwnd every millisecond regardless of ACKs",
+        "three duplicate ACKs permanently close the TCP connection with RST",
+        "AIMD fixes cwnd at 16 MSS for the lifetime of the flow"
+      ]
+    },
+    {
+      "id": "net-quic-hol",
+      "domain": "networking",
+      "title": "QUIC Stream Multiplexing and Connection Migration",
+      "format": "qa",
+      "target_count": 3,
+      "passage": "QUIC runs over UDP and integrates TLS 1.3 directly into its transport handshake to reduce connection setup latency. Unlike HTTP/2 over a single TCP stream—where one lost packet stalls delivery of every multiplexed stream at the transport layer—QUIC multiplexes independent byte streams so packet loss on one stream does not block delivery on unrelated streams. QUIC endpoints identify sessions by an explicit Connection ID rather than the IP address and port 4-tuple, enabling seamless connection migration when a client switches between Wi-Fi and cellular networks. Optional 0-RTT resumption sends application data on the first flight, but 0-RTT payloads are vulnerable to replay attacks and must be restricted to idempotent requests.",
+      "key_concepts": [
+        {
+          "id": "quic-hol",
+          "label": "independent stream multiplexing",
+          "anchor": "packet loss on one stream does not block delivery on unrelated streams"
+        },
+        {
+          "id": "quic-cid",
+          "label": "Connection ID migration",
+          "anchor": "identify sessions by an explicit Connection ID rather than the IP address and port 4-tuple"
+        },
+        {
+          "id": "quic-0rtt",
+          "label": "0-RTT replay risk",
+          "anchor": "0-RTT payloads are vulnerable to replay attacks and must be restricted to idempotent requests"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "QUIC runs directly over raw Ethernet frames without IP headers",
+        "0-RTT resumption prevents replay attacks using hardware TPM counters",
+        "QUIC replaces TLS 1.3 with unencrypted Diffie-Hellman"
+      ]
+    },
+    {
+      "id": "bio-oxphos-atp",
+      "domain": "biology",
+      "title": "Mitochondrial Oxidative Phosphorylation",
+      "format": "cloze",
+      "target_count": 3,
+      "passage": "In eukaryotic mitochondria, the electron transport chain passes high-energy electrons from NADH and FADH2 through protein complexes embedded in the inner mitochondrial membrane. Complexes I, III, and IV use the released energy to pump protons from the mitochondrial matrix into the intermembrane space, creating an electrochemical gradient called the proton-motive force. At Complex IV (cytochrome c oxidase), molecular oxygen serves as the terminal electron acceptor and is reduced to water. Protons then flow back into the matrix down their gradient through F0F1 ATP synthase, driving rotational catalysis that phosphorylates ADP to ATP.",
+      "key_concepts": [
+        {
+          "id": "oxphos-pmf",
+          "label": "proton-motive force",
+          "anchor": "pump protons from the mitochondrial matrix into the intermembrane space, creating an electrochemical gradient called the proton-motive force"
+        },
+        {
+          "id": "oxphos-o2",
+          "label": "oxygen terminal electron acceptor",
+          "anchor": "molecular oxygen serves as the terminal electron acceptor and is reduced to water"
+        },
+        {
+          "id": "oxphos-synthase",
+          "label": "ATP synthase rotational catalysis",
+          "anchor": "through F0F1 ATP synthase, driving rotational catalysis that phosphorylates ADP to ATP"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "Complex II pumps four protons per NADH into the cytoplasm",
+        "carbon dioxide serves as the terminal electron acceptor at Complex IV",
+        "ATP synthase synthesizes glucose directly from pyruvate"
+      ]
+    },
+    {
+      "id": "bio-crispr-pam",
+      "domain": "biology",
+      "title": "CRISPR-Cas9 PAM Recognition and DNA Repair",
+      "format": "quiz",
+      "target_count": 3,
+      "passage": "The Streptococcus pyogenes Cas9 endonuclease (SpCas9) locates target DNA using a 20-nucleotide spacer sequence within its guide RNA, but cleavage requires an adjacent Protospacer Adjacent Motif (PAM) of 5'-NGG-3' immediately downstream on the non-target DNA strand. Without a valid PAM, SpCas9 does not unwind the duplex even when the spacer matches perfectly, preventing self-cleavage of the bacterial CRISPR array. Once SpCas9 generates a blunt double-strand break three base pairs upstream of the PAM, cellular repair proceeds primarily via non-homologous end joining (NHEJ), which frequently introduces small insertions or deletions (indels), or via homology-directed repair (HDR) when a homologous donor template is supplied to make precise edits.",
+      "key_concepts": [
+        {
+          "id": "crispr-pam",
+          "label": "SpCas9 5'-NGG-3' PAM requirement",
+          "anchor": "adjacent Protospacer Adjacent Motif (PAM) of 5'-NGG-3' immediately downstream on the non-target DNA strand"
+        },
+        {
+          "id": "crispr-nhej",
+          "label": "NHEJ indels",
+          "anchor": "non-homologous end joining (NHEJ), which frequently introduces small insertions or deletions (indels)"
+        },
+        {
+          "id": "crispr-hdr",
+          "label": "HDR donor template",
+          "anchor": "homology-directed repair (HDR) when a homologous donor template is supplied to make precise edits"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "SpCas9 cleaves RNA transcripts using a 5'-UUU-3' PAM",
+        "NHEJ requires a synthetic plasmid donor template to seal every break",
+        "Cas9 cuts 25 base pairs downstream of the PAM site"
+      ]
+    },
+    {
+      "id": "law-hadley-damages",
+      "domain": "law",
+      "title": "Hadley v. Baxendale Foreseeability Rule for Contract Damages",
+      "format": "qa",
+      "target_count": 3,
+      "passage": "In Hadley v. Baxendale (1854), the Court of Exchequer established a two-limb foreseeability limit on damages for breach of contract. Under the first limb, general damages are recoverable if they arise naturally in the usual course of things from the breach itself. Under the second limb, special or consequential damages are recoverable only if the special circumstances that caused the unusual loss were communicated to and reasonably within the contemplation of both parties at the time the contract was formed. Because the mill owners did not tell the carrier that the mill was completely stopped for lack of a spare crankshaft, lost profits from the shutdown were held too remote to recover.",
+      "key_concepts": [
+        {
+          "id": "hadley-limb1",
+          "label": "first limb general damages",
+          "anchor": "general damages are recoverable if they arise naturally in the usual course of things from the breach itself"
+        },
+        {
+          "id": "hadley-limb2",
+          "label": "second limb communicated special circumstances",
+          "anchor": "special circumstances that caused the unusual loss were communicated to and reasonably within the contemplation of both parties at the time the contract was formed"
+        },
+        {
+          "id": "hadley-holding",
+          "label": "lost mill profits too remote",
+          "anchor": "lost profits from the shutdown were held too remote to recover"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "Hadley v. Baxendale awarded treble punitive damages against the carrier",
+        "consequential damages are recoverable whenever discovered after breach regardless of notice",
+        "the rule applies exclusively to criminal negligence statutes"
+      ]
+    },
+    {
+      "id": "law-plain-view",
+      "domain": "law",
+      "title": "Fourth Amendment Plain-View Doctrine",
+      "format": "cloze",
+      "target_count": 3,
+      "passage": "Under the Fourth Amendment plain-view doctrine, officers may seize evidence without a warrant covering that item when three requirements are satisfied. First, the officer must occupy a lawful vantage point—such as executing a valid warrant or conducting a lawful arrest—from which the item is observed. Second, the officer must have a lawful right of access to the physical location of the object itself. Third, the incriminating character of the item must be immediately apparent, meaning probable cause exists without conducting a further exploratory search; in Arizona v. Hicks (1987), moving stereo equipment to read a hidden serial number exceeded plain view and constituted an unlawful search.",
+      "key_concepts": [
+        {
+          "id": "pv-vantage",
+          "label": "lawful vantage point",
+          "anchor": "officer must occupy a lawful vantage point"
+        },
+        {
+          "id": "pv-access",
+          "label": "lawful right of access",
+          "anchor": "lawful right of access to the physical location of the object itself"
+        },
+        {
+          "id": "pv-apparent",
+          "label": "immediately apparent probable cause",
+          "anchor": "incriminating character of the item must be immediately apparent, meaning probable cause exists without conducting a further exploratory search"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "plain view permits entering a private home solely after spotting contraband through a window without exigent circumstances or a warrant",
+        "Arizona v. Hicks upheld moving electronics to inspect concealed serial numbers",
+        "reasonable suspicion alone satisfies the immediately apparent requirement"
+      ]
+    },
+    {
+      "id": "hist-westphalia-1648",
+      "domain": "history",
+      "title": "The Peace of Westphalia (1648)",
+      "format": "quiz",
+      "target_count": 3,
+      "passage": "Concluded in 1648 through the twin treaties of Münster and Osnabrück, the Peace of Westphalia ended the Thirty Years' War in the Holy Roman Empire and the Eighty Years' War between Spain and the Dutch Republic. The settlement formally recognized the independence of both the Dutch Republic and the Swiss Confederacy from imperial jurisdiction. Within the Empire, it confirmed territorial sovereignty (Landeshoheit) for imperial estates—including the right to enter foreign alliances not directed against the Emperor—and extended legal recognition to Calvinism alongside Catholicism and Lutheranism.",
+      "key_concepts": [
+        {
+          "id": "westphalia-treaties",
+          "label": "Münster and Osnabrück 1648",
+          "anchor": "Concluded in 1648 through the twin treaties of Münster and Osnabrück"
+        },
+        {
+          "id": "westphalia-independence",
+          "label": "Dutch and Swiss independence",
+          "anchor": "formally recognized the independence of both the Dutch Republic and the Swiss Confederacy"
+        },
+        {
+          "id": "westphalia-calvinism",
+          "label": "Calvinism legal recognition",
+          "anchor": "extended legal recognition to Calvinism alongside Catholicism and Lutheranism"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "the Peace of Westphalia dissolved the French monarchy in 1648",
+        "the treaties established the League of Nations in Geneva",
+        "Westphalia banned Lutheranism throughout German principalities"
+      ]
+    },
+    {
+      "id": "hist-bretton-woods",
+      "domain": "history",
+      "title": "Bretton Woods Monetary System and the Triffin Dilemma",
+      "format": "qa",
+      "target_count": 3,
+      "passage": "At the 1944 Bretton Woods Conference, forty-four Allied nations designed a fixed-but-adjustable exchange-rate system anchored by the US dollar pegged to gold at $35 per troy ounce. Other member countries pegged their currencies to the dollar within a narrow 1% band and created the International Monetary Fund (IMF) to manage short-term balance-of-payments imbalances alongside the International Bank for Reconstruction and Development (IBRD). Economist Robert Triffin later identified the Triffin dilemma: supplying global reserve liquidity required persistent US balance-of-payments deficits, which steadily drove foreign dollar claims above US gold reserves and undermined confidence in the peg. Mounting gold redemptions culminated in August 1971 when President Richard Nixon suspended dollar-to-gold convertibility.",
+      "key_concepts": [
+        {
+          "id": "bw-gold-peg",
+          "label": "$35 per troy ounce dollar-gold peg",
+          "anchor": "anchored by the US dollar pegged to gold at $35 per troy ounce"
+        },
+        {
+          "id": "bw-triffin",
+          "label": "Triffin dilemma liquidity vs confidence",
+          "anchor": "supplying global reserve liquidity required persistent US balance-of-payments deficits, which steadily drove foreign dollar claims above US gold reserves"
+        },
+        {
+          "id": "bw-1971",
+          "label": "August 1971 suspension of convertibility",
+          "anchor": "culminated in August 1971 when President Richard Nixon suspended dollar-to-gold convertibility"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "Bretton Woods pegged the British pound to silver at 20 shillings per ounce",
+        "the World Trade Organization replaced the IMF in 1944",
+        "dollar-to-gold convertibility was restored at $100 per ounce in 1975"
+      ]
+    },
+    {
+      "id": "math-dijkstra-weights",
+      "domain": "math_algorithms",
+      "title": "Dijkstra's Algorithm and Negative Edge Weights",
+      "format": "cloze",
+      "target_count": 3,
+      "passage": "Dijkstra's algorithm computes single-source shortest paths on graphs with non-negative edge weights, running in O((V + E) log V) time with a binary heap priority queue. Its greedy correctness invariant guarantees that once the minimum-distance vertex u is popped from the priority queue and settled, no longer path through unsettled vertices can later reduce u's distance because every remaining edge adds a non-negative cost. If a graph contains negative edge weights, a path extending through an unsettled vertex can reduce the distance to an already settled vertex, violating that invariant and producing wrong shortest paths. When negative edge weights are present, the Bellman-Ford algorithm relaxes all edges V - 1 times in O(VE) time and detects reachable negative-weight cycles on a V-th pass.",
+      "key_concepts": [
+        {
+          "id": "dijk-complexity",
+          "label": "O((V + E) log V) binary heap runtime",
+          "anchor": "running in O((V + E) log V) time with a binary heap priority queue"
+        },
+        {
+          "id": "dijk-invariant",
+          "label": "negative weights break greedy invariant",
+          "anchor": "a path extending through an unsettled vertex can reduce the distance to an already settled vertex, violating that invariant"
+        },
+        {
+          "id": "dijk-bellman",
+          "label": "Bellman-Ford O(VE) and negative cycles",
+          "anchor": "Bellman-Ford algorithm relaxes all edges V - 1 times in O(VE) time and detects reachable negative-weight cycles"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "Dijkstra's algorithm handles negative-weight cycles in O(V) time",
+        "adding a constant offset to all edge weights preserves shortest paths with different hop counts",
+        "Bellman-Ford requires a Fibonacci heap to run in O(V log E) time"
+      ]
+    },
+    {
+      "id": "math-cap-linearizability",
+      "domain": "math_algorithms",
+      "title": "CAP Theorem Formalization by Gilbert and Lynch",
+      "format": "quiz",
+      "target_count": 3,
+      "passage": "In their 2002 formalization of Eric Brewer's CAP conjecture, Seth Gilbert and Nancy Lynch proved that an asynchronous distributed read/write register cannot simultaneously guarantee atomic consistency (linearizability), availability, and partition tolerance. Here, linearizability means every operation appears to take effect atomically at a single point between its invocation and response, returning the latest completed write. Availability requires every request received by a non-failing node to return a non-error response without waiting indefinitely. When a network partition splits nodes into disconnected sides, a system must either reject or stall operations on at least one side to preserve linearizability (CP) or serve potentially stale reads and divergent writes to remain available (AP); in the absence of a partition, both properties can hold simultaneously.",
+      "key_concepts": [
+        {
+          "id": "cap-linearizability",
+          "label": "atomic consistency (linearizability)",
+          "anchor": "every operation appears to take effect atomically at a single point between its invocation and response"
+        },
+        {
+          "id": "cap-availability",
+          "label": "non-failing node response availability",
+          "anchor": "every request received by a non-failing node to return a non-error response without waiting indefinitely"
+        },
+        {
+          "id": "cap-partition-tradeoff",
+          "label": "CP vs AP trade-off during partition",
+          "anchor": "in the absence of a partition, both properties can hold simultaneously"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "CAP proves a distributed database can never be consistent and available even with zero packet loss",
+        "availability in CAP means 99.999% annual uptime measured in minutes",
+        "linearizability is identical to eventual consistency with last-write-wins"
+      ]
+    },
+    {
+      "id": "math-bayes-base-rate",
+      "domain": "math_algorithms",
+      "title": "Bayes' Theorem and Base-Rate Neglect in Screening",
+      "format": "qa",
+      "target_count": 3,
+      "passage": "Bayes' theorem updates prior belief P(H) in light of observed evidence E via P(H|E) = P(E|H)P(H) / P(E), where the denominator P(E) expands to P(E|H)P(H) + P(E|not H)P(not H). Base-rate neglect occurs when a reasoner equates a test's sensitivity P(E|H) with the posterior probability P(H|E) and ignores how rare the condition is in the population. For example, if a screening test has 99% sensitivity and 95% specificity (a 5% false-positive rate) for a disease with 0.1% prevalence, testing 100,000 people yields about 99 true positives alongside nearly 5,000 false positives, giving a positive predictive value below 2%. Consequently, confirmatory testing or higher prior risk is needed before concluding a positive screen indicates disease.",
+      "key_concepts": [
+        {
+          "id": "bayes-formula",
+          "label": "Bayes posterior formula",
+          "anchor": "P(H|E) = P(E|H)P(H) / P(E)"
+        },
+        {
+          "id": "bayes-neglect",
+          "label": "base-rate neglect definition",
+          "anchor": "equates a test's sensitivity P(E|H) with the posterior probability P(H|E) and ignores how rare the condition is"
+        },
+        {
+          "id": "bayes-ppv",
+          "label": "low positive predictive value under rare prevalence",
+          "anchor": "yields about 99 true positives alongside nearly 5,000 false positives, giving a positive predictive value below 2%"
+        }
+      ],
+      "ungrounded_distractor_traps": [
+        "a test with 99% sensitivity always has a 99% positive predictive value regardless of prevalence",
+        "specificity equals the probability of having the disease given a positive result",
+        "Bayes' theorem assumes P(E|H) and P(H|E) are mathematically identical"
+      ]
+    }
+  ]
+}

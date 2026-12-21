@@ -110,6 +110,15 @@ pub trait TurnSourcePort: Send + Sync + std::fmt::Debug {
         Ok(reply)
     }
 
+    /// Current freshness token for a live read tool call (for example, a file's
+    /// size and modification time in an open folder), or `None` for immutable
+    /// snapshots and non-file queries. When `Some`, per-turn read deduplication
+    /// scopes cached entries by this token so edits mid-turn invalidate stale
+    /// reads automatically.
+    fn read_freshness(&self, _tool: &str, _arguments: &Value) -> Option<String> {
+        None
+    }
+
     /// Runs one of the source's tool calls, its result cut to `max_chars`.
     async fn execute_tool(&self, call: FunctionCall, max_chars: usize) -> Result<FunctionResult>;
 }

@@ -19,6 +19,9 @@ pub fn thinking_policy_for_info(
     if requires_thinking(architecture, file_name) {
         ThinkingPolicy::AlwaysOn
     } else {
+        // Safe default (`PerRequest`) holds tool rounds off per `track-a.md`
+        // (including all Qwen 3.5 sizes). Models verified for interleaved
+        // tool-round thinking opt into `ThinkingPolicy::InterleavedTools`.
         ThinkingPolicy::PerRequest
     }
 }
@@ -65,6 +68,14 @@ mod tests {
         );
         assert_eq!(
             thinking_policy_for(Path::new("/nonexistent/Qwen3.5-9B-Q4_K_M.gguf")),
+            ThinkingPolicy::PerRequest
+        );
+        assert_eq!(
+            thinking_policy_for(Path::new("/nonexistent/Qwen3.5-27B-Q4_K_M.gguf")),
+            ThinkingPolicy::PerRequest
+        );
+        assert_eq!(
+            thinking_policy_for(Path::new("/nonexistent/Qwen3.8-27B-Q4_K_M.gguf")),
             ThinkingPolicy::PerRequest
         );
     }

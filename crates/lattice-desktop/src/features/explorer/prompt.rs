@@ -282,6 +282,31 @@ impl TurnSourcePort for ExplorerTurn {
         rewrite_old_references(&reply, &self.file_names())
     }
 
+    fn read_freshness(&self, tool: &str, arguments: &serde_json::Value) -> Option<String> {
+        let rel = match tool {
+            "read_file" => arguments.get("path").and_then(serde_json::Value::as_str)?,
+            "list_directory" => arguments
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+            _ => return None,
+        };
+        let Ok(scoped) = self.scope.resolve(rel) else {
+            return Some("missing".to_owned());
+        };
+        let Ok(meta) = std::fs::metadata(&scoped.canonical) else {
+            return Some("missing".to_owned());
+        };
+        let (secs, nanos) = meta
+            .modified()
+            .ok()
+            .and_then(|mtime| mtime.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or((0, 0), |duration| {
+                (duration.as_secs(), duration.subsec_nanos())
+            });
+        Some(format!("{}:{secs}:{nanos}", meta.len()))
+    }
+
     async fn execute_tool(
         &self,
         call: FunctionCall,

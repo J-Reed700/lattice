@@ -1,87 +1,49 @@
-//! A model that makes the same call again and gets the same result back has
-//! stopped making progress. Rather than spend the rounds and time left on
-//! more of the same, the turn moves to its answering round.
+//! Adapter connecting the tool loop to the core orthogonal [`LoopGuard`].
 //!
-//! A repeat is judged by what came back, not only by what was asked: a page
-//! asked for again without an offset carries on from the first part not yet
-//! shown, so the same call brings new text and is still progress. Only the
-//! same call bringing back the same result counts toward the limit.
+//! A repeat is judged by what came back (`result_fingerprint`), not only by
+//! what was asked: a page asked for again without an offset carries on from
+//! the first part not yet shown, so the same call brings new text and is still
+//! progress. Novel calls (different queries, patterns, or paths) are never
+//! cut off even when they return empty results or errors.
 
 use super::call_labels::canonical_tool_name;
-use super::RequestedCall;
 use lattice_core::application::ports::llm_port::CompletionInput;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+#[cfg(test)]
+pub(super) use lattice_core::application::services::harness::loop_guard::SAME_RESULT_LIMIT;
+use lattice_core::application::services::harness::loop_guard::{
+    fingerprint_output, LoopGuard, ObservedCall,
+};
+pub(super) use lattice_core::application::services::harness::loop_guard::{
+    LoopAction, LoopStopReason,
+};
+use serde_json::Value;
+use std::collections::HashSet;
 
-/// How many times one call may bring back the same result before a round
-/// made of nothing but such repeats ends the research.
-///
-/// This is not a cap on what a turn may read: a call that brings anything new
-/// never counts toward it, and the turn's own round, time and window limits
-/// still apply. Three is the first result plus two identical returns. The
-/// first repeat may be the model checking a result it lost track of; by the
-/// second it has been shown the same result twice, and another round is one
-/// more model call that cannot add anything the transcript does not already
-/// hold.
-pub(super) const SAME_RESULT_LIMIT: usize = 3;
-
-/// One call as the model asked for it: its tool, canonically named, and its
-/// arguments with every object's keys sorted, so key order never hides a
-/// repeat.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CallSignature {
-    tool: String,
-    arguments: String,
-}
-
-impl CallSignature {
-    fn of(call: &RequestedCall) -> Self {
-        let mut arguments = call.arguments.clone();
-        arguments.sort_all_objects();
-        Self {
-            tool: canonical_tool_name(&call.name).to_string(),
-            arguments: arguments.to_string(),
-        }
-    }
-}
-
-/// A result's text, kept as a hash: a result can be a whole page, and only
-/// whether two are the same is asked of them.
-fn fingerprint(output: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    output.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// The repeated call that ended the research.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Stagnation {
+/// One executed tool call observed for [`StagnationGuard`].
+#[derive(Debug, Clone)]
+pub(super) struct RoundCallObservation {
+    pub(super) id: String,
     pub(super) tool: String,
-    /// How many times the call has brought back this same result.
-    pub(super) occurrences: usize,
+    pub(super) arguments: Value,
 }
 
-/// What each call of one turn has brought back, round by round.
-///
-/// A round ends the research only when **every** call in it brought back a
-/// result that same call had already brought back, and one of them has now
-/// done so [`SAME_RESULT_LIMIT`] times. A round with any new result, from a
-/// new call or from a repeated call that read on, is still exploring.
+/// Thin wrapper around [`LoopGuard`] that canonicalizes provider tool-name
+/// aliases and pairs each call with its appended `ToolResult` fingerprint
+/// before delegating to the pure core policy.
 #[derive(Debug, Default)]
 pub(super) struct StagnationGuard {
-    counts: HashMap<(CallSignature, u64), usize>,
+    inner: LoopGuard,
 }
 
 impl StagnationGuard {
-    /// Record one round: its calls, and what running them appended to the
-    /// transcript, one result per call in call order. Results that cannot be
-    /// matched to the calls claim no repeat: the guard only ends research it
-    /// can show went nowhere.
+    /// Record one completed round: its calls and what running them appended to
+    /// the transcript, one result per call in call order. Results that cannot
+    /// be matched to the calls claim no repeat (`result_fingerprint: None`).
     pub(super) fn record_round(
         &mut self,
-        calls: &[RequestedCall],
+        calls: &[RoundCallObservation],
         appended: &[CompletionInput],
-    ) -> Option<Stagnation> {
+    ) -> LoopAction {
         let results: Vec<(&str, &str)> = appended
             .iter()
             .filter_map(|item| match item {
@@ -89,64 +51,64 @@ impl StagnationGuard {
                 _ => None,
             })
             .collect();
-        if results.len() != calls.len()
-            || calls
+        let aligned = results.len() == calls.len()
+            && calls
                 .iter()
                 .zip(&results)
-                .any(|(call, (id, _))| call.id != *id)
-        {
-            return None;
-        }
+                .all(|(call, (id, _))| call.id == *id);
 
-        let mut all_repeats = true;
-        let mut worst: Option<Stagnation> = None;
-        for (call, (_, output)) in calls.iter().zip(results) {
-            let count = self
-                .counts
-                .entry((CallSignature::of(call), fingerprint(output)))
-                .or_insert(0);
-            *count += 1;
-            if *count == 1 {
-                all_repeats = false;
-            }
-            if *count >= SAME_RESULT_LIMIT
-                && worst
-                    .as_ref()
-                    .is_none_or(|current| *count > current.occurrences)
-            {
-                worst = Some(Stagnation {
-                    tool: canonical_tool_name(&call.name).to_string(),
-                    occurrences: *count,
-                });
-            }
-        }
-
-        all_repeats.then_some(worst).flatten()
+        let observed: Vec<ObservedCall<'_>> = calls
+            .iter()
+            .enumerate()
+            .map(|(idx, call)| {
+                let result_fingerprint = if aligned {
+                    results
+                        .get(idx)
+                        .map(|(_, output)| fingerprint_output(output))
+                } else {
+                    None
+                };
+                ObservedCall {
+                    result_id: call.id.as_str(),
+                    tool: canonical_tool_name(&call.tool),
+                    arguments: &call.arguments,
+                    result_fingerprint,
+                }
+            })
+            .collect();
+        self.inner.record_round(&observed)
     }
 
-    /// Forget what came back before: earlier results were condensed into
-    /// research notes, so asking again may recover detail the notes left out.
-    pub(super) fn reset(&mut self) {
-        self.counts.clear();
+    /// Notify the guard that earlier tool results were condensed into research
+    /// notes: clears repeat fingerprints so recovering omitted detail never
+    /// counts as a repeat.
+    pub(super) fn on_condensation(&mut self) {
+        self.inner.on_condensation();
+    }
+
+    /// Notify the guard that specific `masked_ids` were masked or shed out of
+    /// the prompt: forgets ONLY those IDs so unmasked repeat tracking stays
+    /// intact.
+    pub(super) fn on_results_masked(&mut self, masked_ids: &HashSet<String>) {
+        self.inner.on_results_masked(masked_ids);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::json;
 
-    /// One round: each call with the result it brought back.
-    fn round(calls: &[(&str, Value, &str)]) -> (Vec<RequestedCall>, Vec<CompletionInput>) {
+    fn round(calls: &[(&str, Value, &str)]) -> (Vec<RoundCallObservation>, Vec<CompletionInput>) {
         calls
             .iter()
             .enumerate()
             .map(|(index, (name, arguments, output))| {
                 let id = format!("call-{index}");
                 (
-                    RequestedCall {
+                    RoundCallObservation {
                         id: id.clone(),
-                        name: (*name).into(),
+                        tool: (*name).into(),
                         arguments: arguments.clone(),
                     },
                     CompletionInput::ToolResult {
@@ -158,7 +120,7 @@ mod tests {
             .unzip()
     }
 
-    fn record(guard: &mut StagnationGuard, calls: &[(&str, Value, &str)]) -> Option<Stagnation> {
+    fn record(guard: &mut StagnationGuard, calls: &[(&str, Value, &str)]) -> LoopAction {
         let (calls, results) = round(calls);
         guard.record_round(&calls, &results)
     }
@@ -172,19 +134,17 @@ mod tests {
         let mut guard = StagnationGuard::default();
         let same = [("web_search", search("bridge opening"), "Page A says 1932.")];
 
-        assert_eq!(record(&mut guard, &same), None);
-        assert_eq!(record(&mut guard, &same), None);
+        assert_eq!(record(&mut guard, &same), LoopAction::Continue);
+        assert!(matches!(record(&mut guard, &same), LoopAction::Steer(_)));
         assert_eq!(
             record(&mut guard, &same),
-            Some(Stagnation {
+            LoopAction::Stop(LoopStopReason::RepeatedResult {
                 tool: "web_search".into(),
                 occurrences: SAME_RESULT_LIMIT,
             })
         );
     }
 
-    /// A page asked for again without an offset carries on where the last
-    /// part stopped: the same call, a new result each time.
     #[test]
     fn a_repeated_call_that_brings_new_text_never_counts() {
         let mut guard = StagnationGuard::default();
@@ -193,26 +153,33 @@ mod tests {
             let text = format!("Part {part} of page A.");
             assert_eq!(
                 record(&mut guard, &[("fetch_url_content", read.clone(), &text)]),
-                None,
+                LoopAction::Continue,
                 "part {part}"
             );
         }
     }
 
-    /// Once a page is read through, asking for it again gets the same
-    /// notice back, and that counts.
     #[test]
     fn the_same_answer_after_new_text_runs_out_counts() {
         let mut guard = StagnationGuard::default();
         let read = json!({ "url": "https://pages.example/a" });
         let ask = |text: &'static str| [("fetch_url_content", read.clone(), text)];
 
-        assert_eq!(record(&mut guard, &ask("Page A, all of it.")), None);
-        assert_eq!(record(&mut guard, &ask("Page A is already above.")), None);
-        assert_eq!(record(&mut guard, &ask("Page A is already above.")), None);
+        assert_eq!(
+            record(&mut guard, &ask("Page A, all of it.")),
+            LoopAction::Continue
+        );
         assert_eq!(
             record(&mut guard, &ask("Page A is already above.")),
-            Some(Stagnation {
+            LoopAction::Continue
+        );
+        assert!(matches!(
+            record(&mut guard, &ask("Page A is already above.")),
+            LoopAction::Steer(_)
+        ));
+        assert_eq!(
+            record(&mut guard, &ask("Page A is already above.")),
+            LoopAction::Stop(LoopStopReason::RepeatedResult {
                 tool: "fetch_url_content".into(),
                 occurrences: SAME_RESULT_LIMIT,
             })
@@ -225,24 +192,18 @@ mod tests {
         let first = json!({"b": 2, "a": {"y": true, "x": [{"q": 1, "p": 0}]}});
         let second = json!({"a": {"x": [{"p": 0, "q": 1}], "y": true}, "b": 2});
 
-        assert_eq!(record(&mut guard, &[("web_search", first, "same")]), None);
         assert_eq!(
-            record(&mut guard, &[("web_search", second.clone(), "same")]),
-            None
+            record(&mut guard, &[("web_search", first, "same")]),
+            LoopAction::Continue
         );
-        assert!(record(&mut guard, &[("web_search", second, "same")]).is_some());
-    }
-
-    #[test]
-    fn a_round_with_a_new_result_does_not_end_the_research() {
-        let mut guard = StagnationGuard::default();
-        let repeated = ("web_search", search("same"), "same result");
-        let novel = ("web_search", search("different"), "another result");
-
-        for _ in 0..SAME_RESULT_LIMIT - 1 {
-            assert_eq!(record(&mut guard, std::slice::from_ref(&repeated)), None);
-        }
-        assert_eq!(record(&mut guard, &[repeated, novel]), None);
+        assert!(matches!(
+            record(&mut guard, &[("web_search", second.clone(), "same")]),
+            LoopAction::Steer(_)
+        ));
+        assert!(matches!(
+            record(&mut guard, &[("web_search", second, "same")]),
+            LoopAction::Stop(LoopStopReason::RepeatedResult { .. })
+        ));
     }
 
     #[test]
@@ -251,23 +212,17 @@ mod tests {
         let same = [("web_search", search("same"), "same result")];
 
         for _ in 0..SAME_RESULT_LIMIT - 1 {
-            assert_eq!(record(&mut guard, &same), None);
+            let _ = record(&mut guard, &same);
         }
-        guard.reset();
-        for _ in 0..SAME_RESULT_LIMIT - 1 {
-            assert_eq!(record(&mut guard, &same), None);
-        }
-        assert!(record(&mut guard, &same).is_some());
+        guard.on_condensation();
+        assert_eq!(record(&mut guard, &same), LoopAction::Continue);
+        assert!(matches!(record(&mut guard, &same), LoopAction::Steer(_)));
+        assert!(matches!(
+            record(&mut guard, &same),
+            LoopAction::Stop(LoopStopReason::RepeatedResult { .. })
+        ));
     }
 
-    #[test]
-    fn an_empty_round_never_ends_the_research() {
-        let mut guard = StagnationGuard::default();
-        assert_eq!(guard.record_round(&[], &[]), None);
-    }
-
-    /// Results that do not line up with the calls cannot say which call
-    /// repeated, so they claim nothing.
     #[test]
     fn results_that_do_not_match_the_calls_claim_no_repeat() {
         let mut guard = StagnationGuard::default();
@@ -277,9 +232,13 @@ mod tests {
             output: "same result".into(),
         }];
         for _ in 0..SAME_RESULT_LIMIT * 2 {
-            assert_eq!(guard.record_round(&calls, &[]), None);
-            assert_eq!(guard.record_round(&calls, &renamed), None);
+            assert_eq!(guard.record_round(&calls, &[]), LoopAction::Continue);
+            assert_eq!(guard.record_round(&calls, &renamed), LoopAction::Continue);
         }
-        assert_eq!(guard.record_round(&calls, &results), None, "a first result");
+        assert_eq!(
+            guard.record_round(&calls, &results),
+            LoopAction::Continue,
+            "a first result"
+        );
     }
 }

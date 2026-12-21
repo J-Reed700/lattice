@@ -140,6 +140,7 @@ async fn save_answer_citing_an_unread_page(
                 retrieval_trace: None,
                 turn_record: None,
                 summary_refold: None,
+                work_summary: None,
             },
         ),
     )

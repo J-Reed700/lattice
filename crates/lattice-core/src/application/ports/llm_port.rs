@@ -273,6 +273,17 @@ pub trait LLMPort: Send + Sync {
         self.thinks_before_answering()
     }
 
+    /// Whether this backend is verified to support turn-scoped interleaved
+    /// thinking across tool rounds AND thinking with `tool_choice: none` on
+    /// the answering round (without writing tool calls as text, as Qwen 3.5
+    /// does per `track-a.md`).
+    ///
+    /// Default: `false` (conservative — holds tool rounds off and withdraws
+    /// tools on a thinking answering round unless explicitly supported).
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        false
+    }
+
     /// The provider behind this port (e.g. "ollama", "llamacpp",
     /// "local-sidecar"), for logs and diagnostics.
     ///
@@ -412,13 +423,12 @@ impl SamplingOverride {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingMode {
-    /// Answer directly. Every request that can call tools stays here: Qwen
-    /// 3.5 9B writes its tool calls inside the thinking block, where the
-    /// tool-call grammar ends generation (llama.cpp #20837). A provider that
-    /// grades reasoning still applies an explicit `reasoning_effort` level.
+    /// Answer directly. A provider that grades reasoning still applies an
+    /// explicit `reasoning_effort` level.
     #[default]
     Off,
-    /// Think first. Only for requests that offer no callable tools.
+    /// Think first (including turn-scoped interleaved thinking across tool
+    /// rounds on models whose template supports it).
     On,
 }
 
@@ -426,15 +436,31 @@ pub enum ThinkingMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPolicy {
-    /// Each request's [`ThinkingMode`], held off while tools can be called.
+    /// Each request's [`ThinkingMode`], held off while tools can be called
+    /// (safe default per `track-a.md`: prevents Qwen 3.5 and similar templates
+    /// from stalling or leaking tool calls inside thinking blocks).
     #[default]
     PerRequest,
+    /// Explicit opt-in for models verified to support turn-scoped interleaved
+    /// thinking across tool rounds without grammar/template conflicts. Still
+    /// downgraded to [`Self::PerRequest`] for any Qwen 3.5 model via
+    /// [`Self::mode_for_model`].
+    InterleavedTools,
     /// Every request thinks, tool rounds and utility calls included. For a
     /// model whose output breaks with thinking off: Laguna XS 2.1 repeats one
     /// special token until the output limit.
     AlwaysOn,
     /// No request thinks.
     AlwaysOff,
+}
+
+/// Whether `model_name` identifies any Qwen 3.5 model (across all parameter
+/// sizes and providers — both llama.cpp and Ollama). Per `track-a.md`, Qwen
+/// 3.5 conflicts with thinking during tool rounds and writes tool calls as
+/// text when `tool_choice: "none"` is sent with thinking enabled.
+pub fn is_qwen35_model(model_name: &str) -> bool {
+    let lower = model_name.to_ascii_lowercase();
+    lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5")
 }
 
 impl ThinkingPolicy {
@@ -446,14 +472,12 @@ impl ThinkingPolicy {
         }
     }
 
-    /// The mode `request` is sent with. Per request, a round that can still
-    /// call tools never thinks: Qwen 3.5 9B writes its calls inside the
-    /// thinking block, where the tool-call grammar ends generation
-    /// (llama.cpp #20837).
+    /// The mode `request` is sent with under this policy.
     pub fn mode_for(self, request: &CompletionRequest) -> ThinkingMode {
         match self {
             Self::AlwaysOn => ThinkingMode::On,
             Self::AlwaysOff => ThinkingMode::Off,
+            Self::InterleavedTools => request.thinking,
             Self::PerRequest
                 if request.thinking == ThinkingMode::On && !request.may_call_tools() =>
             {
@@ -462,13 +486,40 @@ impl ThinkingPolicy {
             Self::PerRequest => ThinkingMode::Off,
         }
     }
+
+    /// The mode `request` is sent with for `model_name`, ensuring every Qwen
+    /// 3.5 model (all sizes, all providers) holds thinking off on tool rounds
+    /// even if [`Self::InterleavedTools`] was requested.
+    pub fn mode_for_model(self, model_name: &str, request: &CompletionRequest) -> ThinkingMode {
+        if matches!(self, Self::InterleavedTools) && is_qwen35_model(model_name) {
+            Self::PerRequest.mode_for(request)
+        } else {
+            self.mode_for(request)
+        }
+    }
 }
 
 impl ThinkingMode {
-    /// The mode for one answering round: thinking only when the user asked
-    /// for it and nothing in `request` can be called this round.
+    /// The mode for an answer round: `On` only when the user asked for a
+    /// thinking answer and the request cannot call tools.
     pub fn for_answer(answer_thinking: bool, request: &CompletionRequest) -> Self {
         if answer_thinking && !request.may_call_tools() {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+
+    /// The mode for one turn round when the user enabled thinking: allows
+    /// interleaved thinking on tool rounds ONLY when the active backend
+    /// explicitly supports it (`interleaved_tools == true`); otherwise holds
+    /// tool rounds off like [`Self::for_answer`].
+    pub fn for_round(
+        answer_thinking: bool,
+        interleaved_tools: bool,
+        request: &CompletionRequest,
+    ) -> Self {
+        if answer_thinking && (interleaved_tools || !request.may_call_tools()) {
             Self::On
         } else {
             Self::Off

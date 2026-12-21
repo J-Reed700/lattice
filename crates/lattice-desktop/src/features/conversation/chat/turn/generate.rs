@@ -6,6 +6,7 @@ use super::*;
 use crate::features::conversation::chat::tool_loop::{
     run_agentic_tool_loop_with_partial, LoopRequest,
 };
+use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 
 /// The answer and what it cites, before it is saved.
 pub(super) struct GeneratedAnswer {
@@ -17,6 +18,8 @@ pub(super) struct GeneratedAnswer {
     pub(super) memory_usage: Option<serde_json::Value>,
     /// Passed on to consolidation after the answer is saved.
     pub(super) summary_refold: Option<lattice_core::domain::conversation::memory::SummaryRefold>,
+    /// Compact cross-turn working-state summary of tool calls made in this turn.
+    pub(super) work_summary: Option<TurnWorkSummary>,
 }
 
 pub(super) enum GenerateOutcome {
@@ -81,6 +84,7 @@ pub(super) async fn generate_answer_outcome(
     let generation_start = Instant::now();
     let mut tokens = TurnTokensDto::default();
     let mut partial_text: Option<String> = None;
+    let mut work_summary: Option<TurnWorkSummary> = None;
     let response = match short_circuit_response {
         Some(response) => {
             metrics.generation_subtimings = Some(ToolLoopTimingMetrics::default());
@@ -118,6 +122,7 @@ pub(super) async fn generate_answer_outcome(
                 completion: outcome.output_tokens,
                 context_used: outcome.input_tokens,
             };
+            work_summary = outcome.work_summary;
             outcome.response
         }),
     };
@@ -130,6 +135,7 @@ pub(super) async fn generate_answer_outcome(
             tokens,
             memory_usage,
             summary_refold,
+            work_summary,
         })),
         Err(error)
             if crate::features::conversation::chat::cancellation::is_cancellation(&error) =>
@@ -141,6 +147,7 @@ pub(super) async fn generate_answer_outcome(
                 tokens,
                 memory_usage,
                 summary_refold,
+                work_summary: None,
             });
             Ok(GenerateOutcome::Cancelled { error, partial })
         }

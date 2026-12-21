@@ -13,3 +13,7 @@ pub mod bundled_llama_server;
 // Plugin smoke tests
 #[cfg(test)]
 pub mod plugins;
+
+// Real shipped-harness evaluations (deterministic CI + ignored live-model runs)
+#[cfg(test)]
+pub mod harness_evals;

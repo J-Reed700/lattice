@@ -1,5 +1,8 @@
 use crate::features::conversation::chat::ports::{ChatRuntime, MemoryVector};
 use lattice_core::application::contracts::sources::SourceDto;
+use lattice_core::application::services::harness::turn_work_summary::{
+    TurnWorkSummary, WORK_SUMMARY_METADATA_KEY,
+};
 use lattice_core::shared::error::{AppError, Result};
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -137,6 +140,8 @@ pub(super) struct FinishedAnswer {
     /// The turn's plan asking for the working summary to be refolded, passed
     /// on to consolidation.
     pub(super) summary_refold: Option<lattice_core::domain::conversation::memory::SummaryRefold>,
+    /// Compact cross-turn working-state summary of tool calls made in this turn.
+    pub(super) work_summary: Option<TurnWorkSummary>,
 }
 
 /// The saved answer: the turn's response, the answer's message id, and the
@@ -175,6 +180,7 @@ pub(super) async fn finalize_successful_turn(
         retrieval_trace,
         turn_record,
         summary_refold,
+        work_summary,
     } = answer;
     // Pages already archived are attached now; a cited page never read is
     // captured after the answer is saved and returned, so a slow site cannot
@@ -217,6 +223,12 @@ pub(super) async fn finalize_successful_turn(
     // recorded nothing at all; absent is "no record", never an empty timeline.
     if let Some(record) = turn_record {
         metadata_payload.insert("turn".to_string(), serde_json::json!(record));
+    }
+    if let Some(summary) = work_summary.filter(|summary| !summary.is_empty()) {
+        metadata_payload.insert(
+            WORK_SUMMARY_METADATA_KEY.to_string(),
+            serde_json::json!(summary),
+        );
     }
     let metadata = if metadata_payload.is_empty() {
         None

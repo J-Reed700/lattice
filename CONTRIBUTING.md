@@ -235,6 +235,27 @@ npm run bindings:generate
 npm run contracts:check
 ```
 
+### Fast local Rust loop
+
+- Run Rust builds, clippy, and tests **strictly one command at a time** (never
+  concurrently across terminals or agents).
+- In inner fix loops, run targeted tests (`cargo test --locked -p <crate> --lib <filter>`)
+  and reserve `cargo clippy --workspace --all-targets -- -D warnings` for the
+  final sweep or CI.
+- Keep build concurrency bounded (`CARGO_BUILD_JOBS=2`, `-j 2 -- --test-threads=2`)
+  to avoid thermal throttling or memory pressure on developer laptops.
+- Pair `bash scripts/check-repository-barrier.sh` with
+  `bash scripts/check-rust-layer-boundaries.sh` whenever touching feature or
+  repository code.
+- Note that `bindings-export` enables `dep:specta-typescript` and
+  `dep:tauri-specta` on `lattice-desktop` itself, even though only
+  `src/bin/export_bindings/main.rs` imports them. Mixing default
+  `cargo test -p lattice-desktop` and `--features bindings-export` therefore
+  recompiles the `lattice` lib with a different feature hash. Match `package.json`
+  and CI by passing `--features bindings-export` when testing `lattice-desktop`
+  alongside `export_bindings` so both share one compiled `lattice` rlib:
+  `cargo test --locked -p lattice-desktop --features bindings-export --lib <filter>`.
+
 ## Repository hygiene
 
 Do not commit assistant prompts, chat transcripts, generated audit output,

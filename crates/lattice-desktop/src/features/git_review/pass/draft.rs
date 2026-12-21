@@ -17,8 +17,8 @@ use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::service::GitReviewService;
 use lattice_core::application::contracts::git_review::{AnchorDto, DiscussionDto, SideDto};
 use lattice_core::domain::git_review::{
-    capture, check_quotes, CommentBody, CommentKind, LineSpan, RepoPath, ReviewId, SnapshotId,
-    Suggestion,
+    capture, check_quotes, CommentBody, CommentKind, GitReviewError, LineSpan, RepoPath, ReviewId,
+    SnapshotId, Suggestion,
 };
 use lattice_core::shared::{AppError, Result};
 
@@ -39,6 +39,49 @@ pub struct Prepared {
     pub below: Vec<String>,
 }
 
+/// A finding that anchored cleanly on valid lines, but failed [`check_quotes`]
+/// because one or more single-backtick spans did not appear verbatim in the
+/// anchored lines or the three lines around them.
+#[derive(Debug, Clone)]
+pub struct QuoteRefusal {
+    pub path: String,
+    pub finding: Finding,
+    pub above: Vec<String>,
+    pub lines: Vec<String>,
+    pub below: Vec<String>,
+    pub error: GitReviewError,
+}
+
+impl QuoteRefusal {
+    /// The characters this refusal takes when shown back to the model for a
+    /// repair call: its lines with context, its words, its replacement, and
+    /// the refusal message.
+    pub fn size(&self) -> usize {
+        let lines = [&self.above, &self.lines, &self.below]
+            .into_iter()
+            .flatten()
+            .fold(0usize, |total, line| total.saturating_add(line.len()));
+        let replacement = self.finding.suggestion.as_deref().map_or(0, str::len);
+        lines
+            .saturating_add(self.finding.body.len())
+            .saturating_add(replacement)
+            .saturating_add(self.error.to_string().len())
+    }
+
+    /// How this refusal is recorded in `PassSummary` if not repaired.
+    pub fn summary_reason(&self) -> String {
+        let app_error: AppError = self.error.clone().into();
+        format!("{}: {app_error}", self.path)
+    }
+}
+
+/// Outcome of checking one finding against the version text it points at.
+#[derive(Debug, Clone)]
+pub enum PreparedOutcome {
+    Ready(Prepared),
+    QuoteRefused(QuoteRefusal),
+}
+
 impl Prepared {
     /// The characters this draft takes when it is shown to the model to be
     /// checked: its lines with their context, its words, its replacement.
@@ -57,14 +100,15 @@ impl Prepared {
     }
 }
 
-/// Checks `finding` against `version`, the text of the side of `path` it is
-/// about in the round `snapshot`.
-pub fn prepare(
+/// Checks `finding` against `version`, returning [`PreparedOutcome::QuoteRefused`]
+/// when the comment anchors cleanly and has valid body/suggestion fields but
+/// fails [`check_quotes`].
+pub fn prepare_checked(
     snapshot: &SnapshotId,
     path: &RepoPath,
     finding: &Finding,
     version: &str,
-) -> Result<Prepared> {
+) -> Result<PreparedOutcome> {
     let lines = LineSpan::lines(finding.first, finding.last)?;
     if lines.count() > DRAFT_LINES_MOST {
         return Err(AppError::InvalidInput(format!(
@@ -79,6 +123,13 @@ pub fn prepare(
         None,
         version,
     )?;
+    let body = CommentBody::parse(&finding.body)?;
+    let suggestion = finding
+        .suggestion
+        .as_deref()
+        .filter(|suggestion| !suggestion.trim().is_empty())
+        .map(Suggestion::parse)
+        .transpose()?;
     let anchored: Vec<&str> = anchor.text.iter().map(String::as_str).collect();
     let around: Vec<&str> = anchor
         .before
@@ -86,14 +137,17 @@ pub fn prepare(
         .chain(&anchor.after)
         .map(String::as_str)
         .collect();
-    check_quotes(&finding.body, &anchored, &around)?;
-    let suggestion = finding
-        .suggestion
-        .as_deref()
-        .filter(|suggestion| !suggestion.trim().is_empty())
-        .map(Suggestion::parse)
-        .transpose()?;
-    Ok(Prepared {
+    if let Err(error) = check_quotes(&finding.body, &anchored, &around) {
+        return Ok(PreparedOutcome::QuoteRefused(QuoteRefusal {
+            path: path.as_str().to_owned(),
+            finding: finding.clone(),
+            above: anchor.before,
+            lines: anchor.text,
+            below: anchor.after,
+            error,
+        }));
+    }
+    Ok(PreparedOutcome::Ready(Prepared {
         place: AnchorDto {
             snapshot_id: snapshot.as_str().to_owned(),
             side: SideDto::from(finding.side),
@@ -102,12 +156,27 @@ pub fn prepare(
             line_count: lines.count(),
         },
         kind: finding.kind,
-        body: CommentBody::parse(&finding.body)?,
+        body,
         suggestion,
         above: anchor.before,
         lines: anchor.text,
         below: anchor.after,
-    })
+    }))
+}
+
+/// Checks `finding` against `version`, the text of the side of `path` it is
+/// about in the round `snapshot`.
+#[cfg(test)]
+pub fn prepare(
+    snapshot: &SnapshotId,
+    path: &RepoPath,
+    finding: &Finding,
+    version: &str,
+) -> Result<Prepared> {
+    match prepare_checked(snapshot, path, finding, version)? {
+        PreparedOutcome::Ready(prepared) => Ok(prepared),
+        PreparedOutcome::QuoteRefused(refusal) => Err(refusal.error.into()),
+    }
 }
 
 /// Whether the discussions already hold this very comment: on the same lines

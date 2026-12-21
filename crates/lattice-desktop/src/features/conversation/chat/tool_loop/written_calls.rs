@@ -10,12 +10,13 @@
 use super::final_round::leaked_tool_call_start;
 use lattice_core::application::ports::llm_port::{CompletionInput, CompletionResponse};
 use lattice_core::application::ports::ToolDefinition;
-use serde_json::Value;
+use lattice_core::application::services::harness::json_repair::{
+    repair_leading_json_value, repair_tool_arguments, strip_written_call_wrapper,
+};
+use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
 
-const CALL_OPEN: &str = "<tool_call>";
-const CALL_CLOSE: &str = "</tool_call>";
 const FUNCTION_OPEN: &str = "<function=";
 const FUNCTION_CLOSE: &str = "</function>";
 const PARAMETER_OPEN: &str = "<parameter=";
@@ -83,20 +84,67 @@ pub(super) fn run_written_calls(
         finish_reason = %response.finish_reason,
         "Model wrote its tool calls as text; running them as calls"
     );
-    // Replayed as what the model meant: its text, then its calls. The
-    // provider's own replay holds the call as text, which the results that
-    // follow could not answer.
-    response.replay = (!recovered.text.is_empty())
+    // Replayed as what the model meant: its text, then its calls. When the
+    // original provider replay carried an OpenAI-chat-shaped `Native` assistant
+    // message with turn-scoped reasoning metadata (`reasoning_content` /
+    // `reasoning`), preserve that reasoning alongside the recovered tool calls.
+    response.replay = build_recovered_replay(&response.replay, &recovered);
+    response.text = recovered.text;
+    response.tool_calls = recovered.calls;
+    true
+}
+
+fn build_recovered_replay(
+    original_replay: &[CompletionInput],
+    recovered: &Recovered,
+) -> Vec<CompletionInput> {
+    if let [CompletionInput::Native { value }] = original_replay {
+        if let Some(obj) = value.as_object() {
+            let is_assistant = obj.get("role").and_then(Value::as_str) == Some("assistant");
+            let has_reasoning = ["reasoning_content", "reasoning"].iter().any(|key| {
+                obj.get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            });
+            let is_openai_chat_shape = !obj.get("content").is_some_and(Value::is_array);
+            if is_assistant && has_reasoning && is_openai_chat_shape {
+                let mut assistant = obj.clone();
+                assistant.insert("content".into(), json!(recovered.text));
+                let tool_calls: Vec<Value> = recovered
+                    .calls
+                    .iter()
+                    .filter_map(|call| match call {
+                        CompletionInput::ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        } => Some(json!({
+                            "id": id,
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": arguments.to_string(),
+                            }
+                        })),
+                        _ => None,
+                    })
+                    .collect();
+                assistant.insert("tool_calls".into(), Value::Array(tool_calls));
+                return vec![CompletionInput::Native {
+                    value: Value::Object(assistant),
+                }];
+            }
+        }
+    }
+
+    (!recovered.text.is_empty())
         .then(|| CompletionInput::Message {
             role: "assistant".into(),
             content: recovered.text.clone(),
         })
         .into_iter()
         .chain(recovered.calls.iter().cloned())
-        .collect();
-    response.text = recovered.text;
-    response.tool_calls = recovered.calls;
-    true
+        .collect()
 }
 
 /// The calls written into `text`, and what it said before them, when every
@@ -129,19 +177,22 @@ fn read_calls(mut rest: &str) -> Option<Vec<WrittenCall>> {
         if rest.is_empty() {
             return (!calls.is_empty()).then_some(calls);
         }
-        if let Some(after) = rest
-            .strip_prefix(CALL_OPEN)
-            .or_else(|| rest.strip_prefix(CALL_CLOSE))
-        {
+        if let Some(after) = strip_written_call_wrapper(rest) {
             rest = after;
             continue;
         }
-        let (call, after) = match rest.strip_prefix(FUNCTION_OPEN) {
-            Some(after) => xml_call(after)?,
-            None => json_call(rest)?,
-        };
-        calls.push(call);
-        rest = after;
+        match rest.strip_prefix(FUNCTION_OPEN) {
+            Some(after) => {
+                let (call, next) = xml_call(after)?;
+                calls.push(call);
+                rest = next;
+            }
+            None => {
+                let (parsed, next) = json_calls(rest)?;
+                calls.extend(parsed);
+                rest = next;
+            }
+        }
     }
 }
 
@@ -174,11 +225,26 @@ fn xml_call(text: &str) -> Option<(WrittenCall, &str)> {
     }
 }
 
-/// One Hermes call, `{"name": …, "arguments": {…}}`, and the text after it.
-fn json_call(text: &str) -> Option<(WrittenCall, &str)> {
-    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    let value = values.next()?.ok()?;
-    let rest = &text[values.byte_offset()..];
+/// One Hermes JSON call object, or a Mistral JSON array of call objects, and
+/// the text remaining after it.
+fn json_calls(text: &str) -> Option<(Vec<WrittenCall>, &str)> {
+    let (value, rest) = repair_leading_json_value(text)?;
+    let parsed = match value {
+        Value::Array(items) => {
+            if items.is_empty() {
+                return None;
+            }
+            items
+                .into_iter()
+                .map(written_call_from_value)
+                .collect::<Option<Vec<_>>>()?
+        }
+        single => vec![written_call_from_value(single)?],
+    };
+    Some((parsed, rest))
+}
+
+fn written_call_from_value(value: Value) -> Option<WrittenCall> {
     let object = value.as_object()?;
     let name = object.get("name")?.as_str()?.trim().to_string();
     let arguments = match object
@@ -187,16 +253,15 @@ fn json_call(text: &str) -> Option<(WrittenCall, &str)> {
     {
         // Some models write the arguments as a string of JSON, the way
         // OpenAI's API carries them.
-        Value::String(encoded) => serde_json::from_str(encoded).ok()?,
+        Value::String(encoded) => serde_json::from_str(encoded)
+            .ok()
+            .or_else(|| repair_tool_arguments(encoded))?,
         arguments => arguments.clone(),
     };
-    arguments.is_object().then_some((
-        WrittenCall {
-            name,
-            arguments: Arguments::Json(arguments),
-        },
-        rest,
-    ))
+    arguments.is_object().then_some(WrittenCall {
+        name,
+        arguments: Arguments::Json(arguments),
+    })
 }
 
 /// A value with the newline that opens it and the one that closes it taken

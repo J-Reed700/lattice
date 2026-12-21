@@ -54,13 +54,16 @@ const JSON_RESPONSE_GUIDE: &str = "\
 How to answer. Answer with only a JSON list and no other text. Each item is one comment:\n\
 {\"path\": \"the file\", \"side\": \"head\", \"start_line\": 12, \"end_line\": 14, \"kind\": \"must_fix\", \
 \"comment\": \"What needs attention, and why.\", \"suggestion\": \"optional: the lines that should replace them\"}\n\
+- `path` is the file path as shown in its heading, without the status letter, line counts, or language tag.\n\
 - `side` is \"head\" for lines of the new version (added and unchanged lines) and \"base\" for lines of the \
 old version (removed lines). `start_line` and `end_line` are that version's line numbers. They are the lines \
 the comment is about, and at most 20.\n\
 - `kind` is one of: must_fix (a critical issue, defect, contradiction, or risk that has to change), \
 question (something unclear or unverified from what you can see), nit (a minor polish item), \
 comment (anything else substantive), praise (something done particularly well).\n\
-- If the comment quotes text in backticks, copy it exactly from the lines it points at.\n\
+- Only put text in single backticks (`...`) if it appears verbatim in the lines it points at or the 3 lines \
+around them. Write fixes, missing names, error names, example inputs, or references to other lines or files \
+in plain text without backticks (put replacement lines in `suggestion`).\n\
 - Leave `suggestion` out unless you are sure of the exact replacement for those lines.";
 
 const VERIFY_JSON_GUIDE: &str = "\

@@ -180,7 +180,15 @@ async fn the_chosen_sentences_are_written_as_they_stand() {
         assert!(notes.contains(kept), "{kept}");
     }
     assert!(!notes.contains(NOISE));
-    assert_eq!(request.input().len(), 3, "the notes replace the results");
+    assert_eq!(
+        request.input().len(),
+        4,
+        "an assistant bridge + notes user message replace the results with strict role alternation"
+    );
+    assert!(matches!(
+        request.input().get(2),
+        Some(CompletionInput::Message { role, .. }) if role == "assistant"
+    ));
     assert!(prompt_of(&model.sent()[0]).contains(QUESTION));
 }
 
@@ -295,7 +303,7 @@ async fn earlier_notes_are_condensed_with_the_results() {
     assert!(prompt.contains("Result of earlier") && prompt.contains(OPENED));
     let notes = notes_in(&request);
     assert!(notes.contains("Result of earlier:") && notes.contains(WIDENED));
-    assert_eq!(request.input().len(), 3);
+    assert_eq!(request.input().len(), 4);
 }
 
 #[test]

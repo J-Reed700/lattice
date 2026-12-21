@@ -1,0 +1,657 @@
+{
+  "schema": "lattice-voice-eval/1",
+  "version": 1,
+  "description": "Offline voice pipeline evaluation dataset covering technical dictation STT accuracy (WER, CER, technical-term recall) and markdown-to-TTS chunking integrity aligned with Lattice's Kokoro/speechText pipeline.",
+  "stt_cases": [
+    {
+      "id": "stt-rust-01",
+      "category": "rust_code",
+      "reference": "Store the session tokens inside a HashMap and launch the worker inside an async fn using tokio::spawn.",
+      "technical_terms": [
+        "HashMap",
+        "async fn",
+        "tokio::spawn"
+      ],
+      "equivalents": {
+        "HashMap": ["hash map", "hashmap"],
+        "async fn": ["async function", "async f n"],
+        "tokio::spawn": ["tokio spawn"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-rust-02",
+      "category": "rust_code",
+      "reference": "Return a Result<T, AppError> after parsing the payload with serde_json and wrapping shared state in Arc<Mutex<T>>.",
+      "technical_terms": [
+        "Result<T, AppError>",
+        "serde_json",
+        "Arc<Mutex<T>>"
+      ],
+      "equivalents": {
+        "Result<T, AppError>": ["result t app error"],
+        "serde_json": ["serde json"],
+        "Arc<Mutex<T>>": ["arc mutex t", "arc mutex"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-rust-03",
+      "category": "rust_code",
+      "reference": "Run cargo clippy --all-targets and verify that clippy::unwrap_used stays denied in Cargo.toml.",
+      "technical_terms": [
+        "cargo clippy",
+        "--all-targets",
+        "clippy::unwrap_used",
+        "Cargo.toml"
+      ],
+      "equivalents": {
+        "--all-targets": ["dash dash all targets", "all targets"],
+        "clippy::unwrap_used": ["clippy unwrap used"],
+        "Cargo.toml": ["cargo toml", "cargo dot toml"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ts-01",
+      "category": "typescript_web",
+      "reference": "Subscribe to playback state with useSyncExternalStore and fetch status via TanStack Query.",
+      "technical_terms": [
+        "useSyncExternalStore",
+        "TanStack Query"
+      ],
+      "equivalents": {
+        "useSyncExternalStore": ["use sync external store"],
+        "TanStack Query": ["tan stack query", "tanstack query"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ts-02",
+      "category": "typescript_web",
+      "reference": "Sanitize rendered HTML with DOMPurify and check strict compiler flags inside tsconfig.json.",
+      "technical_terms": [
+        "DOMPurify",
+        "tsconfig.json"
+      ],
+      "equivalents": {
+        "DOMPurify": ["dom purify", "dompurify"],
+        "tsconfig.json": ["ts config json", "tsconfig dot json"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ts-03",
+      "category": "typescript_web",
+      "reference": "Run npx vitest run --maxWorkers=2 after updating src/features/speech/model/speechText.ts.",
+      "technical_terms": [
+        "vitest",
+        "--maxWorkers=2",
+        "src/features/speech/model/speechText.ts"
+      ],
+      "equivalents": {
+        "--maxWorkers=2": ["max workers 2", "max workers equals 2"],
+        "src/features/speech/model/speechText.ts": ["speechText.ts", "speech text dot ts"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ai-01",
+      "category": "ai_systems",
+      "reference": "Start llama-server with a GGUF Q4_K_M checkpoint and query the SQLite FTS5 index alongside HNSW vectors.",
+      "technical_terms": [
+        "llama-server",
+        "GGUF",
+        "Q4_K_M",
+        "SQLite FTS5",
+        "HNSW"
+      ],
+      "equivalents": {
+        "llama-server": ["llama server"],
+        "Q4_K_M": ["q4 k m", "q4km"],
+        "SQLite FTS5": ["sqlite fts 5", "sequel lite fts5"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ai-02",
+      "category": "ai_systems",
+      "reference": "Combine BM25 lexical scores with cosine similarity before running Reciprocal Rank Fusion over top 40 chunks.",
+      "technical_terms": [
+        "BM25",
+        "cosine similarity",
+        "Reciprocal Rank Fusion"
+      ],
+      "equivalents": {
+        "BM25": ["bm 25", "b m 25"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ai-03",
+      "category": "ai_systems",
+      "reference": "Synthesize 24 kHz PCM clips with Kokoro-82M while Whisper base.en decodes 16 kHz microphone input over Tauri IPC.",
+      "technical_terms": [
+        "24 kHz",
+        "Kokoro-82M",
+        "Whisper base.en",
+        "16 kHz",
+        "Tauri IPC"
+      ],
+      "equivalents": {
+        "Kokoro-82M": ["kokoro 82m", "kokoro 82 m"],
+        "Whisper base.en": ["whisper base en", "whisper base dot en"],
+        "Tauri IPC": ["tauri i p c"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ver-01",
+      "category": "versions_flags",
+      "reference": "Tag release v1.0.0 and build the desktop binary with --no-bundle and --locked enabled.",
+      "technical_terms": [
+        "v1.0.0",
+        "--no-bundle",
+        "--locked"
+      ],
+      "equivalents": {
+        "v1.0.0": ["v 1.0.0", "version 1.0.0", "v one point zero point zero"],
+        "--no-bundle": ["no bundle", "dash dash no bundle"],
+        "--locked": ["locked", "dash dash locked"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ver-02",
+      "category": "versions_flags",
+      "reference": "Upgrade migration schema to v2.11.0 and pass --test-threads=2 with RUST_MIN_STACK=16777216.",
+      "technical_terms": [
+        "v2.11.0",
+        "--test-threads=2",
+        "RUST_MIN_STACK=16777216"
+      ],
+      "equivalents": {
+        "v2.11.0": ["version 2.11.0", "v 2.11.0"],
+        "--test-threads=2": ["test threads 2", "test threads equals 2"],
+        "RUST_MIN_STACK=16777216": ["rust min stack 16777216"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-ver-03",
+      "category": "versions_flags",
+      "reference": "Pin Python 3.12.4 and Node.js v22.14.0 in the workflow file with --frozen-lockfile.",
+      "technical_terms": [
+        "Python 3.12.4",
+        "Node.js",
+        "v22.14.0",
+        "--frozen-lockfile"
+      ],
+      "equivalents": {
+        "Node.js": ["node js", "nodejs"],
+        "--frozen-lockfile": ["frozen lockfile"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-path-01",
+      "category": "cli_paths",
+      "reference": "Inspect crates/lattice-core/src/domain/sourcing/canonical.rs for RFC 3986 URL normalization.",
+      "technical_terms": [
+        "crates/lattice-core/src/domain/sourcing/canonical.rs",
+        "RFC 3986"
+      ],
+      "equivalents": {
+        "crates/lattice-core/src/domain/sourcing/canonical.rs": ["canonical.rs", "canonical dot rs"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-path-02",
+      "category": "cli_paths",
+      "reference": "Reload /etc/nginx/nginx.conf after checking port 8443 with curl --fail-with-body.",
+      "technical_terms": [
+        "/etc/nginx/nginx.conf",
+        "8443",
+        "--fail-with-body"
+      ],
+      "equivalents": {
+        "/etc/nginx/nginx.conf": ["etc nginx nginx conf", "nginx.conf"],
+        "--fail-with-body": ["fail with body"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-path-03",
+      "category": "cli_paths",
+      "reference": "Export SQLITE_DB_PATH to ~/.local/share/lattice/index.db and run PRAGMA wal_checkpoint(TRUNCATE).",
+      "technical_terms": [
+        "SQLITE_DB_PATH",
+        "~/.local/share/lattice/index.db",
+        "PRAGMA wal_checkpoint(TRUNCATE)"
+      ],
+      "equivalents": {
+        "SQLITE_DB_PATH": ["sqlite db path"],
+        "PRAGMA wal_checkpoint(TRUNCATE)": ["pragma wal checkpoint truncate"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-num-01",
+      "category": "medical_financial",
+      "reference": "The patient recorded an HbA1c of 6.4%, blood pressure 120/80 mmHg, and fasting LDL of 94 mg/dL.",
+      "technical_terms": [
+        "HbA1c",
+        "6.4%",
+        "120/80 mmHg",
+        "94 mg/dL"
+      ],
+      "equivalents": {
+        "HbA1c": ["hb a1c", "hemoglobin a1c"],
+        "6.4%": ["6.4 percent"],
+        "120/80 mmHg": ["120 over 80 mmhg", "120 80 mmhg"],
+        "94 mg/dL": ["94 mg per dl", "94 milligrams per deciliter"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-num-02",
+      "category": "medical_financial",
+      "reference": "Disburse $4,680.83 from account #4092 at 3.75% APR with a $25.00 wire fee.",
+      "technical_terms": [
+        "$4,680.83",
+        "3.75% APR",
+        "$25.00"
+      ],
+      "equivalents": {
+        "$4,680.83": ["4680.83", "4,680.83 dollars"],
+        "3.75% APR": ["3.75 percent apr"],
+        "$25.00": ["25 dollars", "$25"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    },
+    {
+      "id": "stt-num-03",
+      "category": "medical_financial",
+      "reference": "Measure 0.025 mol/L buffer at pH 7.42 and verify p99 inference latency stays under 14.2 ms.",
+      "technical_terms": [
+        "0.025 mol/L",
+        "pH 7.42",
+        "p99",
+        "14.2 ms"
+      ],
+      "equivalents": {
+        "0.025 mol/L": ["0.025 moles per liter"],
+        "pH 7.42": ["ph 7.42"],
+        "14.2 ms": ["14.2 milliseconds"]
+      },
+      "max_wer": 0.15,
+      "min_term_recall": 0.85
+    }
+  ],
+  "tts_chunking_cases": [
+    {
+      "id": "tts-dec-01",
+      "category": "decimals_versions",
+      "markdown": "Pi is approximately 3.14159, while the threshold stays at 0.05 across every run. Latency remained 2.45 ms on average.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "3.14159",
+        "0.05",
+        "2.45 ms"
+      ],
+      "protected_tokens": [
+        "3.14159",
+        "0.05",
+        "2.45"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-dec-02",
+      "category": "decimals_versions",
+      "markdown": "Upgrade the runtime from v1.0.0 to v2.11.0 before enabling Rust 1.84.1 optimizations. All regression checks passed at 99.95% accuracy.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "v1.0.0",
+        "v2.11.0",
+        "Rust 1.84.1",
+        "99.95%"
+      ],
+      "protected_tokens": [
+        "v1.0.0",
+        "v2.11.0",
+        "1.84.1",
+        "99.95%"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-dec-03",
+      "category": "decimals_versions",
+      "markdown": "Budget items cost $5.50 and $10.25 per seat, which saves $4.75 monthly. Check Fig. 2 for the breakdown.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "$5.50",
+        "$10.25",
+        "$4.75",
+        "Fig. 2"
+      ],
+      "protected_tokens": [
+        "$5.50",
+        "$10.25",
+        "$4.75",
+        "Fig. 2"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-abbr-01",
+      "category": "abbreviations",
+      "markdown": "Dr. Smith and Prof. Lin reviewed the results with Ms. Chen yesterday. Their note confirmed the dosage schedule.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Dr. Smith",
+        "Prof. Lin",
+        "Ms. Chen",
+        "confirmed the dosage schedule"
+      ],
+      "protected_tokens": [
+        "Dr. Smith",
+        "Prof. Lin",
+        "Ms. Chen"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-abbr-02",
+      "category": "abbreviations",
+      "markdown": "Cache immutable assets, e.g. compiled shaders, i.e. binaries that never mutate at runtime. Compare latency vs. throughput under load.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "e.g. compiled shaders",
+        "i.e. binaries",
+        "vs. throughput"
+      ],
+      "protected_tokens": [
+        "e.g. compiled",
+        "i.e. binaries",
+        "vs. throughput"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-abbr-03",
+      "category": "abbreviations",
+      "markdown": "The U.S. regulatory filing cites J. R. R. Tolkien as a mock author, approx. 40 pages long. See cf. section four for details.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "U.S. regulatory",
+        "J. R. R. Tolkien",
+        "approx. 40 pages",
+        "cf. section four"
+      ],
+      "protected_tokens": [
+        "U.S. regulatory",
+        "J. R. R. Tolkien",
+        "approx. 40",
+        "cf. section"
+      ],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-code-01",
+      "category": "code_blocks",
+      "markdown": "First initialize the connection pool:\n\n```rust\nlet pool = Pool::connect(url).await?;\n```\n\nThen execute the read transaction.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "First initialize the connection pool:",
+        "Then execute the read transaction."
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "```",
+        "Pool::connect",
+        ".await?"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-code-02",
+      "category": "code_blocks",
+      "markdown": "Use `fetch` for simple requests, not `items.map((x) => x.id)` inside hot loops.\n\n~~~python\nfor i in range(10):\n    print(i)\n~~~\n\nThat keeps allocations low.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Use fetch for simple requests",
+        "That keeps allocations low."
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "~~~",
+        "items.map",
+        "print(i)",
+        "`"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-code-03",
+      "category": "code_blocks",
+      "markdown": "```ts\nexport const answer = 42;\n```",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "```",
+        "export const"
+      ],
+      "expect_empty": true
+    },
+    {
+      "id": "tts-cite-01",
+      "category": "citations_links",
+      "markdown": "Spaced repetition improves long-term retention [s1], especially when paired with active recall [s2][s3]. See the summary [1, 2] for protocol details.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Spaced repetition improves long-term retention",
+        "active recall",
+        "See the summary"
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "[s1]",
+        "[s2]",
+        "[s3]",
+        "[1, 2]"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-cite-02",
+      "category": "citations_links",
+      "markdown": "Read [the HTTP specification](https://specs.httpkit.example/rfc/9110) before setting retry headers. Extra notes live at https://docs.httpkit.example/retries and <https://archive.example/copy>.[^1]\n\n[^1]: Archived snapshot note.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Read the HTTP specification before setting retry headers.",
+        "Extra notes live at"
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "https://specs.httpkit.example",
+        "https://docs.httpkit.example",
+        "https://archive.example",
+        "[^1]",
+        "Archived snapshot note"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-list-01",
+      "category": "lists_tables",
+      "markdown": "## Deployment Checklist\n\n- Verify database backups\n- Rotate session keys\n- [x] Confirm health probes pass",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Deployment Checklist",
+        "Verify database backups",
+        "Rotate session keys",
+        "Confirm health probes pass"
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "##",
+        "- [x]"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-list-02",
+      "category": "lists_tables",
+      "markdown": "1. Load the quantized weights.\n2. Warm up the phoneme cache.\n3. Stream audio chunks to the player.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Load the quantized weights.",
+        "Warm up the phoneme cache.",
+        "Stream audio chunks to the player."
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "1.",
+        "2.",
+        "3."
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-list-03",
+      "category": "lists_tables",
+      "markdown": "| Engine | Sample Rate |\n|---|---|\n| Kokoro | 24 kHz |\n| Whisper | 16 kHz |\n\nBoth models run locally.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Engine, Sample Rate.",
+        "Kokoro, 24 kHz.",
+        "Whisper, 16 kHz.",
+        "Both models run locally."
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [
+        "|---|---|",
+        "| Kokoro |"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-fmt-01",
+      "category": "markdown_formatting",
+      "markdown": "**Important:** prefer *incremental* indexing over ~~full rebuilds~~.\n\n> Retrieval beats rereading in controlled trials.\n\n![architecture](diagram.png) The curve follows $e^{-t}$ while tickets cost $5 and $10.\n\n$$\\int_0^1 x^2 dx$$",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Important: prefer incremental indexing over full rebuilds.",
+        "Retrieval beats rereading in controlled trials.",
+        "tickets cost $5 and $10."
+      ],
+      "protected_tokens": [
+        "$5",
+        "$10"
+      ],
+      "forbidden_in_chunks": [
+        "**",
+        "~~",
+        "![architecture]",
+        "diagram.png",
+        "$$"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-long-01",
+      "category": "long_sentences",
+      "markdown": "When indexing large repositories on a laptop, streaming files in small deterministic batches keeps peak memory flat — avoiding sudden allocator spikes — while incremental content stamps skip unchanged directories, and cooperative task yielding keeps the desktop interface responsive even during initial workspace ingestion.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "When indexing large repositories",
+        "avoiding sudden allocator spikes",
+        "unchanged directories",
+        "during initial workspace ingestion."
+      ],
+      "protected_tokens": [],
+      "forbidden_in_chunks": [],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-mix-01",
+      "category": "mixed_technical",
+      "markdown": "### Release Notes for v2.11.0\n\nDr. Patel reported a 3.14x speedup on batch queries [s1], e.g. hybrid retrieval with `BM25`.\n\n```sql\nPRAGMA wal_autocheckpoint = 1000;\n```\n\n- Check [the migration guide](https://docs.lattice.example/migrate) before upgrading.\n- Keep backup snapshots for 14 days [s2].",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "Release Notes for v2.11.0.",
+        "Dr. Patel reported a 3.14x speedup on batch queries",
+        "e.g. hybrid retrieval with BM25.",
+        "Check the migration guide before upgrading.",
+        "Keep backup snapshots for 14 days."
+      ],
+      "protected_tokens": [
+        "v2.11.0",
+        "Dr. Patel",
+        "3.14x",
+        "e.g. hybrid"
+      ],
+      "forbidden_in_chunks": [
+        "###",
+        "[s1]",
+        "[s2]",
+        "```",
+        "PRAGMA wal_autocheckpoint",
+        "https://docs.lattice.example"
+      ],
+      "expect_empty": false
+    },
+    {
+      "id": "tts-mix-02",
+      "category": "mixed_technical",
+      "markdown": "In the U.S. clinical benchmark, Prof. Rao compared `cosine` vs. dot-product scoring — achieving 98.6% recall at v3.2.1 [s4].\n\nDetails appear in [Appendix B](https://papers.example/appendix-b) with etc. references omitted.",
+      "max_chunk_chars": 300,
+      "expected_prose_phrases": [
+        "U.S. clinical benchmark",
+        "Prof. Rao compared cosine vs. dot-product scoring",
+        "98.6% recall at v3.2.1.",
+        "Details appear in Appendix B"
+      ],
+      "protected_tokens": [
+        "U.S. clinical",
+        "Prof. Rao",
+        "vs. dot-product",
+        "98.6%",
+        "v3.2.1"
+      ],
+      "forbidden_in_chunks": [
+        "[s4]",
+        "https://papers.example/appendix-b",
+        "`cosine`"
+      ],
+      "expect_empty": false
+    }
+  ]
+}

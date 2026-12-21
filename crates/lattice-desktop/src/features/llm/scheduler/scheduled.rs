@@ -270,6 +270,10 @@ impl LLMPort for ScheduledLlm {
         self.inner.supports_native_thinking()
     }
 
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        self.inner.supports_interleaved_tool_thinking()
+    }
+
     fn vision(&self) -> Option<VisionGeometry> {
         self.inner.vision()
     }

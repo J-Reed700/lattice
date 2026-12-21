@@ -120,9 +120,11 @@ impl ExternalLookup<'_> {
             lattice_core::application::contracts::web::FetchUrlContentOutput,
         >(data)
         .map_err(|error| format!("the fetched page could not be parsed: {error}"))?;
-        // Extraction can succeed on a page that is all navigation, a cookie
-        // wall or a video player. The snippet says as much in less space.
-        if output.content.trim().len() < MIN_USEFUL_PAGE_CHARS {
+        // Extraction can succeed on a page that is all navigation, an empty JS
+        // shell, or a video player. Only discard pages too short to carry real
+        // body text; concise technical docs above `MIN_EXTRACTED_PAGE_CHARS`
+        // stay intact so facts past the search snippet are not dropped.
+        if output.content.trim().len() < MIN_EXTRACTED_PAGE_CHARS {
             return Err("the page had no readable article text".to_string());
         }
         Ok(output)
