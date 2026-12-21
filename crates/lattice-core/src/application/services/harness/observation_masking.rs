@@ -1,20 +1,25 @@
-//! KV-cache-safe discrete-watermark observation masking and oldest-first
-//! emergency result & reasoning shedding.
+//! KV-cache-safe discrete-watermark observation masking and newest-first
+//! emergency result shedding (with Stage 2 reasoning reclamation).
 //!
 //! Mutating a different set of historical tool results on every round busts
 //! prefix KV caches from the earliest modified message onward. Instead,
 //! [`ObservationMasker`] advances a monotonic watermark in discrete pinned
-//! batches, masking aged [`CompletionInput::ToolResult`] payloads beyond the
-//! newest `keep_recent_rounds` rounds into deterministic 1-line stubs while
-//! leaving everything at or before the watermark byte-identical across
-//! subsequent rounds.
+//! batches once condensation's per-turn budget is exhausted, masking aged
+//! [`CompletionInput::ToolResult`] payloads beyond the newest
+//! `keep_recent_rounds` rounds into deterministic 1-line stubs while leaving
+//! everything at or before the watermark byte-identical across subsequent
+//! rounds.
 //!
-//! Emergency overflow shedding ([`shed_oldest_results`]) operates in two
-//! oldest-first stages so the window-fit guarantee holds even when in-turn
-//! `reasoning_content` is preserved across tool rounds:
-//! 1. Shed oldest oversized `ToolResult` payloads into [`SHED_RESULT_PLACEHOLDER`].
-//! 2. If still over budget, strip `"reasoning_content"` / `"reasoning"` fields
-//!    from older `CompletionInput::Native` assistant messages (oldest-first).
+//! Emergency overflow shedding ([`shed_newest_results`]) operates in two stages
+//! so the window-fit guarantee holds even when in-turn `reasoning_content` is
+//! preserved across tool rounds:
+//! 1. Shed **newest** oversized `ToolResult` payloads first into
+//!    [`SHED_RESULT_PLACEHOLDER`], preserving the warm KV-cache prefix and the
+//!    earliest, most-cited evidence.
+//! 2. If still over budget after shedding tool results, strip
+//!    `"reasoning_content"` / `"reasoning"` fields from **older**
+//!    `CompletionInput::Native` assistant replay items first (excluding the
+//!    newest `Native` message unless stripping it is required to fit).
 
 use crate::application::ports::llm_port::CompletionInput;
 use serde_json::Value;
@@ -72,12 +77,12 @@ pub struct MaskBatchOutcome {
     pub new_watermark: usize,
 }
 
-/// Summary of one emergency shedding pass ([`shed_oldest_results`]).
+/// Summary of one emergency shedding pass ([`shed_newest_results`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShedOutcome {
     /// Call IDs of `ToolResult` items replaced with [`SHED_RESULT_PLACEHOLDER`].
     pub shed_result_ids: HashSet<String>,
-    /// Number of older `Native` assistant messages whose reasoning trace was
+    /// Number of `Native` assistant messages whose reasoning trace was
     /// stripped in Stage 2 when tool-result shedding alone was not enough.
     pub stripped_reasoning_messages: usize,
     /// Approximate characters reclaimed across both stages.
@@ -212,17 +217,19 @@ impl ObservationMasker {
     }
 }
 
-/// Emergency oldest-first overflow shedding after `loop_start`:
+/// Emergency newest-first overflow shedding after `loop_start`:
 ///
-/// - **Stage 1**: replaces the oldest oversized `ToolResult` payloads with
-///   [`SHED_RESULT_PLACEHOLDER`] until at least `excess` characters are freed,
-///   preserving the newest (most relevant) results.
+/// - **Stage 1**: replaces the **newest** oversized `ToolResult` payloads
+///   first with [`SHED_RESULT_PLACEHOLDER`] until at least `excess` characters
+///   are freed, preserving the warm KV-cache prefix and the earliest, most-
+///   cited evidence.
 /// - **Stage 2**: if Stage 1 could not reclaim `excess` characters (for example
 ///   when preserved in-turn `reasoning_content` occupies the window), strips
-///   `"reasoning_content"` / `"reasoning"` fields from older
-///   `CompletionInput::Native` assistant replay messages (oldest-first) until
-///   `excess` is satisfied.
-pub fn shed_oldest_results(
+///   `"reasoning_content"` / `"reasoning"` fields from **older**
+///   `CompletionInput::Native` assistant replay messages first (excluding the
+///   newest `Native` item), falling back to the newest `Native` item only if
+///   the prompt still exceeds `excess`.
+pub fn shed_newest_results(
     input: &mut [CompletionInput],
     loop_start: usize,
     excess: usize,
@@ -230,8 +237,9 @@ pub fn shed_oldest_results(
     let note_chars = SHED_RESULT_PLACEHOLDER.chars().count();
     let mut outcome = ShedOutcome::default();
 
-    // Stage 1: shed oldest ToolResult payloads first.
-    for item in input.iter_mut().skip(loop_start) {
+    // Stage 1: shed newest ToolResult payloads first to preserve the warm
+    // prefix cache and the earliest-cited evidence.
+    for item in input.iter_mut().skip(loop_start).rev() {
         if !outcome.shed_result_ids.is_empty() && outcome.chars_freed >= excess {
             break;
         }
@@ -246,13 +254,38 @@ pub fn shed_oldest_results(
     }
 
     // Stage 2: if still short of `excess` (or nothing was shed yet), reclaim
-    // preserved in-turn reasoning fields from older Native replay items.
+    // preserved in-turn reasoning fields from older Native replay items first,
+    // keeping the newest Native item intact unless stripping it is needed.
     if outcome.is_empty() || outcome.chars_freed < excess {
-        for item in input.iter_mut().skip(loop_start) {
+        let native_indices: Vec<usize> = input
+            .iter()
+            .enumerate()
+            .skip(loop_start)
+            .filter_map(|(idx, item)| matches!(item, CompletionInput::Native { .. }).then_some(idx))
+            .collect();
+        let (last_native, older_natives) = match native_indices.split_last() {
+            Some((&last, older)) => (Some(last), older),
+            None => (None, &[][..]),
+        };
+
+        for &idx in older_natives {
             if !outcome.is_empty() && outcome.chars_freed >= excess {
                 break;
             }
-            if let CompletionInput::Native { value } = item {
+            if let Some(CompletionInput::Native { value }) = input.get_mut(idx) {
+                let freed = strip_native_reasoning_fields(value);
+                if freed > 0 {
+                    outcome.chars_freed = outcome.chars_freed.saturating_add(freed);
+                    outcome.stripped_reasoning_messages =
+                        outcome.stripped_reasoning_messages.saturating_add(1);
+                }
+            }
+        }
+
+        if (outcome.is_empty() || outcome.chars_freed < excess) && last_native.is_some() {
+            if let Some(CompletionInput::Native { value }) =
+                last_native.and_then(|idx| input.get_mut(idx))
+            {
                 let freed = strip_native_reasoning_fields(value);
                 if freed > 0 {
                     outcome.chars_freed = outcome.chars_freed.saturating_add(freed);
@@ -570,33 +603,33 @@ mod tests {
     }
 
     #[test]
-    fn shed_oldest_results_drops_oldest_first_and_preserves_newest() {
+    fn shed_newest_results_drops_newest_first_and_preserves_prefix() {
         let mut input = vec![
             user("question"),
             result("oldest", "a".repeat(2_000)),
             result("middle", "b".repeat(2_000)),
             result("newest", "c".repeat(2_000)),
         ];
-        let first_shed = shed_oldest_results(&mut input, 1, 100);
+        let first_shed = shed_newest_results(&mut input, 1, 100);
         assert_eq!(
             first_shed.shed_result_ids,
-            HashSet::from(["oldest".to_owned()])
+            HashSet::from(["newest".to_owned()])
         );
         assert_eq!(first_shed.stripped_reasoning_messages, 0);
-        if let Some(CompletionInput::ToolResult { output, .. }) = input.get(3) {
-            assert_eq!(output.len(), 2_000, "newest result must survive");
+        if let Some(CompletionInput::ToolResult { output, .. }) = input.get(1) {
+            assert_eq!(output.len(), 2_000, "oldest prefix result must survive");
         }
 
-        let second_shed = shed_oldest_results(&mut input, 1, 100_000);
+        let second_shed = shed_newest_results(&mut input, 1, 100_000);
         assert_eq!(
             second_shed.shed_result_ids,
-            HashSet::from(["middle".to_owned(), "newest".to_owned()])
+            HashSet::from(["middle".to_owned(), "oldest".to_owned()])
         );
-        assert!(shed_oldest_results(&mut input, 1, 100).is_empty());
+        assert!(shed_newest_results(&mut input, 1, 100).is_empty());
     }
 
     #[test]
-    fn stage_two_reclaims_oldest_native_reasoning_when_results_alone_cannot_fit() {
+    fn stage_two_reclaims_older_native_reasoning_first_before_newest() {
         let mut input = vec![
             user("question"),
             CompletionInput::Native {
@@ -619,9 +652,9 @@ mod tests {
             result("c2", "short".into()),
         ];
 
-        // Stage 1 cannot shed the short results; Stage 2 strips the oldest
+        // Stage 1 cannot shed the short results; Stage 2 strips the older
         // Native message's `reasoning_content` while keeping the newest intact.
-        let first = shed_oldest_results(&mut input, 1, 2_000);
+        let first = shed_newest_results(&mut input, 1, 2_000);
         assert!(first.shed_result_ids.is_empty());
         assert_eq!(first.stripped_reasoning_messages, 1);
         assert_eq!(first.chars_freed, 3_000);
@@ -634,15 +667,15 @@ mod tests {
             Some(CompletionInput::Native { value }) if value.get("reasoning").is_some()
         ));
 
-        // A second pass reclaims the remaining reasoning field.
-        let second = shed_oldest_results(&mut input, 1, 2_000);
+        // A second pass reclaims the remaining newest reasoning field as last resort.
+        let second = shed_newest_results(&mut input, 1, 2_000);
         assert_eq!(second.stripped_reasoning_messages, 1);
         assert!(matches!(
             input.get(3),
             Some(CompletionInput::Native { value }) if value.get("reasoning").is_none()
         ));
         // Nothing left to shed -> empty outcome guarantees termination.
-        assert!(shed_oldest_results(&mut input, 1, 2_000).is_empty());
+        assert!(shed_newest_results(&mut input, 1, 2_000).is_empty());
     }
 
     #[test]

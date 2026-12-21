@@ -446,12 +446,8 @@ pub(super) async fn plan_request(
     let tool_prep_start = Instant::now();
     let tools = select_tools(container, turn, flags, tool_preferences, prompt);
     metrics.tool_prep_ms = elapsed_ms(tool_prep_start);
-    // Keep the system prompt fixed at token 0 across turns so the KV prefix
-    // cache never invalidates; communicate per-turn tool guidance inside the
-    // final user message instead.
-    let system_policy = turn.system_prompt.as_str();
-    let plain_system_prompt = turn.prompt_settings.system_prompt.as_str();
-    let per_turn_guidance = per_turn_tool_guidance(&tools, prompt.has_grounded_context);
+    let system_policy = with_tool_guidance(&turn.system_prompt, &tools);
+    let plain_system_prompt = with_tool_guidance(&turn.prompt_settings.system_prompt, &tools);
 
     // Enabled memory must account for unprocessed history before generation,
     // including conversations that have no extracted ledger yet.
@@ -476,23 +472,16 @@ pub(super) async fn plan_request(
         .message
         .as_ref()
         .filter(|message| message.items() > 0);
-    let with_guidance = |base: String| -> String {
-        if per_turn_guidance.is_empty() {
-            base
-        } else {
-            format!("{base}\n{per_turn_guidance}")
-        }
-    };
-    let bare_message = inline_message.map(|message| with_guidance(message.render(0)));
-    let fallback_message = with_guidance(prompt.enhanced_message.clone());
-    let render_kept = |keep: usize| {
-        inline_message.map_or_else(String::new, |message| with_guidance(message.render(keep)))
-    };
+    let bare_message = inline_message.map(|message| message.render(0));
+    let render_kept =
+        |keep: usize| inline_message.map_or_else(String::new, |message| message.render(keep));
     let inline_evidence = inline_message.map(|message| InlineEvidence {
         items: message.items(),
         render: &render_kept,
     });
-    let current_input = bare_message.as_deref().unwrap_or(fallback_message.as_str());
+    let current_input = bare_message
+        .as_deref()
+        .unwrap_or(prompt.enhanced_message.as_str());
     let memory_turn = memory_context::prepare_memory_turn(
         || async {
             let memory_turn = memory_context::build_memory_plan_for_query(
@@ -501,7 +490,7 @@ pub(super) async fn plan_request(
                 &turn.llm,
                 &turn.conv_id,
                 memory_context::TurnPrompt {
-                    system_policy,
+                    system_policy: &system_policy,
                     current_input,
                     inline_evidence,
                     // The attached pictures ride with every round as the
@@ -583,12 +572,12 @@ pub(super) async fn plan_request(
             // The date leads the final message here too, never the system
             // prompt: that would change the head of the request every day.
             input: lattice_core::application::services::completion_input::from_context(
-                plain_system_prompt,
+                &plain_system_prompt,
                 &turn.context,
                 &format!(
                     "{}\n\n{}",
                     render::render_date_line(today),
-                    fallback_message
+                    prompt.enhanced_message
                 ),
             ),
             tools,
@@ -660,14 +649,7 @@ const SAVED_KNOWLEDGE_GUIDANCE: &str =
     "\nUse search_saved_knowledge only for something from before \
     that is not already in front of you.";
 
-/// Guidance injected into the final user message when retrieval already
-/// supplied grounded passages, keeping the system prompt and tool schemas
-/// invariant at token 0.
-const GROUNDED_TOOL_GUIDANCE: &str =
-    "\nRelevant excerpts are already included above; answer from them when sufficient and call search tools only for missing details.";
-
-/// What the tools a turn offers need said about them, placed in the final user
-/// message so token 0 (the system prompt) never shifts across turns.
+/// What the tools a turn offers need said about them, for the system prompt.
 fn tool_guidance(tools: &[ToolDefinition]) -> String {
     let offers = |name: &str| tools.iter().any(|tool| tool.name == name);
     let mut guidance = String::new();
@@ -680,18 +662,8 @@ fn tool_guidance(tools: &[ToolDefinition]) -> String {
     guidance
 }
 
-/// Per-turn tool guidance appended to the final user message rather than the
-/// system prompt, preserving prefix KV-cache stability across turns.
-fn per_turn_tool_guidance(tools: &[ToolDefinition], has_grounded_context: bool) -> String {
-    let mut guidance = tool_guidance(tools);
-    if has_grounded_context && !tools.is_empty() {
-        guidance.push_str(GROUNDED_TOOL_GUIDANCE);
-    }
-    guidance
-}
-
 /// The turn's standing instructions, with the guidance for the tools it offers.
-#[cfg(test)]
+/// Charged with the tool schemas by `grounded_tool_tokens`.
 pub(super) fn with_tool_guidance(system_prompt: &str, tools: &[ToolDefinition]) -> String {
     format!("{system_prompt}{}", tool_guidance(tools))
 }
@@ -773,12 +745,33 @@ pub(super) fn offered_tools(
     let enabled_custom_names: HashSet<&str> = offerable_custom_tools(custom_tools)
         .map(|tool| tool.name.as_str())
         .collect();
+    let grounded_policy = GroundedToolPolicy {
+        can_open_pages: grounding.can_open_pages,
+        allow_web_search: flags.force_web_search || flags.deep_research_mode,
+        allow_wiki_search: flags.force_wiki_search || flags.deep_research_mode,
+    };
+    let grounded_tools: Vec<_> = tool_definitions
+        .iter()
+        .filter(|tool| {
+            kept_with_grounded_context(
+                &tool.name,
+                grounded_policy,
+                enabled_custom_names.contains(tool.name.as_str()),
+            )
+        })
+        .cloned()
+        .collect();
+    let selected_tools = if grounding.has_grounded_context && !forces_tools(tool_preferences) {
+        &grounded_tools
+    } else {
+        &tool_definitions
+    };
     // A closed-book turn loses every external tool (`semantic_search` would
     // reopen the vault) but keeps read-only access to its own transcript, which
     // is task context, not an external source. Gated on `supports_tools`: a model
     // without tool calling must not be handed a schema.
     let mut turn_tools =
-        history_tools::tools_for_turn(&tool_definitions, flags.closed_book, supports_tools);
+        history_tools::tools_for_turn(selected_tools, flags.closed_book, supports_tools);
     // An Explorer turn searches the library only when the user turns it on
     // (`triage_turn_with_scope`); reading a document the message names stays open.
     if source.is_some_and(|source| !source.policy().offers_library_tools) && !flags.force_kb_search

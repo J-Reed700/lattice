@@ -3,67 +3,28 @@
 //! A repeat is judged by what came back (`result_fingerprint`), not only by
 //! what was asked: a page asked for again without an offset carries on from
 //! the first part not yet shown, so the same call brings new text and is still
-//! progress. Consecutive all-error rounds and consecutive all-empty search
-//! rounds are tracked separately with distinct stop reasons and steering hints.
+//! progress. Novel calls (different queries, patterns, or paths) are never
+//! cut off even when they return empty results or errors.
 
 use super::call_labels::canonical_tool_name;
 use lattice_core::application::ports::llm_port::CompletionInput;
+#[cfg(test)]
+pub(super) use lattice_core::application::services::harness::loop_guard::SAME_RESULT_LIMIT;
+use lattice_core::application::services::harness::loop_guard::{
+    fingerprint_output, LoopGuard, ObservedCall,
+};
 pub(super) use lattice_core::application::services::harness::loop_guard::{
-    fingerprint_output, LoopAction, LoopGuard, LoopStopReason, ObservedCall, ToolOutcome,
-    SAME_RESULT_LIMIT,
+    LoopAction, LoopStopReason,
 };
 use serde_json::Value;
+use std::collections::HashSet;
 
-/// One executed tool call and its adapter-classified outcome for
-/// [`StagnationGuard`].
+/// One executed tool call observed for [`StagnationGuard`].
 #[derive(Debug, Clone)]
 pub(super) struct RoundCallObservation {
     pub(super) id: String,
     pub(super) tool: String,
     pub(super) arguments: Value,
-    pub(super) outcome: ToolOutcome,
-    pub(super) is_search: bool,
-}
-
-/// Whether `tool` is a search/discovery tool whose consecutive zero-hit rounds
-/// should be tracked by [`LoopGuard`].
-pub(super) fn is_search_like_tool(tool: &str) -> bool {
-    matches!(
-        canonical_tool_name(tool),
-        "web_search"
-            | "find_sources"
-            | "wiki_search"
-            | "semantic_search"
-            | "search_files"
-            | "find_files"
-            | "search_folder"
-            | "search_conversation_history"
-            | "search_saved_knowledge"
-    )
-}
-
-/// Heuristic classifier for whether a successful search tool result carries no
-/// matches / zero results (kept in the desktop adapter so `lattice-core` stays
-/// free of tool names and English result phrases).
-pub(super) fn is_empty_search_output(tool: &str, output: &str) -> bool {
-    if !is_search_like_tool(tool) {
-        return false;
-    }
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("no results")
-        || lower.starts_with("no matches")
-        || lower.starts_with("no files found")
-        || lower.starts_with("no documents found")
-        || lower.starts_with("nothing found")
-        || lower.starts_with("0 results")
-        || lower.starts_with("0 matches")
-        || lower.contains("\n0 results")
-        || lower.starts_with("found 0 ")
-        || lower.contains("\nfound 0 ")
 }
 
 /// Thin wrapper around [`LoopGuard`] that canonicalizes provider tool-name
@@ -108,11 +69,10 @@ impl StagnationGuard {
                     None
                 };
                 ObservedCall {
+                    result_id: call.id.as_str(),
                     tool: canonical_tool_name(&call.tool),
                     arguments: &call.arguments,
                     result_fingerprint,
-                    outcome: call.outcome,
-                    is_search: call.is_search,
                 }
             })
             .collect();
@@ -121,16 +81,16 @@ impl StagnationGuard {
 
     /// Notify the guard that earlier tool results were condensed into research
     /// notes: clears repeat fingerprints so recovering omitted detail never
-    /// counts as a repeat, while keeping error/empty streaks intact.
+    /// counts as a repeat.
     pub(super) fn on_condensation(&mut self) {
         self.inner.on_condensation();
     }
 
-    /// Notify the guard that earlier tool results were masked or shed out of
-    /// the prompt: clears repeat fingerprints so re-reading a masked stub
-    /// never counts as a repeat, while keeping error/empty streaks intact.
-    pub(super) fn on_results_masked(&mut self) {
-        self.inner.on_results_masked();
+    /// Notify the guard that specific `masked_ids` were masked or shed out of
+    /// the prompt: forgets ONLY those IDs so unmasked repeat tracking stays
+    /// intact.
+    pub(super) fn on_results_masked(&mut self, masked_ids: &HashSet<String>) {
+        self.inner.on_results_masked(masked_ids);
     }
 }
 
@@ -150,8 +110,6 @@ mod tests {
                         id: id.clone(),
                         tool: (*name).into(),
                         arguments: arguments.clone(),
-                        outcome: ToolOutcome::Progress,
-                        is_search: is_search_like_tool(name),
                     },
                     CompletionInput::ToolResult {
                         id,
@@ -282,26 +240,5 @@ mod tests {
             LoopAction::Continue,
             "a first result"
         );
-    }
-
-    #[test]
-    fn empty_search_output_classifier_recognizes_zero_hit_outputs() {
-        assert!(is_empty_search_output("search_files", "No matches found."));
-        assert!(is_empty_search_output("web_search", "0 results returned"));
-        assert!(is_empty_search_output("find_files", "   "));
-        assert!(is_empty_search_output("search_files", "Found 0 matches."));
-        assert!(is_empty_search_output(
-            "search_files",
-            "Search complete\nFound 0 items."
-        ));
-        assert!(!is_empty_search_output(
-            "search_files",
-            "src/checker.rs:42: log::info!(\"found 0 errors in pass\");"
-        ));
-        assert!(!is_empty_search_output(
-            "search_files",
-            "src/lib.rs:10: fn foo()"
-        ));
-        assert!(!is_empty_search_output("read_file", "No results"));
     }
 }

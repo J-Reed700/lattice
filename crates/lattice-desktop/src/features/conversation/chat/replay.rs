@@ -35,6 +35,12 @@ impl Replay<'_> {
         let Some(aggregate) = self.conv_service.get_conversation(conversation_id).await? else {
             return Ok(());
         };
+        let latest_assistant_id = aggregate
+            .messages()
+            .iter()
+            .rev()
+            .find(|saved| matches!(saved.role, MessageRole::Assistant))
+            .map(|saved| saved.id.as_str());
         let mut replayed: HashMap<String, String> = HashMap::new();
         for saved in aggregate
             .messages()
@@ -46,9 +52,16 @@ impl Replay<'_> {
                 .as_deref()
                 .and_then(|metadata| serde_json::from_str(metadata).ok())
                 .unwrap_or(serde_json::Value::Null);
-            let continuation_summary = TurnWorkSummary::from_metadata(&metadata)
-                .filter(|summary| summary.stop_reason.is_some())
-                .and_then(|summary| summary.render_for_continuation());
+            // Attach the cross-turn tool-work summary ONLY to the latest
+            // assistant message (the turn a user's `"continue"` continues
+            // from), never to older historical assistant messages.
+            let continuation_summary = (latest_assistant_id == Some(saved.id.as_str()))
+                .then(|| {
+                    TurnWorkSummary::from_metadata(&metadata)
+                        .filter(|summary| summary.stop_reason.is_some())
+                        .and_then(|summary| summary.render_for_continuation())
+                })
+                .flatten();
             if ReplyText::stored(&saved.content, &metadata).is_some() {
                 if let Some(summary_block) = continuation_summary {
                     replayed.insert(

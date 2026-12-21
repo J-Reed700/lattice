@@ -8,9 +8,9 @@ use lattice_core::application::ports::llm_port::{
     TEMPLATE_TOKENS_FOR_ANSWER, TEMPLATE_TOKENS_PER_MESSAGE,
 };
 use lattice_core::application::ports::LLMPort;
-pub(super) use lattice_core::application::services::harness::observation_masking::{
-    shed_oldest_results, SHED_RESULT_PLACEHOLDER as SHED_RESULT,
-};
+pub(super) use lattice_core::application::services::harness::observation_masking::shed_newest_results;
+#[cfg(test)]
+pub(super) use lattice_core::application::services::harness::observation_masking::SHED_RESULT_PLACEHOLDER as SHED_RESULT;
 use std::borrow::Cow;
 use tracing::debug;
 
