@@ -73,6 +73,22 @@ describe('TiptapEditor external content synchronization', () => {
     expect(captured.editor!.state.selection.from).toBe(selection);
   });
 
+  it('sends a wikilink click to the latest handler, not the one the editor was built with', async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const view = render(<TiptapEditor value="See [[Bread]]." onChange={vi.fn()} onWikilinkClick={first} />, {
+      wrapper: MemoryRouter,
+    });
+    await waitFor(() => expect(view.container.querySelector('[data-wikilink-decoration], [data-wikilink]')).not.toBeNull());
+    view.rerender(<TiptapEditor value="See [[Bread]]." onChange={vi.fn()} onWikilinkClick={latest} />);
+
+    const target = view.container.querySelector('[data-wikilink-decoration], [data-wikilink]')!;
+    const { view: editorView } = captured.editor!;
+    editorView.someProp('handleClick', (handle) => handle(editorView, 0, { target } as unknown as MouseEvent));
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
+
   it('waits for a replacement editor when content changes after teardown', async () => {
     const onChange = vi.fn();
     const view = render(

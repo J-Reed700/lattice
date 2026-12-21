@@ -52,6 +52,8 @@ interface EntryEditorProps {
   /** A page that was just made: put the caret in its title. */
   autoFocusTitle?: boolean;
   onRenamePage: (title: string) => void;
+  /** Opens another page of this journal. */
+  onOpenPage: (noteId: string) => void;
   selectedEntry: JournalEntrySummary | null;
   selectedEntryMessages: SnapshotMessage[];
   selectedEntryLoading: boolean;
@@ -119,6 +121,7 @@ export function EntryEditor({
   isDefaultPage,
   autoFocusTitle = false,
   onRenamePage,
+  onOpenPage,
   selectedEntry,
   selectedEntryMessages,
   selectedEntryLoading,
@@ -192,17 +195,31 @@ export function EntryEditor({
   const handleCitationLeave = useCallback(() => {
     setHover(null);
   }, []);
+  // The page on screen, so a slow lookup does not act on one the reader left.
+  const shownNoteId = useRef<string | null>(null);
+  useEffect(() => {
+    shownNoteId.current = activeNote?.id ?? null;
+    return () => {
+      shownNoteId.current = null;
+    };
+  }, [activeNote?.id]);
   const handleWikilinkClick = useCallback((rawTitle: string) => {
     const target = rawTitle.split('|')[0]?.split('#')[0]?.trim() ?? '';
-    if (!target) return;
+    if (!target || !activeNote) return;
     const needle = target.toLowerCase();
+    const left = () => shownNoteId.current !== activeNote.id;
 
     void (async () => {
       const notesResult = await api.listWorkspaceNotes();
+      if (left()) return;
       if (notesResult.ok) {
         const matchedNote = notesResult.data.notes.find(
           (note) => note.title.trim().toLowerCase() === needle,
         );
+        if (matchedNote && matchedNote.journalId === activeNote.journalId) {
+          onOpenPage(matchedNote.id);
+          return;
+        }
         if (matchedNote) {
           const params = new URLSearchParams({ noteId: matchedNote.id });
           if (matchedNote.journalId) {
@@ -214,13 +231,14 @@ export function EntryEditor({
       }
 
       const docsResult = await api.listAllDocuments();
+      if (left()) return;
       if (docsResult.ok) {
         const matchedDoc = docsResult.data.find((doc) => {
           const name = doc.fileName.trim().toLowerCase();
           const stem = name.replace(/\.[^.]+$/, '');
           return name === needle || stem === needle;
         });
-        if (matchedDoc && activeNote) {
+        if (matchedDoc) {
           const { source } = fromDocumentMetadata(matchedDoc);
           openReader(`journal:${activeNote.id}`, [source], 0, null, { citing: false });
           return;
@@ -229,7 +247,7 @@ export function EntryEditor({
 
       onNotify('info', `No note or document named “${target}” was found.`);
     })();
-  }, [activeNote, api, navigate, onNotify, openReader]);
+  }, [activeNote, api, navigate, onNotify, onOpenPage, openReader]);
   const openJournalSource = useCallback((clickedSource: SourceWithMetadata, _occurrence?: number | null, chunkId?: string) => {
     if (!activeNote) return;
     const source = noteSources.find((candidate) => candidate.citationId === clickedSource.citationId) ?? clickedSource;

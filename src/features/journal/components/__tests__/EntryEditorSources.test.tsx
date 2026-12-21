@@ -1,26 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { EntryEditor } from '@/features/journal/components/EntryEditor';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
-
+import { ApiProvider } from '@/contexts/ApiContext';
+import { createTestApi } from '@/tests/apiClient';
 
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapEditor: ({
     onCitationClick,
     onCitationHover,
     onCitationLeave,
+    onWikilinkClick,
     ariaLabel,
   }: {
     onCitationClick?: (number: number, occurrence: number) => void;
     onCitationHover?: (number: number, occurrence: number, rect: DOMRect) => void;
     onCitationLeave?: () => void;
+    onWikilinkClick?: (title: string) => void;
     ariaLabel?: string;
   }) => (
     <>
       <div role="textbox" aria-label={ariaLabel} />
+      <button type="button" onClick={() => onWikilinkClick?.('Bread')}>Wikilink</button>
       <button
         type="button"
         onClick={() => onCitationClick?.(2, 0)}
@@ -101,10 +105,11 @@ function renderEditor(
     | Partial<React.ComponentProps<typeof EntryEditor>>
     | NonNullable<React.ComponentProps<typeof EntryEditor>['activeNote']>['citations'] = {},
   citations = Array.isArray(overridesOrCitations) ? overridesOrCitations : defaultCitations(sources),
+  api = createTestApi({}),
 ) {
   const overrides = Array.isArray(overridesOrCitations) ? {} : overridesOrCitations;
   return render(
-    <MemoryRouter>
+    <ApiProvider client={api}><MemoryRouter>
       <TooltipProvider>
         <EntryEditor
           activeNote={{
@@ -116,14 +121,14 @@ function renderEditor(
           isLoadingNote={false} loadError={null} saveError={null} hasPendingChanges={false} isSaving={false}
           onSaveNow={vi.fn()} onUpdateNoteContent={vi.fn()} onAddHighlight={vi.fn()} onRemoveHighlight={vi.fn()}
           pinnedHighlightIds={new Set()} onTogglePinnedHighlight={vi.fn()} journalName="Journal" pageTitle="Research"
-          isDefaultPage={false} onRenamePage={vi.fn()} selectedEntry={null} selectedEntryMessages={[]}
+          isDefaultPage={false} onRenamePage={vi.fn()} onOpenPage={vi.fn()} selectedEntry={null} selectedEntryMessages={[]}
           selectedEntryLoading={false} pinnedEntryCount={0} deckCount={0} crossEntrySources={[]}
           crossEntryLoading={false} scannedConversationCount={0} onJumpToEntry={vi.fn()}
           onSynthesize={vi.fn(async () => true)} onNotify={vi.fn()}
           {...overrides}
         />
       </TooltipProvider>
-    </MemoryRouter>,
+    </MemoryRouter></ApiProvider>,
   );
 }
 
@@ -158,7 +163,7 @@ describe('EntryEditor source citations', () => {
             isLoadingNote={false} loadError={null} saveError={null} hasPendingChanges={false} isSaving={false}
             onSaveNow={vi.fn()} onUpdateNoteContent={vi.fn()} onAddHighlight={vi.fn()} onRemoveHighlight={vi.fn()}
             pinnedHighlightIds={new Set()} onTogglePinnedHighlight={vi.fn()} journalName="Journal" pageTitle="Research"
-            isDefaultPage={false} onRenamePage={vi.fn()} selectedEntry={picked} selectedEntryMessages={[]}
+            isDefaultPage={false} onRenamePage={vi.fn()} onOpenPage={vi.fn()} selectedEntry={picked} selectedEntryMessages={[]}
             selectedEntryLoading={false} pinnedEntryCount={0} deckCount={0} crossEntrySources={[]}
             crossEntryLoading={false} scannedConversationCount={0} onJumpToEntry={vi.fn()}
             onSynthesize={vi.fn(async () => true)} onNotify={vi.fn()} openContextRequest={1}
@@ -167,6 +172,18 @@ describe('EntryEditor source citations', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('tab', { name: /Conversation/ })).toBeInTheDocument();
+  });
+
+  it('opens a wikilinked page of the same journal every time it is clicked', async () => {
+    const onOpenPage = vi.fn();
+    const listWorkspaceNotes = vi.fn().mockResolvedValue({ ok: true, data: { notes: [{ id: 'page-2', title: 'Bread', journalId: 'journal-1' }] } });
+    renderEditor([source], { onOpenPage }, undefined, createTestApi({ listWorkspaceNotes }));
+    const link = screen.getByRole('button', { name: 'Wikilink' });
+    fireEvent.click(link);
+    await waitFor(() => expect(onOpenPage).toHaveBeenCalledTimes(1));
+    fireEvent.click(link);
+    await waitFor(() => expect(onOpenPage).toHaveBeenCalledTimes(2));
+    expect(onOpenPage).toHaveBeenLastCalledWith('page-2');
   });
 
   it('names the writing surface so it can be found and announced', () => {
