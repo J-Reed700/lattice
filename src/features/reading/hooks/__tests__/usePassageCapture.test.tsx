@@ -204,7 +204,7 @@ describe('usePassageCapture', () => {
     await act(() => webSetup.result.current.handleReference('Web quote'));
     expect(api.createPassageReference).toHaveBeenLastCalledWith(expect.objectContaining({
       documentId: `web:${longUrl}`,
-      chunkId: null,
+      chunkId: webSource.chunkId,
       filePath: longUrl,
     }));
   });

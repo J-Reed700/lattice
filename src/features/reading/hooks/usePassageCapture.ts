@@ -10,9 +10,6 @@ import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import { toast } from '@/stores/toastStore';
 import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
 
-/** Matches Rust `references::commands::MAX_ID_CHARS`. */
-const MAX_REFERENCE_CHUNK_ID_CHARS = 200;
-
 interface PassageCaptureOptions {
   source: SourceWithMetadata;
   initialLocator: PassageLocator | null;
@@ -47,9 +44,7 @@ export function usePassageCapture({
       if (source.corpusRef) return;
       const trimmed = captureLocator(text);
       if (!trimmed) return;
-      const rawChunkId = initialLocator?.chunkId ?? source.chunkId;
-      const chunkId =
-        rawChunkId && [...rawChunkId].length <= MAX_REFERENCE_CHUNK_ID_CHARS ? rawChunkId : null;
+      const chunkId = initialLocator?.chunkId ?? source.chunkId ?? null;
       const filePath = source.filePath.trim() || source.webSnapshot?.url?.trim() || source.documentId;
       const result = await api.createPassageReference({
         documentId: resolveVaultDocumentId(source) ?? source.documentId,
