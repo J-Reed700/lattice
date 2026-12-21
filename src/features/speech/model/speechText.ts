@@ -14,13 +14,15 @@ const IMAGE = /!\[[^\]]*\]\([^)]*\)/g;
 const LINK = /\[([^\]]+)\]\((?:[^()\s]+|\([^)]*\))*(?:\s+"[^"]*")?\)/g;
 const AUTOLINK = /<(?:https?|mailto):[^>\s]+>/g;
 const BARE_URL = /\b(?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'")\]]/g;
-const CITATION = /\s?\[\^?\d{1,5}(?:\s*[,–-]\s*\d{1,5})*\]/g;
+const CITATION = /\s?\[(?:\^?\d{1,5}|s\d{1,5})(?:\s*[,–-]\s*s?\d{1,5})*\]/gi;
 const FOOTNOTE_DEFINITION = /^\s*\[\^[^\]]+\]:.*$/gm;
 const INLINE_CODE = /`([^`\n]+)`/g;
 const CODE_LIKE = /[{}();=<>[\]]|=>|::/;
 const TIME = /\b(\d{1,2}):(\d{2})\b/g;
 
-const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc', 'vs', 'cf', 'al', 'dr', 'mr', 'mrs', 'ms', 'prof', 'fig', 'approx']);
+const ABBREVIATIONS = new Set([
+  'e.g', 'i.e', 'etc', 'vs', 'cf', 'al', 'dr', 'mr', 'mrs', 'ms', 'prof', 'fig', 'approx', 'st', 'no', 'ph.d',
+]);
 
 /** Ends a line that reads as its own sentence with a full stop, so speech pauses there. */
 function closeSentence(line: string): string {

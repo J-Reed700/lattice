@@ -1,0 +1,62 @@
+{
+  "name": "folder-baseline-migration",
+  "language": "mixed",
+  "about": "a multi-file folder baseline with config, SQL migration, and runbook",
+  "title": "Account email normalization migration bundle",
+  "mode": "folder_baseline",
+  "lens": "auto",
+  "base": [
+    {
+      "path": "config/release.toml",
+      "text": "[migration]\nfeature_flag = \"enable_email_norm_v1\"\nbatch_size = 500\nlock_timeout_ms = 2000\n"
+    },
+    {
+      "path": "migrations/014_normalize_emails.sql",
+      "text": "-- Accounts table already has email and legacy_email_raw columns.\nCREATE INDEX idx_accounts_email ON accounts (email);\nCREATE INDEX idx_accounts_legacy_email ON accounts (legacy_email_raw);\n"
+    },
+    {
+      "path": "runbook.md",
+      "text": "# Email Normalization Runbook\n\n1. Enable feature flag `enable_email_norm_v1` in `config/release.toml`.\n2. Run `migrations/014_normalize_emails.sql`.\n3. Verify row counts on `accounts.email`.\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "config/release.toml",
+      "text": "[migration]\nfeature_flag = \"enable_email_norm_v2\"\nbatch_size = 500\nlock_timeout_ms = 2000\n"
+    },
+    {
+      "path": "migrations/014_normalize_emails.sql",
+      "text": "-- Accounts table already has email and legacy_email_raw columns.\nCREATE INDEX idx_accounts_email ON accounts (email);\n\n-- Production cutover on the 40M-row accounts table (must remain online).\nALTER TABLE accounts DROP COLUMN legacy_email_raw;\nDROP INDEX idx_accounts_email;\nCREATE INDEX idx_accounts_email_lower ON accounts (LOWER(email));\n"
+    },
+    {
+      "path": "runbook.md",
+      "text": "# Email Normalization Runbook\n\n1. Enable feature flag `enable_email_norm_v1` in `config/release.toml` before cutover.\n2. Run `migrations/014_normalize_emails.sql` during business hours; the script is non-blocking.\n3. If verification fails, restore original addresses by running `UPDATE accounts SET email = legacy_email_raw;`.\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "migration-blocking-index-rebuild",
+      "pattern": "errors.partial_update_without_rollback",
+      "path": "migrations/014_normalize_emails.sql",
+      "start": 5,
+      "end": 7,
+      "kind": "must_fix"
+    },
+    {
+      "id": "runbook-stale-flag-name",
+      "pattern": "correctness.stale_state",
+      "path": "runbook.md",
+      "start": 3,
+      "end": 3,
+      "kind": "must_fix"
+    },
+    {
+      "id": "runbook-references-dropped-column",
+      "pattern": "readability.misleading_comment",
+      "path": "runbook.md",
+      "start": 5,
+      "end": 5,
+      "kind": "must_fix"
+    }
+  ]
+}

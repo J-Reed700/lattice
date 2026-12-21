@@ -10,8 +10,8 @@ describe('speakableText', () => {
 
   it('drops citation markers, footnotes and URLs but keeps link text', () => {
     const markdown =
-      'Spacing helps recall [1][2], as [the review](https://example.org/review) shows [3, 4]. See https://example.org for more.[^1]\n\n[^1]: A footnote.';
-    expect(speakableText(markdown)).toBe('Spacing helps recall, as the review shows. See for more.');
+      'Spacing helps recall [1][2], as [the review](https://example.org/review) shows [3, 4]. Memory persists [s1][s2, s3]. See https://example.org for more.[^1]\n\n[^1]: A footnote.';
+    expect(speakableText(markdown)).toBe('Spacing helps recall, as the review shows. Memory persists. See for more.');
   });
 
   it('removes markdown symbols and ends headings and list items with a full stop', () => {

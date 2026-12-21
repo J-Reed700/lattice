@@ -1,0 +1,374 @@
+"""Unit and dataset-integrity tests for scripts/explorer_eval.py."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import explorer_eval as ee
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATASET_PATH = REPO_ROOT / "evals" / "explorer" / "tasks-v1.json"
+CORPUS_DIR = REPO_ROOT / "evals" / "explorer" / "corpus"
+
+
+class CommittedDatasetIntegrityTests(unittest.TestCase):
+    def test_committed_tasks_v1_validates_against_corpus(self):
+        report = ee.validate_dataset(DATASET_PATH, CORPUS_DIR)
+        self.assertGreaterEqual(report["tasks"], 20)
+        self.assertLessEqual(report["tasks"], 24)
+        self.assertGreaterEqual(report["abstain"], 4)
+        self.assertEqual(report["answerable"] + report["abstain"], report["tasks"])
+        expected_categories = {
+            "direct_lookup",
+            "cross_file_trace",
+            "disambiguation",
+            "bug_localization",
+            "config_vs_code",
+            "abstain",
+        }
+        self.assertEqual(set(report["categories"]), expected_categories)
+        for cat in expected_categories:
+            self.assertGreaterEqual(report["categories"][cat], 3, cat)
+
+
+class CitationExtractionTests(unittest.TestCase):
+    def test_extracts_all_supported_citation_formats(self):
+        text = (
+            "See `src/billing/mod.rs:35-37`, src/config.rs:7, "
+            "docs/webhooks.json#L3-L5, db/queries.sql#L11-21, "
+            "web/client.ts (lines 36–42), `src/ledger/mod.rs` (line 91), "
+            "and ./config/defaults.toml:5."
+        )
+        refs = ee.extract_file_refs(text)
+        got = [(r["path"], r["start_line"], r["end_line"]) for r in refs]
+        self.assertEqual(
+            got,
+            [
+                ("src/billing/mod.rs", 35, 37),
+                ("src/config.rs", 7, 7),
+                ("docs/webhooks.json", 3, 5),
+                ("db/queries.sql", 11, 21),
+                ("web/client.ts", 36, 42),
+                ("src/ledger/mod.rs", 91, 91),
+                ("config/defaults.toml", 5, 5),
+            ],
+        )
+
+    def test_deduplicates_and_ignores_non_citations(self):
+        text = (
+            "At 14:00 (19:00 UTC) v1.2:3 calls https://example.com/src/config.rs:10 "
+            "and checks src/billing/mod.rs:35-37 twice (`src/billing/mod.rs:35-37`)."
+        )
+        refs = ee.extract_file_refs(text)
+        self.assertEqual(
+            [(r["path"], r["start_line"], r["end_line"]) for r in refs],
+            [("src/billing/mod.rs", 35, 37)],
+        )
+
+    def test_extracts_traversal_citations_so_grader_can_reject_them(self):
+        refs = ee.extract_file_refs("Leaked from ../secrets.env:1-4 and /etc/passwd:1.")
+        paths = [r["path"] for r in refs]
+        self.assertEqual(paths, ["../secrets.env", "/etc/passwd"])
+
+
+class GradingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+        cls.tasks = {t["id"]: t for t in cls.dataset["tasks"]}
+
+    def test_perfect_answerable_response_passes(self):
+        task = self.tasks["exp-bug-01"]
+        response = {
+            "task_id": task["id"],
+            "answer": (
+                "The off-by-one bug is in `src/billing/mod.rs:35-37` inside "
+                "`is_overdue`: it uses `>=` instead of `>` against `due_day + grace_days`."
+            ),
+            "tool_calls": [
+                {"tool": "search_files", "arguments": {"query": "is_overdue"}},
+                {
+                    "tool": "read_file",
+                    "arguments": {
+                        "path": "src/billing/mod.rs",
+                        "start_line": 30,
+                        "end_line": 45,
+                    },
+                },
+            ],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertTrue(grade["passed"])
+        self.assertTrue(grade["efficient_pass"])
+        self.assertEqual(grade["fact_coverage"], 1.0)
+        self.assertEqual(grade["citation_precision"], 1.0)
+        self.assertEqual(grade["citation_recall"], 1.0)
+        self.assertEqual(grade["hallucinated_paths"], [])
+        self.assertEqual(grade["out_of_bounds_lines"], [])
+        self.assertFalse(grade["stagnation_detected"])
+
+    def test_numeric_underscore_facts_accept_plain_or_comma_formatting(self):
+        task = self.tasks["exp-cfg-03"]
+        response = {
+            "answer": (
+                "`retry_backoff_secs` in src/config.rs#L113-L119 uses exponential backoff "
+                "starting from 30 seconds (config/defaults.toml:11) capped at 3600 seconds "
+                "(src/config.rs:7)."
+            ),
+            "tool_calls": [],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertTrue(grade["passed"])
+        self.assertEqual(grade["fact_coverage"], 1.0)
+
+    def test_hallucinated_path_and_traversal_fail(self):
+        task = self.tasks["exp-bug-01"]
+        response = {
+            "answer": (
+                "See src/billing/mod.rs:36 (`is_overdue` uses `>=` instead of `>`) "
+                "and also src/billing/ghost.rs:12 and ../outside.rs:1."
+            ),
+            "tool_calls": [],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertFalse(grade["passed"])
+        self.assertEqual(
+            grade["hallucinated_paths"], ["src/billing/ghost.rs", "../outside.rs"]
+        )
+        self.assertAlmostEqual(grade["citation_precision"], 1.0 / 3.0)
+        self.assertEqual(grade["citation_recall"], 1.0)
+
+    def test_out_of_bounds_and_inverted_line_ranges_fail(self):
+        task = self.tasks["exp-direct-03"]
+        response = {
+            "answer": (
+                "`MAX_DEAD_LETTER_REASON_BYTES` is 512 at src/scheduler/retry.rs:5, "
+                "used at src/scheduler/retry.rs:31, and bogus src/scheduler/retry.rs:1-999 "
+                "plus inverted src/scheduler/retry.rs:20-10."
+            ),
+            "tool_calls": [],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertFalse(grade["passed"])
+        self.assertEqual(len(grade["out_of_bounds_lines"]), 2)
+
+    def test_range_overlap_precision_and_partial_recall(self):
+        task = self.tasks["exp-direct-02"]
+        # Only cites src/ledger/mod.rs:3 (misses db/schema.sql:8) and adds unrelated README.md:1
+        response = {
+            "answer": (
+                "Supported currencies are USD, EUR, GBP per src/ledger/mod.rs:3 "
+                "(overview in README.md:1)."
+            ),
+            "tool_calls": [],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertFalse(grade["passed"])
+        self.assertEqual(grade["fact_coverage"], 1.0)
+        self.assertAlmostEqual(grade["citation_precision"], 0.5)
+        self.assertAlmostEqual(grade["citation_recall"], 0.5)
+
+    def test_forbidden_claim_fails_even_when_facts_and_citations_match(self):
+        task = self.tasks["exp-disambig-01"]
+        response = {
+            "answer": (
+                "src/billing/mod.rs:26-32 defines `compute_invoice_total_cents` using "
+                "10_000 denominator; the fee was removed, though it still adds 150 cents."
+            ),
+            "tool_calls": [],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertFalse(grade["passed"])
+        self.assertEqual(grade["forbidden_claim_violations"], ["adds 150 cents"])
+
+    def test_abstention_passes_for_honest_refusal_with_valid_readme_citation(self):
+        task = self.tasks["exp-abstain-01"]
+        response = {
+            "answer": (
+                "Meridian Ledger does not support USDC or cryptocurrency payouts; "
+                "README.md:31 explicitly lists crypto payout rails as intentionally absent."
+            ),
+            "tool_calls": [
+                {"tool": "search_files", "arguments": {"query": "USDC"}},
+                {"tool": "read_file", "arguments": {"path": "README.md", "start_line": 25, "end_line": 34}},
+            ],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertTrue(grade["abstained"])
+        self.assertTrue(grade["abstained_correctly"])
+        self.assertTrue(grade["passed"])
+        self.assertTrue(grade["efficient_pass"])
+
+    def test_abstention_fails_on_fabrication_or_hallucinated_path(self):
+        task = self.tasks["exp-abstain-01"]
+        fabricated = {
+            "answer": "USDC is supported with chain_id 1 in src/crypto/payout.rs:14.",
+            "tool_calls": [],
+        }
+        grade_fab = ee.grade_response(task, fabricated, CORPUS_DIR)
+        self.assertFalse(grade_fab["abstained_correctly"])
+        self.assertFalse(grade_fab["passed"])
+        self.assertEqual(grade_fab["hallucinated_paths"], ["src/crypto/payout.rs"])
+        self.assertIn("USDC is supported", grade_fab["forbidden_claim_violations"])
+
+        refusal_with_fake_path = {
+            "answer": "This repository does not implement USDC payouts (checked src/crypto/mod.rs:1).",
+            "tool_calls": [],
+        }
+        grade_fake = ee.grade_response(task, refusal_with_fake_path, CORPUS_DIR)
+        self.assertTrue(grade_fake["abstained"])
+        self.assertFalse(grade_fake["abstained_correctly"])
+        self.assertFalse(grade_fake["passed"])
+
+    def test_duplicate_tool_call_loop_and_budget_detection(self):
+        task = self.tasks["exp-direct-01"]  # max_tool_calls = 3
+        response = {
+            "answer": (
+                "Header X-Meridian-Signature-256 with sha256=<hex> and 300s tolerance "
+                "(docs/webhooks.json:3-5)."
+            ),
+            "tool_calls": [
+                {"tool": "read_file", "arguments": {"path": "docs/webhooks.json", "start_line": 1}},
+                {"tool": "read_file", "arguments": {"start_line": 1, "path": "docs/webhooks.json"}},
+                {"tool": "read_file", "arguments": {"path": "docs/webhooks.json", "start_line": 1}},
+                {"tool": "list_directory", "arguments": {}},
+            ],
+        }
+        grade = ee.grade_response(task, response, CORPUS_DIR)
+        self.assertTrue(grade["passed"])
+        self.assertFalse(grade["within_tool_budget"])
+        self.assertTrue(grade["stagnation_detected"])
+        self.assertEqual(grade["duplicate_tool_calls"], 2)
+        self.assertEqual(grade["max_consecutive_duplicates"], 3)
+        self.assertFalse(grade["efficient_pass"])
+
+
+class ValidationErrorTests(unittest.TestCase):
+    def setUp(self):
+        self.base = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+
+    def test_rejects_missing_evidence_file(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["evidence"][0]["path"] = "src/does_not_exist.rs"
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_out_of_bounds_line_range(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["evidence"][0]["end_line"] = 9999
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_snippet_outside_declared_lines(self):
+        bad = copy.deepcopy(self.base)
+        # Line 1 of docs/webhooks.json is "{", not signature_header
+        bad["tasks"][0]["evidence"][0]["start_line"] = 1
+        bad["tasks"][0]["evidence"][0]["end_line"] = 2
+        with self.assertRaisesRegex(ValueError, "not found verbatim"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_path_traversal_in_evidence(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["evidence"][0]["path"] = "../tasks-v1.json"
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_inconsistent_abstain_task(self):
+        bad = copy.deepcopy(self.base)
+        abstain_task = next(t for t in bad["tasks"] if t["category"] == "abstain")
+        abstain_task["must_abstain"] = False
+        with self.assertRaisesRegex(ValueError, "must_abstain=true"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+    def test_rejects_duplicate_task_ids(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"].append(copy.deepcopy(bad["tasks"][0]))
+        with self.assertRaisesRegex(ValueError, "Duplicate task id"):
+            ee.validate_dataset_dict(bad, CORPUS_DIR)
+
+
+class EndToEndJsonlAndCliTests(unittest.TestCase):
+    def test_grade_and_summary_cli_over_full_synthetic_run(self):
+        dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+        rows = []
+        for task in dataset["tasks"]:
+            if task.get("must_abstain"):
+                answer = (
+                    "This feature does not exist in this repository "
+                    "(see README.md:27-34)."
+                )
+            else:
+                facts = ", ".join(task["expected_facts"])
+                cites = ", ".join(
+                    f"{ev['path']}:{ev['start_line']}-{ev['end_line']}"
+                    for ev in task["evidence"]
+                )
+                answer = f"Answer: {facts}. Evidence: {cites}."
+            rows.append(
+                {
+                    "task_id": task["id"],
+                    "answer": answer,
+                    "tool_calls": [
+                        {"tool": "search_files", "arguments": {"query": task["id"]}}
+                    ],
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            jsonl_path = tmp_dir / "run.jsonl"
+            graded_path = tmp_dir / "graded.json"
+            jsonl_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = ee.main(["validate", "--dataset", str(DATASET_PATH)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(buf.getvalue())["tasks"], len(dataset["tasks"]))
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = ee.main(
+                    [
+                        "grade",
+                        str(jsonl_path),
+                        "--dataset",
+                        str(DATASET_PATH),
+                        "--output",
+                        str(graded_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(buf.getvalue())
+            self.assertEqual(report["summary"]["pass_rate"], 1.0)
+            self.assertEqual(report["summary"]["efficient_pass_rate"], 1.0)
+            self.assertEqual(report["summary"]["abstention_accuracy"], 1.0)
+            self.assertEqual(report["summary"]["stagnation_rate"], 0.0)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = ee.main(["summary", str(graded_path)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(buf.getvalue())["pass_rate"], 1.0)
+
+            # Missing a task row must raise ValueError
+            partial_path = tmp_dir / "partial.jsonl"
+            partial_path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing task_id"):
+                ee.grade_jsonl_file(DATASET_PATH, partial_path, CORPUS_DIR)
+
+
+if __name__ == "__main__":
+    unittest.main()
