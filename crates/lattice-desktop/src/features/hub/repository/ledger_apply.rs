@@ -3,6 +3,12 @@
 //!
 //! Used by both `accept_proposal` (atomic proposal -> ledger commit in one
 //! write transaction) and `SqlMemoryWriter::apply` (auto-accepted space facts).
+//!
+//! Embedding parity: like `ConversationRepository::change_knowledge`, this
+//! writer intentionally does **not** write `conversation_memory_vectors`
+//! eagerly; memory semantic scoring joins `conversation_memory_vectors` lazily
+//! on read when message embeddings exist (populated only by the chat
+//! persistence pipeline).
 
 use lattice_core::application::ports::llm_port::estimate_tokens;
 use lattice_core::domain::conversation::memory::compute_digest;

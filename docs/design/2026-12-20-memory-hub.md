@@ -496,6 +496,43 @@ flow from spoke → hub automatically so nothing is stranded locally:
      the existing memory panel.
 3. **Code stays local.** Explorer folder indexes are tied to local filesystem
    paths and are never shipped to the hub.
+4. **Idempotent pull sync & safe permanent disconnect (P3.5):**
+   - A spoke (or fresh local desktop) can pull its entire readable library back
+     from the hub before disconnecting permanently — turning it back into a
+     standalone hub with zero lost documents or memories and zero duplicates.
+   - **Read-only sync endpoints (`lattice-mcp`):**
+     * `GET /v1/sync/documents` (`DocumentManifest` port, `Permit<Read>`) —
+       deterministic `(created_at, id)` keyset-paginated manifest of readable
+       non-chat library documents (`DEFAULT_MANIFEST_LIMIT = 50`,
+       `MAX_MANIFEST_LIMIT = 200`). Vault metadata uses `VaultSummary` with
+       `GrantableSensitivity`, making `Restricted` vaults unrepresentable.
+     * `GET /v1/blobs/{sha256}` (`BlobReader` port, `Permit<Read>`) — streams
+       blob bytes in 64 KiB chunks (`BLOB_STREAM_BUFFER_BYTES`) with
+       `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`,
+       returning `404` when no readable non-chat document in scope references
+       `sha256` (zero cross-vault existence oracle).
+   - **Resumable checkpoints & relational idempotency (`lattice-desktop`):**
+     * `hub_pull_sync_state` persists `hub_url`, `hub_instance_id`,
+       `doc_cursor`, `memory_cursor`, `docs_complete`, `memories_complete`, and
+       completion/error status so interrupted syncs resume cleanly (and reject
+       mid-sync hub swaps if `hub_instance_id` changes).
+     * Documents deduplicate by SHA-256 against local `documents` and adopt
+       new blobs via `ContentAddressedStoragePort::import_file_named` under a
+       real `BlobLease`.
+     * Vault reconciliation is **monotonic in sensitivity**: a local space's
+       sensitivity is never downgraded (e.g., local `Restricted` stays
+       `Restricted`) when pulling a manifest entry sharing its ID.
+     * `hub_pulled_memories` maps `(hub_instance_id, remote_memory_id)` →
+       `local_memory_id`. Each memory page reconciles inside **one** write
+       transaction alongside advancing `memory_cursor`, updating existing rows
+       in place on hub-side corrections/verifications/forgets with zero
+       duplicate rows on replay.
+   - **Atomic safe disconnect:** `disconnect_on_complete` flips
+     `hub_spoke_settings` back to `role = 'hub'` and
+     `memory_forwarding = 'off'` inside the **same** write transaction that
+     marks `hub_pull_sync_state.state = 'completed'` — only after both
+     `docs_complete` and `memories_complete` are true. Any mid-sync error
+     preserves checkpoints and leaves `role = 'spoke'`.
 
 **Documented bounds (per `AGENTS.md`):**
 
@@ -517,6 +554,8 @@ flow from spoke → hub automatically so nothing is stranded locally:
 | `hub_staged_blobs(sha256, size_bytes, client_id, uploaded_at)` | Tracks staged uploads for atomic adoption and 24h TTL cleanup. |
 | `document_provenance(document_id, instance_id, client_id, trust, observed_at)` | Side table so the hot `documents` table keeps its shape. |
 | `hub_proposals(id, client_id, operation_id, payload_json, provenance_json, state, created_at, decided_at)`, `UNIQUE(client_id, operation_id)` | Idempotent review queue, surfaced in the existing memory panel. |
+| `hub_pull_sync_state(id, hub_url, hub_instance_id, doc_cursor, memory_cursor, docs_complete, memories_complete, state, last_error, completed_at, updated_at)` | Resumable P3.5 pull-sync checkpoint guarding atomic safe disconnect. |
+| `hub_pulled_memories(hub_instance_id, remote_memory_id, local_memory_id, last_synced_at)` | Relational idempotency ledger mapping remote hub facts to local rows for duplicate-free replay and in-place correction/forget reconciliation. |
 | `hub_audit(id, at, client_id, operation, outcome, result_ids_json, latency_ms)` | IDs and outcomes only, never query text or document content. |
 
 The hub adds no new database or writer: everything goes through the existing
@@ -595,4 +634,5 @@ database.
 | **P1** Headless read-only hub + vaults | `lattice-hub` (search, read, recall, policy), `lattice-mcp` (stateless Streamable HTTP, `Host`/`Origin`, bearer auth), `bin/lattice-hub` + shared `.lattice.lock`, `lattice-mcp-stdio`, `hub_clients`/`hub_grants`, space `sensitivity` (max-sensitivity dominance + SQL filtering), batched `hub_audit` | Headless server runs; Builder and Claude Code search the library with citations and recall memories; all scope-leak tests pass |
 | **P2** Spoke document uplink | Staged blob route (`HEAD`/`PUT /v1/blobs/{sha256}` + 24h sweep), `import` tool adopting into CAS under `BlobLease`, `document_provenance`, spoke `hub.uplink` job on `JobRuntime` + Settings hub URL/token | Dropping a PDF into Lattice on Mac automatically uploads (deduplicated) and indexes it on the Linux hub |
 | **P3** Memory write path & forwarding | `remember`/`revise` tools, `ProvenanceLookup` guard, `hub_proposals` review queue inside the existing memory panel, atomic proposal → ledger commit (`KnowledgeCommand`), spoke `MemoryForwarding` | Mac-extracted facts and agent proposals appear in the memory panel; accepting writes once to the hub's ledger |
+| **P3.5** Idempotent pull sync & safe disconnect | `GET /v1/sync/documents`, `GET /v1/blobs/{sha256}`, `DocumentManifest` & `BlobReader` ports, `hub_pull_sync_state` resumable checkpoint, `hub_pulled_memories` relational idempotency ledger, monotonic space sensitivity, hub correction/forget reconciliation, atomic `role = 'hub'` disconnect | A spoke pulls its full readable library and memories back idempotently (zero duplicates on replay, never downgrading local sensitivity) and disconnects atomically only after complete sync |
 | **P4** Anywhere (deferred) | `OAuthResource` (`OAuth 2.1 + PKCE`), Settings → Connections client management polish | `claude.ai` remote connector works |

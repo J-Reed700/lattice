@@ -55,36 +55,40 @@ pub struct CodeHint {
     pub lines: Vec<Place>,
 }
 
-/// Writes the hint for `rung` on what the observation says, checks it, and asks once more with the reason when a
-/// check refuses it. A second refusal fails with `AppError::ModelAnswerUnusable`. `observed` is the observation's
-/// text; `setting` and `draft` are what the checks read of the session.
-#[allow(clippy::too_many_arguments)]
+/// Inputs needed to draft and verify one coding hint.
+pub(crate) struct CodeHintRequest<'a> {
+    pub(crate) problem: &'a Problem,
+    pub(crate) observed: &'a str,
+    pub(crate) setting: Setting,
+    pub(crate) draft: &'a [LearningLabFile],
+    pub(crate) rung: Rung,
+    pub(crate) in_role: bool,
+}
+
+/// Writes the hint for `request.rung` on what the observation says, checks it,
+/// and asks once more with the reason when a check refuses it. A second refusal
+/// fails with `AppError::ModelAnswerUnusable`.
 pub(crate) async fn write_hint_from(
     llm: &dyn LLMPort,
     runner: &dyn CodeRunner,
     harness: &dyn CaseHarness,
-    problem: &Problem,
-    observed: &str,
-    setting: Setting,
-    draft: &[LearningLabFile],
-    rung: Rung,
-    in_role: bool,
+    request: CodeHintRequest<'_>,
     cancel: CancellationToken,
 ) -> Result<CodeHint> {
-    let input = Input::of(
-        &problem.reference,
-        &problem.spec.starter,
-        &problem.spec.patterns,
-        observed,
-        setting,
-        draft,
-        rung,
-        in_role,
-    );
+    let input = Input::of(HintInputSpec {
+        reference: &request.problem.reference,
+        starter: &request.problem.spec.starter,
+        patterns: &request.problem.spec.patterns,
+        observed: request.observed,
+        setting: request.setting,
+        draft: request.draft,
+        rung: request.rung,
+        in_role: request.in_role,
+    });
     let proof = Sandbox {
         runner,
         harness,
-        problem,
+        problem: request.problem,
         cancel: &cancel,
     };
     write_checked(llm, input, &proof).await
@@ -289,20 +293,21 @@ struct Input {
     earlier: Option<Earlier>,
 }
 
+struct HintInputSpec<'a> {
+    reference: &'a str,
+    starter: &'a str,
+    patterns: &'a [String],
+    observed: &'a str,
+    setting: Setting,
+    draft: &'a [LearningLabFile],
+    rung: Rung,
+    in_role: bool,
+}
+
 impl Input {
-    #[allow(clippy::too_many_arguments)]
-    fn of(
-        reference: &str,
-        starter: &str,
-        patterns: &[String],
-        observed: &str,
-        setting: Setting,
-        draft: &[LearningLabFile],
-        rung: Rung,
-        in_role: bool,
-    ) -> Self {
-        let lines = if rung == Rung::Point {
-            draft
+    fn of(spec: HintInputSpec<'_>) -> Self {
+        let lines = if spec.rung == Rung::Point {
+            spec.draft
                 .iter()
                 .flat_map(|file| {
                     file.content
@@ -321,13 +326,13 @@ impl Input {
             Vec::new()
         };
         Self {
-            reference: Told(reference.to_owned()),
-            observed: Told(observed.to_owned()),
-            starter: Internal::of(starter.to_owned()),
-            patterns: Internal::of(patterns.to_vec()),
-            setting,
-            rung,
-            in_role,
+            reference: Told(spec.reference.to_owned()),
+            observed: Told(spec.observed.to_owned()),
+            starter: Internal::of(spec.starter.to_owned()),
+            patterns: Internal::of(spec.patterns.to_vec()),
+            setting: spec.setting,
+            rung: spec.rung,
+            in_role: spec.in_role,
             lines,
             earlier: None,
         }
@@ -525,16 +530,16 @@ mod tests {
         }
 
         fn input(&self, setting: Setting, rung: Rung) -> Input {
-            Input::of(
-                &self.reference,
-                &self.starter,
-                &self.patterns,
-                "{}",
+            Input::of(HintInputSpec {
+                reference: &self.reference,
+                starter: &self.starter,
+                patterns: &self.patterns,
+                observed: "{}",
                 setting,
-                &self.draft,
+                draft: &self.draft,
                 rung,
-                false,
-            )
+                in_role: false,
+            })
         }
 
         fn pattern_name(&self) -> &'static str {
@@ -934,16 +939,16 @@ mod tests {
         let observation = "Problem: find two numbers that add up to the target.
 The candidate ran the cases: 1 of 3 passed.
 Their file solution.py returns on the first pass of the loop.";
-        let input = Input::of(
-            &fixture.reference,
-            &fixture.starter,
-            &fixture.patterns,
-            observation,
-            Setting::Coached,
-            &fixture.draft,
-            Rung::Idea,
-            true,
-        );
+        let input = Input::of(HintInputSpec {
+            reference: &fixture.reference,
+            starter: &fixture.starter,
+            patterns: &fixture.patterns,
+            observed: observation,
+            setting: Setting::Coached,
+            draft: &fixture.draft,
+            rung: Rung::Idea,
+            in_role: true,
+        });
         write_checked(&llm, input, &Fake).await.expect("clean");
         snapshot::assert_requests(env!("CARGO_MANIFEST_DIR"), "coding-hint", &llm.requests());
     }

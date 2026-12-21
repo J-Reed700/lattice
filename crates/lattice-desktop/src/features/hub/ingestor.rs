@@ -90,60 +90,55 @@ impl Ingestor for CasHubIngestor {
         let staged_path = self.staging.staged_path(client, &hex);
         let staged_size = staging_store::staged_blob_size(&self.database, &hex, client).await?;
 
-        let (library_path, size_bytes, lease, from_staging) =
-            if let (Some(size), true) = (staged_size, staged_path.is_file()) {
-                let imported = self
-                    .content_storage
-                    .import_file_named(&staged_path, &hex, req.meta.filename.as_str())
-                    .await
-                    .map_err(|err| HubError::Internal(format!("CAS adoption failed: {err}")))?;
-                (imported.path, size, Some(imported.lease), true)
+        let (library_path, size_bytes, lease, from_staging) = if let (Some(size), true) =
+            (staged_size, staged_path.is_file())
+        {
+            let imported = self
+                .content_storage
+                .import_file_named(&staged_path, &hex, req.meta.filename.as_str())
+                .await
+                .map_err(|err| HubError::Internal(format!("CAS adoption failed: {err}")))?;
+            (imported.path, size, Some(imported.lease), true)
+        } else {
+            // Allow idempotent `import` after a deduplicated `HEAD` (200)
+            // strictly when this client can already see the blob in its
+            // `write_vaults`.
+            let Some(doc_size_bytes) =
+                staging_store::find_doc_blob_in_write_vaults(&self.database, &hex, scope).await?
+            else {
+                return Err(HubError::BlobNotFound);
+            };
+            if let Some(existing_path) = self
+                .content_storage
+                .get_path_by_hash(&hex)
+                .await
+                .map_err(|err| HubError::Internal(format!("CAS lookup failed: {err}")))?
+            {
+                (existing_path, doc_size_bytes, None, false)
             } else {
-                // Allow idempotent `import` after a deduplicated `HEAD` (200)
-                // strictly when this client can already see the blob in its
-                // `write_vaults`.
-                let presence = staging_store::check_blob_presence(
-                    &self.database,
-                    &hex,
-                    client,
-                    scope,
-                    self.staging.staging_dir(),
-                )
-                .await?;
-                let Some(found) = presence else {
+                let Some((doc_id, file_name, path_or_url)) =
+                    ingest_repo::find_existing_document_for_import(
+                        &self.database,
+                        &hex,
+                        target_vault_str,
+                        scope,
+                    )
+                    .await?
+                else {
                     return Err(HubError::BlobNotFound);
                 };
-                if let Some(existing_path) = self
-                    .content_storage
-                    .get_path_by_hash(&hex)
-                    .await
-                    .map_err(|err| HubError::Internal(format!("CAS lookup failed: {err}")))?
-                {
-                    (existing_path, found.size_bytes(), None, false)
-                } else {
-                    let Some((doc_id, file_name, path_or_url)) =
-                        ingest_repo::find_existing_document_for_import(
-                            &self.database,
-                            &hex,
-                            target_vault_str,
-                            scope,
-                        )
-                        .await?
-                    else {
-                        return Err(HubError::BlobNotFound);
-                    };
-                    return Ok(ImportReceipt {
-                        document: DocumentRef {
-                            id: doc_id,
-                            title: file_name,
-                            path_or_url,
-                        },
-                        vault: req.meta.target_vault,
-                        already_existed: true,
-                        indexing_queued: false,
-                    });
-                }
-            };
+                return Ok(ImportReceipt {
+                    document: DocumentRef {
+                        id: doc_id,
+                        title: file_name,
+                        path_or_url,
+                    },
+                    vault: req.meta.target_vault,
+                    already_existed: true,
+                    indexing_queued: false,
+                });
+            }
+        };
 
         let origin_instance = req
             .meta

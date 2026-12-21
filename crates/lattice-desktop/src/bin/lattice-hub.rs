@@ -315,7 +315,6 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
 
 async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
     let conn = setup_database(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
@@ -365,7 +364,6 @@ async fn run_client_create(args: ClientCreateArgs) -> Result<(), String> {
 
 async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
     let data_dir = resolve_data_dir(args.data_dir)?;
-    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
     let conn = setup_database(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
@@ -383,7 +381,6 @@ async fn run_client_revoke(args: ClientRevokeArgs) -> Result<(), String> {
 
 async fn run_client_list(data_dir: Option<PathBuf>) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
     let conn = setup_database(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
@@ -415,7 +412,6 @@ async fn run_proposals_list(
     limit: Option<u32>,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
     let conn = setup_database(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;
@@ -458,7 +454,6 @@ async fn run_proposals_decide(
     accept: bool,
 ) -> Result<(), String> {
     let data_dir = resolve_data_dir(data_dir)?;
-    let _instance_lock = acquire_instance_lock(&data_dir).map_err(|err| err.to_string())?;
     let conn = setup_database(data_dir.join("lattice.db"))
         .await
         .map_err(|err| err.to_string())?;

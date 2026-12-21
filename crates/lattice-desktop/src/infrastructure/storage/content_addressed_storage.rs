@@ -200,15 +200,47 @@ impl ContentAddressedStorage {
             // Directory exists but is empty — fall through and copy.
         }
 
+        let hash_dir_existed = hash_dir.exists();
         fs::create_dir_all(&hash_dir).await.map_err(|e| {
             AppError::FileStorage(format!("Failed to create hash directory: {}", e))
         })?;
 
         let library_path = hash_dir.join(filename);
+        // Write into a unique staging file under `library_root` (same filesystem,
+        // ignored by `list_hashes` and `get_path_by_hash`) and atomically rename
+        // into `{hash_dir}/{filename}` so a partial copy or crash can never leave
+        // a truncated blob that future deduplication would trust.
+        let tmp_path = self
+            .library_root
+            .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
+        let copy_result = async {
+            fs::copy(source_path, &tmp_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to copy file to library staging: {}", e))
+            })?;
+            let staged = fs::OpenOptions::new()
+                .read(true)
+                .open(&tmp_path)
+                .await
+                .map_err(|e| {
+                    AppError::FileStorage(format!("Failed to open staged library file: {}", e))
+                })?;
+            staged.sync_all().await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to fsync staged library file: {}", e))
+            })?;
+            drop(staged);
+            fs::rename(&tmp_path, &library_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to commit staged library file: {}", e))
+            })
+        }
+        .await;
 
-        fs::copy(source_path, &library_path)
-            .await
-            .map_err(|e| AppError::FileStorage(format!("Failed to copy file to library: {}", e)))?;
+        if let Err(err) = copy_result {
+            let _ = fs::remove_file(&tmp_path).await;
+            if !hash_dir_existed {
+                let _ = fs::remove_dir(&hash_dir).await;
+            }
+            return Err(err);
+        }
 
         tracing::info!(
             %hash,

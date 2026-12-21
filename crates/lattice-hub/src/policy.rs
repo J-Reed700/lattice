@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use crate::domain::{
-    Capability, ClientId, Denied, Grant, GrantableSensitivity, Principal, Sensitivity, VaultId,
+    Capability, ClientId, Denied, GrantableSensitivity, Principal, Sensitivity, VaultId,
     VaultSelector,
 };
 
@@ -105,22 +105,6 @@ pub struct EffectiveScope {
 }
 
 impl EffectiveScope {
-    /// Derives the caller's read scope directly from a [`Grant`], returning
-    /// `None` for write-only clients (`read_ceiling == None`).
-    ///
-    /// Crate-private so callers still cannot construct scopes outside
-    /// [`Policy`] and hub use cases.
-    pub(crate) fn from_grant_read(grant: &Grant) -> Option<Self> {
-        let ceiling = grant.read_ceiling()?;
-        let include_personal_memory =
-            grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
-        Some(Self {
-            vaults: grant.read_vaults().clone(),
-            read_ceiling: Some(ceiling),
-            include_personal_memory,
-        })
-    }
-
     /// Permitted vaults after intersecting the grant with the request.
     pub fn vaults(&self) -> &VaultSelector {
         &self.vaults
@@ -231,6 +215,7 @@ impl EffectiveScope {
 pub struct Permit<A: Action> {
     principal: Principal,
     scope: EffectiveScope,
+    read_scope: Option<EffectiveScope>,
     _action: PhantomData<A>,
 }
 
@@ -248,6 +233,17 @@ impl<A: Action> Permit<A> {
     /// Effective scope enforced for this permitted operation.
     pub fn scope(&self) -> &EffectiveScope {
         &self.scope
+    }
+
+    /// Principal's read scope minted exclusively by [`Policy::permit`].
+    ///
+    /// - For read actions (`Search`, `Read`, `Recall`), mirrors [`Self::scope`].
+    /// - For `Revise`, always `Some(read_scope)` built from `read_vaults`,
+    ///   `read_ceiling`, and `include_personal_memory`.
+    /// - For write actions (`Propose`, `Import`), `Some(read_scope)` when the
+    ///   grant carries a `read_ceiling`, or `None` for write-only spokes.
+    pub fn read_scope(&self) -> Option<&EffectiveScope> {
+        self.read_scope.as_ref()
     }
 }
 
@@ -277,29 +273,38 @@ impl Policy {
             return Err(Denied::MissingCapability(A::CAPABILITY));
         }
 
-        let scope = match A::KIND {
+        let (scope, read_scope) = match A::KIND {
             ActionKind::Read => {
                 let ceiling = grant.read_ceiling().ok_or(Denied::NoReadAccess)?;
                 let vaults = intersect_no_narrow(grant.read_vaults(), wanted)?;
                 let include_personal_memory = grant.include_personal_memory()
                     && wanted.is_all()
                     && ceiling >= GrantableSensitivity::PERSONAL;
-                EffectiveScope {
+                let scope = EffectiveScope {
                     vaults,
                     read_ceiling: Some(ceiling),
                     include_personal_memory,
-                }
+                };
+                let read_scope = Some(scope.clone());
+                (scope, read_scope)
             }
             ActionKind::Write => {
                 let vaults = intersect_no_narrow(grant.write_vaults(), wanted)?;
                 if vaults.is_empty() {
                     return Err(Denied::NoWriteAccess);
                 }
-                EffectiveScope {
+                let scope = EffectiveScope {
                     vaults,
                     read_ceiling: None,
                     include_personal_memory: false,
-                }
+                };
+                let read_scope = grant.read_ceiling().map(|ceiling| EffectiveScope {
+                    vaults: grant.read_vaults().clone(),
+                    read_ceiling: Some(ceiling),
+                    include_personal_memory: grant.include_personal_memory()
+                        && ceiling >= GrantableSensitivity::PERSONAL,
+                });
+                (scope, read_scope)
             }
             ActionKind::ReadWrite => {
                 let ceiling = grant.read_ceiling().ok_or(Denied::NoReadAccess)?;
@@ -309,17 +314,24 @@ impl Policy {
                 }
                 let include_personal_memory =
                     grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
-                EffectiveScope {
+                let scope = EffectiveScope {
                     vaults,
                     read_ceiling: Some(ceiling),
                     include_personal_memory,
-                }
+                };
+                let read_scope = Some(EffectiveScope {
+                    vaults: grant.read_vaults().clone(),
+                    read_ceiling: Some(ceiling),
+                    include_personal_memory,
+                });
+                (scope, read_scope)
             }
         };
 
         Ok(Permit {
             principal: who.clone(),
             scope,
+            read_scope,
             _action: PhantomData,
         })
     }

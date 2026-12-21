@@ -644,12 +644,12 @@ async fn memory_recall_enforces_scope_kinds_and_deterministic_keyset_pagination(
         "2026-12-01T00:00:00Z",
     )
     .await;
-    // Visible NULL-scope fact inheriting conv_personal's space (same timestamp tie-break on id!)
+    // Visible NULL-scope shared-kind fact inheriting conv_personal's space (same timestamp tie-break on id!)
     insert_memory_item(
         &pool,
         "m2",
         "conv_personal",
-        "constraint",
+        "preference",
         "keep local",
         None,
         None,
@@ -750,6 +750,127 @@ async fn memory_recall_enforces_scope_kinds_and_deterministic_keyset_pagination(
         .map(|m| m.id.as_str())
         .collect();
     assert_eq!(ids_np, vec!["m1", "m2"]);
+}
+
+#[tokio::test]
+async fn null_scope_memories_match_space_pool_sharing_rules() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_personal", "Personal", "personal").await;
+    insert_conversation(&pool, "conv_space", "sp_personal").await;
+    sqlx::query(
+        "INSERT INTO conversations (id, title, space_id, explorer_root, created_at, updated_at) \
+         VALUES ('conv_folder', 'Folder Chat', 'sp_personal', '/tmp/repo', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO learning_programs \
+            (id, title, goal, status, revision, prior_knowledge, minutes_per_session, model_name, created_at) \
+         VALUES ('prog_1', 'Course', 'Learn', 'active', 0, '', 20, 'm', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, space_id, program_id, created_at, updated_at) \
+         VALUES ('conv_course', 'Course Chat', 'sp_personal', 'prog_1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO git_reviews (id, root, title, comparison_json, created_at, updated_at) \
+         VALUES ('rev_1', NULL, 'Review', '{}', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, space_id, review_id, created_at, updated_at) \
+         VALUES ('conv_review', 'Review Chat', 'sp_personal', 'rev_1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Shared kinds in an ordinary space chat MUST be visible.
+    for (id, kind) in [
+        ("ok_user_fact", "user_fact"),
+        ("ok_preference", "preference"),
+        ("ok_goal", "goal"),
+    ] {
+        insert_memory_item(
+            &pool,
+            id,
+            "conv_space",
+            kind,
+            "shared",
+            None,
+            None,
+            "2026-12-01T00:00:00Z",
+        )
+        .await;
+    }
+    // Non-shared kinds with NULL scope MUST NOT leak even in an ordinary space chat.
+    let mut blocked_ids = Vec::new();
+    for (id, kind) in [
+        ("blk_decision", "decision"),
+        ("blk_constraint", "constraint"),
+        ("blk_open_q", "open_question"),
+    ] {
+        insert_memory_item(
+            &pool,
+            id,
+            "conv_space",
+            kind,
+            "private kind",
+            None,
+            None,
+            "2026-12-02T00:00:00Z",
+        )
+        .await;
+        blocked_ids.push(id);
+    }
+    // Shared-kind user_fact with NULL scope in folder/course/review chats MUST NOT leak.
+    for (id, conv) in [
+        ("blk_folder", "conv_folder"),
+        ("blk_course", "conv_course"),
+        ("blk_review", "conv_review"),
+    ] {
+        insert_memory_item(
+            &pool,
+            id,
+            conv,
+            "user_fact",
+            "private pool",
+            None,
+            None,
+            "2026-12-03T00:00:00Z",
+        )
+        .await;
+        blocked_ids.push(id);
+    }
+
+    let recall = HubMemoryRecall::new(database, InstanceId::new("hub-1").unwrap());
+    let scope = recall_scope(VaultSelector::All, GrantableSensitivity::SENSITIVE, true);
+    let page = recall
+        .recall(&RecallQuery::new(VaultSelector::All).with_limit(50), &scope)
+        .await
+        .unwrap();
+    let visible_ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        visible_ids,
+        vec!["ok_goal", "ok_preference", "ok_user_fact"]
+    );
+
+    for id in blocked_ids {
+        let mid = lattice_hub::domain::MemoryId::new(id).unwrap();
+        assert!(
+            recall.get_by_id(&mid, &scope).await.unwrap().is_none(),
+            "NULL-scoped memory {id} must not be readable via get_by_id"
+        );
+    }
 }
 
 #[tokio::test]

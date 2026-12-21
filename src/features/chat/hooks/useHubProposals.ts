@@ -1,7 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useRef, useState } from 'react';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { HubProposalDecisionDto, HubProposalDto } from '@/lib/bindings';
+
+export type HubProposalAction = 'accept' | 'reject';
 
 export const hubProposalKeys = {
   all: ['hubProposals'] as const,
@@ -64,32 +68,74 @@ export function useHubProposalsQuery(isOpen: boolean) {
 }
 
 /**
- * Accepts a pending proposal into the memory ledger and refreshes both the
- * proposal queue and memory views so accepted facts appear immediately.
+ * Executes proposal Accept / Reject calls independently per proposal ID so
+ * concurrent clicks on different proposals never clobber each other's pending
+ * state, cache invalidation, or inline error message.
+ *
+ * (A single `useMutation` observer only delivers per-call callbacks for the
+ * latest invocation in TanStack Query.)
  */
-export function useAcceptHubProposalMutation() {
+export function useHubProposalDecisions() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (proposalId: string) => acceptHubProposal(proposalId, api),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: hubProposalKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
-        queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
-      ]);
-    },
-  });
-}
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const [pendingById, setPendingById] = useState<Readonly<Record<string, HubProposalAction>>>({});
+  const [errorById, setErrorById] = useState<Readonly<Record<string, string>>>({});
 
-/** Rejects a pending proposal and refreshes the proposal queue. */
-export function useRejectHubProposalMutation() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (proposalId: string) => rejectHubProposal(proposalId, api),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: hubProposalKeys.all });
+  const runDecision = useCallback(
+    async (proposalId: string, action: HubProposalAction) => {
+      if (inFlightRef.current.has(proposalId)) return;
+      inFlightRef.current.add(proposalId);
+
+      setErrorById((prev) => {
+        if (!(proposalId in prev)) return prev;
+        const next = { ...prev };
+        delete next[proposalId];
+        return next;
+      });
+      setPendingById((prev) => ({ ...prev, [proposalId]: action }));
+
+      try {
+        if (action === 'accept') {
+          await acceptHubProposal(proposalId, api);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: hubProposalKeys.all }),
+            queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
+            queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
+          ]);
+        } else {
+          await rejectHubProposal(proposalId, api);
+          await queryClient.invalidateQueries({ queryKey: hubProposalKeys.all });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setErrorById((prev) => ({ ...prev, [proposalId]: message }));
+      } finally {
+        inFlightRef.current.delete(proposalId);
+        setPendingById((prev) => {
+          if (!(proposalId in prev)) return prev;
+          const next = { ...prev };
+          delete next[proposalId];
+          return next;
+        });
+      }
     },
-  });
+    [api, queryClient],
+  );
+
+  const accept = useCallback(
+    (proposalId: string) => {
+      void runDecision(proposalId, 'accept');
+    },
+    [runDecision],
+  );
+
+  const reject = useCallback(
+    (proposalId: string) => {
+      void runDecision(proposalId, 'reject');
+    },
+    [runDecision],
+  );
+
+  return { pendingById, errorById, accept, reject };
 }

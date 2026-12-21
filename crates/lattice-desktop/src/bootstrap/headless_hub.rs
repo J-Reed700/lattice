@@ -3,6 +3,7 @@
 //! Keeps `interfaces::di::Container` inside the composition root (`bootstrap/`)
 //! so `bin/lattice-hub` satisfies the `container-import` architecture rule.
 
+use crate::features::hub::di::ContainerReindexAdapter;
 use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
 use crate::features::hub::pull_sync::HubPullSyncJobHandler;
 use crate::features::hub::uplink::{
@@ -15,6 +16,7 @@ use lattice_hub::domain::InstanceId;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 /// File storing the stable identity of this Lattice instance inside `data_dir`.
 pub const INSTANCE_ID_FILE_NAME: &str = ".lattice-instance-id";
@@ -60,12 +62,19 @@ pub async fn register_hub_uplink_job(container: &Container, instance_id: Instanc
         instance_id,
         Arc::clone(&tokens),
     ));
-    let pull_sync_handler = Arc::new(HubPullSyncJobHandler::new(
-        container.database().clone(),
-        Arc::clone(container.indexing.content_storage()),
-        container.core.data_dir().clone(),
-        tokens,
+    let reindex_adapter = Arc::new(ContainerReindexAdapter::new(
+        container,
+        CancellationToken::new(),
     ));
+    let pull_sync_handler = Arc::new(
+        HubPullSyncJobHandler::new(
+            container.database().clone(),
+            Arc::clone(container.indexing.content_storage()),
+            container.core.data_dir().clone(),
+            tokens,
+        )
+        .with_indexer(reindex_adapter),
+    );
     let failures = container
         .jobs()
         .register_all(vec![

@@ -15,7 +15,7 @@ use crate::domain::{
     QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage, SourceRef,
     SourceText, StagedBlob, Trust,
 };
-use crate::policy::{EffectiveScope, Import, Permit, Propose, Read, Recall, Revise, Search};
+use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search};
 use crate::ports::{
     BlobReader, BlobStaging, BlobStream, DocumentManifest, Ingestor, MemoryRecall, MemoryWriter,
     PassageSearch, ProvenanceLookup, ReviewQueue, SourceReader,
@@ -198,8 +198,8 @@ impl ProposeMemory {
         let evidence_trust = if req.evidence.is_empty() {
             Trust::Untrusted
         } else {
-            match EffectiveScope::from_grant_read(permit.principal().grant()) {
-                Some(read_scope) => self.provenance.trust_of(&req.evidence, &read_scope).await?,
+            match permit.read_scope() {
+                Some(read_scope) => self.provenance.trust_of(&req.evidence, read_scope).await?,
                 // Write-only clients cannot inspect library provenance; fail closed.
                 None => Trust::Untrusted,
             }
@@ -302,12 +302,13 @@ impl ReviseMemory {
         req.validate()
             .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
 
-        let read_scope = EffectiveScope::from_grant_read(permit.principal().grant())
+        let read_scope = permit
+            .read_scope()
             .ok_or(HubError::Denied(Denied::NoReadAccess))?;
 
         let Some(target) = self
             .recall
-            .get_by_id(&req.target_memory_id, &read_scope)
+            .get_by_id(&req.target_memory_id, read_scope)
             .await?
         else {
             return Err(HubError::NotFound);
@@ -331,7 +332,7 @@ impl ReviseMemory {
         let evidence_trust = if req.evidence.is_empty() {
             Trust::Untrusted
         } else {
-            self.provenance.trust_of(&req.evidence, &read_scope).await?
+            self.provenance.trust_of(&req.evidence, read_scope).await?
         };
 
         let provenance = Provenance {

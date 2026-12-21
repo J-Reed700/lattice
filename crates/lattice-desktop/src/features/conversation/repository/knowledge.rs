@@ -35,12 +35,24 @@ struct Row {
 
 impl ConversationRepository {
     pub async fn knowledge(&self, request: &KnowledgeRequestDto) -> Result<KnowledgeResponseDto> {
-        if request.action == "list" {
-            return self
-                .list_knowledge(&request.conversation_id, request.offset.unwrap_or(0), false)
-                .await;
+        use lattice_core::domain::knowledge_command::KnowledgeCommand;
+        let cmd = KnowledgeCommand::try_from(request.clone())
+            .map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        match cmd {
+            KnowledgeCommand::List {
+                conversation_id,
+                offset,
+            } => {
+                self.list_knowledge(&conversation_id, offset.unwrap_or(0), false)
+                    .await
+            }
+            KnowledgeCommand::Remember { .. }
+            | KnowledgeCommand::Correct { .. }
+            | KnowledgeCommand::SetScope { .. }
+            | KnowledgeCommand::Forget { .. }
+            | KnowledgeCommand::Verify { .. }
+            | KnowledgeCommand::SetDates { .. } => self.change_knowledge(request).await,
         }
-        self.change_knowledge(request).await
     }
 
     pub async fn list_knowledge(

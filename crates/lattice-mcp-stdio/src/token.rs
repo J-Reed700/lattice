@@ -62,6 +62,7 @@ pub enum TokenError {
     InvalidCharacters,
     #[error("token file `{path}` is not a regular file")]
     NotRegularFile { path: PathBuf },
+    #[cfg(unix)]
     #[error(
         "token file `{path}` has insecure permissions {mode:04o}; restrict it to owner-only (e.g. chmod 0600)"
     )]
@@ -176,8 +177,6 @@ fn read_keychain_token(account: &str) -> Result<String, TokenError> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use super::*;
 
     #[test]
@@ -225,6 +224,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn token_file_accepts_0600_and_rejects_0644() {
+        use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir();

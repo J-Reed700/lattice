@@ -343,6 +343,7 @@ pub async fn list_proposals(
 
     let mut parsed = Vec::with_capacity(rows.len());
     let mut vault_ids = Vec::new();
+    let mut target_memory_ids = Vec::new();
     for row in rows {
         let payload_json: String = row.get("payload_json");
         let provenance_json: String = row.get("provenance_json");
@@ -369,10 +370,17 @@ pub async fn list_proposals(
             }
             _ => None,
         };
+        if let ProposalPayload::Revise {
+            target_memory_id, ..
+        } = &payload
+        {
+            target_memory_ids.push(target_memory_id.as_str().to_owned());
+        }
         parsed.push((row, payload, provenance, trust_raw, vault_id));
     }
 
     let space_names = load_space_names_on(&mut read, &vault_ids).await?;
+    let target_statements = load_memory_statements_on(&mut read, &target_memory_ids).await?;
     read.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
@@ -382,11 +390,20 @@ pub async fn list_proposals(
         let vault_name = vault_id
             .as_deref()
             .and_then(|id| space_names.get(id).cloned());
+        let target_memory_statement = match &payload {
+            ProposalPayload::Revise {
+                target_memory_id, ..
+            } => target_statements.get(target_memory_id.as_str()).cloned(),
+            ProposalPayload::Remember { .. } => None,
+        };
+        let provenance_trust = trust_as_str(provenance.trust).to_owned();
         let origin_instance = Some(provenance.instance.as_str().to_owned());
         out.push(build_proposal_dto(
             row,
             payload,
             evidence_trust,
+            provenance_trust,
+            target_memory_statement,
             vault_id,
             vault_name,
             origin_instance,
@@ -399,6 +416,8 @@ fn build_proposal_dto(
     row: sqlx::sqlite::SqliteRow,
     payload: ProposalPayload,
     evidence_trust: String,
+    provenance_trust: String,
+    target_memory_statement: Option<String>,
     vault_id: Option<String>,
     vault_name: Option<String>,
     origin_instance: Option<String>,
@@ -487,6 +506,7 @@ fn build_proposal_dto(
         proposal_kind,
         revise_action,
         target_memory_id,
+        target_memory_statement,
         statement,
         reason,
         kind,
@@ -497,6 +517,7 @@ fn build_proposal_dto(
         valid_until,
         evidence_refs,
         evidence_trust,
+        provenance_trust,
         state: row.get("state"),
         origin_instance,
         created_at: row.get("created_at"),
@@ -524,6 +545,29 @@ async fn load_space_names_on(
     Ok(rows
         .into_iter()
         .map(|row| (row.get::<String, _>("id"), row.get::<String, _>("name")))
+        .collect())
+}
+
+async fn load_memory_statements_on(
+    conn: &mut SqliteConnection,
+    memory_ids: &[String],
+) -> HubResult<HashMap<String, String>> {
+    if memory_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let json = serde_json::to_string(memory_ids)
+        .map_err(|err| HubError::Internal(format!("failed to serialize memory ids: {err}")))?;
+    let rows = sqlx::query(
+        "SELECT id, label FROM conversation_memory_items \
+         WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to load target memory statements: {err}")))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.get::<String, _>("id"), row.get::<String, _>("label")))
         .collect())
 }
 

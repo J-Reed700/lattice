@@ -146,18 +146,15 @@ impl BlobStaging for FsBlobStaging {
         scope: &EffectiveScope,
     ) -> HubResult<BlobPresence> {
         let hex = sha256.to_hex();
-        match staging_store::check_blob_presence(
-            &self.database,
-            &hex,
-            client,
-            scope,
-            &self.config.staging_dir,
-        )
-        .await?
+        if let Some(size_bytes) =
+            staging_store::staged_blob_size(&self.database, &hex, client).await?
         {
-            Some(found) => Ok(BlobPresence::Present {
-                size_bytes: found.size_bytes(),
-            }),
+            if self.staged_path(client, &hex).is_file() {
+                return Ok(BlobPresence::Present { size_bytes });
+            }
+        }
+        match staging_store::find_doc_blob_in_write_vaults(&self.database, &hex, scope).await? {
+            Some(size_bytes) => Ok(BlobPresence::Present { size_bytes }),
             None => Ok(BlobPresence::Missing),
         }
     }

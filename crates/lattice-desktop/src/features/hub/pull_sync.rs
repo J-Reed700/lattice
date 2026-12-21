@@ -33,6 +33,7 @@ use lattice_hub::domain::{
     DEFAULT_RECALL_LIMIT,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -182,12 +183,25 @@ impl HubPullSyncService {
         };
 
         // Phase 2: memory recall pages (ledger update + cursor committed atomically per page).
+        let started_memories_from_beginning =
+            state.memory_cursor.is_none() && !state.memories_complete;
+        let mut seen_remote_memory_ids = HashSet::new();
         while !state.memories_complete {
             let page = client
                 .recall_page(state.memory_cursor.as_deref(), DEFAULT_RECALL_LIMIT)
                 .await
                 .map_err(map_spoke_to_hub_err)?;
             let complete = page.next_cursor.is_none();
+            if started_memories_from_beginning {
+                for fact in &page.items {
+                    seen_remote_memory_ids.insert(fact.id.clone());
+                }
+            }
+            let prune_missing = if complete && started_memories_from_beginning {
+                Some(&seen_remote_memory_ids)
+            } else {
+                None
+            };
 
             pull_sync_store::reconcile_memory_page(
                 &self.database,
@@ -195,6 +209,7 @@ impl HubPullSyncService {
                 &page.items,
                 page.next_cursor.as_deref(),
                 complete,
+                prune_missing,
             )
             .await?;
 
@@ -287,6 +302,11 @@ impl HubPullSyncJobHandler {
             service,
             tokens,
         }
+    }
+
+    pub fn with_indexer(mut self, indexer: Arc<dyn AdoptedDocumentIndexer>) -> Self {
+        self.service = self.service.with_indexer(indexer);
+        self
     }
 
     pub fn registration(self: Arc<Self>) -> JobKindRegistration {
