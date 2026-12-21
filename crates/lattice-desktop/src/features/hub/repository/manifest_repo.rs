@@ -12,7 +12,7 @@ use super::scope_sql::{
     default_owner_provenance, load_document_provenance_on, push_document_scope,
 };
 use crate::features::hub::scope::{
-    decode_manifest_cursor, encode_manifest_cursor, parse_sensitivity, parse_timestamp,
+    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_sensitivity, parse_timestamp,
 };
 use chrono::Utc;
 use lattice_core::shared::persistence::Database;
@@ -25,12 +25,72 @@ use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-/// Lists a deterministic `(updated_at, id)` keyset page of readable documents
+/// Records the hub's active `default_vault_sensitivity` in `hub_scope_state`
+/// and bumps `documents.sync_seq` on all unfiled library documents whenever it
+/// changes so incremental spokes immediately pick up newly visible unfiled docs.
+pub async fn sync_default_vault_sensitivity(
+    db: &Database,
+    sensitivity: Sensitivity,
+) -> HubResult<()> {
+    let label = sensitivity.as_str();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT default_sensitivity FROM hub_scope_state WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to read default_sensitivity state: {err}"))
+            })?
+            .flatten();
+    if existing.as_deref() != Some(label) {
+        sqlx::query(
+            "UPDATE hub_scope_state \
+             SET generation = generation + 1, default_sensitivity = ? \
+             WHERE id = 1",
+        )
+        .bind(label)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!("failed to update default_sensitivity state: {err}"))
+        })?;
+        // Only bump unfiled docs when changing from an existing recorded value
+        // (initial NULL -> default already has backfilled `sync_seq`).
+        if existing.is_some() {
+            sqlx::query(
+                "UPDATE documents \
+                 SET sync_seq = (SELECT generation FROM hub_scope_state WHERE id = 1) \
+                 WHERE owner_conversation_id IS NULL \
+                   AND NOT EXISTS ( \
+                       SELECT 1 FROM document_space_memberships m \
+                       WHERE m.document_id = documents.id \
+                   )",
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!(
+                    "failed to bump unfiled documents sync_seq on sensitivity change: {err}"
+                ))
+            })?;
+        }
+    }
+    tx.commit().await.map_err(|err| {
+        HubError::Internal(format!("failed to commit default_sensitivity state: {err}"))
+    })?;
+    Ok(())
+}
+
+/// Lists a deterministic `(sync_seq, id)` keyset page of readable documents
 /// strictly inside `scope`, inside **one** SQLite read transaction.
 ///
-/// Ordering by `updated_at` (which advances when an older document is added to
-/// a granted vault via `trg_hub_doc_space_touch_updated_at`) ensures incremental
-/// spoke sync picks up newly linked documents without missing older rows.
+/// Ordering by the trigger-maintained integer `sync_seq` (instead of text
+/// timestamps) avoids mixed timestamp format bugs, commit-order lock races,
+/// and missed visibility transitions (membership add/remove/update, space
+/// sensitivity changes, and default sensitivity changes).
 pub async fn list_manifest_page(
     db: &Database,
     query: &ManifestQuery,
@@ -47,25 +107,25 @@ pub async fn list_manifest_page(
 
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT d.id, d.checksum, d.file_name, d.mime_type, d.canonical_url, \
-                d.size_bytes, d.created_at, d.updated_at \
+                d.size_bytes, d.created_at, d.updated_at, d.sync_seq \
          FROM documents d \
          WHERE length(d.checksum) = 64",
     );
     push_document_scope(&mut qb, "d", scope, default_sensitivity)?;
 
     if let Some(ref cursor) = query.cursor {
-        let (after_updated_at, after_id) = decode_manifest_cursor(cursor)?;
-        qb.push(" AND (d.updated_at > ");
-        qb.push_bind(after_updated_at.clone());
-        qb.push(" OR (d.updated_at = ");
-        qb.push_bind(after_updated_at);
+        let (after_sync_seq, after_id) = decode_sync_seq_cursor(cursor)?;
+        qb.push(" AND (d.sync_seq > ");
+        qb.push_bind(after_sync_seq);
+        qb.push(" OR (d.sync_seq = ");
+        qb.push_bind(after_sync_seq);
         qb.push(" AND d.id > ");
         qb.push_bind(after_id);
         qb.push("))");
     }
 
     let fetch = query.limit.saturating_add(1) as i64;
-    qb.push(" ORDER BY d.updated_at ASC, d.id ASC LIMIT ");
+    qb.push(" ORDER BY d.sync_seq ASC, d.id ASC LIMIT ");
     qb.push_bind(fetch);
 
     let mut read = db
@@ -90,14 +150,15 @@ pub async fn list_manifest_page(
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
 
-    let mut last_key: Option<(String, String)> = None;
+    let mut last_key: Option<(i64, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let doc_id: String = row.get("id");
         let checksum_raw: String = row.get("checksum");
         let created_raw: String = row.get("created_at");
         let updated_raw: String = row.get("updated_at");
-        last_key = Some((updated_raw.clone(), doc_id.clone()));
+        let sync_seq: i64 = row.get("sync_seq");
+        last_key = Some((sync_seq, doc_id.clone()));
 
         let Ok(sha256) = ContentDigest::from_str(&checksum_raw) else {
             // Skip rows with non-hex legacy checksums without aborting the page.
@@ -133,7 +194,7 @@ pub async fn list_manifest_page(
 
     let watermark = last_key
         .as_ref()
-        .map(|(created_at, id)| encode_manifest_cursor(created_at, id))
+        .map(|(sync_seq, id)| encode_sync_seq_cursor(*sync_seq, id))
         .transpose()?;
     let next = if has_more { watermark.clone() } else { None };
     Ok(ListPage::new(items, next).with_watermark(watermark))

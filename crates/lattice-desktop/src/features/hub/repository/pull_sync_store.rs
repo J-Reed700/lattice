@@ -455,7 +455,7 @@ pub async fn reconcile_existing_document_by_sha(
     };
     let local_id: String = row.get("id");
     let status: Option<String> = row.get("status");
-    let needs_indexing = !matches!(status.as_deref(), Some("indexed" | "indexing"));
+    let needs_indexing = !matches!(status.as_deref(), Some("indexed" | "processing"));
 
     reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
     let primary_local_space =

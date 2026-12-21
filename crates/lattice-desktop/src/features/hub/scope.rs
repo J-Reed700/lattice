@@ -171,32 +171,33 @@ pub fn decode_recall_cursor(cursor: &Cursor) -> HubResult<(String, String)> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ManifestCursorPayload {
-    created_at: String,
+struct SyncSeqCursorPayload {
+    sync_seq: i64,
     id: String,
 }
 
-/// Encodes a deterministic `(created_at, id)` keyset cursor for `DocumentManifest`.
-pub fn encode_manifest_cursor(created_at: &str, id: &str) -> HubResult<Cursor> {
-    let payload = ManifestCursorPayload {
-        created_at: created_at.to_owned(),
+/// Encodes a deterministic `(sync_seq, id)` keyset cursor for pull-sync feeds
+/// (`DocumentManifest` and `MemorySyncFeed`).
+pub fn encode_sync_seq_cursor(sync_seq: i64, id: &str) -> HubResult<Cursor> {
+    let payload = SyncSeqCursorPayload {
+        sync_seq,
         id: id.to_owned(),
     };
     let bytes = serde_json::to_vec(&payload)
-        .map_err(|err| HubError::Internal(format!("failed to encode manifest cursor: {err}")))?;
+        .map_err(|err| HubError::Internal(format!("failed to encode sync_seq cursor: {err}")))?;
     Cursor::new(URL_SAFE_NO_PAD.encode(bytes))
-        .map_err(|err| HubError::Internal(format!("encoded manifest cursor is invalid: {err}")))
+        .map_err(|err| HubError::Internal(format!("encoded sync_seq cursor is invalid: {err}")))
 }
 
-/// Decodes and validates a `DocumentManifest` cursor.
-pub fn decode_manifest_cursor(cursor: &Cursor) -> HubResult<(String, String)> {
+/// Decodes and validates a `(sync_seq, id)` pull-sync keyset cursor.
+pub fn decode_sync_seq_cursor(cursor: &Cursor) -> HubResult<(i64, String)> {
     let bytes = URL_SAFE_NO_PAD
         .decode(cursor.as_str())
         .map_err(|_| HubError::InvalidCursor)?;
-    let payload: ManifestCursorPayload =
+    let payload: SyncSeqCursorPayload =
         serde_json::from_slice(&bytes).map_err(|_| HubError::InvalidCursor)?;
-    if payload.created_at.trim().is_empty() || payload.id.trim().is_empty() {
+    if payload.sync_seq < 0 || payload.id.trim().is_empty() {
         return Err(HubError::InvalidCursor);
     }
-    Ok((payload.created_at, payload.id))
+    Ok((payload.sync_seq, payload.id))
 }
