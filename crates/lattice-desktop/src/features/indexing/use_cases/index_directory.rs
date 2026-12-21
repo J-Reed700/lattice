@@ -262,6 +262,7 @@ fn is_excluded(root: &Path, entry: &walkdir::DirEntry, patterns: &[ExcludePatter
         .map(|part| part.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
+    // repository-barrier-allow: enumerating user-selected import resources, not persisted state.
     let is_folder = entry.file_type().is_dir();
     patterns
         .iter()
