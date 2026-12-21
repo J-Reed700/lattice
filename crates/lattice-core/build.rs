@@ -1,9 +1,7 @@
-//! Keeps `test-support` builds in sync with desktop SQLite migrations without
-//! rebuilding non-test `lattice-core` builds when migrations change.
+//! Keeps `sqlx::migrate!` in `lattice-core` (`cfg(test)` and `test-support`)
+//! in sync whenever SQLite migration files are added or edited.
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    if std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_some() {
-        println!("cargo::rerun-if-changed=../lattice-desktop/migrations");
-    }
+    println!("cargo::rerun-if-changed=../lattice-desktop/migrations");
 }
