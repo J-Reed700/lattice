@@ -175,33 +175,37 @@ fn is_skipped_name(name: &str) -> bool {
     name.starts_with('.') || SKIPPED_FOLDERS.contains(&name)
 }
 
+/// Whether all of `text` matches `pattern`, where `*` is any run of characters
+/// and `?` any one.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star_idx, mut match_idx) = (None, 0usize);
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut at, mut read) = (0, 0);
+    // The last `*`, and where the text after what it covers begins.
+    let mut star: Option<(usize, usize)> = None;
 
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_idx = Some(pi);
-            match_idx = ti;
-            pi += 1;
-        } else if let Some(star) = star_idx {
-            pi = star + 1;
-            match_idx += 1;
-            ti = match_idx;
-        } else {
-            return false;
+    while let Some(&letter) = text.get(read) {
+        match pattern.get(at) {
+            Some('*') => {
+                star = Some((at, read));
+                at += 1;
+            }
+            Some(&wanted) if wanted == '?' || wanted == letter => {
+                at += 1;
+                read += 1;
+            }
+            _ => {
+                let Some((star_at, covered)) = star else {
+                    return false;
+                };
+                // Let the `*` cover one more character and try again.
+                star = Some((star_at, covered + 1));
+                at = star_at + 1;
+                read = covered + 1;
+            }
         }
     }
-
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
+    pattern.iter().skip(at).all(|rest| *rest == '*')
 }
 
 fn matches_exclude_patterns(root: &Path, entry_path: &Path, exclude_patterns: &[String]) -> bool {
@@ -377,6 +381,26 @@ mod tests {
             names(&files, root),
             vec![PathBuf::from("docs").join("file.md")]
         );
+    }
+
+    #[test]
+    fn wildcards_match_whole_names() {
+        for (pattern, name) in [
+            ("*.tmp", "a.b.tmp"),
+            ("a*b*c", "aXbYbZc"),
+            ("no?e", "note"),
+            ("*", ""),
+            ("é*", "été"),
+            ("*b", "*ab"),
+        ] {
+            assert!(wildcard_match(pattern, name), "{pattern} matches {name}");
+        }
+        for (pattern, name) in [("*.tmp", "a.tmpx"), ("no?e", "noe"), ("", "a"), ("ab", "a")] {
+            assert!(
+                !wildcard_match(pattern, name),
+                "{pattern} does not match {name}"
+            );
+        }
     }
 
     #[test]

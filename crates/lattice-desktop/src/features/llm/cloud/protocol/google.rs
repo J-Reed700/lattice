@@ -510,15 +510,10 @@ fn is_google_hard_quota_exhausted(reply: &Value) -> bool {
         || message.contains("per second")
         || message.contains("perminute")
         || message.contains("persecond");
-    if !mentions_short_window
+    !mentions_short_window
         && ["per day", "daily quota", "daily limit", "requestsperday"]
             .iter()
             .any(|needle| message.contains(needle))
-    {
-        return true;
-    }
-
-    false
 }
 
 fn has_zero_limit_phrase(lower: &str) -> bool {
