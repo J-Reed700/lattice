@@ -219,6 +219,7 @@ async fn a_finished_turn_hands_back_an_earlier_answer_saved_before_references_wi
             retrieval_trace: None,
             turn_record: None,
             summary_refold: None,
+            work_summary: None,
         },
     )
     .await
@@ -306,6 +307,7 @@ async fn the_pictures_an_answer_shows_are_attached_and_recorded() {
             retrieval_trace: None,
             turn_record: None,
             summary_refold: None,
+            work_summary: None,
         },
     )
     .await

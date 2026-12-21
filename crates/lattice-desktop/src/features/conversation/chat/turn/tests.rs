@@ -48,7 +48,6 @@ fn prompt() -> RenderedPrompt {
         retrieval_trace: None,
         short_circuit_response: None,
         pages_read: Default::default(),
-        can_open_pages: false,
         has_grounded_context: false,
         attachment_names: Vec::new(),
         attachment_ids: Vec::new(),
@@ -1011,7 +1010,6 @@ fn a_source_that_offers_the_library_keeps_its_tools() {
         SearchFlags::from_preferences(None),
         None,
         super::assemble::Grounding {
-            can_open_pages: false,
             has_grounded_context: false,
         },
     )
@@ -1054,7 +1052,6 @@ fn a_custom_tool_named_after_a_source_tool_gives_way_in_its_turns() {
             SearchFlags::from_preferences(None),
             None,
             super::assemble::Grounding {
-                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1104,7 +1101,6 @@ fn a_saved_custom_tool_named_after_a_shipped_tool_is_not_offered() {
         SearchFlags::from_preferences(None),
         None,
         super::assemble::Grounding {
-            can_open_pages: false,
             has_grounded_context: false,
         },
     );
@@ -1155,7 +1151,6 @@ fn an_explorer_turn_searches_the_library_only_when_the_user_turns_it_on() {
             flags,
             None,
             super::assemble::Grounding {
-                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1218,7 +1213,6 @@ fn a_source_that_reads_what_others_wrote_is_offered_no_tool_that_reaches_outside
             SearchFlags::from_preferences(None),
             None,
             super::assemble::Grounding {
-                can_open_pages: false,
                 has_grounded_context: false,
             },
         )
@@ -1592,6 +1586,7 @@ async fn conclude_handles_cancelled_partial_and_failed_outcomes_cleanly() {
                 tokens: TurnTokensDto::default(),
                 memory_usage: None,
                 summary_refold: None,
+                work_summary: None,
             }),
         }),
         &sink,

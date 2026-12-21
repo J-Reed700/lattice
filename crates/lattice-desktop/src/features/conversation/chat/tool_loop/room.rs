@@ -8,8 +8,10 @@ use lattice_core::application::ports::llm_port::{
     TEMPLATE_TOKENS_FOR_ANSWER, TEMPLATE_TOKENS_PER_MESSAGE,
 };
 use lattice_core::application::ports::LLMPort;
+pub(super) use lattice_core::application::services::harness::observation_masking::{
+    shed_oldest_results, SHED_RESULT_PLACEHOLDER as SHED_RESULT,
+};
 use std::borrow::Cow;
-use std::collections::HashSet;
 use tracing::debug;
 
 /// The characters the prompt may fill this turn: the plan's input budget at a
@@ -117,37 +119,6 @@ pub(super) fn tool_result_allowance(
         return share;
     }
     share.max(MIN_TOOL_RESULT_CHARS)
-}
-
-/// Said in place of a result taken out of a prompt that no longer fit.
-pub(super) const SHED_RESULT: &str = "This result was taken out: with it, the prompt no longer fit in the context window. Answer from the results that are still here, and say so if the answer needed this one.";
-
-/// Takes the newest tool results after `loop_start` out of `input` until about
-/// `excess` characters are freed, leaving [`SHED_RESULT`] in each one's place
-/// so every call keeps an answer. Returns the shed ids; once every result is
-/// shed the prompt is the planned request, which fits.
-pub(super) fn shed_newest_results(
-    input: &mut [CompletionInput],
-    loop_start: usize,
-    excess: usize,
-) -> HashSet<String> {
-    let note = SHED_RESULT.chars().count();
-    let mut freed = 0;
-    let mut shed = HashSet::new();
-    for item in input.iter_mut().skip(loop_start).rev() {
-        if !shed.is_empty() && freed >= excess {
-            break;
-        }
-        if let CompletionInput::ToolResult { id, output } = item {
-            let chars = output.chars().count();
-            if chars > note {
-                freed += chars - note;
-                *output = SHED_RESULT.to_string();
-                shed.insert(id.clone());
-            }
-        }
-    }
-    shed
 }
 
 /// `request`'s prompt in tokens, counted as the send-time gates count it.

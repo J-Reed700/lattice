@@ -173,9 +173,10 @@ impl CompletionProtocol for Anthropic {
         }
         // Requests that share a cache key share a prompt prefix, so Claude is
         // asked to cache it; a one-off request is not, since a cache write costs
-        // more than a plain input token.
+        // more than a plain input token. Heavy round-0 RAG or tool-capable turns
+        // also cache the full prompt prefix so round 1+ tool loops read from cache.
         if request.cache_key.is_some() {
-            body = with_cache_breakpoints(body, continues_an_exchange(request.input()))?;
+            body = with_cache_breakpoints(body, should_cache_whole_prompt(request))?;
         }
         Ok(body)
     }
@@ -401,6 +402,31 @@ fn with_cache_breakpoints(mut body: Value, continues: bool) -> Result<Value> {
         set_field(&mut body, "cache_control", json!({"type": "ephemeral"}))?;
     }
     Ok(body)
+}
+
+/// Character threshold (~1024+ tokens) above which a round-0 RAG prompt is
+/// worth caching whole on Anthropic so follow-up turns or tool rounds hit cache.
+const ANTHROPIC_HEAVY_PROMPT_CHARS: usize = 4_096;
+
+fn should_cache_whole_prompt(request: &CompletionRequest) -> bool {
+    continues_an_exchange(request.input())
+        || !request.tools().is_empty()
+        || prompt_text_chars(request.input()) >= ANTHROPIC_HEAVY_PROMPT_CHARS
+}
+
+fn prompt_text_chars(input: &[CompletionInput]) -> usize {
+    input
+        .iter()
+        .map(|item| match item {
+            CompletionInput::Message { content, .. } => content.len(),
+            CompletionInput::Multimodal { .. } => item.text().len(),
+            CompletionInput::ToolResult { output, .. } => output.len(),
+            CompletionInput::ToolCall {
+                name, arguments, ..
+            } => name.len() + arguments.to_string().len(),
+            CompletionInput::Native { value } => value.to_string().len(),
+        })
+        .sum()
 }
 
 fn continues_an_exchange(input: &[CompletionInput]) -> bool {

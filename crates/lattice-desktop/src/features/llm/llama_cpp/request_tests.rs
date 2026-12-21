@@ -141,32 +141,36 @@ fn a_thinking_request_turns_it_on_and_passes_only_a_real_effort_through() {
     assert!(thinking(Some("none")).get("reasoning_effort").is_none());
 }
 
-/// llama.cpp #20837: the 9B writes its call inside the thinking block and the
-/// tool grammar ends generation there.
+/// Modern reasoning models support interleaved thinking across tool rounds;
+/// legacy Qwen 3.5 9B (`AnswerOnly`) holds tool rounds off (llama.cpp #20837).
 #[test]
-fn a_round_that_can_call_tools_never_thinks_but_a_withdrawn_one_may() {
-    let client = client();
+fn interleaved_tool_thinking_works_for_modern_models_and_answer_only_holds_tool_rounds_off() {
+    let modern = client();
     let request = legacy::completion(legacy::Completion {
         input: user("Find it"),
         tools: vec![search_tool()],
         thinking: ThinkingMode::On,
         ..Default::default()
     });
-    let body = body_of(&client, &request).unwrap();
+    let body = body_of(&modern, &request).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+    assert!(body.get("tool_choice").is_none(), "no choice leaves auto");
+
+    let qwen9b = local_client(ThinkingPolicy::AnswerOnly, ThinkingOverrideDto::Auto);
+    let body = body_of(&qwen9b, &request).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
     assert!(body.get("reasoning_effort").is_none());
-    assert!(body.get("tool_choice").is_none(), "no choice leaves auto");
 
     let mut withdrawn = request;
     *legacy::says(&mut withdrawn).tool_choice = Some(ToolChoice::None);
-    let body = body_of(&client, &withdrawn).unwrap();
+    let body = body_of(&qwen9b, &withdrawn).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
     assert_eq!(body["tool_choice"], "none");
     assert_eq!(body["tools"][0]["function"]["name"], "search");
     assert_eq!(ThinkingMode::for_answer(true, &withdrawn), ThinkingMode::On);
     let mut auto = withdrawn.clone();
     *legacy::says(&mut auto).tool_choice = Some(ToolChoice::Auto);
-    assert_eq!(ThinkingMode::for_answer(true, &auto), ThinkingMode::Off);
+    assert_eq!(ThinkingMode::for_answer(true, &auto), ThinkingMode::On);
     assert_eq!(
         ThinkingMode::for_answer(false, &withdrawn),
         ThinkingMode::Off

@@ -7,6 +7,7 @@ pub mod conversation_context;
 pub mod credentials;
 pub mod evidence_retrieval;
 pub mod grounded_generation;
+pub mod harness;
 pub mod history_share;
 pub mod live_index;
 pub mod model_contract;

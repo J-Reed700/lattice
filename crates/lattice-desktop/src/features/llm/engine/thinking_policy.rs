@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use crate::features::llm::engine::gguf_metadata;
-use lattice_core::application::ports::llm_port::ThinkingPolicy;
+use lattice_core::application::ports::llm_port::{
+    is_legacy_tool_thinking_bug_model, ThinkingPolicy,
+};
 
 /// The thinking policy a local model file needs, using an already-parsed GGUF
 /// header when available.
@@ -18,6 +20,8 @@ pub fn thinking_policy_for_info(
         .unwrap_or_default();
     if requires_thinking(architecture, file_name) {
         ThinkingPolicy::AlwaysOn
+    } else if is_legacy_tool_thinking_bug_model(file_name) {
+        ThinkingPolicy::AnswerOnly
     } else {
         ThinkingPolicy::PerRequest
     }
@@ -65,6 +69,10 @@ mod tests {
         );
         assert_eq!(
             thinking_policy_for(Path::new("/nonexistent/Qwen3.5-9B-Q4_K_M.gguf")),
+            ThinkingPolicy::AnswerOnly
+        );
+        assert_eq!(
+            thinking_policy_for(Path::new("/nonexistent/Qwen3.8-27B-Q4_K_M.gguf")),
             ThinkingPolicy::PerRequest
         );
     }

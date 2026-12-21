@@ -11,7 +11,12 @@ pub(super) fn choosing_call(request: &CompletionRequest, remaining: Duration) ->
     CallOptions {
         priority: request.priority,
         cancel: request.cancel.clone(),
-        cache_key: request.cache_key.clone(),
+        // Namespace the slot key so condensing notes never lands on the live
+        // conversation's `id_slot` and evicts its KV prefix cache.
+        cache_key: request
+            .cache_key
+            .as_deref()
+            .map(|key| format!("{key}:notes")),
         sampling: Some(SamplingOverride::deterministic()),
         time_budget: Some(remaining),
         reasoning_effort: Some("none".into()),

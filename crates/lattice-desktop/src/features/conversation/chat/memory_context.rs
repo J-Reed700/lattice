@@ -26,6 +26,12 @@ use super::replay::Replay;
 /// a pool can be worth reading.
 const RECENT_MESSAGE_FRAMING_TOKENS: usize = 4;
 
+/// Fixed upper token bound for fitting a code-tangent quotation in message #1.
+/// Derived solely from the model's static context window (never `current_input`
+/// or live tokenizer calibration) so message #1 stays byte-identical across
+/// every turn and never invalidates the KV prefix cache.
+const CODE_TANGENT_QUOTATION_MAX_TOKENS: usize = 4_096;
+
 /// Everything one assembled turn produced, plus what it could not do.
 #[derive(Debug)]
 pub struct MemoryTurnContext {
@@ -228,9 +234,15 @@ pub async fn build_memory_plan_for_query(
     }
     // A code tangent's initial quotation may hold up to an entire 2 MiB file;
     // keep the stored message whole in the database, and fit the replayed view
-    // when the active model's recent-history pool is smaller than the excerpt.
-    let quotation_room_chars =
-        chars_within_tokens((pools.recent_history / 2).max(128), llm.chars_per_token()).max(512);
+    // against a fixed, turn-invariant budget derived from the model's static
+    // context window so message #1 never shifts length between turns.
+    let quotation_tokens =
+        (llm.max_context_tokens() / 8).clamp(128, CODE_TANGENT_QUOTATION_MAX_TOKENS);
+    let quotation_room_chars = chars_within_tokens(
+        quotation_tokens,
+        lattice_core::application::ports::llm_port::DEFAULT_CHARS_PER_TOKEN,
+    )
+    .max(512);
     for message in &mut recent {
         if message.sequence == 1
             && message.role == lattice_core::domain::conversation::memory::SourceRole::Assistant

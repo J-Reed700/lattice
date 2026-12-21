@@ -185,7 +185,9 @@ impl LlamaCppLlm {
             .or(self.config.model_thinking)
         {
             ThinkingPolicy::AlwaysOn => true,
-            ThinkingPolicy::PerRequest => self.config.supports_thinking,
+            ThinkingPolicy::PerRequest | ThinkingPolicy::AnswerOnly => {
+                self.config.supports_thinking
+            }
             ThinkingPolicy::AlwaysOff => false,
         }
     }

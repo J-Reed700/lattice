@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lattice_core::application::contracts::sources::SourceDto;
+use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::domain::conversation::memory::{SourceMessage, SourceRole};
 use lattice_core::domain::conversation::MessageRole;
@@ -45,7 +46,16 @@ impl Replay<'_> {
                 .as_deref()
                 .and_then(|metadata| serde_json::from_str(metadata).ok())
                 .unwrap_or(serde_json::Value::Null);
+            let continuation_summary = TurnWorkSummary::from_metadata(&metadata)
+                .filter(|summary| summary.stop_reason.is_some())
+                .and_then(|summary| summary.render_for_continuation());
             if ReplyText::stored(&saved.content, &metadata).is_some() {
+                if let Some(summary_block) = continuation_summary {
+                    replayed.insert(
+                        saved.id.clone(),
+                        format!("{}\n\n{summary_block}", saved.content),
+                    );
+                }
                 continue;
             }
             let sources: Vec<SourceDto> = metadata
@@ -53,7 +63,11 @@ impl Replay<'_> {
                 .and_then(|sources| serde_json::from_value(sources.clone()).ok())
                 .unwrap_or_default();
             let reply = ReplyText::legacy(self.names, self.source, &saved.content, &sources)?;
-            replayed.insert(saved.id.clone(), reply.text);
+            let text = match continuation_summary {
+                Some(summary_block) => format!("{}\n\n{summary_block}", reply.text),
+                None => reply.text,
+            };
+            replayed.insert(saved.id.clone(), text);
         }
         for message in recent
             .iter_mut()
