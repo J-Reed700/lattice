@@ -1445,7 +1445,7 @@ fn non_thinking_sampling_applies_only_to_non_thinking_cloud_models() {
 }
 
 #[test]
-fn anthropic_claude_4_5_uses_manual_thinking_budget_and_omits_display_and_effort() {
+fn anthropic_claude_4_5_uses_a_thinking_budget_and_sends_effort_only_to_opus() {
     use crate::features::llm::fitting::PromptMeasure;
 
     for model in [
@@ -1475,7 +1475,11 @@ fn anthropic_claude_4_5_uses_manual_thinking_budget_and_omits_display_and_effort
             .unwrap();
         assert_eq!(body["thinking"]["type"], "enabled", "{model}: {body}");
         assert!(body["thinking"].get("display").is_none(), "{model}: {body}");
-        assert!(body.get("output_config").is_none(), "{model}: {body}");
+        if model.starts_with("claude-opus-4-5") {
+            assert_eq!(body["output_config"]["effort"], "medium", "{model}: {body}");
+        } else {
+            assert!(body.get("output_config").is_none(), "{model}: {body}");
+        }
         let budget = body["thinking"]["budget_tokens"].as_u64().unwrap();
         let max_tokens = body["max_tokens"].as_u64().unwrap();
         assert!(

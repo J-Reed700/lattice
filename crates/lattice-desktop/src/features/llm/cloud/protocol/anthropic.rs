@@ -412,10 +412,12 @@ fn claude_uses_manual_thinking(model: &str) -> bool {
     claude_family_version(model).is_some_and(|(_, major, minor)| (major, minor) < (4, 6))
 }
 
-/// Claude 4.6+ (and unversioned/future aliases) accept `output_config.effort`
-/// without a beta header; Claude 4.5 and earlier reject it with HTTP 400.
+/// Claude 4.6+ (and unversioned/future aliases) accept `output_config.effort`.
+/// Of the models that think against a budget only Opus 4.5 does; the others
+/// reject it with HTTP 400.
 fn claude_supports_output_effort(model: &str) -> bool {
     !claude_uses_manual_thinking(model)
+        || claude_family_version(model) == Some(("opus", 4, 5))
 }
 
 /// Picks a valid manual thinking `budget_tokens` satisfying Anthropic's
