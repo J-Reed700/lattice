@@ -204,10 +204,9 @@ export function PlanPanel({ programId, onStartingPoint }: { programId: string; o
   const protectedLessonIds = useMemo(() => new Set(plan?.protectedLessonIds), [plan?.protectedLessonIds]);
   const allLessons = useMemo(() => current?.modules.flatMap((module) => module.lessons.map((lesson) => ({ module, lesson }))) ?? [], [current]);
   const draftActions = (next: LearningCurriculumOperation[]) => setOperations(next);
-  const previewRequest = () => preview.mutate(
-    { operationId: newId(), programId, expectedRevision, reason, operations },
-    { onSuccess: () => setOperations([]) },
-  );
+  // A preview replaces the draft with the accepted revision plus these
+  // operations, so they stay queued until the draft is accepted or discarded.
+  const previewRequest = () => preview.mutate({ operationId: newId(), programId, expectedRevision, reason, operations });
   const queueLessonOperation = (kind: 'skip_lesson' | 'challenge_prerequisite', id: string) => draftActions([...operations, { kind, lesson_id: id }]);
   const openEdit = (kind: 'replace' | 'move', id: string) => {
     const entry = findLesson(plan!, id);

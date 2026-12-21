@@ -36,7 +36,7 @@ export function useWorkspaceNavigation(program: LearningProgramDto, destination:
     }
     if (next === 'canvas') setCanvasOpened(true);
     if (next === 'practical') practiceView.openActivity();
-    if (next === 'drills') practiceView.openDrill();
+    if (next === 'drills') practiceView.resumeDrill();
     setTab(resolved);
   }, [activeProgram, practiceView]);
 
