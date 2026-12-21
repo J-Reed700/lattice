@@ -97,7 +97,7 @@ export function IrisCard({ reading, onGo, onHide, onClose }: IrisCardProps) {
       <header className="flex items-center gap-3.5 px-4 pb-3.5 pt-4">
         <IrisOrb mood={reading.mood} tone={reading.tone} progress={reading.progress} size={34} className="m-1.5" />
         <div className="min-w-0">
-          <h2 className="font-sans text-[15px] font-semibold tracking-[-0.015em]">Iris</h2>
+          <h2 className="font-sans text-md font-semibold tracking-[-0.015em]">Iris</h2>
           <p role="status" aria-live="polite" className="mt-0.5 text-xs text-text-secondary">
             {reading.headline}
           </p>

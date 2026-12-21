@@ -194,11 +194,11 @@ export function CorpusSearchView({
                       {hit.path}
                     </span>
                     {lineRange ? (
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-text-secondary">
+                      <span className="shrink-0 font-mono text-xxs tabular-nums text-text-secondary">
                         {lineRange}
                       </span>
                     ) : null}
-                    <span className="shrink-0 rounded-full border border-border-subtle bg-surface-sunken px-2 py-0.5 text-[10.5px] font-medium text-text-muted">
+                    <span className="shrink-0 rounded-full border border-border-subtle bg-surface-sunken px-2 py-0.5 text-xxs font-medium text-text-muted">
                       {MATCH_KIND_LABELS[hit.matchKind]}
                     </span>
                   </div>

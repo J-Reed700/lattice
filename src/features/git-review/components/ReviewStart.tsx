@@ -88,7 +88,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
                 <FileText className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
               </span>
-              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+              <span className="mt-3.5 font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">
                 Document or Draft
               </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
@@ -104,7 +104,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
                 <FolderOpen className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
               </span>
-              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+              <span className="mt-3.5 font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">
                 Folder
               </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
@@ -121,7 +121,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
                 <GitCompareArrows className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
               </span>
-              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+              <span className="mt-3.5 font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">
                 {choosing ? 'Opening…' : 'Choose a repository…'}
               </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">

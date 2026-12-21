@@ -14,7 +14,7 @@ export type EvidenceHeading = 'BEST EVIDENCE' | 'SAYS OTHERWISE' | 'CLOSEST PASS
 function Excerpt({ support }: { support: ClaimSupportDto }) {
   const { before, quote, after, clippedStart, clippedEnd } = support.excerpt;
   return (
-    <blockquote className="mt-2 border-l-2 border-accent/40 pl-3 font-serif text-[15px] leading-7 text-text-secondary">
+    <blockquote className="mt-2 border-l-2 border-accent/40 pl-3 font-serif text-md leading-7 text-text-secondary">
       {clippedStart && '…'}{before}
       <mark className="rounded-sm bg-accent/25 px-0.5 text-text-primary">{quote}</mark>
       {after}{clippedEnd && '…'}

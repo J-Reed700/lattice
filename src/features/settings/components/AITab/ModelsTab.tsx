@@ -6,7 +6,7 @@
 import { useContext, useEffect, useMemo, useRef } from 'react';
 
 import { QueryClientContext } from '@tanstack/react-query';
-import { ArrowUpRight, Boxes, FolderPlus, X } from 'lucide-react';
+import { Boxes, FolderPlus, X } from 'lucide-react';
 
 import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
 import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
@@ -110,22 +110,6 @@ export function ModelsTab() {
       <PageHeader
         title="Catalog"
         description="Browse and download models to run on this computer."
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              window.dispatchEvent(
-                new CustomEvent('settings:navigate-tab', {
-                  detail: { tab: 'downloaded-models' },
-                }),
-              )
-            }
-          >
-            Models &amp; Roles
-            <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" />
-          </Button>
-        }
       />
 
       <div ref={catalogSectionRef}>

@@ -136,7 +136,7 @@ export function ContinueLearningSection({
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span
                         className={cn(
-                          'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-[-0.01em]',
+                          'inline-flex items-center rounded-md px-2 py-0.5 text-xxs font-semibold tracking-[-0.01em]',
                           status.pillClass,
                         )}
                       >
@@ -150,7 +150,7 @@ export function ContinueLearningSection({
                       ) : null}
                     </div>
 
-                    <h3 className="mt-2.5 truncate font-sans text-[19px] font-semibold leading-snug tracking-[-0.025em] text-text-primary">
+                    <h3 className="mt-2.5 truncate font-sans text-xl font-semibold leading-snug tracking-[-0.025em] text-text-primary">
                       {summary.title}
                     </h3>
 
@@ -230,11 +230,11 @@ export function ContinueLearningSection({
                           {summary.title}
                         </span>
                         {hasLessons ? (
-                          <span className="shrink-0 text-[11px] tabular-nums text-text-muted">
+                          <span className="shrink-0 text-xxs tabular-nums text-text-muted">
                             {summary.completedLessons}/{summary.lessonCount}
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[11px] text-text-muted">
+                          <span className="shrink-0 text-xxs text-text-muted">
                             {status.label}
                           </span>
                         )}
@@ -262,13 +262,13 @@ export function ContinueLearningSection({
                           />
                         </div>
                       ) : (
-                        <span className="flex-1 text-[11px] text-text-muted">
+                        <span className="flex-1 text-xxs text-text-muted">
                           {summary.moduleCount > 0
                             ? `${summary.moduleCount} ${summary.moduleCount === 1 ? 'module' : 'modules'}`
                             : 'Outline draft'}
                         </span>
                       )}
-                      <span className="shrink-0 text-[11px] font-semibold text-accent opacity-85 transition-opacity duration-fast group-hover:opacity-100">
+                      <span className="shrink-0 text-xxs font-semibold text-accent opacity-85 transition-opacity duration-fast group-hover:opacity-100">
                         {status.shortCta} →
                       </span>
                     </div>

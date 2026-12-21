@@ -235,7 +235,7 @@ export function LogsTab() {
             <details key={entry.id} className="border-b border-border-subtle last:border-b-0">
               <summary className="cursor-pointer px-3 py-3 text-sm transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.03)]">
                 <span
-                  className={`ml-1 mr-2 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${tones[entry.level]}`}
+                  className={`ml-1 mr-2 inline-block rounded px-1.5 py-0.5 text-xxs font-medium uppercase ${tones[entry.level]}`}
                 >
                   {entry.level}
                 </span>

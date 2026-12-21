@@ -514,7 +514,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           {SUPPORTED_FORMAT_CHIPS.map((fmt) => (
             <span
               key={fmt}
-              className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-medium text-text-secondary ring-1 ring-inset ring-border-subtle"
+              className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-xxs font-medium text-text-secondary ring-1 ring-inset ring-border-subtle"
             >
               {fmt}
             </span>

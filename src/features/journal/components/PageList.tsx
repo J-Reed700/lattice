@@ -133,7 +133,7 @@ export function PageList({
                     >
                       {shown}
                     </span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-text-muted group-focus-within:opacity-0 group-hover:opacity-0">
+                    <span className="shrink-0 text-xxs tabular-nums text-text-muted group-focus-within:opacity-0 group-hover:opacity-0">
                       {formatPageTime(page.updatedAt)}
                     </span>
                   </button>

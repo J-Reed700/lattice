@@ -4,13 +4,18 @@
 
 /* A block is as wide as the visible part of the code and stays at its left
    edge as the code scrolls sideways, rather than being as wide as the longest
-   line. DiffView's editors set the two variables from what they measure. A
-   block has no vertical margin: the editor measures it as it is. */
+   line. DiffView's editors set the two variables from what they measure. Nor
+   is it wider than the strip shows: a column can run on under the chat, and a
+   comment that did would be cut off mid-sentence. A block has no vertical
+   margin: the editor measures it as it is. */
 .cm-review-block {
   position: sticky;
   left: var(--review-gutter-width, 0px);
   box-sizing: border-box;
-  width: var(--review-pane-width, 100%);
+  width: min(
+    var(--review-pane-width, 100%),
+    calc(var(--review-strip-width, 100vw) - var(--review-gutter-width, 0px))
+  );
   max-width: 100%;
   padding: 6px 10px 8px;
   font-family: var(--font-sans);
@@ -57,7 +62,7 @@
   background: hsl(var(--accent));
   color: hsl(var(--accent-fg));
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1;
 }

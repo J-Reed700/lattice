@@ -55,7 +55,7 @@ export function SavedSourcePreview({
       </header>
       <div className="px-5 py-5 sm:px-6">
         {opening.empty ? (
-          <p className="font-serif text-[15px] leading-7 text-text-secondary">This saved version has no text.</p>
+          <p className="font-serif text-md leading-7 text-text-secondary">This saved version has no text.</p>
         ) : (
           <div ref={boxRef} className="relative max-h-72 overflow-hidden text-text-secondary">
             <ArticleText text={opening.text} maxChars={PREVIEW_CHARS} />

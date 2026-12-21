@@ -381,7 +381,7 @@ function SearchInterfaceBody({
                         <span>{facet.value}</span>
                         <span
                           className={cn(
-                            'tabular-nums text-[11px]',
+                            'tabular-nums text-xxs',
                             active ? 'text-accent/80' : 'text-text-muted',
                           )}
                         >
@@ -414,7 +414,7 @@ function SearchInterfaceBody({
                         <span className="truncate">{facet.value}</span>
                         <span
                           className={cn(
-                            'shrink-0 tabular-nums text-[11px]',
+                            'shrink-0 tabular-nums text-xxs',
                             active ? 'text-accent/80' : 'text-text-muted',
                           )}
                         >

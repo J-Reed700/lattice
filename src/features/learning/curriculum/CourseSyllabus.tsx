@@ -63,7 +63,7 @@ export function CourseSyllabus({
         aria-controls="course-syllabus-content"
         className={compact ? 'inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-left text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary' : 'flex min-h-16 w-full items-center gap-3 px-5 py-3 text-left'}
       >
-        <Layers3 size={compact ? 14 : 19} className="shrink-0 text-accent" />
+        <Layers3 size={compact ? 14 : 19} className={compact ? 'shrink-0' : 'shrink-0 text-accent'} />
         <span className="min-w-0 flex-1">
           <span className={compact ? 'block text-xs font-medium text-inherit' : 'block text-sm font-semibold text-text-primary'}>{compact ? 'Syllabus' : 'Your course journey'}</span>
           <span className={compact ? 'sr-only' : 'mt-1 block text-xs leading-5 text-text-muted'}>

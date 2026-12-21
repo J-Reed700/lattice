@@ -130,7 +130,7 @@ export function Composer({
               aria-activedescendant={
                 suggest.isOpen ? `${SUGGEST_LIST_ID}-${suggest.activeIndex}` : undefined
               }
-              className="block w-full resize-none bg-transparent px-4 pb-1 pt-3.5 font-sans text-[15px] leading-[1.55] text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-muted))] focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+              className="block w-full resize-none bg-transparent px-4 pb-1 pt-3.5 font-sans text-md leading-[1.55] text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-muted))] focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
               style={{ minHeight: '44px', maxHeight: '240px' }}
             />
 
@@ -252,7 +252,7 @@ export function Composer({
 
             <span
               role={hasActiveStatus ? 'status' : undefined}
-              className={`${hasActiveStatus ? 'inline-flex' : 'hidden @lg:inline-flex'} min-w-0 shrink items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))]`}
+              className={`${hasActiveStatus ? 'inline-flex' : 'hidden @lg:inline-flex'} min-w-0 shrink items-center gap-1 self-center pr-1 text-xxs text-[hsl(var(--text-muted))]`}
             >
               {voice.phase !== 'off'
                 ? <span className="truncate">{VOICE_STATUS[voice.phase]}</span>

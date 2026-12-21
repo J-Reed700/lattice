@@ -166,7 +166,7 @@ export function MessageHeader({
           />
         )}
       </div>
-      <time className="shrink-0 text-[11px] tabular-nums text-[hsl(var(--text-muted))] opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100">
+      <time className="shrink-0 text-xxs tabular-nums text-[hsl(var(--text-muted))] opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100">
         {timestamp}
       </time>
     </header>

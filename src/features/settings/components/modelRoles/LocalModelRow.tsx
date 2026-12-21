@@ -1,10 +1,9 @@
 /**
  * LocalModelRow
  *
- * One hairline row per downloaded model. Name and id on the left, a single
- * meta line in the middle, role toggles plus hover actions on the right.
- * The role toggles are generated from {@link ROLES} so adding a fourth role
- * doesn't require touching this component.
+ * One hairline row per downloaded model. Its name over a single meta line on
+ * the left, the roles it holds and its actions on the right. The role toggles
+ * are generated from {@link ROLES}, so adding a role doesn't touch this file.
  *
  * Ollama-backed models are NOT rendered here — they live in
  * {@link OllamaMetaRow}.
@@ -39,9 +38,11 @@ import { canModelFulfillRole, isLearningModel, isUtilityModel, roleDescriptor, R
 
 interface Props {
   model: DownloadedModel;
+  /** Shows the model's id under its name; otherwise it is the name's tooltip, and Configure shows it. */
+  showId?: boolean;
 }
 
-export function LocalModelRow({ model }: Props) {
+export function LocalModelRow({ model, showId = false }: Props) {
   const { refresh, llmSettings, activeModels } = useModelRoles();
   const chatActive = roleDescriptor('chat').isActive(model, llmSettings, activeModels);
   const utilityActive = isUtilityModel(model, llmSettings);
@@ -201,9 +202,9 @@ export function LocalModelRow({ model }: Props) {
       <div className="downloaded-model-row group flex flex-wrap items-center gap-3 border-b border-border-subtle py-4">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-accent"><Box className="h-[18px] w-[18px]" aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-text-primary">{model.model_name}</div>
-          <div className="truncate font-mono text-xs text-text-muted">{model.model_id}</div>
-          <div className="mt-1.5 text-xs leading-relaxed tabular-nums text-text-muted">{meta}</div>
+          <div className="truncate text-sm font-medium text-text-primary" title={model.model_id}>{model.model_name}</div>
+          {showId ? <div className="truncate font-mono text-xs text-text-muted">{model.model_id}</div> : null}
+          <div className="mt-0.5 text-xs leading-relaxed tabular-nums text-text-muted">{meta}</div>
           {launchWindow && fits != null ? (
             <div role="status" className="mt-0.5 text-xs text-warning-fg">
               {fits === 0

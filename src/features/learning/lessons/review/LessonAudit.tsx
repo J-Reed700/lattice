@@ -50,7 +50,7 @@ export function AuditLessonNow({ programId, lessonId }: { programId: string; les
           disabled={run.isPending || Boolean(optIn.blocked)}
           onClick={() => run.mutate()}
           title={optIn.blocked ?? `Sends this lesson to ${optIn.destination ?? 'your Verifier'}; a dispute sends it back to Needs your review.`}
-          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-accent shadow-2xs transition-colors hover:border-border-default disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-sm text-xs font-medium text-text-secondary underline-offset-2 transition-colors hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           {run.isPending && <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
           {run.isPending ? 'Auditing…' : 'Audit this lesson now'}

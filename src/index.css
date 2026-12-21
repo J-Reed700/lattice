@@ -5,6 +5,53 @@
 
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
+/*
+ * The type scale: the only font sizes the app uses. `static` puts every size in the stylesheet, so a feature's own CSS
+ * file can say `var(--text-xs)`; Tailwind would otherwise drop the ones that only such a file uses.
+ */
+@theme static {
+  --text-xxs: 0.6875rem;
+  --text-xxs--line-height: 1.45;
+  --text-xxs--letter-spacing: 0.02em;
+  --text-xxs--font-weight: 500;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.4;
+  --text-ui--letter-spacing: -0.003em;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.5;
+  --text-xs--letter-spacing: 0.01em;
+  --text-xs--font-weight: 400;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.55;
+  --text-sm--letter-spacing: 0;
+  --text-sm--font-weight: 400;
+  /* Text to be read rather than scanned, where 16px is too large for the column: a chat turn, a passage, a card's title. */
+  --text-md: 0.9375rem;
+  --text-md--line-height: 1.6;
+  --text-md--letter-spacing: 0;
+  --text-md--font-weight: 400;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6;
+  --text-base--letter-spacing: 0;
+  --text-base--font-weight: 400;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.55;
+  --text-lg--letter-spacing: -0.005em;
+  --text-lg--font-weight: 500;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.4;
+  --text-xl--letter-spacing: -0.01em;
+  --text-xl--font-weight: 600;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.3;
+  --text-2xl--letter-spacing: -0.015em;
+  --text-2xl--font-weight: 600;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 1.2;
+  --text-3xl--letter-spacing: -0.02em;
+  --text-3xl--font-weight: 600;
+}
+
 @theme inline {
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -59,42 +106,6 @@
   --color-chart-3: hsl(var(--chart-3));
   --color-chart-4: hsl(var(--chart-4));
   --color-chart-5: hsl(var(--chart-5));
-
-  --text-xxs: 0.6875rem;
-  --text-xxs--line-height: 1.45;
-  --text-xxs--letter-spacing: 0.02em;
-  --text-xxs--font-weight: 500;
-  --text-ui: 0.8125rem;
-  --text-ui--line-height: 1.4;
-  --text-ui--letter-spacing: -0.003em;
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1.5;
-  --text-xs--letter-spacing: 0.01em;
-  --text-xs--font-weight: 400;
-  --text-sm: 0.875rem;
-  --text-sm--line-height: 1.55;
-  --text-sm--letter-spacing: 0;
-  --text-sm--font-weight: 400;
-  --text-base: 1rem;
-  --text-base--line-height: 1.6;
-  --text-base--letter-spacing: 0;
-  --text-base--font-weight: 400;
-  --text-lg: 1.125rem;
-  --text-lg--line-height: 1.55;
-  --text-lg--letter-spacing: -0.005em;
-  --text-lg--font-weight: 500;
-  --text-xl: 1.25rem;
-  --text-xl--line-height: 1.4;
-  --text-xl--letter-spacing: -0.01em;
-  --text-xl--font-weight: 600;
-  --text-2xl: 1.5rem;
-  --text-2xl--line-height: 1.3;
-  --text-2xl--letter-spacing: -0.015em;
-  --text-2xl--font-weight: 600;
-  --text-3xl: 1.875rem;
-  --text-3xl--line-height: 1.2;
-  --text-3xl--letter-spacing: -0.02em;
-  --text-3xl--font-weight: 600;
 
   --radius-xs: var(--radius-xs);
   --radius-sm: var(--radius-sm);
@@ -473,7 +484,7 @@
   .cite-chip::after {
     content: attr(data-cite);
     font-family: var(--font-sans);
-    font-size: 10.5px;
+    font-size: var(--text-xxs);
     font-style: normal;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -549,7 +560,7 @@
     height: 18px;
     padding: 0 4px;
     flex-shrink: 0;
-    font-size: 10.5px;
+    font-size: var(--text-xxs);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1;
@@ -587,7 +598,7 @@
     height: 18px;
     padding: 0 4.5px;
     font-family: var(--font-sans);
-    font-size: 10.5px;
+    font-size: var(--text-xxs);
     font-weight: 500;
     line-height: 1;
     color: hsl(var(--text-tertiary));
@@ -621,7 +632,7 @@
 .journal-index { background: hsl(var(--bg)); }
 .journal-paper { container-type: inline-size; }
 @container (max-width: 700px) {
-  .journal-page-header h1 textarea { font-size: 30px; }
+  .journal-page-header h1 textarea { font-size: var(--text-3xl); }
 }
 /* Replies read beside the page, so they are set a size down from it. */
 .journal-insight-body .tiptap-viewer { font-size: inherit; line-height: inherit; }

@@ -1,90 +1,66 @@
 import { useMemo } from 'react';
 
-import type { DownloadStatus, AggregatedDownload, DownloadState } from '@/types/downloads';
+import type { AggregatedDownload, DownloadState, DownloadStatus } from '@/types/downloads';
+
+import { transferProgress } from '../utils/downloadProgress';
 
 interface AggregatedDownloadsResult {
   aggregated: AggregatedDownload[];
   standalone: DownloadStatus[];
 }
 
+/**
+ * What a model's files amount to, the most pressing first, as the backend's
+ * own batch status has it. A file left cancelled makes the model cancelled, not
+ * queued: nothing is waiting to run.
+ */
+const STATE_PRECEDENCE: readonly DownloadState[] = ['Downloading', 'Failed', 'Paused', 'Pending', 'Cancelled'];
+
+function aggregate(modelId: string, files: DownloadStatus[]): AggregatedDownload {
+  const state = STATE_PRECEDENCE.find((candidate) => files.some((file) => file.state === candidate)) ?? 'Completed';
+  // A file the reader cancelled is not on its way, so the rest can still reach 100%.
+  const wanted = state === 'Cancelled' ? files : files.filter((file) => file.state !== 'Cancelled');
+  const progress = transferProgress(wanted);
+
+  return {
+    model_id: modelId,
+    model_name: files[0].model_name || modelId,
+    downloads: files,
+    total_bytes: progress.totalBytes,
+    bytes_downloaded: progress.bytesDownloaded,
+    percentage: progress.percentage,
+    bytes_per_second: progress.bytesPerSecond,
+    eta_seconds: progress.etaSeconds,
+    state,
+    error_message:
+      state === 'Failed'
+        ? files.find((file) => file.state === 'Failed')?.error_message || 'One or more files failed'
+        : null,
+  };
+}
+
+/** Files of one model together, when it has more than one; every other download on its own. */
+export function aggregateDownloads(downloads: readonly DownloadStatus[]): AggregatedDownloadsResult {
+  const byModel = new Map<string, DownloadStatus[]>();
+  const standalone: DownloadStatus[] = [];
+  for (const download of downloads) {
+    if (!download.model_id) {
+      standalone.push(download);
+      continue;
+    }
+    const files = byModel.get(download.model_id);
+    if (files) files.push(download);
+    else byModel.set(download.model_id, [download]);
+  }
+
+  const aggregated: AggregatedDownload[] = [];
+  for (const [modelId, files] of byModel) {
+    if (files.length > 1) aggregated.push(aggregate(modelId, files));
+    else standalone.push(...files);
+  }
+  return { aggregated, standalone };
+}
+
 export function useAggregatedDownloads(downloads: DownloadStatus[]): AggregatedDownloadsResult {
-  return useMemo(() => {
-    const grouped = new Map<string, DownloadStatus[]>();
-    const standalone: DownloadStatus[] = [];
-
-    // Group downloads by model_id
-    downloads.forEach((download) => {
-      if (download.model_id) {
-        const existing = grouped.get(download.model_id) || [];
-        existing.push(download);
-        grouped.set(download.model_id, existing);
-      } else {
-        standalone.push(download);
-      }
-    });
-
-    const aggregated: AggregatedDownload[] = [];
-
-    grouped.forEach((modelDownloads, modelId) => {
-      // Only aggregate if there are multiple files for this model
-      if (modelDownloads.length > 1) {
-        const totalBytes = modelDownloads.reduce(
-          (sum, d) => sum + (d.total_bytes || 0),
-          0
-        );
-        const bytesDownloaded = modelDownloads.reduce(
-          (sum, d) => sum + d.bytes_downloaded,
-          0
-        );
-        const percentage = totalBytes > 0 ? (bytesDownloaded / totalBytes) * 100 : 0;
-        const averageSpeed = modelDownloads.reduce(
-          (sum, d) => sum + d.bytes_per_second,
-          0
-        ) / modelDownloads.length;
-
-        // Determine aggregated state with correct precedence
-        let state: DownloadState = 'Completed';
-        let errorMessage: string | null = null;
-
-        const hasPending = modelDownloads.some((d) => d.state === 'Pending');
-        const hasDownloading = modelDownloads.some((d) => d.state === 'Downloading');
-        const hasFailed = modelDownloads.some((d) => d.state === 'Failed');
-        const hasPaused = modelDownloads.some((d) => d.state === 'Paused');
-        const allCompleted = modelDownloads.every((d) => d.state === 'Completed');
-
-        // State precedence: Downloading > Failed > Paused > Pending > Completed
-        // Active states (Downloading, Failed) take priority over passive states (Pending, Paused)
-        if (hasDownloading) {
-          state = 'Downloading';
-        } else if (hasFailed) {
-          state = 'Failed';
-          const failedDownload = modelDownloads.find((d) => d.state === 'Failed');
-          errorMessage = failedDownload?.error_message || 'One or more files failed';
-        } else if (hasPaused) {
-          state = 'Paused';
-        } else if (hasPending) {
-          state = 'Pending';
-        } else if (!allCompleted) {
-          state = 'Pending';
-        }
-
-        aggregated.push({
-          model_id: modelId,
-          model_name: modelDownloads[0].model_name || modelId,
-          downloads: modelDownloads,
-          total_bytes: totalBytes,
-          bytes_downloaded: bytesDownloaded,
-          percentage,
-          average_speed: averageSpeed,
-          state,
-          error_message: errorMessage,
-        });
-      } else {
-        // Single file for this model - treat as standalone
-        standalone.push(...modelDownloads);
-      }
-    });
-
-    return { aggregated, standalone };
-  }, [downloads]);
+  return useMemo(() => aggregateDownloads(downloads), [downloads]);
 }

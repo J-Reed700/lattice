@@ -31,7 +31,7 @@ export function FixDiff({ fix, prose = false }: { fix: FixDiffDto; prose?: boole
         <div
           role="group"
           aria-label="The fix as a diff"
-          className="py-1.5 text-[15px] leading-7 text-text-primary"
+          className="py-1.5 text-md leading-7 text-text-primary"
         >
           {fix.lines.map((line, index) => <DiffRow key={index} line={line} prose />)}
         </div>
@@ -44,7 +44,7 @@ export function FixDiff({ fix, prose = false }: { fix: FixDiffDto; prose?: boole
       <div
         role="group"
         aria-label="The fix as a diff"
-        className="overflow-x-auto py-1.5 font-mono text-[12.5px] leading-[1.65] text-[color:var(--code-fg)]"
+        className="overflow-x-auto py-1.5 font-mono text-ui leading-[1.65] text-[color:var(--code-fg)]"
       >
         <div className="min-w-max">
           {fix.lines.map((line, index) => <DiffRow key={index} line={line} prose={false} />)}

@@ -59,7 +59,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -110,7 +110,7 @@
   gap: 5px;
   min-height: 32px;
   color: hsl(var(--text-secondary));
-  font-size: 11px;
+  font-size: var(--text-xxs);
   white-space: nowrap;
 }
 
@@ -124,7 +124,7 @@
 .learning-code-editor .cm-search [name='close'] {
   min-width: 34px;
   padding: 4px;
-  font-size: 18px;
+  font-size: var(--text-lg);
   line-height: 1;
 }
 

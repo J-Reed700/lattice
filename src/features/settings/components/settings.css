@@ -20,7 +20,7 @@
 }
 
 .settings-workspace .settings-section-heading h2 {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: -0.005em;
   color: hsl(var(--text-primary));

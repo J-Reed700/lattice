@@ -108,10 +108,10 @@ export function ReferenceColumn({ request, reviewId, root, onClose }: ReferenceC
     >
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface pl-3 pr-1.5">
         <FileText className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px] text-text-primary" title={request.source.path}>
+        <span className="min-w-0 flex-1 truncate text-ui text-text-primary" title={request.source.path}>
           {title}
         </span>
-        <span className="shrink-0 text-[11px] text-text-muted">Read-only</span>
+        <span className="shrink-0 text-xxs text-text-muted">Read-only</span>
         <IconButton label="Close this column" onClick={onClose}>
           <X />
         </IconButton>

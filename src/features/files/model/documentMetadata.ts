@@ -21,6 +21,12 @@ export const typeLabel = (doc: DocumentMetadata): string => {
   return fileType.toUpperCase();
 };
 
+/** Whether the file's name already says its type, as "notes.md" does and the title of a saved web page does not. */
+export const nameShowsType = (doc: DocumentMetadata): boolean => {
+  const extension = /\.([^.\s]+)$/.exec(doc.fileName)?.[1];
+  return extension !== undefined && typeLabel({ ...doc, web: false, fileType: extension }) === typeLabel(doc);
+};
+
 /**
  * Turn raw internal `.lattice/files/<id>/...` or deep filesystem paths into a
  * concise human-readable relative/source label. Callers should keep the raw

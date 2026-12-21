@@ -316,3 +316,33 @@ describe('applyDownloadSnapshot for a row first seen in an event', () => {
     });
   });
 });
+
+// The event carries one speed for the whole model. Written on every file, a
+// model with three files read as three times as fast as it was.
+describe('applyDownloadSnapshot for the speed of a batch', () => {
+  const batch = (): TauriEvents.Downloads.Batch => ({
+    kind: 'batch', id: 'm', groupName: 'M',
+    files: [
+      { id: 'a', filename: 'a.bin', bytesDownloaded: 40, totalBytes: 100, status: 'downloading' },
+      { id: 'b', filename: 'b.bin', bytesDownloaded: 10, totalBytes: 100, status: 'downloading' },
+      { id: 'c', filename: 'c.bin', bytesDownloaded: 0, totalBytes: 100, status: 'pending' },
+    ],
+    totalFiles: 3, completedFiles: 0, aggregateBytesDownloaded: 50, aggregateTotalBytes: 300, aggregateBytesPerSecond: 40,
+    aggregatePercentage: 16, aggregateEtaSeconds: 6, status: 'downloading',
+  });
+  const speeds = (rows: Map<string, DownloadStatus>) => ['a', 'b', 'c'].map((id) => rows.get(`m:${id}.bin`)?.bytes_per_second);
+
+  it('shares it between the files that are running', () => {
+    const next = applyDownloadSnapshot(new Map(), batch());
+    expect(speeds(next)).toEqual([20, 20, 0]);
+    expect(next.get('m:a.bin')?.eta_seconds).toBe(3);
+    expect(next.get('m:c.bin')?.eta_seconds).toBeNull();
+  });
+
+  it('shares it as the list last had them', () => {
+    const listed = (id: string, bytes_per_second: number): [string, DownloadStatus] => [
+      `m:${id}.bin`, { ...queuedDownload(id, `${id}.bin`), model_id: 'm', state: 'Downloading', bytes_per_second },
+    ];
+    expect(speeds(applyDownloadSnapshot(new Map([listed('a', 30), listed('b', 10)]), batch()))).toEqual([30, 10, 0]);
+  });
+});

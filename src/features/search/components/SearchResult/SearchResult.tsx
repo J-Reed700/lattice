@@ -173,11 +173,11 @@ export function RelevanceMeter({
         </span>
       </TooltipTrigger>
       <TooltipContent side="left" className="space-y-0.5 px-2.5 py-1.5">
-        <div className="text-[11px] font-medium text-text-primary tabular-nums">
+        <div className="text-xxs font-medium text-text-primary tabular-nums">
           Match relevance {formattedScore}
         </div>
         {detailText && (
-          <div className="font-mono text-[10.5px] text-text-secondary tabular-nums">
+          <div className="font-mono text-xxs text-text-secondary tabular-nums">
             {detailText}
           </div>
         )}
@@ -240,11 +240,11 @@ function SearchResultComponent({
         >
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <div className="truncate font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+              <div className="truncate font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">
                 {meta.displayTitle}
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-xs text-text-muted">
-                <span className={cn('inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold', getSearchTypeTone(meta.typeLabel))}>
+                <span className={cn('inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-xxs font-semibold', getSearchTypeTone(meta.typeLabel))}>
                   {meta.typeLabel}
                 </span>
                 {meta.location && (
@@ -267,7 +267,7 @@ function SearchResultComponent({
             <div className="mt-2.5 space-y-1.5">
               {highlightedExcerpts.map((excerpt, index) => (
                 <p
-                  className="line-clamp-2 border-l-2 border-border-default pl-3 font-serif text-[14.5px] leading-relaxed text-text-secondary"
+                  className="line-clamp-2 border-l-2 border-border-default pl-3 font-serif text-sm leading-relaxed text-text-secondary"
                   key={`${result.id}-excerpt-${index}`}
                 >
                   {renderHighlightedExcerpt(excerpt, queryTerms)}

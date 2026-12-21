@@ -134,7 +134,7 @@ function BarAction({
       className={cn(
         'h-8 rounded-lg px-2.5 text-ui',
         danger
-          ? 'text-text-secondary hover:bg-danger-muted hover:text-danger-fg'
+          ? 'text-danger-fg hover:bg-danger-muted hover:text-danger-fg'
           : muted
             ? 'text-text-muted hover:text-text-primary'
             : 'text-text-secondary hover:text-text-primary',

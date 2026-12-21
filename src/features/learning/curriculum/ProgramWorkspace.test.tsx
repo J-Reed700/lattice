@@ -385,12 +385,11 @@ describe('Course page', () => {
     expect(screen.getAllByText(GOAL)).toHaveLength(1);
   });
 
-  it('renders StudyHabitsBar and opens the learning guide', async () => {
+  it('opens the learning guide from More', async () => {
     const user = userEvent.setup();
     show(program(GOAL));
-    const guideButton = await screen.findByRole('button', { name: 'How to learn so it lasts' });
-    expect(guideButton).toBeVisible();
-    await user.click(guideButton);
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('menuitem', { name: 'How to learn so it lasts' }));
     expect(await screen.findByRole('dialog')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'How to learn so it lasts' })).toBeVisible();
   });
@@ -439,17 +438,17 @@ describe('Course page', () => {
     more.focus();
     await user.keyboard('{Enter}');
     const items = within(screen.getByRole('menu', { name: 'More workspace tools' })).getAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual(['Plan', 'Canvas', 'Import & export']);
+    expect(items.map((item) => item.textContent)).toEqual(['Plan', 'Canvas', 'Import & export', 'Lesson preparation', 'How to learn so it lasts']);
     expect(items[0]).toHaveFocus();
 
     await user.keyboard('{ArrowDown}');
     expect(items[1]).toHaveFocus();
     await user.keyboard('{End}');
-    expect(items[2]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(items[0]).toHaveFocus();
     await user.keyboard('{ArrowUp}');
-    expect(items[2]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();

@@ -9,8 +9,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { ArrowUpRight } from 'lucide-react';
-
 import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
 import type { LLMSettings } from '@/types/api/settings';
 import { isCloudProvider } from '@/utils/chatModelSelection';
@@ -60,12 +58,6 @@ export function ChatTab() {
   const chatSource = toDefaultChatSource(provider);
   const showSelfHosted = shouldShowSelfHostedServer(llmSettings, authValueSet);
 
-  const openModelsAndRoles = () => {
-    window.dispatchEvent(
-      new CustomEvent('settings:navigate-tab', { detail: { tab: 'downloaded-models' } }),
-    );
-  };
-
   // Switching API-format tabs is pure UI navigation — never mutates persisted settings.
   const handleProtocolChange = (nextProtocol: ServerProtocol) => {
     setProtocol(nextProtocol);
@@ -76,15 +68,9 @@ export function ChatTab() {
       <PageHeader
         title="Connections"
         description="Choose your default chat source and connect self-hosted model servers or cloud APIs."
-        actions={
-          <Button type="button" variant="outline" onClick={openModelsAndRoles}>
-            Models &amp; Roles
-            <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" />
-          </Button>
-        }
       />
 
-      <SettingsSection title="Default chat source">
+      <SettingsSection title="New chats">
         {isLoading ? (
           <div className="border-b border-border-subtle py-3 text-sm text-text-muted">
             Loading…

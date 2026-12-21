@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { type CSSProperties, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 
@@ -288,6 +288,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
         role="region"
         aria-label="Changed files"
         className="review-strip__scroller"
+        style={stripPx > 0 ? ({ '--review-strip-width': `${stripPx}px` } as CSSProperties) : undefined}
         onScroll={navigation.onScroll}
         onWheel={navigation.onUserScroll}
         // A press on the scrollbar is the reader scrolling; a press in a column is not.

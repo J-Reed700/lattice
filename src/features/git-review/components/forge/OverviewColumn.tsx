@@ -25,7 +25,7 @@ export interface OverviewColumnProps {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="border-b border-border-subtle">
-      <h3 className="px-3 pt-3 text-[11px] font-semibold uppercase tracking-wide text-text-muted">{title}</h3>
+      <h3 className="px-3 pt-3 text-xxs font-semibold uppercase tracking-wide text-text-muted">{title}</h3>
       {children}
     </section>
   );

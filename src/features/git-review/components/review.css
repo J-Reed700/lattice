@@ -20,6 +20,19 @@
   box-shadow: var(--shadow-lg);
 }
 
+/* Beside the other actions, the Explorer/Reviewer switch gives its words up
+   sooner than it does in a header of its own (surfaceSwitch.css). */
+@container (width < 64rem) {
+  .review-toolbar .surface-switch .ui-navigation-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* The file list can run to thousands of rows; those off screen skip their
    layout and paint. */
 .review-rail-item {

@@ -101,17 +101,6 @@ describe('ModelsTab (Catalog) and folders', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens the Models & Roles tab', () => {
-    const listener = vi.fn();
-    window.addEventListener('settings:navigate-tab', listener);
-    render(<ModelsTab />);
-    fireEvent.click(screen.getByRole('button', { name: 'Models & Roles' }));
-    expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
-      tab: 'downloaded-models',
-    });
-    window.removeEventListener('settings:navigate-tab', listener);
-  });
-
   it('shows the downloads folder while it loads', () => {
     h.path = { ...h.path, isLoadingModelDownloadPath: true };
     render(<ModelsTab />);

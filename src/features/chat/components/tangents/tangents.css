@@ -55,7 +55,7 @@
 .tangent-sidebar .chat-turn-main { padding-inline: 16px; }
 .tangent-sidebar .evidence-margin { display: none; }
 .tangent-sidebar .chat-turn:has(.evidence-margin) .evidence-inline { display: block; }
-.tangent-sidebar .chat-answer { font-size: 15px; }
+.tangent-sidebar .chat-answer { font-size: var(--text-md); }
 
 .tangent-menu-item {
   display: flex;
@@ -65,7 +65,7 @@
   border-radius: 4px;
   padding: 8px;
   text-align: left;
-  font-size: 13px;
+  font-size: var(--text-ui);
   color: hsl(var(--text-primary));
 }
 .tangent-menu-item:hover, .tangent-menu-item:focus-visible {

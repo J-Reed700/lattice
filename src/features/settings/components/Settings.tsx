@@ -123,7 +123,7 @@ export function Settings() {
                     />
                     <span className="min-w-0 flex-1 truncate">{domain.label}</span>
                     {isSearching && matchCount ? (
-                      <span className="shrink-0 rounded-full bg-accent-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-accent">
+                      <span className="shrink-0 rounded-full bg-accent-muted px-1.5 py-0.5 text-xxs font-medium tabular-nums text-accent">
                         {matchCount}
                       </span>
                     ) : null}

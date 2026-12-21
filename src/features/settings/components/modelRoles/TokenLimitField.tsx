@@ -72,7 +72,7 @@ export function TokenLimitField({ label, help, min, max, value, placeholder, onC
           {max !== null ? (
             <div className="mt-1 flex items-center gap-1.5 text-xs text-text-muted">
               <span>Max</span>
-              <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+              <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-xxs text-text-secondary">
                 {max.toLocaleString()}
               </span>
               <span>tokens</span>

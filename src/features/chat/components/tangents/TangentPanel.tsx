@@ -24,7 +24,7 @@ const CODE_STARTERS_NOTE = 'Ask about these lines. You can return to the code wh
 function CodeStart({ code }: { code: CodeAnchorDto }) {
   return (
     <div>
-      <p className="mb-1.5 truncate font-mono text-[12px] text-text-secondary" title={code.path}>
+      <p className="mb-1.5 truncate font-mono text-xs text-text-secondary" title={code.path}>
         {code.path}
         <span className="text-text-muted"> · {describeLineRange(code.startLine, code.lineCount)}{code.revision ? ` · commit ${shortRevision(code.revision)}` : ''}</span>
       </p>
@@ -83,7 +83,7 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
 
   return <>
     <div className="shrink-0 border-b border-border-subtle p-4">
-      <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-text-muted">Starting point</p>
+      <p className="mb-2 text-xxs font-medium uppercase tracking-wide text-text-muted">Starting point</p>
       {tangent.code
         ? <CodeStart code={tangent.code} />
         : <blockquote className="max-h-32 overflow-y-auto whitespace-pre-wrap wrap-break-word border-l-2 border-accent pl-3 font-serif text-sm leading-relaxed text-text-secondary">{tangent.selectedText}</blockquote>}

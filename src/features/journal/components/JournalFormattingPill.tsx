@@ -28,7 +28,7 @@ function PillButton({ label, isActive, disabled, onRun, className, children }: P
       }}
       onClick={onRun}
       className={cn(
-        'inline-flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11.5px] leading-none transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
+        'inline-flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs leading-none transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
         isActive
           ? 'bg-accent-muted font-medium text-accent'
           : 'text-text-secondary hover:bg-surface-sunken hover:text-text-primary',
@@ -125,7 +125,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         onRun={() => {
           live?.chain().focus().toggleItalic().run();
         }}
-        className="min-w-6 font-serif text-[12px] italic"
+        className="min-w-6 font-serif text-xs italic"
       >
         I
       </PillButton>
@@ -136,7 +136,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         onRun={() => {
           live?.chain().focus().toggleCode().run();
         }}
-        className="font-mono text-[10.5px] tracking-tighter"
+        className="font-mono text-xxs tracking-tighter"
       >
         {'</>'}
       </PillButton>

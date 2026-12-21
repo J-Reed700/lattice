@@ -237,7 +237,7 @@ export function ModelSetupModal({
         </div>
 
         <DialogFooter className="shrink-0 flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
             <button
               type="button"
               onClick={() => setUseKey(true)}
@@ -245,7 +245,6 @@ export function ModelSetupModal({
             >
               Use an API key instead
             </button>
-            <span aria-hidden="true" className="text-text-muted">·</span>
             <button
               type="button"
               onClick={() => openSettingsTab('chat')}
@@ -253,7 +252,6 @@ export function ModelSetupModal({
             >
               Connect local server
             </button>
-            <span aria-hidden="true" className="text-text-muted">·</span>
             <button
               type="button"
               onClick={() => openSettingsTab('models')}

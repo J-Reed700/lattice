@@ -67,14 +67,14 @@ export function RecentReviews({ reviews, onOpen }: RecentReviewsProps) {
                     <span className="truncate text-ui font-medium text-text-primary">{review.title}</span>
                     <span
                       className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium leading-tight',
+                        'shrink-0 rounded-full px-2 py-0.5 text-xxs font-medium leading-tight',
                         SOURCE_PILL_TONES[sourceKind],
                       )}
                     >
                       {sourceKindLabel(sourceKind)}
                     </span>
                     {lens.kind !== 'auto' && (
-                      <span className="shrink-0 rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[10px] font-medium leading-tight text-text-secondary">
+                      <span className="shrink-0 rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-xxs font-medium leading-tight text-text-secondary">
                         {defaultLensLabel(lens)}
                       </span>
                     )}
@@ -85,7 +85,7 @@ export function RecentReviews({ reviews, onOpen }: RecentReviewsProps) {
                 </span>
                 <span
                   className={cn(
-                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                    'shrink-0 rounded-full px-2 py-0.5 text-xxs font-medium',
                     review.state === 'done' ? 'bg-success-muted text-success-fg' : 'bg-accent-muted text-accent',
                   )}
                 >

@@ -238,7 +238,11 @@ export function ViewControls({ review, activePath = null, className }: ViewContr
             if (preset) view.setDiffOptions(preset.options);
           }}
         >
-          <SelectTrigger aria-label="Whitespace" className={SELECT_CLASS}>
+          <SelectTrigger
+            aria-label="Whitespace"
+            title={whitespacePresetFor(view.diffOptions).label}
+            className={cn(SELECT_CLASS, '@max-5xl:max-w-28 [&>span]:block [&>span]:truncate')}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

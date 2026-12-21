@@ -22,8 +22,7 @@ import { Outlet, useLocation } from 'react-router';
 
 import { IndexingStatusRail } from '@/features/files/components/IndexingStatus/IndexingStatusRail';
 import { Iris } from '@/features/iris/components/Iris';
-import { DownloadsDrawer } from '@/features/model/components/Downloads/DownloadsDrawer';
-import { DrawerTrigger } from '@/features/model/components/Downloads/DrawerTrigger';
+import { DownloadsDrawerOnDemand } from '@/features/model/components/Downloads/DownloadsDrawerOnDemand';
 import { HeaderDownloadsIndicator } from '@/features/model/components/Downloads/HeaderDownloadsIndicator';
 import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
@@ -143,7 +142,7 @@ function NavButton({ item, isActive, onClick, compact }: NavButtonProps) {
           )}
           <span className={cn('relative flex', isActive && 'text-accent')}>{item.icon}</span>
           <span className={cn('relative hidden text-ui', !compact && 'xl:block', isActive && 'font-semibold')}>{item.label}</span>
-          <kbd aria-hidden="true" className={cn('relative ml-auto hidden font-sans text-[11px] tabular-nums text-text-muted opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100', !compact && 'xl:block')}>{item.shortcut}</kbd>
+          <kbd aria-hidden="true" className={cn('relative ml-auto hidden font-sans text-xxs tabular-nums text-text-muted opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100', !compact && 'xl:block')}>{item.shortcut}</kbd>
         </button>
       </TooltipTrigger>
       <TooltipContent side="right" sideOffset={10} className={compact ? undefined : 'xl:hidden'}>
@@ -178,7 +177,7 @@ export function Layout() {
           <span className="pointer-events-none flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] bg-accent-muted ring-1 ring-accent/15">
             <Layers3 className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
           </span>
-          <span className={cn('pointer-events-none hidden font-sans text-[15.5px] font-semibold tracking-[-0.025em] text-text-primary', wide('xl:block'))}>Lattice</span>
+          <span className={cn('pointer-events-none hidden font-sans text-md font-semibold tracking-[-0.025em] text-text-primary', wide('xl:block'))}>Lattice</span>
         </div>
 
         <button
@@ -257,9 +256,8 @@ export function Layout() {
         </AnimatePresence>
       </div>
 
-      {/* Downloads UI. The single IPC listener lives in App.tsx; these only read the store. */}
-      <DrawerTrigger />
-      <DownloadsDrawer />
+      {/* Downloads UI. The single IPC listener lives in App.tsx; this only reads the store. */}
+      <DownloadsDrawerOnDemand />
     </div>
   );
 }

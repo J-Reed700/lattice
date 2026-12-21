@@ -46,7 +46,7 @@ const CELL_ALIGN = {
 } as const;
 
 const HEADING_BASE = 'mb-3 mt-7 font-serif font-semibold leading-snug text-[hsl(var(--text-primary))] first:mt-0';
-const BODY = 'font-serif text-[15px] leading-7 text-[hsl(var(--text-primary))]';
+const BODY = 'font-serif text-md leading-7 text-[hsl(var(--text-primary))]';
 
 /**
  * Saved page text, drawn as the Markdown it is.
@@ -246,7 +246,7 @@ export function ArticleText({ text, blocks, passages, activeIndex = -1, onMarkEl
         return (
           <blockquote
             key={block.start}
-            className="mb-4 border-l-2 border-[hsl(var(--text-muted)/0.5)] pl-4 font-serif text-[15px] leading-7 text-[hsl(var(--text-secondary))]"
+            className="mb-4 border-l-2 border-[hsl(var(--text-muted)/0.5)] pl-4 font-serif text-md leading-7 text-[hsl(var(--text-secondary))]"
           >
             {(block.lines ?? []).map((line, position) => (
               <span key={line.start}>
@@ -281,7 +281,7 @@ export function ArticleText({ text, blocks, passages, activeIndex = -1, onMarkEl
           });
         return (
           <div key={block.start} className="mb-4 overflow-x-auto">
-            <table className="w-full border-collapse font-serif text-[13px] leading-5 text-[hsl(var(--text-primary))]">
+            <table className="w-full border-collapse font-serif text-ui leading-5 text-[hsl(var(--text-primary))]">
               <thead>
                 <tr>{cells(header, 'th')}</tr>
               </thead>

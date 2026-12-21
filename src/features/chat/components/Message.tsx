@@ -374,8 +374,8 @@ export const Message = memo(({
           onMouseLeave={isUser || !showCitations ? undefined : handleBodyMouseLeave}
           className={`wrap-break-word wrap-anywhere ${
             isUser
-              ? 'ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm border border-border-subtle bg-surface px-4 py-2.5 font-sans text-[15px] leading-[1.55] text-text-primary shadow-sm'
-              : 'chat-answer max-w-none font-serif text-[16.5px] leading-[1.7]'
+              ? 'ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm border border-border-subtle bg-surface px-4 py-2.5 font-sans text-md leading-[1.55] text-text-primary shadow-sm'
+              : 'chat-answer max-w-none font-serif text-base leading-[1.7]'
           }`}
         >
           <TangentSelection conversationId={conversationId} messageId={messageId} enabled={!isUser && !isPending && !isFailed && message.status !== 'processing'}>
@@ -420,7 +420,7 @@ export const Message = memo(({
             {attachmentNames.map((name) => (
               <span
                 key={name}
-                className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-[11px] text-text-secondary shadow-sm"
+                className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-xxs text-text-secondary shadow-sm"
               >
                 <Paperclip className="h-3 w-3" strokeWidth={1.6} />
                 {name}

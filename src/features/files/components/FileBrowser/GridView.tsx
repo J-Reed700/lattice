@@ -212,7 +212,7 @@ const FileCard = memo(({ doc, isSelected, onClick, onDoubleClick, onContextMenu 
         <div className="flex min-w-0 items-center gap-2">
           <FileIcon file={doc} size={16} className="shrink-0" />
           {sourceLocation && (
-            <span className="truncate text-[11px] text-text-muted" title={doc.filePath}>
+            <span className="truncate text-xxs text-text-muted" title={doc.filePath}>
               {sourceLocation}
             </span>
           )}

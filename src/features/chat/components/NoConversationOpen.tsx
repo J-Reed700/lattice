@@ -14,7 +14,7 @@ export function NoConversationOpen({
         <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-border-subtle bg-surface text-accent shadow-sm">
           <MessageCircle className="h-5 w-5" strokeWidth={1.6} />
         </div>
-        <p className="font-sans text-[19px] font-semibold tracking-[-0.02em] text-text-primary">No conversation open.</p>
+        <p className="font-sans text-xl font-semibold tracking-[-0.02em] text-text-primary">No conversation open.</p>
         <p className="mt-1.5 text-ui leading-relaxed text-text-muted">Pick one from the list, or start a new one and ask your library a question.</p>
         <button
           type="button"

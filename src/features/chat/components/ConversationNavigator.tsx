@@ -81,8 +81,8 @@ function Checkpoints({ messages, activeIndex, getKey, onNavigate, id }: Omit<Con
             >
               <span className="conversation-checkpoint-number">{row.index + 1}</span>
               <span className="min-w-0">
-                <span className="block text-[10px] font-medium text-text-muted">{role}</span>
-                <span className="line-clamp-2 text-[11px] leading-[15px]">{label}</span>
+                <span className="block text-xxs font-medium text-text-muted">{role}</span>
+                <span className="line-clamp-2 text-xxs leading-[15px]">{label}</span>
               </span>
             </button>
           );
@@ -114,7 +114,7 @@ export function ConversationNavigator({ messages, activeIndex, getKey, onNavigat
       }}
     >
       <div className="conversation-navigator-heading">
-        {expanded && <span className="pl-2 text-[11px] font-medium">Messages</span>}
+        {expanded && <span className="pl-2 text-xxs font-medium">Messages</span>}
         <button
           ref={toggleRef}
           type="button"
@@ -145,7 +145,7 @@ export function ConversationNavigator({ messages, activeIndex, getKey, onNavigat
         </button>
         <button type="button" className="conversation-navigator-control" aria-label="Jump to latest message" title="Jump to latest message" onClick={onLatest}>
           <ArrowDownToLine size={14} />
-          {expanded && <span className="ml-1 text-[11px]">Latest</span>}
+          {expanded && <span className="ml-1 text-xxs">Latest</span>}
         </button>
       </div>
     </nav>

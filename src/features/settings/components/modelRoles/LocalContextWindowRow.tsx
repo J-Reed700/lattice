@@ -67,7 +67,7 @@ export function LocalContextWindowRow({ models }: { models: DownloadedModel[] })
             integer
             disabled={usesDefault}
             pendingEmpty={pendingEmpty}
-            placeholder={usesDefault ? undefined : 'Tokens'}
+            placeholder={usesDefault ? 'Automatic' : 'Tokens'}
             value={shown}
             onCommit={(next) => {
               setPendingEmpty(false);

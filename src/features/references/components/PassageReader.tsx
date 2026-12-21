@@ -56,7 +56,7 @@ export function PassageReader({
     <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
       <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col px-8 pt-8 pb-16">
         <header>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-muted px-2 py-0.5 text-[11px] font-semibold text-accent ring-1 ring-inset ring-accent/12">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-semibold text-accent ring-1 ring-inset ring-accent/12">
             <Quote className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
             Saved passage
           </span>

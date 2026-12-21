@@ -12,7 +12,7 @@ import { formatBytes, formatEta as canonicalFormatEta } from '@/utils/formatters
 /** Bytes-per-second rendered as a transfer rate, e.g. `1.2 MB/s`. */
 export function formatSpeed(bytesPerSecond: number): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '—';
-  return `${formatBytes(bytesPerSecond)}/s`;
+  return `${formatBytes(bytesPerSecond, { decimals: 1 })}/s`;
 }
 
 /** Seconds remaining rendered compactly, e.g. `3m 20s`. */
@@ -29,8 +29,9 @@ export function formatProgressBytes(
   bytesDownloaded: number,
   totalBytes: number | null
 ): string {
-  if (totalBytes === null || totalBytes <= 0) return formatBytes(bytesDownloaded);
-  return `${formatBytes(bytesDownloaded)} / ${formatBytes(totalBytes)}`;
+  const downloaded = formatBytes(bytesDownloaded, { decimals: 1 });
+  if (totalBytes === null || totalBytes <= 0) return downloaded;
+  return `${downloaded} / ${formatBytes(totalBytes, { decimals: 1 })}`;
 }
 
 /**
@@ -66,16 +67,6 @@ export const STATE_LABELS: Record<DownloadState, string> = {
   Cancelled: 'Cancelled',
 };
 
-/** Tailwind text colour per state, using the app's CSS custom properties. */
-export const STATE_TEXT_CLASS: Record<DownloadState, string> = {
-  Pending: 'text-text-muted',
-  Downloading: 'text-accent',
-  Paused: 'text-text-muted',
-  Completed: 'text-success-fg',
-  Failed: 'text-danger-fg',
-  Cancelled: 'text-text-muted',
-};
-
 /** Fill colour for the progress bar per state. */
 export const STATE_BAR_CLASS: Record<DownloadState, string> = {
   Pending: 'bg-text-muted',
@@ -89,4 +80,11 @@ export const STATE_BAR_CLASS: Record<DownloadState, string> = {
 /** States that represent work still in flight (or resumable). */
 export function isActive(state: DownloadState): boolean {
   return state === 'Downloading' || state === 'Pending' || state === 'Paused';
+}
+
+/** What a running row says of its transfer: speed and time left, or that neither is known yet. */
+export function formatTransfer(bytesPerSecond: number, etaSeconds: number | null): string[] {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return ['Waiting for data'];
+  const eta = formatEta(etaSeconds);
+  return eta === '—' ? [formatSpeed(bytesPerSecond)] : [formatSpeed(bytesPerSecond), `${eta} left`];
 }

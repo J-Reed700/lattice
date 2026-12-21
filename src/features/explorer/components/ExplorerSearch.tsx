@@ -48,7 +48,7 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
           onKeyDown={(event) => { if (event.key === 'Escape') setInput(''); }}
           placeholder="Search in folder"
           aria-label="Search in folder"
-          className="h-[26px] w-full rounded-md bg-[hsl(var(--text-primary)/0.04)] pl-7 pr-7 text-[12.5px] text-text-primary placeholder:text-text-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+          className="h-[26px] w-full rounded-md bg-[hsl(var(--text-primary)/0.04)] pl-7 pr-7 text-ui text-text-primary placeholder:text-text-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
         />
         {input && (
           <button
@@ -78,12 +78,12 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
                   onClick={() => reveal(match.path, { startLine: match.line, endLine: match.line })}
                   className="row-hover flex w-full flex-col px-3 py-1 text-left"
                 >
-                  <span className="truncate text-[11.5px] text-text-muted">{match.path}:{match.line}</span>
-                  <span className="truncate font-mono text-[12px] text-text-primary">{match.preview.trim()}</span>
+                  <span className="truncate text-xs text-text-muted">{match.path}:{match.line}</span>
+                  <span className="truncate font-mono text-xs text-text-primary">{match.preview.trim()}</span>
                 </button>
               ))}
               {results.data.truncated && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px] text-text-muted">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xxs text-text-muted">
                   <span>More matches than shown. Narrow the search.</span>
                   <button
                     type="button"

@@ -212,7 +212,7 @@ export function ConfirmDialog({
             ) : (
               <>
                 {confirmLabel}
-                {!requireConfirmation && <kbd className="font-mono text-xxs opacity-70">⌘↵</kbd>}
+                {!requireConfirmation && <kbd className="font-mono text-xxs font-normal">⌘↵</kbd>}
               </>
             )}
           </button>

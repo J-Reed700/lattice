@@ -15,7 +15,7 @@ const SPEED_TEXT: Record<SpeedClassDto, string> = {
   thorough: 'Slower',
 };
 
-const BADGE_CLASS = 'rounded-md bg-accent-muted px-1.5 py-0.5 text-[11px] font-medium text-accent';
+const BADGE_CLASS = 'rounded-md bg-accent-muted px-1.5 py-0.5 text-xxs font-medium text-accent';
 
 function downloadSize(bytes: number): string {
   return bytes >= 1_073_741_824 ? `${formatGib(bytes)} GB` : `${Math.round(bytes / 1_048_576)} MB`;
@@ -48,11 +48,13 @@ export function RecommendationCardBody({ recommendation, seesImages = false }: R
       ) : null}
       <span className="block text-xs text-text-primary">{recommendation.useFor}</span>
       <span className="block text-xs text-text-muted">{recommendation.description}</span>
-      <span className="block text-xs tabular-nums text-text-muted">{fitUsage(verdict)}</span>
+      <span className="flex flex-wrap gap-x-3 text-xs tabular-nums text-text-muted">
+        <span>{fitUsage(verdict)}</span>
+        <span>Speed: {SPEED_TEXT[recommendation.speed]}</span>
+      </span>
       {verdict.device.kind === 'processor' ? (
         <span className="block text-xs text-warning-fg">Runs on the processor: slower</span>
       ) : null}
-      <span className="block text-xs text-text-muted">Speed: {SPEED_TEXT[recommendation.speed]}</span>
     </span>
   );
 }

@@ -126,7 +126,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
                 <FolderTree className="h-5 w-5" strokeWidth={1.65} aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
-                <h2 className="font-sans text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
+                <h2 className="font-sans text-md font-semibold tracking-[-0.02em] text-text-primary">
                   Open a local folder workspace
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
@@ -149,7 +149,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
             <div className="flex items-baseline justify-between gap-3 px-0.5">
               <h2
                 id="explorer-library-folders"
-                className="text-[11px] font-medium uppercase tracking-[.08em] text-text-muted"
+                className="text-xxs font-medium uppercase tracking-[.08em] text-text-muted"
               >
                 From your Library
               </h2>
@@ -209,7 +209,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
                               <Folder className="h-[18px] w-[18px]" strokeWidth={1.5} />
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="truncate font-sans text-[14.5px] font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+                              <div className="truncate font-sans text-sm font-semibold leading-snug tracking-[-0.02em] text-text-primary">
                                 {source.name}
                               </div>
                               <div className="mt-0.5 truncate text-xs text-text-muted" title={source.rootPath}>
@@ -219,7 +219,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
                           </div>
 
                           <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
-                            <span className="inline-flex h-5 items-center rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-[11px] font-medium tabular-nums leading-none text-text-secondary">
+                            <span className="inline-flex h-5 items-center rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-xxs font-medium tabular-nums leading-none text-text-secondary">
                               Library · {count(source.entryCount)} {source.entryCount === 1 ? 'file' : 'files'}
                             </span>
                           </div>

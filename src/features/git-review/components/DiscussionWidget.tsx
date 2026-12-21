@@ -114,7 +114,7 @@ export function DiscussionWidget({
         </button>
         {first && <KindChip kind={first.kind} />}
         <span className="shrink-0 text-text-secondary">{place}</span>
-        {resolved && <span className="shrink-0 rounded-[4px] bg-success-muted px-1.5 text-[10px] font-semibold uppercase leading-4 text-success-fg">Resolved</span>}
+        {resolved && <span className="shrink-0 rounded-[4px] bg-success-muted px-1.5 text-xxs font-semibold uppercase leading-4 text-success-fg">Resolved</span>}
         {folded && first ? (
           <span className="min-w-0 flex-1 truncate text-text-muted">
             {excerpt(first.body)} · {commentCount(discussion)}

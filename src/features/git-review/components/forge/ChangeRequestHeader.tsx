@@ -71,7 +71,7 @@ function Reviewers({ reviewers, labels }: { reviewers: readonly Reviewer[]; labe
       <ul className="flex flex-wrap gap-x-3 gap-y-1">
         {reviewers.map((reviewer) => (
           <li key={reviewer.user.login} className="flex items-center gap-1">
-            <ForgeAvatar user={reviewer.user} className="h-4 w-4 text-[8px]" />
+            <ForgeAvatar user={reviewer.user} />
             <span className="text-text-primary">{displayName(reviewer.user)}</span>
             <span className={TONE_TEXT[verdictTone(reviewer.verdict)]}>{labels.reviewerVerdicts[reviewer.verdict]}</span>
           </li>
@@ -96,7 +96,7 @@ export function ChangeRequestHeader({ changeRequest, labels, totals }: ChangeReq
         <span>
           {labels.nounTitle} {changeRequest.reference}
         </span>
-        <span className={cn('rounded-[4px] px-1.5 text-[10px] font-semibold uppercase leading-4', TONE_BADGE[state.tone])}>
+        <span className={cn('rounded-[4px] px-1.5 text-xxs font-semibold uppercase leading-4', TONE_BADGE[state.tone])}>
           {state.label}
         </span>
         <span className="flex-1" />
@@ -105,16 +105,16 @@ export function ChangeRequestHeader({ changeRequest, labels, totals }: ChangeReq
           <ExternalLink aria-hidden="true" className="h-3 w-3" />
         </HostLink>
       </p>
-      <h2 className="text-[15px] font-semibold leading-snug tracking-[-0.01em] text-text-primary wrap-break-word">
+      <h2 className="text-md font-semibold leading-snug tracking-[-0.01em] text-text-primary wrap-break-word">
         {changeRequest.title}
       </h2>
       <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-text-secondary">
-        <ForgeAvatar user={changeRequest.author} className="h-4 w-4 text-[8px]" />
+        <ForgeAvatar user={changeRequest.author} />
         <span className="font-medium text-text-primary">{displayName(changeRequest.author)}</span>
         <span>wants</span>
-        <code className="max-w-[160px] truncate rounded-sm bg-surface-sunken px-1 font-mono text-[11px]">{changeRequest.sourceBranch}</code>
+        <code className="max-w-[160px] truncate rounded-sm bg-surface-sunken px-1 font-mono text-xxs">{changeRequest.sourceBranch}</code>
         <ArrowRight aria-hidden="true" className="h-3 w-3 text-text-muted" />
-        <code className="max-w-[160px] truncate rounded-sm bg-surface-sunken px-1 font-mono text-[11px]">{changeRequest.targetBranch}</code>
+        <code className="max-w-[160px] truncate rounded-sm bg-surface-sunken px-1 font-mono text-xxs">{changeRequest.targetBranch}</code>
       </p>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs tabular-nums text-text-secondary">
         <span>{plural(changeRequest.commits, 'commit', 'commits')}</span>
@@ -128,7 +128,7 @@ export function ChangeRequestHeader({ changeRequest, labels, totals }: ChangeReq
       {changeRequest.labels.length > 0 && (
         <ul aria-label="Labels" className="flex flex-wrap gap-1">
           {changeRequest.labels.map((label) => (
-            <li key={label} className="rounded-full border border-border-subtle px-2 text-[11px] leading-5 text-text-secondary">
+            <li key={label} className="rounded-full border border-border-subtle px-2 text-xxs leading-5 text-text-secondary">
               {label}
             </li>
           ))}

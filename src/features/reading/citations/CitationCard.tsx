@@ -23,7 +23,7 @@ export interface CitationCardProps {
 }
 
 const EXCERPT_CLASS =
-  'cite-card-excerpt font-serif text-[13.5px] leading-relaxed text-text-secondary';
+  'cite-card-excerpt font-serif text-ui leading-relaxed text-text-secondary';
 
 /** The one card that says what a citation is: how it is used, where it is from, and the sentences behind it. */
 export function CitationCard({
@@ -44,14 +44,14 @@ export function CitationCard({
     <div role="group" aria-label={citationAccessibleName(number, title, relation)}>
       {relation ? (
         <p
-          className="mb-1.5 text-[11px] font-semibold tracking-wide text-text-muted"
+          className="mb-1.5 text-xxs font-semibold tracking-wide text-text-muted"
           style={{ fontVariantCaps: 'all-small-caps' }}
         >
           {relationLabel(relation)}
         </p>
       ) : null}
       <div className="flex items-start gap-2.5">
-        <span className="mt-px flex h-5 min-w-5 items-center justify-center rounded-[5px] bg-accent-muted px-1 text-[11px] font-semibold tabular-nums text-accent">
+        <span className="mt-px flex h-5 min-w-5 items-center justify-center rounded-[5px] bg-accent-muted px-1 text-xxs font-semibold tabular-nums text-accent">
           {number}
         </span>
         <p className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-ui font-medium text-text-primary">

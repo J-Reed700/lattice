@@ -239,7 +239,7 @@ export function LessonEvidencePanel({
       className={
         open
           ? 'w-full rounded-xl border border-border-subtle bg-surface p-4 shadow-sm'
-          : 'inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 shadow-2xs transition-colors hover:border-border-default'
+          : 'inline-flex items-center gap-1.5'
       }
       aria-label="Lesson evidence"
     >
@@ -248,7 +248,7 @@ export function LessonEvidencePanel({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="inline-flex items-center gap-1.5 text-left text-xs font-medium text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center gap-1.5 rounded-sm text-left text-xs font-medium text-text-secondary underline-offset-2 hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <FileSearch size={13} aria-hidden="true" />
           <span>{open ? 'Hide lesson evidence' : 'View lesson evidence'}</span>

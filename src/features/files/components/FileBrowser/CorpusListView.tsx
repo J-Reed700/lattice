@@ -288,7 +288,7 @@ export function CorpusListView({
                   {entry.language || entry.extension ? (
                     <span
                       aria-hidden="true"
-                      className="hidden h-6 shrink-0 items-center rounded-full border border-border-subtle bg-surface-sunken px-2.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
+                      className="hidden h-6 shrink-0 items-center rounded-full border border-border-subtle bg-surface-sunken px-2.5 text-xxs font-medium text-text-secondary sm:inline-flex"
                     >
                       {entry.language || entry.extension?.toUpperCase()}
                     </span>

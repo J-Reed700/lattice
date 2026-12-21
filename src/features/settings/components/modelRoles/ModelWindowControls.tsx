@@ -86,7 +86,7 @@ function LimitControl({
         <button
           type="button"
           onClick={() => onSave(null)}
-          className="mt-1.5 text-[11px] text-text-secondary underline underline-offset-2 hover:text-text-primary"
+          className="mt-1.5 text-xxs text-text-secondary underline underline-offset-2 hover:text-text-primary"
         >
           {followLabel}
         </button>
@@ -172,7 +172,7 @@ export function ModelWindowControls({
         />
       ) : null}
       {limits.isError || reportedWindow === null ? (
-        <p role="status" className="text-[11px] text-text-muted">
+        <p role="status" className="text-xxs text-text-muted">
           {provider} {limits.isError ? 'could not be asked for' : 'does not report'} this
           model&apos;s limits, so these are not held to them.
         </p>

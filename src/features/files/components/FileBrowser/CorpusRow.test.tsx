@@ -24,6 +24,13 @@ const renderRow = (overrides: Partial<Parameters<typeof CorpusRow>[0]> = {}) => 
   return props;
 };
 
+const metaOf = (overrides: Partial<DocumentMetadata>) => {
+  const { container, unmount } = render(<CorpusRow doc={{ ...doc, ...overrides }} isSelected={false} selectionActive={false} onClick={vi.fn()} onDoubleClick={vi.fn()} onToggleSelect={vi.fn()} onContextMenu={vi.fn()} />);
+  const text = container.textContent ?? '';
+  unmount();
+  return text;
+};
+
 const row = () => screen.getByRole('checkbox').closest('[aria-selected]') as HTMLElement;
 
 describe('CorpusRow', () => {
@@ -38,6 +45,11 @@ describe('CorpusRow', () => {
     rerender(<CorpusRow doc={doc} isSelected selectionActive={false} onClick={vi.fn()} onDoubleClick={vi.fn()} onToggleSelect={vi.fn()} onContextMenu={vi.fn()} />);
     expect(screen.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByRole('button', { name: 'Rename' })).not.toBeInTheDocument();
+  });
+
+  it('names the type only when the file name does not', () => {
+    expect(metaOf({})).not.toMatch(/\bPDF\b/);
+    expect(metaOf({ fileName: 'Herbal' })).toMatch(/\bPDF\b/);
   });
 
   it('opens on double-click or Enter, and selects on Space or the box', () => {

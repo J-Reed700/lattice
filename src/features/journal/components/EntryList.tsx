@@ -266,7 +266,7 @@ export function EntryList({
               </IconButton>
             </NewConversationButton>
           </div>
-          <p className="px-4 pb-2 text-[11px] leading-snug text-text-muted">
+          <p className="px-4 pb-2 text-xxs leading-snug text-text-muted">
             Chats with your library, filed here. Pick one to read it beside your page.
           </p>
           {/* Finding tools only once there is something to find. */}
@@ -310,7 +310,7 @@ export function EntryList({
           <div className="pb-2">
             {groups.map((group) => (
               <div key={group.key}>
-                <h3 className="px-4 pb-1 pt-3 text-[11px] font-medium text-text-muted">
+                <h3 className="px-4 pb-1 pt-3 text-xxs font-medium text-text-muted">
                   {group.label}
                 </h3>
                 {group.entries.map((entry) => (

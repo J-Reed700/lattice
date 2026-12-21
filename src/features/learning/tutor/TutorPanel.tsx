@@ -118,7 +118,7 @@ export function TutorPanel({ program, lesson, onActiveChatChange, expanded, onTo
                       onDoubleClick={() => setRenamingChatId(chat.id)}
                       title={chat.title}
                       className={cn(
-                        'min-w-0 flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors',
+                        'min-w-0 flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors',
                         chat.id === activeId
                           ? 'bg-surface font-medium text-text-primary shadow-2xs ring-1 ring-border-subtle'
                           : 'text-text-secondary hover:bg-surface-raised/60 hover:text-text-primary',
@@ -173,7 +173,7 @@ export function TutorPanel({ program, lesson, onActiveChatChange, expanded, onTo
                     type="button"
                     aria-label="Switch tutor chat"
                     title={chats.active?.title}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[13px] font-medium text-text-primary transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-ui font-medium text-text-primary transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="truncate">{chats.active?.title ?? 'Tutor chat'}</span>
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden="true" />
@@ -210,7 +210,7 @@ export function TutorPanel({ program, lesson, onActiveChatChange, expanded, onTo
                 if (chats.active) setRenamingHeader(true);
               }}
               title={chats.active?.title}
-              className="min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary"
+              className="min-w-0 flex-1 truncate text-ui font-medium text-text-primary"
             >
               {chats.active?.title ?? 'Tutor chat'}
             </span>

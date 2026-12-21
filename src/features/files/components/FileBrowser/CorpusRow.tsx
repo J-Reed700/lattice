@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { Edit3, MoreHorizontal, Trash2 } from 'lucide-react';
 
-import { formatDisplayPath, metaLine, typeLabel } from '@/features/files/model/documentMetadata';
+import { formatDisplayPath, metaLine, nameShowsType } from '@/features/files/model/documentMetadata';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 
 import { FileIcon } from './FileIcon';
@@ -25,7 +25,8 @@ interface CorpusRowProps {
 
 /**
  * One document, one hairline row. No card, no badge: the file's own name and a
- * muted meta line carry everything. The checkbox occupies its column always and
+ * muted meta line carry everything. The icon and the name's extension say the
+ * type, so the meta line adds it only for a name that does not. The checkbox occupies its column always and
  * only becomes visible on hover or when something is selected.
  */
 export function CorpusRow({
@@ -43,8 +44,7 @@ export function CorpusRow({
   const [isHovering, setIsHovering] = useState(false);
   const showCheckbox = selectionActive || isHovering || isSelected;
   const sourceLocation = formatDisplayPath(doc.filePath);
-  const detailsLine = [sourceLocation, metaLine(doc, { includeType: false })].filter(Boolean).join(' · ');
-  const formatBadge = doc.typeBucket || typeLabel(doc);
+  const detailsLine = [sourceLocation, metaLine(doc, { includeType: !nameShowsType(doc) })].filter(Boolean).join(' · ');
 
   return (
     <div
@@ -113,15 +113,6 @@ export function CorpusRow({
           {detailsLine}
         </span>
       </div>
-
-      {formatBadge ? (
-        <span
-          aria-hidden="true"
-          className="hidden h-6 shrink-0 items-center rounded-full border border-border-subtle bg-surface-sunken px-2.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
-        >
-          {formatBadge}
-        </span>
-      ) : null}
 
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-within:opacity-100">
         {onRename ? (

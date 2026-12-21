@@ -70,7 +70,7 @@ export function PassagePane({ drill, writingFix, selection, onSelectLines, highl
               aria-label="Edit the explanation"
               value={fixEdits[file.path] ?? file.text}
               onChange={(event) => onFixEdit(file.path, event.target.value)}
-              className="min-h-[20rem] w-full flex-1 resize-none rounded-xl border border-border bg-bg px-4 py-3 text-[15px] leading-7 text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/15"
+              className="min-h-[20rem] w-full flex-1 resize-none rounded-xl border border-border bg-bg px-4 py-3 text-md leading-7 text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/15"
             />
           </div>
         ) : (
@@ -78,7 +78,7 @@ export function PassagePane({ drill, writingFix, selection, onSelectLines, highl
             ref={root}
             role="group"
             aria-label="The explanation, sentence by sentence"
-            className="mx-auto max-w-prose space-y-5 px-6 py-6 text-[15px] leading-8 text-text-primary"
+            className="mx-auto max-w-prose space-y-5 px-6 py-6 text-md leading-8 text-text-primary"
           >
             {all.length > 0 && (
               <p className="text-left">
@@ -111,7 +111,7 @@ export function PassagePane({ drill, writingFix, selection, onSelectLines, highl
                         <sup
                           aria-hidden="true"
                           className={cn(
-                            'pointer-events-none absolute -top-2 left-0 text-[10px] font-semibold leading-none tabular-nums text-accent group-hover:opacity-100 group-focus-visible:opacity-100',
+                            'pointer-events-none absolute -top-2 left-0 text-xxs font-semibold leading-none tabular-nums text-accent group-hover:opacity-100 group-focus-visible:opacity-100',
                             picked ? 'opacity-100' : 'opacity-0',
                           )}
                         >

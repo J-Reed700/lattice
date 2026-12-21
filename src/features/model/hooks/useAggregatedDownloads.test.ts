@@ -27,7 +27,7 @@ describe('useAggregatedDownloads', () => {
     expect(aggregated).toHaveLength(1);
     expect(aggregated[0]).toMatchObject({
       model_id: 'herbarium', model_name: 'Herbarium vision', total_bytes: 400, bytes_downloaded: 120, percentage: 30,
-      average_speed: 15, state: 'Downloading', error_message: null,
+      bytes_per_second: 30, eta_seconds: 280 / 30, state: 'Downloading', error_message: null,
     });
   });
 
@@ -36,7 +36,8 @@ describe('useAggregatedDownloads', () => {
     [['Paused', 'Failed'], 'Failed'],
     [['Pending', 'Paused'], 'Paused'],
     [['Completed', 'Pending'], 'Pending'],
-    [['Completed', 'Cancelled'], 'Pending'],
+    [['Completed', 'Cancelled'], 'Cancelled'],
+    [['Pending', 'Cancelled'], 'Pending'],
     [['Completed', 'Completed'], 'Completed'],
   ])('reports %j as %s', (states, expected) => {
     const { aggregated } = aggregate(states.map((state, index) => file(`f${index}`, state)));
@@ -50,11 +51,11 @@ describe('useAggregatedDownloads', () => {
     expect(unnamed.aggregated[0].error_message).toBe('One or more files failed');
   });
 
-  it('falls back to the model id for a name and to zero progress without sizes', () => {
+  it('falls back to the model id for a name and to unknown progress without sizes', () => {
     const { aggregated } = aggregate([
       file('a', 'Pending', { model_name: '', total_bytes: null, bytes_downloaded: 0 }),
       file('b', 'Pending', { total_bytes: null, bytes_downloaded: 0 }),
     ]);
-    expect(aggregated[0]).toMatchObject({ model_name: 'herbarium', total_bytes: 0, percentage: 0 });
+    expect(aggregated[0]).toMatchObject({ model_name: 'herbarium', total_bytes: 0, percentage: null });
   });
 });

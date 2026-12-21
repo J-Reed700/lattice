@@ -113,7 +113,7 @@ export function ChatDropStaging({
                 {preview.map((file) => (
                   <span
                     key={file.path}
-                    className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[11px] text-text-secondary shadow-control"
+                    className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-xxs text-text-secondary shadow-control"
                   >
                     <Paperclip className="h-3 w-3 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
                     <span className="truncate">{file.name}</span>
@@ -132,7 +132,7 @@ export function ChatDropStaging({
                   <button
                     type="button"
                     onClick={() => setShowAll((prev) => !prev)}
-                    className="rounded-full px-2 py-0.5 text-[11px] font-medium text-text-muted transition-colors duration-fast hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="rounded-full px-2 py-0.5 text-xxs font-medium text-text-muted transition-colors duration-fast hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {isExpanded ? 'Show fewer' : `+${hiddenCount} more`}
                   </button>

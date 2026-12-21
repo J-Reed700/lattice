@@ -215,7 +215,7 @@ export function ModelRow({
         <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-text-muted">
           {fit !== undefined ? (
               <span
-                className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium',
+                className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xxs font-medium',
                   verdict?.kind === 'fits' ? 'bg-success-muted text-success-fg'
                     : verdict?.kind === 'too_large' ? 'bg-danger-muted text-danger-fg'
                       : verdict?.kind === 'tight' ? 'bg-warning-muted text-warning-fg' : 'bg-surface-raised text-text-secondary')}
@@ -230,8 +230,8 @@ export function ModelRow({
         </div>
         {!compact && detailLine ? <p className="mt-1 text-xs text-text-muted">{detailLine}</p> : null}
       </button>
-      <div className="flex shrink-0 flex-col items-end gap-2 pt-0.5">
-        {hasModelVersions(metadata) ? <button type="button" onClick={onSelect} className="text-sm text-accent hover:underline" aria-label={`Versions of ${metadata.name}`}>Versions</button> : null}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        {hasModelVersions(metadata) ? <Button type="button" variant="ghost" onClick={onSelect} aria-label={`Versions of ${metadata.name}`}>Versions</Button> : null}
         {action}
       </div>
     </div>

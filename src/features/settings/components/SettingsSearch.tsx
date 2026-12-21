@@ -120,7 +120,7 @@ export function SettingsSearchInput({
         ) : (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border-default bg-surface-sunken px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-text-tertiary"
+            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border-default bg-surface-sunken px-1.5 py-0.5 font-sans text-xxs font-medium leading-none text-text-tertiary"
           >
             /
           </kbd>

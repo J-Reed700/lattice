@@ -149,7 +149,7 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
             onClick={() => activate(row)}
             title={entry.ignored ? `${entry.path} (ignored)` : entry.path}
             className={cn(
-              'row-hover flex cursor-default items-center gap-1.5 pr-2 text-[13px] text-text-primary',
+              'row-hover flex cursor-default items-center gap-1.5 pr-2 text-ui text-text-primary',
               entry.ignored && 'opacity-50',
               entry.path === openPath && 'bg-surface font-medium shadow-xs ring-1 ring-inset ring-border-subtle',
               hasFocus && index === focusedIndex && 'shadow-[inset_0_0_0_1px_hsl(var(--accent)/0.5)]',
@@ -172,8 +172,8 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
               </>
             )}
             <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-            {listing?.isPending && <span className="shrink-0 text-[11px] text-text-muted">…</span>}
-            {listing?.isError && <span className="shrink-0 text-[11px] text-danger-fg" title={listing.error.message}>unreadable</span>}
+            {listing?.isPending && <span className="shrink-0 text-xxs text-text-muted">…</span>}
+            {listing?.isError && <span className="shrink-0 text-xxs text-danger-fg" title={listing.error.message}>unreadable</span>}
           </div>
         );
       })}

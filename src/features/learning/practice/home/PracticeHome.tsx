@@ -156,7 +156,7 @@ function Card({ id, programId, definition, promise, badge, onStart }: CardProps)
         type="button"
         aria-label={`Start ${title}`}
         onClick={() => onStart(values)}
-        className="inline-flex h-8 w-full items-center justify-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-8 w-full items-center justify-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-primary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         Start
       </button>

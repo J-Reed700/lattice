@@ -1084,7 +1084,7 @@ test('Models & Roles switches chat between OpenAI-compatible server and local wh
   page.on('pageerror', error => errors.push(error));
   await page.goto('/settings');
   await openSettingsSection(page, 'Models & AI', 'Models & Roles');
-  const local = page.getByText('Local model', { exact: true }).locator('../..');
+  const local = page.locator('.downloaded-model-row', { hasText: 'Local model' });
   const remote = page.getByText('OpenAI-compatible server', { exact: true }).locator('../..');
   await expect(heldRole(remote, 'chat')).toHaveCount(1);
   await expect(heldRole(local, 'chat')).toHaveCount(0);
@@ -1161,7 +1161,7 @@ test('Models & Roles assigns the Learning model in Settings without touching the
   await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   await expect(page.getByText('Learning: not set — lessons, outlines and study decks will not run until you choose one')).toBeVisible();
 
-  const local = page.getByText('Local model', { exact: true }).locator('../..');
+  const local = page.locator('.downloaded-model-row', { hasText: 'Local model' });
   const roles = await openRoles(page, local);
   await expect(roles.getByRole('button', { name: 'Learning', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await roles.getByRole('button', { name: 'Learning', exact: true }).click();

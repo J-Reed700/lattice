@@ -325,7 +325,7 @@ export function EntryEditor({
                           )}
                           <span className="hidden sm:inline">Context</span>
                           {contextItemCount > 0 ? (
-                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[hsl(var(--text-primary)/0.08)] px-1 text-[10px] font-medium tabular-nums text-text-secondary">
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[hsl(var(--text-primary)/0.08)] px-1 text-xxs font-medium tabular-nums text-text-secondary">
                               {contextItemCount}
                             </span>
                           ) : null}
@@ -334,7 +334,7 @@ export function EntryEditor({
                       <TooltipContent>
                         <span className="inline-flex items-center gap-2">
                           <span>{railOpen ? 'Hide context inspector' : 'Show conversation and highlights'}</span>
-                          <kbd className="font-mono text-[10px] opacity-70">⌘.</kbd>
+                          <kbd className="font-mono text-xxs opacity-70">⌘.</kbd>
                         </span>
                       </TooltipContent>
                     </Tooltip>
@@ -342,7 +342,7 @@ export function EntryEditor({
                 />
                 <div
                   ref={editorContainerRef}
-                  className="journal-editorial-prose mx-auto min-h-[52vh] w-full max-w-[740px] flex-1 px-8 font-serif text-[17px] leading-[1.85] text-text-primary lg:px-14"
+                  className="journal-editorial-prose mx-auto min-h-[52vh] w-full max-w-[740px] flex-1 px-8 font-serif text-lg font-normal leading-[1.85] text-text-primary lg:px-14"
                 >
                   <TiptapEditor
                     value={activeNote.content ?? ''}

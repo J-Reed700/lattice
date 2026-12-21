@@ -127,6 +127,28 @@ function isLateProgress(existing: DownloadStatus | undefined, status: string): b
 }
 
 /**
+ * Each running file's part of a batch's speed, by session id. The event gives
+ * only what the model transfers in all; the list, re-read every few seconds,
+ * gives each file's own. So the total is shared in the proportion last known,
+ * and evenly before any is, which keeps the files adding up to the model.
+ */
+function speedsWithinBatch(
+  snapshot: TauriEvents.Downloads.Batch,
+  current: Map<string, DownloadStatus>
+): Map<string, number> {
+  const running = snapshot.files.filter((file) => file.status === 'downloading');
+  const lastKnown = running.map((file) => {
+    const row = current.get(`${snapshot.id}:${file.filename}`);
+    return row?.state === 'Downloading' ? Math.max(0, row.bytes_per_second) : 0;
+  });
+  const known = lastKnown.reduce((sum, speed) => sum + speed, 0);
+  return new Map(running.map((file, index) => [
+    file.id,
+    snapshot.aggregateBytesPerSecond * (known > 0 ? lastKnown[index] / known : 1 / running.length),
+  ]));
+}
+
+/**
  * Reconcile an event snapshot into the query cache.
  *
  * A model begins life as a single session because its other file sessions have
@@ -151,6 +173,7 @@ export function applyDownloadSnapshot(
     return next;
   }
 
+  const speeds = speedsWithinBatch(snapshot, current);
   for (const file of snapshot.files) {
     const storeKey = `${snapshot.id}:${file.filename}`;
     const existingEntry = findByBackendId(next, file.id);
@@ -162,17 +185,20 @@ export function applyDownloadSnapshot(
       next.delete(existingEntry[0]);
     }
 
+    const bytesPerSecond = speeds.get(file.id) ?? 0;
     const fileSnapshot: TauriEvents.Downloads.Single = {
       kind: 'single',
       id: file.id,
       filename: file.filename,
       bytesDownloaded: file.bytesDownloaded,
       totalBytes: file.totalBytes,
-      bytesPerSecond: snapshot.aggregateBytesPerSecond,
+      bytesPerSecond,
       percentage: file.totalBytes > 0
         ? (file.bytesDownloaded / file.totalBytes) * 100
         : 0,
-      etaSeconds: snapshot.aggregateEtaSeconds,
+      etaSeconds: bytesPerSecond > 0 && file.totalBytes > file.bytesDownloaded
+        ? (file.totalBytes - file.bytesDownloaded) / bytesPerSecond
+        : null,
       status: file.status,
       errorMessage:
         file.status === 'error'

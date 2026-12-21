@@ -12,6 +12,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
  */
 interface IconButtonProps extends Omit<ComponentPropsWithoutRef<'button'>, 'aria-label'> {
   label: string;
+  /** What the tooltip shows, where the label also names the row the button is in. */
+  tooltip?: string;
   shortcut?: string;
   /** Visual size. `sm` is 28px, `md` is 32px. */
   size?: 'sm' | 'md';
@@ -21,7 +23,7 @@ interface IconButtonProps extends Omit<ComponentPropsWithoutRef<'button'>, 'aria
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
-  ({ label, shortcut, size = 'sm', active = false, tooltipSide = 'bottom', className, children, ...props }, ref) => {
+  ({ label, tooltip = label, shortcut, size = 'sm', active = false, tooltipSide = 'bottom', className, children, ...props }, ref) => {
     const button = (
       <button
         ref={ref}
@@ -49,7 +51,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
         <TooltipTrigger asChild>{button}</TooltipTrigger>
         <TooltipContent side={tooltipSide} sideOffset={6}>
           <span className="flex items-center gap-2">
-            <span>{label}</span>
+            <span>{tooltip}</span>
             {shortcut ? <kbd className="kbd">{shortcut}</kbd> : null}
           </span>
         </TooltipContent>

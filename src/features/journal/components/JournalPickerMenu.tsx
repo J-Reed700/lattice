@@ -125,10 +125,10 @@ export function JournalPickerMenu({
                     ) : null}
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate font-sans text-[14px] font-semibold leading-tight tracking-[-0.015em] text-text-primary">
+                    <span className="block truncate font-sans text-sm font-semibold leading-tight tracking-[-0.015em] text-text-primary">
                       {currentJournal.name}
                     </span>
-                    {meta ? <span className="mt-0.5 block truncate text-[11px] text-text-muted">{meta}</span> : null}
+                    {meta ? <span className="mt-0.5 block truncate text-xxs text-text-muted">{meta}</span> : null}
                   </span>
                 </span>
               )}

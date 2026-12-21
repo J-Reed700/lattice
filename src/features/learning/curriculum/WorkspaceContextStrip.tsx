@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { ChevronDown, PanelRightClose, PanelRightOpen, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Info, PanelRightClose, PanelRightOpen, SlidersHorizontal } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -65,6 +65,8 @@ export interface WorkspaceContextStripProps {
   citations: OutlineCitations;
   /** Absent until the course is accepted. */
   preparation: PreparationControls | null;
+  /** The course journey, in its compact form; absent while the course is a draft, which shows it in full. */
+  syllabus?: ReactNode;
   contextVisible: boolean;
   onToggleContext: () => void;
 }
@@ -72,8 +74,12 @@ export interface WorkspaceContextStripProps {
 function ModuleDetails({ module, citations }: { module: LearningModuleDto; citations: OutlineCitations }) {
   return (
     <Popover>
-      <PopoverTrigger className="group inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
-        Module details <ChevronDown size={12} aria-hidden="true" className="text-text-muted transition group-data-[state=open]:rotate-180" />
+      <PopoverTrigger
+        aria-label="Module details"
+        title="Module details"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-surface-raised data-[state=open]:text-text-primary"
+      >
+        <Info size={14} aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent align="start" collisionPadding={16} className="w-[min(24rem,calc(100vw-2rem))] text-xs">
         {module.summary && <p className="mb-2 text-xs leading-5 text-text-secondary">{module.summary}</p>}
@@ -124,11 +130,14 @@ function PreparationButton({ attentionCount, onManage }: Pick<PreparationControl
   );
 }
 
+/** One icon button of the view options, with no box of its own until it is pointed at or on. */
+const VIEW_OPTION_CLASS = 'size-7 gap-0 rounded-md border-transparent p-0 shadow-none hover:border-transparent aria-[pressed=false]:bg-transparent aria-[pressed=false]:text-text-tertiary aria-[pressed=false]:hover:bg-surface-raised aria-[pressed=false]:hover:text-text-primary';
+
 function ViewOptions({ children }: { children: ReactNode }) {
   return (
-    <div role="group" aria-label="View options" className="inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">
-      <EditModeToggle size="sm" className="h-6 rounded-md border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-surface hover:border-transparent" />
-      <CitationVisibilityToggle className="min-h-6 h-6 rounded-md border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-surface hover:border-transparent" />
+    <div role="group" aria-label="View options" className="inline-flex shrink-0 items-center gap-0.5">
+      <EditModeToggle size="sm" compact className={VIEW_OPTION_CLASS} />
+      <CitationVisibilityToggle compact className={VIEW_OPTION_CLASS} />
       {children}
     </div>
   );
@@ -143,20 +152,30 @@ function ContextToggle({ visible, disabled, onToggle }: { visible: boolean; disa
       aria-pressed={visible}
       disabled={disabled}
       onClick={onToggle}
-      className={`h-6 rounded-md px-2 text-xs disabled:opacity-50 ${visible ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:bg-surface hover:text-text-primary'}`}
+      className="size-7 rounded-md p-0 text-text-tertiary hover:bg-surface-raised hover:text-text-primary disabled:opacity-50 aria-pressed:bg-surface-raised aria-pressed:text-text-primary"
       title={visible ? 'Hide lesson outline and notes' : 'Show lesson outline and notes'}
     >
-      {visible ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-      <span className="hidden sm:inline">Outline & notes</span>
+      {visible ? <PanelRightClose size={14} aria-hidden="true" /> : <PanelRightOpen size={14} aria-hidden="true" />}
+      <span className="sr-only">Outline & notes</span>
     </Button>
   );
 }
 
-/** The strip under the workspace tabs: where the learner is in the course, how it is being prepared, and how it is shown. */
-export function WorkspaceContextStrip({ tab, modules, module, lessonId, disabled, onModuleChange, onLessonChange, citations, preparation, contextVisible, onToggleContext }: WorkspaceContextStripProps) {
+/**
+ * The line under the workspace tabs: where the learner is in the course, and
+ * how it is shown. Preparation joins it only while it has something to say or
+ * to start; the queue itself is always behind More.
+ */
+export function WorkspaceContextStrip({ tab, modules, module, lessonId, disabled, onModuleChange, onLessonChange, citations, preparation, syllabus, contextVisible, onToggleContext }: WorkspaceContextStripProps) {
   const layout = STRIP_LAYOUT[tab];
-  if (layout === 'none') return null;
+  // The syllabus is the way back into the course, so every tab of an accepted course keeps it.
+  if (layout === 'none') return syllabus ? <div className="studio-context-strip justify-end">{syllabus}</div> : null;
   const lessonControls = layout === 'lesson';
+  const preparationHasNews = preparation !== null && (
+    preparation.attentionCount > 0
+    || preparation.bannerMinimized
+    || (lessonControls && (preparation.courseLine !== null || preparation.prepareModule !== null))
+  );
   return (
     <div className="studio-context-strip">
       <div className="studio-context-strip-left">
@@ -173,34 +192,32 @@ export function WorkspaceContextStrip({ tab, modules, module, lessonId, disabled
       </div>
 
       <div className="studio-context-strip-right">
-        {preparation && (
-          <>
-            <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="Lesson preparation controls">
-              {lessonControls && <CoursePreparationLine courseLine={preparation.courseLine} paceMinutes={preparation.paceMinutes} />}
-              <PreparationButton attentionCount={preparation.attentionCount} onManage={preparation.onManage} />
-              {preparation.bannerMinimized && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Show lesson preparation"
-                  title="Show preparation banner"
-                  onClick={preparation.onShowBanner}
-                  className="h-7 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
-                >
-                  <span>Show status</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                </Button>
-              )}
-              {lessonControls && preparation.prepareModule && (
-                <Button type="button" variant="outline" size="sm" disabled={preparation.prepareModule.disabled} onClick={preparation.prepareModule.onPrepare} className="h-7 px-2.5 text-xs">
-                  Prepare all lessons
-                </Button>
-              )}
-            </div>
-            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle" />
-          </>
+        {preparation && preparationHasNews && (
+          <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="Lesson preparation controls">
+            {lessonControls && <CoursePreparationLine courseLine={preparation.courseLine} paceMinutes={preparation.paceMinutes} />}
+            <PreparationButton attentionCount={preparation.attentionCount} onManage={preparation.onManage} />
+            {preparation.bannerMinimized && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Show lesson preparation"
+                title="Show preparation banner"
+                onClick={preparation.onShowBanner}
+                className="h-7 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
+              >
+                <span>Show status</span>
+                <ChevronDown size={12} aria-hidden="true" />
+              </Button>
+            )}
+            {lessonControls && preparation.prepareModule && (
+              <Button type="button" variant="outline" size="sm" disabled={preparation.prepareModule.disabled} onClick={preparation.prepareModule.onPrepare} className="h-7 px-2.5 text-xs">
+                Prepare all lessons
+              </Button>
+            )}
+          </div>
         )}
+        {syllabus}
         <ViewOptions>
           {lessonControls && <ContextToggle visible={contextVisible} disabled={disabled} onToggle={onToggleContext} />}
         </ViewOptions>

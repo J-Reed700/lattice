@@ -2812,7 +2812,7 @@ test("Studio header popovers open inside the window at narrow, medium and wide w
     await insideWindow(goal, width, `goal at ${width}px`);
     await page.keyboard.press("Escape");
     await expect(goal).toBeHidden();
-    await page.locator(".studio-context-strip").getByText("Module details", { exact: true }).click();
+    await page.locator(".studio-context-strip").getByRole("button", { name: "Module details", exact: true }).click();
     const outcomes = page.getByRole("heading", { name: "Outcomes", exact: true });
     const details = outcomes.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' surface-pop ')][1]");
     await insideWindow(details, width, `module details at ${width}px`);

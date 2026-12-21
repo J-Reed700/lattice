@@ -36,7 +36,7 @@ function Explanation({ title, text, marked, focused, nonce, tone, word }: {
       <div className="border-b border-border px-4 py-2">
         <h3 id={titleId} className={eyebrow}>{title}</h3>
       </div>
-      <div ref={root} className="max-h-[34rem] space-y-4 overflow-auto px-5 py-4 text-[15px] leading-8 text-text-primary">
+      <div ref={root} className="max-h-[34rem] space-y-4 overflow-auto px-5 py-4 text-md leading-8 text-text-primary">
         {all.length === 0 && <p className="text-sm text-text-muted">This version has no explanation.</p>}
         {all.length > 0 && (
           <p>
@@ -116,7 +116,7 @@ export function PassageContrast({ reviewed, clean, ranked, cleanFiles, source, f
             <h3 id={sourceId} className={eyebrow}>What the source says</h3>
             <span className="text-xs text-text-muted">{source.title}</span>
           </div>
-          <p className="max-h-[28rem] overflow-auto whitespace-pre-wrap px-5 py-4 text-[15px] leading-8 text-text-primary">
+          <p className="max-h-[28rem] overflow-auto whitespace-pre-wrap px-5 py-4 text-md leading-8 text-text-primary">
             {pieces.length === 0
               ? text
               : pieces.map((piece, index) => (piece.quoted

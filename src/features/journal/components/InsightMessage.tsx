@@ -77,7 +77,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
         </p>
       )}
       <div
-        className="journal-insight-body max-w-none font-serif text-[15px] leading-[1.65] wrap-anywhere"
+        className="journal-insight-body max-w-none font-serif text-md leading-[1.65] wrap-anywhere"
         onClick={handleBodyClick}
         onMouseOver={handleBodyMouseOver}
         onMouseLeave={handleBodyMouseLeave}

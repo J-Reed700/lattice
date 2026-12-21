@@ -382,7 +382,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'chat.provider',
     tabId: 'chat',
-    section: 'Default chat source',
+    section: 'New chats',
     label: 'Default chat source & cloud API keys',
     description: 'Choose Auto, local only, self-hosted server, OpenAI, Anthropic, or Google.',
     keywords: ['provider', 'connections', 'openai', 'anthropic', 'google', 'gemini', 'claude', 'gpt', 'local', 'cloud'],

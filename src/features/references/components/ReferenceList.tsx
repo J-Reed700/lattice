@@ -197,7 +197,7 @@ export function ReferenceList({
             {groups.map((group, groupIndex) => (
               <div key={group.key}>
                 <h3
-                  className={`px-4 py-1.5 font-sans text-[11px] font-semibold tracking-[0.01em] text-text-muted ${
+                  className={`px-4 py-1.5 font-sans text-xxs font-semibold tracking-[0.01em] text-text-muted ${
                     groupIndex > 0 ? 'mt-3' : ''
                   }`}
                 >

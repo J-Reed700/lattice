@@ -8,8 +8,6 @@
 
 import { useMemo, useState } from 'react';
 
-import { ArrowUpRight, HardDrive, Network } from 'lucide-react';
-
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import {
   Button,
@@ -33,6 +31,7 @@ import { LocalModelRow } from './modelRoles/LocalModelRow';
 import { LocalModelRowSkeleton } from './modelRoles/LocalModelRowSkeleton';
 import { ModelRolesProvider, useModelRoles } from './modelRoles/ModelRolesContext';
 import { OllamaMetaRow } from './modelRoles/OllamaMetaRow';
+import { RoleOverview } from './modelRoles/RoleOverview';
 
 type CloudModelRef = Extract<ModelRef, { kind: 'cloud' }>;
 
@@ -62,13 +61,18 @@ function AIModelsTabContent() {
   const { activeModels } = useActiveModels();
   const cloudModels = configuredCloudModels(settings?.llm);
 
+  const q = searchQuery.trim().toLowerCase();
   const filteredLocal = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     if (!q) return localModels;
     return localModels.filter(
       (m) => m.model_name.toLowerCase().includes(q) || m.model_id.toLowerCase().includes(q),
     );
-  }, [localModels, searchQuery]);
+  }, [localModels, q]);
+
+  /** A row names its id only when the name does not say which model it is, or why the search found it. */
+  const needsId = (model: (typeof localModels)[number]) =>
+    (q !== '' && !model.model_name.toLowerCase().includes(q)) ||
+    localModels.some((other) => other.id !== model.id && other.model_name === model.model_name);
 
   const connectedCount =
     (activeModels?.llama_cpp ? 1 : 0) +
@@ -92,55 +96,31 @@ function AIModelsTabContent() {
         title="Models & Roles"
         meta={meta}
         description="Choose which local, self-hosted, or cloud models power each task."
-        actions={
-          <>
-            <Button type="button" variant="ghost" onClick={openConnections}>
-              Connections
-            </Button>
-            <Button type="button" variant="outline" onClick={browseCatalog}>
-              Browse catalog
-              <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" />
-            </Button>
-          </>
-        }
       />
 
-      <div className="mb-6 flex flex-wrap gap-x-5 gap-y-1.5 border-y border-border-subtle py-2.5 text-xs leading-relaxed text-text-secondary">
-        <span>
-          <strong className="font-medium text-text-primary">Chat</strong> · Conversations
-        </span>
-        <span>
-          <strong className="font-medium text-text-primary">Utility</strong> · Background tasks
-        </span>
-        <span>
-          <strong className="font-medium text-text-primary">Embedding</strong> · Library search
-        </span>
-        <span>
-          <strong className="font-medium text-text-primary">Learning</strong> · Lessons and study
-          decks
-        </span>
-        <span>
-          <strong className="font-medium text-text-primary">Verifier</strong> · Lesson statement
-          audits
-        </span>
-      </div>
+      <RoleOverview />
 
       <LearningModelBanner />
 
       <SettingsSection
         title="On this computer"
-        actions={<HardDrive className="h-4 w-4 text-text-muted" aria-hidden="true" />}
+        actions={
+          <>
+            {localModels.length > 0 ? (
+              <SidebarSearch
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="Search local models"
+                className="w-52"
+              />
+            ) : null}
+            <Button type="button" variant="outline" size="sm" onClick={browseCatalog}>
+              Browse catalog
+            </Button>
+          </>
+        }
       >
         {localModels.length > 0 ? <LocalContextWindowRow models={localModels} /> : null}
-        {localModels.length > 0 ? (
-          <div className="border-b border-border-subtle py-3">
-            <SidebarSearch
-              value={searchQuery}
-              onChange={setSearchQuery}
-              placeholder="Search local models"
-            />
-          </div>
-        ) : null}
 
         <div>
           {isLoading ? (
@@ -148,7 +128,7 @@ function AIModelsTabContent() {
           ) : (
             <>
               {filteredLocal.map((model) => (
-                <LocalModelRow key={model.id} model={model} />
+                <LocalModelRow key={model.id} model={model} showId={needsId(model)} />
               ))}
               <LeftoverEmbeddingFilesRow />
               {searchQuery && filteredLocal.length === 0 ? (
@@ -176,17 +156,24 @@ function AIModelsTabContent() {
         ) : null}
       </SettingsSection>
 
-      {!isLoading && connectedCount > 0 ? (
+      {!isLoading ? (
         <SettingsSection
           title="Connected servers & cloud"
           description="Models served by your configured self-hosted servers and cloud API keys."
-          actions={<Network className="h-4 w-4 text-text-muted" aria-hidden="true" />}
+          actions={
+            <Button type="button" variant="outline" size="sm" onClick={openConnections}>
+              Manage connections
+            </Button>
+          }
         >
           {activeModels?.llama_cpp ? <LlamaCppMetaRow /> : null}
           {activeModels?.ollama ? <OllamaMetaRow /> : null}
           {cloudModels.map(({ ref, roles }) => (
             <CloudMetaRow key={`${ref.provider}/${ref.model}`} modelRef={ref} roles={roles} />
           ))}
+          {connectedCount === 0 ? (
+            <p className="border-b border-border-subtle py-3 text-sm text-text-muted">Nothing connected yet.</p>
+          ) : null}
         </SettingsSection>
       ) : null}
     </>

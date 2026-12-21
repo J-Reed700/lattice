@@ -86,7 +86,7 @@ export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftCha
         }}
       />
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] text-text-muted">Enter to ask · Esc to cancel</span>
+        <span className="text-xxs text-text-muted">Enter to ask · Esc to cancel</span>
         <span className="flex gap-1.5">
           <Button type="button" variant="ghost" size="sm" disabled={asking} onClick={onCancel}>Cancel</Button>
           <Button type="submit" size="sm" disabled={!ready}>{asking ? 'Asking…' : 'Ask'}</Button>

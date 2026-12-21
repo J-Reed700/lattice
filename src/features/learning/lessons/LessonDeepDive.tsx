@@ -148,7 +148,7 @@ export function DeepenActions() {
         onClick={() => deepen(null)}
         title="Write a deep dive saved to this section"
       >
-        <Layers aria-hidden="true" className="text-accent" />
+        <Layers aria-hidden="true" />
         {isPending ? 'Going deeper…' : deepDive ? 'Go even deeper' : 'Go deeper'}
       </Button>
       <Button
