@@ -57,13 +57,14 @@ export function LearningStudioPage() {
     } catch (error) { setNavigationError(message(error)); }
   };
   // `?course=` (with `&lesson=`), as the activity view links, opens that
-  // course or lesson like a task does.
+  // course or lesson like a task does; `&tab=tutor` opens its tutor chats.
   const [searchParams, setSearchParams] = useSearchParams();
   // A review link (`&review=claims`) stays in the address: the review screen
   // reads it, so the browser's Back leaves the screen.
   const reviewLink = searchParams.get('review') === 'claims';
   const requestedCourse = reviewLink ? null : searchParams.get('course');
   const requestedLesson = searchParams.get('lesson');
+  const requestedTutor = searchParams.get('tab') === 'tutor';
   const latestOpenTask = useRef(openTask);
   latestOpenTask.current = openTask;
   useEffect(() => {
@@ -72,12 +73,15 @@ export function LearningStudioPage() {
       const next = new URLSearchParams(current);
       next.delete('course');
       next.delete('lesson');
+      next.delete('tab');
       return next;
     }, { replace: true });
-    void latestOpenTask.current(requestedLesson
-      ? { programId: requestedCourse, lessonId: requestedLesson, tab: 'lessons' }
-      : { programId: requestedCourse });
-  }, [requestedCourse, requestedLesson, setSearchParams]);
+    const place: StudyDestination = { programId: requestedCourse };
+    if (requestedLesson) place.lessonId = requestedLesson;
+    if (requestedTutor) place.tab = 'tutor';
+    else if (requestedLesson) place.tab = 'lessons';
+    void latestOpenTask.current(place);
+  }, [requestedCourse, requestedLesson, requestedTutor, setSearchParams]);
   return <div className="learning-studio flex h-full min-h-0 flex-col">
     <StudyActivityPanel onOpen={next => void openTask(next)} />
     {navigationError && <p role="alert" className="px-6 py-3 text-sm text-danger-fg">Could not save before opening this task: {navigationError}</p>}

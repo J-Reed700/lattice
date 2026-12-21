@@ -186,6 +186,34 @@ describe('EntryEditor source citations', () => {
     expect(onOpenPage).toHaveBeenLastCalledWith('page-2');
   });
 
+  it('prefers this journal’s page when another journal has one of the same name', async () => {
+    const onOpenPage = vi.fn();
+    const listWorkspaceNotes = vi.fn().mockResolvedValue({ ok: true, data: { notes: [
+      { id: 'elsewhere', title: 'Bread', journalId: 'journal-9' },
+      { id: 'page-2', title: 'Bread', journalId: 'journal-1' },
+    ] } });
+    renderEditor([source], { onOpenPage }, undefined, createTestApi({ listWorkspaceNotes }));
+    fireEvent.click(screen.getByRole('button', { name: 'Wikilink' }));
+    await waitFor(() => expect(onOpenPage).toHaveBeenCalledWith('page-2'));
+  });
+
+  it('follows only the wikilink clicked last when an earlier lookup is slower', async () => {
+    const onOpenPage = vi.fn();
+    const answers: ((_id: string) => void)[] = [];
+    const listWorkspaceNotes = vi.fn(() => new Promise((resolve) => {
+      answers.push((id) => resolve({ ok: true, data: { notes: [{ id, title: 'Bread', journalId: 'journal-1' }] } }));
+    }));
+    renderEditor([source], { onOpenPage }, undefined, createTestApi({ listWorkspaceNotes: listWorkspaceNotes as never }));
+    const link = screen.getByRole('button', { name: 'Wikilink' });
+    fireEvent.click(link);
+    fireEvent.click(link);
+    answers[1]!('second');
+    await waitFor(() => expect(onOpenPage).toHaveBeenCalledWith('second'));
+    answers[0]!('first');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onOpenPage).toHaveBeenCalledTimes(1);
+  });
+
   it('names the writing surface so it can be found and announced', () => {
     renderEditor();
     expect(screen.getByRole('textbox', { name: 'Journal entry' })).toBeInTheDocument();

@@ -85,7 +85,7 @@ export function useRequestedTangentHost({
         const detail = result.data.conversation;
         if (detail.reviewId) {
           const reviewId = detail.reviewId;
-          toast.info('This tangent belongs to another review', {
+          toast.info('This tangent belongs to a review', {
             action: {
               label: 'Open review',
               onClick: () => handoff(`/review?review=${encodeURIComponent(reviewId)}`),
@@ -97,6 +97,14 @@ export function useRequestedTangentHost({
             action: {
               label: 'Open in Explorer',
               onClick: () => handoff(surfaceHref('explorer', { root: explorerRoot })),
+            },
+          });
+        } else if (detail.programId) {
+          const programId = detail.programId;
+          toast.info('This tangent belongs to a course’s tutor chat', {
+            action: {
+              label: 'Open in Studio',
+              onClick: () => handoff(`/studio?${new URLSearchParams({ course: programId, tab: 'tutor' }).toString()}`),
             },
           });
         } else {

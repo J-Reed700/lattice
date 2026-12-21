@@ -30,6 +30,13 @@ export interface ResolvedReaderTarget {
   locator: PassageLocator | null;
 }
 
+/** The ID when it names a vault document, else `null`: the prefixes mark IDs made up for the reader. */
+function realDocumentId(id: string | null | undefined): string | null {
+  const trimmed = id?.trim();
+  if (!trimmed || /^(?:web|course|source):/.test(trimmed)) return null;
+  return trimmed;
+}
+
 /**
  * Returns the real vault document ID for a source, or `null` if the source has
  * only a synthetic identifier (`web:...`, `course:...`, raw file path, or
@@ -41,11 +48,7 @@ export function resolveVaultDocumentId(source: SourceWithMetadata): string | nul
     return trimmed || null;
   }
   if (isWebSource(source) || isCourseSource(source)) return null;
-  const trimmed = source.documentId?.trim();
-  if (!trimmed || trimmed.startsWith('web:') || trimmed.startsWith('course:') || trimmed.startsWith('source:')) {
-    return null;
-  }
-  return trimmed;
+  return realDocumentId(source.documentId);
 }
 
 function resolveMimeType(fileType?: string | null, filePath?: string | null, category?: string | null): string {
@@ -216,7 +219,7 @@ export function fromSearchResult(result: SearchResult): ResolvedReaderTarget {
 
   const source: SourceWithMetadata = {
     documentId: documentId || 'search-result',
-    vaultDocumentId: result.documentId?.trim() || null,
+    vaultDocumentId: realDocumentId(result.documentId),
     chunkId,
     fileName: result.title?.trim() || (typeof meta.filename === 'string' ? meta.filename : '') || fileNameFromPathOrUrl(effectivePath),
     filePath: effectivePath || documentId,
@@ -256,7 +259,7 @@ export function fromRecentDocument(doc: RecentDocument): ResolvedReaderTarget {
   return {
     source: {
       documentId: id,
-      vaultDocumentId: id || null,
+      vaultDocumentId: realDocumentId(id),
       chunkId: `${id}#0`,
       fileName: doc.documentName || fileNameFromPathOrUrl(filePath),
       filePath,
@@ -286,7 +289,7 @@ export function fromStudySource(
 
   const source: SourceWithMetadata = {
     documentId,
-    vaultDocumentId: studySource.documentId?.trim() || null,
+    vaultDocumentId: realDocumentId(studySource.documentId),
     chunkId,
     fileName: studySource.fileName?.trim() || fileNameFromPathOrUrl(effectivePath, 'Saved source'),
     filePath: effectivePath || documentId,
@@ -468,7 +471,7 @@ export function fromJournalSource(
   return {
     source: {
       documentId,
-      vaultDocumentId: rawDocumentId && !rawDocumentId.startsWith('web:') && !rawDocumentId.startsWith('course:') ? rawDocumentId : null,
+      vaultDocumentId: realDocumentId(rawDocumentId),
       chunkId,
       fileName: item.fileName?.trim() || fileNameFromPathOrUrl(pathFromUri),
       filePath: pathFromUri,

@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ChatPanel } from '@/features/chat/components/ChatPanel';
 import { DeleteConversationDialog } from '@/features/chat/components/DeleteConversationDialog';
 import { ScopedConversationProvider } from '@/features/chat/components/tangents/TangentConversation';
+import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import type { LearningLessonDto, LearningProgramDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
@@ -59,6 +60,15 @@ export function TutorPanel({ program, lesson, onActiveChatChange, expanded, onTo
   useEffect(() => {
     if (!isExpanded) setSwitcherOpen(false);
   }, [isExpanded]);
+
+  // A tangent opened from another screen belongs to one of these chats: showing
+  // that chat mounts the tangents beside it, which then open this one.
+  const requestedParentId = conversationUiStore((state) => state.requestedTangent?.parentId ?? null);
+  const requestedChat = chats.chats.find((chat) => chat.id === requestedParentId);
+  const { select } = chats;
+  useEffect(() => {
+    if (requestedChat) select(requestedChat.id);
+  }, [requestedChat, select]);
 
   const starterTarget = starterTopic(program, chats.active?.lessonId, lesson);
 

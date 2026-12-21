@@ -105,6 +105,14 @@ describe('ChatView', () => {
     vi.unstubAllGlobals();
   });
 
+  it('takes every request out of the address when a space comes with a new chat', async () => {
+    h.store = makeStore({ setSelectedSpace: vi.fn() });
+    renderView('/chat?spaceId=history&new=1&view=all');
+    await waitFor(() => expect(search()).toBe('?view=all'));
+    expect(h.store.loadConversations).toHaveBeenCalledWith({ spaceId: 'history' });
+    expect(h.store.createConversation).toHaveBeenCalledTimes(1);
+  });
+
   it('loads spaces and models before conversations', async () => {
     const spaces = deferred<void>();
     (h.store.loadSpaces as ReturnType<typeof vi.fn>).mockReturnValueOnce(spaces.promise);

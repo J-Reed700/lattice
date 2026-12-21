@@ -7,6 +7,7 @@ import { fromDocumentMetadata, fromFilePath } from '@/features/reading/model/sou
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
+import { whyExternalUrlDidNotOpen } from '@/utils/openExternalUrl';
 
 // Query key prefixes invalidated after importing a web URL into the library
 // (reading stays decoupled from other feature folders per eslint import zones).
@@ -123,10 +124,14 @@ export function useSourceUrlImport(importableUrl: string | null, activeConversat
                 return;
               }
               const externalOpen = await api.openFile(openResult.data.contentPath);
-              if (!externalOpen.ok) {
-                toast.error("Saved, but couldn't open", {
-                  message: externalOpen.error,
-                });
+              if (externalOpen.ok && externalOpen.data.action !== 'render_internal') return;
+              // An article saved without its page is only readable in the app,
+              // and no reader is open here: show the address it came from.
+              const failure = externalOpen.ok
+                ? await whyExternalUrlDidNotOpen(importableUrl)
+                : externalOpen.error;
+              if (failure !== null) {
+                toast.error("Saved, but couldn't open", { message: failure });
               }
             })();
           },

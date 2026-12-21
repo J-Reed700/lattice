@@ -194,6 +194,9 @@ export function ChatView() {
     const next = new URLSearchParams(searchParams);
     next.delete('new');
     next.delete('documentId');
+    // Both effects start from the same params, and the later write wins: left
+    // in, this one would put back the space the effect above just took out.
+    next.delete('spaceId');
     setSearchParams(next, requestedQuote ? { replace: true, state: null } : { replace: true });
 
     const formattedQuote = requestedQuote?.trim() ? formatQuotedDraft(requestedQuote) : null;

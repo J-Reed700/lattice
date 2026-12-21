@@ -534,7 +534,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         <SplitHandle
           label="Resize chat"
           width={chatPx}
-          min={MIN_CHAT_PX}
+          min={dockedChatFloor}
           max={chatMax}
           side={-1}
           onResize={setChatWidth}
@@ -565,7 +565,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         <SplitHandle
           label="Resize chat"
           width={chatPx}
-          min={MIN_CHAT_PX}
+          min={dockedChatFloor}
           max={chatMax}
           side={1}
           onResize={setChatWidth}

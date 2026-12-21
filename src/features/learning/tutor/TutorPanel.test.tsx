@@ -97,7 +97,7 @@ function show(props: { lesson?: typeof centering; onActiveChatChange?: (chatId: 
 
 beforeEach(() => {
   vi.clearAllMocks();
-  conversationUiStore.setState({ activeConversationId: 'chat-main-1' });
+  conversationUiStore.setState({ activeConversationId: 'chat-main-1', requestedTangent: null });
   mocks.projectedActiveId = null;
   api.listConversationsExplorer.mockResolvedValue(listing());
   api.getConversation.mockImplementation(async (id: string) => ok({ conversation: chat(id, id) as ConversationDto }));
@@ -121,6 +121,15 @@ describe('TutorPanel', () => {
       spaceId: null, programId: 'course-1', query: null, savedOnly: null, bookmarkedOnly: null, pinnedOnly: null,
       hasMessageBookmarks: null, includeArchived: null, limit: null, offset: null,
     });
+  });
+
+  it('shows the chat a tangent opened from another screen belongs to', async () => {
+    conversationUiStore.setState({ requestedTangent: { parentId: 'two', tangentId: 'tan-1', handedOff: true } });
+    api.listConversationsExplorer.mockResolvedValue(listing(chat('one', 'Centering · Nov 1'), chat('two', 'Walls · Oct 30')));
+    show();
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Walls · Oct 30' })).toHaveAttribute('aria-current', 'true'));
+    await waitFor(() => expect(mocks.projectedActiveId).toBe('two'));
   });
 
   it('notifies onActiveChatChange when switching Tutor threads so ReaderPane resets', async () => {

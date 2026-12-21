@@ -8,7 +8,6 @@ export interface RecentItem {
 
 export interface CommandPaletteState {
   isOpen: boolean
-  searchMode: boolean
   recentSearches: RecentItem[]
   recentDocuments: RecentItem[]
 }
@@ -23,7 +22,6 @@ const MAX_RECENT_ITEMS = 5
  * Features:
  * - Cmd+K / Ctrl+K global keyboard shortcut
  * - Recent searches and documents tracking
- * - Search mode toggle
  * - Local storage persistence
  */
 /** Dispatched on `window` by anything that wants the palette open (the rail's Find button). */
@@ -32,7 +30,6 @@ export const OPEN_PALETTE_EVENT = 'lattice:open-palette'
 export function useCommandPalette() {
   const [state, setState] = useState<CommandPaletteState>({
     isOpen: false,
-    searchMode: false,
     recentSearches: [],
     recentDocuments: [],
   })
@@ -70,17 +67,17 @@ export function useCommandPalette() {
       // Cmd+K (Mac) or Ctrl+K (Windows/Linux)
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        setState(prev => ({ ...prev, isOpen: !prev.isOpen, searchMode: false }))
+        setState(prev => ({ ...prev, isOpen: !prev.isOpen }))
       }
 
       // Escape to close
       if (event.key === 'Escape' && state.isOpen) {
         event.preventDefault()
-        setState(prev => ({ ...prev, isOpen: false, searchMode: false }))
+        setState(prev => ({ ...prev, isOpen: false }))
       }
     }
 
-    const handleOpenRequest = () => setState(prev => ({ ...prev, isOpen: true, searchMode: false }))
+    const handleOpenRequest = () => setState(prev => ({ ...prev, isOpen: true }))
 
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener(OPEN_PALETTE_EVENT, handleOpenRequest)
@@ -91,23 +88,15 @@ export function useCommandPalette() {
   }, [state.isOpen])
 
   const open = useCallback(() => {
-    setState(prev => ({ ...prev, isOpen: true, searchMode: false }))
+    setState(prev => ({ ...prev, isOpen: true }))
   }, [])
 
   const close = useCallback(() => {
-    setState(prev => ({ ...prev, isOpen: false, searchMode: false }))
+    setState(prev => ({ ...prev, isOpen: false }))
   }, [])
 
   const toggle = useCallback(() => {
-    setState(prev => ({ ...prev, isOpen: !prev.isOpen, searchMode: false }))
-  }, [])
-
-  const enterSearchMode = useCallback(() => {
-    setState(prev => ({ ...prev, searchMode: true }))
-  }, [])
-
-  const exitSearchMode = useCallback(() => {
-    setState(prev => ({ ...prev, searchMode: false }))
+    setState(prev => ({ ...prev, isOpen: !prev.isOpen }))
   }, [])
 
   const addRecentSearch = useCallback((search: string) => {
@@ -150,14 +139,11 @@ export function useCommandPalette() {
 
   return {
     isOpen: state.isOpen,
-    searchMode: state.searchMode,
     recentSearches: state.recentSearches,
     recentDocuments: state.recentDocuments,
     open,
     close,
     toggle,
-    enterSearchMode,
-    exitSearchMode,
     addRecentSearch,
     addRecentDocument,
     clearRecentSearches,

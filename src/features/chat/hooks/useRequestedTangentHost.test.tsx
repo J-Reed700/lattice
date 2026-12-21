@@ -130,12 +130,30 @@ describe('useRequestedTangentHost', () => {
     expect(conversationUiStore.getState().requestedTangent).toBeNull();
     await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1));
     const [notice] = useToastStore.getState().toasts;
-    expect(notice?.title).toBe('This tangent belongs to another review');
+    expect(notice?.title).toBe('This tangent belongs to a review');
     expect(notice?.action?.label).toBe('Open review');
 
     act(() => notice?.action?.onClick());
     expect(location()).toBe('/review?review=rev-9');
     expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'rev-thread', tangentId: 'tan-9', handedOff: true });
+  });
+
+  it('jumps to the course a tutor chat belongs to, since Chat does not show it', async () => {
+    const response: GetConversationResponseDto = {
+      conversation: makeConversation({ id: 'tutor-thread', programId: 'course-3' }),
+    };
+    const { location } = setup({
+      threads: { threads: [], activeId: null, preparing: false, select: vi.fn() },
+      api: { getConversation: vi.fn().mockResolvedValue({ ok: true, data: response }) },
+    });
+
+    act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'tutor-thread', tangentId: 'tan-3' } }));
+    await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1));
+    const [notice] = useToastStore.getState().toasts;
+    act(() => notice?.action?.onClick());
+
+    expect(location()).toBe('/studio?course=course-3&tab=tutor');
+    expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'tutor-thread', tangentId: 'tan-3', handedOff: true });
   });
 
   it('keeps a tangent handed to this surface until its own threads arrive', () => {

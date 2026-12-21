@@ -170,7 +170,7 @@ describe('usePassageCapture', () => {
     expect(location()).toBe('/chat?new=1&documentId=vault-doc-42');
   });
 
-  it('falls back to documentId for empty filePath and drops oversized chunkIds when saving references', async () => {
+  it('saves a reference under the documentId when filePath is empty, and keeps a long chunkId whole', async () => {
     const courseSource = fromLearningSourceVersion({
       sourceId: 'src-1',
       fullText: 'Saved course text',

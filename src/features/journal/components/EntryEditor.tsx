@@ -203,19 +203,22 @@ export function EntryEditor({
       shownNoteId.current = null;
     };
   }, [activeNote?.id]);
+  // The link clicked last: a slower lookup for one clicked before it gives way.
+  const latestWikilink = useRef(0);
   const handleWikilinkClick = useCallback((rawTitle: string) => {
     const target = rawTitle.split('|')[0]?.split('#')[0]?.trim() ?? '';
     if (!target || !activeNote) return;
     const needle = target.toLowerCase();
-    const left = () => shownNoteId.current !== activeNote.id;
+    const click = ++latestWikilink.current;
+    const left = () => shownNoteId.current !== activeNote.id || latestWikilink.current !== click;
 
     void (async () => {
       const notesResult = await api.listWorkspaceNotes();
       if (left()) return;
       if (notesResult.ok) {
-        const matchedNote = notesResult.data.notes.find(
-          (note) => note.title.trim().toLowerCase() === needle,
-        );
+        const named = notesResult.data.notes.filter((note) => note.title.trim().toLowerCase() === needle);
+        // Journals can hold pages of the same name: this one's own comes first.
+        const matchedNote = named.find((note) => note.journalId === activeNote.journalId) ?? named[0];
         if (matchedNote) {
           if (matchedNote.journalId === activeNote.journalId) {
             onOpenPage(matchedNote.id);

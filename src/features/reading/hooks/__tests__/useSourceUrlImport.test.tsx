@@ -19,6 +19,8 @@ const api = vi.hoisted(() => ({
   openFile: vi.fn(),
 }));
 vi.mock('@/lib/api', () => ({ default: api, VaultAPI: api }));
+const whyExternalUrlDidNotOpen = vi.hoisted(() => vi.fn());
+vi.mock('@/utils/openExternalUrl', () => ({ whyExternalUrlDidNotOpen }));
 
 const URL_TO_IMPORT = 'https://example.org/medieval-guilds';
 const spaces = [{ id: 'history', name: 'History' }, { id: 'cooking', name: 'Cooking' }];
@@ -55,6 +57,7 @@ beforeEach(() => {
     },
   });
   api.openFile.mockReset().mockResolvedValue({ ok: true, data: { action: 'opened_external', contentPath: '/vault/web/page.html' } });
+  whyExternalUrlDidNotOpen.mockReset().mockResolvedValue(null);
   useReaderStore.setState({ session: null, mountedPanes: 0 });
   vi.spyOn(toast, 'success');
   vi.spyOn(toast, 'error');
@@ -160,5 +163,23 @@ describe('useSourceUrlImport', () => {
     unregister();
     action!.onClick();
     await waitFor(() => expect(api.openFile).toHaveBeenCalledWith('/vault/web/page.html'));
+    expect(whyExternalUrlDidNotOpen).not.toHaveBeenCalled();
+  });
+
+  it('shows the web address when the article was saved without a page and no reader is open', async () => {
+    const inApp = { ok: true, data: { action: 'render_internal', contentPath: '/vault/web/article.md', title: 'Medieval guilds' } };
+    api.openFileById.mockResolvedValue(inApp);
+    api.openFile.mockResolvedValue(inApp);
+    const { result } = setup(URL_TO_IMPORT, 'chat-1');
+    await act(() => result.current.handleImportSourceUrl());
+    const { action } = vi.mocked(toast.success).mock.calls[0][1]!;
+
+    action!.onClick();
+    await waitFor(() => expect(whyExternalUrlDidNotOpen).toHaveBeenCalledWith(URL_TO_IMPORT));
+    expect(toast.error).not.toHaveBeenCalled();
+
+    whyExternalUrlDidNotOpen.mockResolvedValue('No browser');
+    action!.onClick();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Saved, but couldn't open", { message: 'No browser' }));
   });
 });
