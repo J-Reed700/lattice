@@ -156,7 +156,7 @@ pub(super) fn build_llm_tool_definitions(
         return Vec::new();
     }
 
-    let enabled_custom_tools: std::collections::HashMap<String, &CustomToolSettingsDto> =
+    let enabled_custom_tools: std::collections::BTreeMap<String, &CustomToolSettingsDto> =
         offerable_custom_tools(custom_tools)
             .map(|tool| (tool.name.clone(), tool))
             .collect();
@@ -227,5 +227,9 @@ pub(super) fn build_llm_tool_definitions(
             }),
     );
 
+    // Sort deterministically by name so HashMap / registry insertion order
+    // does not introduce spurious tool-schema drift across turns offering the
+    // same tool set.
+    definitions.sort_by(|a, b| a.name.cmp(&b.name));
     definitions
 }

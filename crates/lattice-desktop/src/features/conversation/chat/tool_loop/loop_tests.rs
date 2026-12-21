@@ -716,8 +716,9 @@ async fn the_last_round_keeps_the_tools_and_forbids_calling_them() {
         .all(|request| request.thinking == ThinkingMode::Off));
 }
 
-/// A thinking answer gets no tools: with calls forbidden, a thinking model
-/// writes its call as text.
+/// A thinking answer gets no tools for models that do not advertise
+/// interleaved tool thinking (e.g. Qwen 3.5 per `track-a.md`): with calls
+/// forbidden, such a thinking model writes its call as text.
 #[tokio::test]
 async fn a_thinking_answer_is_asked_for_without_tools() {
     let model = Model::new([
@@ -1244,6 +1245,58 @@ async fn an_answer_cut_short_by_a_full_window_names_the_window() {
     assert_eq!(
         run.outcome.unwrap().response,
         format!("It opened in 1932 [1].{WINDOW_FULL_NOTE}")
+    );
+}
+
+/// Once research-notes condensation has spent its per-turn budget, discrete-
+/// watermark observation masking takes over as fallback, collapsing aged tool
+/// results beyond the newest 2 rounds so long turns avoid `WindowFull`.
+#[tokio::test]
+async fn observation_masking_takes_over_after_condensation_budget_is_exhausted() {
+    let web = Web::with_pages_of(30_000);
+    let model = Model::new([
+        reads(&[PAGE_A]),
+        reads(&[PAGE_B]),
+        // Condense #1 runs before round 2.
+        reads(&[PAGE_C]),
+        reads(&[PAGE_D]),
+        // Condense #2 runs before round 4 (budget exhausted).
+        reads(&[PAGE_A]),
+        reads(&[PAGE_B]),
+        reads(&[PAGE_C]),
+        // Fallback ObservationMasker collapses round 4's PAGE_A before round 7.
+        CompletionResponse::from_text("It opened in 1932 [1]."),
+    ]);
+    let run = run(
+        &model,
+        &web,
+        &[tool("fetch_url_content")],
+        2_500,
+        12,
+        "observation-masking-fallback",
+    )
+    .await;
+
+    assert_eq!(run.outcome.unwrap().response, "It opened in 1932 [1].");
+    let requests = model.requests();
+    let condense_count = requests
+        .iter()
+        .filter(|req| is_condense_request(req))
+        .count();
+    assert_eq!(
+        condense_count, 2,
+        "condensation runs first up to its budget"
+    );
+    let last = requests.last().unwrap();
+    assert!(!last_text(last).contains(WINDOW_FULL_INSTRUCTION));
+    assert!(!last_text(last).contains(OUT_OF_ROUNDS_INSTRUCTION));
+    assert!(
+        !results_mentioning(last, "[Masked earlier result of fetch_url_content").is_empty(),
+        "aged results after condensation exhaustion should be masked into compact stubs"
+    );
+    assert!(
+        !results_mentioning(last, &format!("Text of {PAGE_C}")).is_empty(),
+        "the newest round stays verbatim"
     );
 }
 

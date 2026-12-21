@@ -13,7 +13,7 @@ impl LlamaCppLlm {
             .generation
             .thinking_override
             .or(self.config.model_thinking)
-            .mode_for(request)
+            .mode_for_model(&self.config.model, request)
     }
 
     /// The streamed Chat Completions body for the fitted request, refusing

@@ -3,6 +3,14 @@
 //! go back in call order whatever order they finish in, so the replayed
 //! transcript and its cached prefix never depend on timing.
 
+mod batch;
+mod dedup;
+
+#[cfg(test)]
+use batch::{batch_end, runs_alongside_others};
+use batch::{batch_end_with_handles, page_read_target};
+use dedup::CallMemo;
+
 use super::call_labels::{
     available_tool_names, canonical_tool_name, is_tool_allowed, recalled_page_notice,
     tool_activity_label, tool_argument_summary, tool_step_kind,
@@ -12,6 +20,7 @@ use super::document_evidence::DocumentEvidence;
 use super::document_progress::DocumentProgress;
 use super::images::{self, FIND_IMAGE};
 use super::research_notes::Labels;
+use super::stagnation::RoundCallObservation;
 use super::tool_sources::{collect_tool_sources, passage_sources, render_with_citations};
 use super::{
     chars_in_flight, elapsed_ms, scoped_document_tools, tool_result_allowance, RequestedCall,
@@ -38,6 +47,7 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
+use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::tool_handles::{CallView, SourceResult, ToolHandles};
 use lattice_core::shared::error::Result;
@@ -54,44 +64,6 @@ use tracing::{info, warn};
 /// reads, few enough that one round does not hammer a search provider or a
 /// site's queue.
 pub(super) const MAX_CONCURRENT_CALLS: usize = 4;
-
-/// Whether `tool` may run alongside the other calls of its round: a built-in
-/// that only reads, or one of the turn source's tools that only reads.
-fn runs_alongside(tool: &str, source: Option<&TurnSource>) -> bool {
-    runs_alongside_others(tool)
-        || source.is_some_and(|source| source.owns_tool(tool) && source.reads_only(tool))
-}
-
-/// Whether a tool only reads, so it may run alongside the other calls of its
-/// round. Named one by one so a new tool runs alone until decided otherwise.
-/// History tools share one per-turn memo, a custom query tool could do
-/// anything, `find_image` numbers `img-N` refs, and `read_more` carries on
-/// any of them, so those stay sequential.
-pub(super) fn runs_alongside_others(tool: &str) -> bool {
-    matches!(
-        tool,
-        "web_search"
-            | "find_sources"
-            | "fetch_url_content"
-            | "follow_links"
-            | "wiki_search"
-            | "wiki_summary"
-            | "semantic_search"
-            | "get_document"
-            | "list_documents"
-            | "list_attachments"
-    )
-}
-
-/// The page a call reads, when the call is a `fetch_url_content`. `follow_links`
-/// names a page too, but asks for its links, which page memory cannot answer.
-fn page_read_target<'v>(tool: &str, arguments: &'v serde_json::Value) -> Option<&'v str> {
-    if tool == "fetch_url_content" {
-        fetch_memory::fetch_target(arguments)
-    } else {
-        None
-    }
-}
 
 /// What every call of the turn reads and none changes.
 pub(super) struct CallScope<'a> {
@@ -146,15 +118,20 @@ pub(super) struct ToolCalls<'a> {
     condensed_pages: HashSet<String>,
     /// Where each result's labelled sources' own text stands, for the notes.
     labels: Labels,
+    /// Per-turn read deduplication cache and cross-turn work summary.
+    memo: CallMemo,
 }
 
 /// A call, decided before anything runs.
 enum Planned<'a> {
     /// Answered without running: malformed, unavailable, a page that already
-    /// failed, or one already read.
+    /// failed, one already read, or a read-dedup cache hit.
     Answered {
         id: String,
+        tool: String,
+        arguments: serde_json::Value,
         output: String,
+        failed: bool,
     },
     Run(Pending<'a>),
 }
@@ -165,17 +142,22 @@ struct Pending<'a> {
     name: String,
     tool: String,
     arguments: serde_json::Value,
+    /// Pre-read freshness token from the active `TurnSource` (when reading a
+    /// live mutable folder), used to invalidate cached reads on external edits.
+    read_freshness: Option<String>,
     /// The characters its result may take.
     allowance: usize,
     step: StepGuard<'a>,
 }
 
 impl Planned<'_> {
-    /// Window room this call may still fill once it is answered.
-    fn reserved_chars(&self) -> usize {
+    /// Actual characters consumed by an immediately answered call; pending
+    /// parallel runs share the remaining window room fairly rather than
+    /// pessimistically starving later calls in the same batch.
+    fn immediate_chars(&self) -> usize {
         match self {
             Self::Answered { output, .. } => output.chars().count(),
-            Self::Run(pending) => pending.allowance,
+            Self::Run(_) => 0,
         }
     }
 }
@@ -202,31 +184,6 @@ pub(super) async fn run_tool_bounded<T>(
     }
 }
 
-/// Where the batch of calls that starts at `start` ends. A call that may not run
-/// alongside others is a batch of its own; a second read of the same page waits
-/// for the first, so memory answers it as it would one call at a time.
-fn batch_end(calls: &[RequestedCall], start: usize, source: Option<&TurnSource>) -> usize {
-    match calls.get(start) {
-        Some(first) if runs_alongside(canonical_tool_name(&first.name), source) => {}
-        _ => return start + 1,
-    }
-    let mut pages = HashSet::new();
-    let mut end = start;
-    while let Some(call) = calls.get(end) {
-        let tool = canonical_tool_name(&call.name);
-        if !runs_alongside(tool, source) {
-            break;
-        }
-        if let Some(url) = page_read_target(tool, &call.arguments) {
-            if !pages.insert(identity(url)) {
-                break;
-            }
-        }
-        end += 1;
-    }
-    end
-}
-
 impl<'a> ToolCalls<'a> {
     pub(super) fn new(
         scope: CallScope<'a>,
@@ -250,11 +207,13 @@ impl<'a> ToolCalls<'a> {
             pages_in_results: Vec::new(),
             condensed_pages: HashSet::new(),
             labels: Labels::default(),
+            memo: CallMemo::new(),
         }
     }
 
     /// Run one round's calls and append their results to `input`, in the
-    /// order the model asked for them.
+    /// order the model asked for them, returning observed outcomes for the
+    /// orthogonal [`StagnationGuard`](super::stagnation::StagnationGuard).
     pub(super) async fn run_round(
         &mut self,
         calls: &[RequestedCall],
@@ -262,25 +221,38 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
         sources: &mut Vec<SourceDto>,
         retrieval_trace: &mut Option<RetrievalTraceDto>,
-    ) -> Result<()> {
+    ) -> Result<Vec<RoundCallObservation>> {
         // Wall time, not the sum of each call's: calls overlap, and a resumed
         // turn's deadline is worked out from this.
         let started = Instant::now();
+        let mut observations = Vec::with_capacity(calls.len());
         let mut start = 0;
         while start < calls.len() {
-            let end = batch_end(calls, start, self.scope.source);
+            let end = batch_end_with_handles(calls, start, self.scope.source, Some(&self.handles));
             let planned = self.prepare(calls, start..end, input, timings)?;
             let outcomes = self.execute(&planned).await?;
             for (plan, outcome) in planned.into_iter().zip(outcomes) {
-                self.settle(plan, outcome, input, timings, sources, retrieval_trace)
+                let obs = self
+                    .settle(plan, outcome, input, timings, sources, retrieval_trace)
                     .await?;
+                observations.push(obs);
             }
             start = end;
         }
         timings.tool_execution_ms = timings
             .tool_execution_ms
             .saturating_add(elapsed_ms(started));
-        Ok(())
+        Ok(observations)
+    }
+
+    /// Record why the turn stopped early on the cross-turn work summary.
+    pub(super) fn set_stop_reason(&mut self, reason: &str) {
+        self.memo.set_stop_reason(reason);
+    }
+
+    /// Take the accumulated cross-turn work summary if any tool work was recorded.
+    pub(super) fn take_work_summary(&mut self) -> Option<TurnWorkSummary> {
+        self.memo.take_work_summary()
     }
 
     /// The window as this turn's latest count of its prompt puts it.
@@ -293,6 +265,7 @@ impl<'a> ToolCalls<'a> {
     /// read again rather than told the text is above.
     pub(super) fn results_condensed(&mut self, result_ids: &HashSet<String>) {
         self.labels.forget(result_ids);
+        self.memo.invalidate_results(result_ids);
         let condensed = &mut self.condensed_pages;
         self.pages_in_results.retain(|(page, result_id)| {
             let gone = result_ids.contains(result_id);
@@ -316,15 +289,19 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
     ) -> Result<Vec<Planned<'a>>> {
         let mut planned = Vec::with_capacity(batch.len());
-        // What this batch's earlier calls may still add, counted at their
-        // full allowance since none has come back yet.
-        let mut reserved = 0;
-        for (index, call) in calls.iter().enumerate().take(batch.end).skip(batch.start) {
+        // Share remaining window room fairly across every call in the parallel
+        // batch rather than subtracting worst-case allowances sequentially
+        // (which starved calls 3-4 in a 4-way batch). Immediate `Answered`
+        // outputs still account for their exact character size.
+        let remaining_in_round = calls.len().saturating_sub(batch.start);
+        let mut immediate_used = 0usize;
+        for call in calls.iter().take(batch.end).skip(batch.start) {
             if self.scope.cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            let plan = self.prepare_call(call, input, reserved, calls.len() - index, timings)?;
-            reserved += plan.reserved_chars();
+            let plan =
+                self.prepare_call(call, input, immediate_used, remaining_in_round, timings)?;
+            immediate_used = immediate_used.saturating_add(plan.immediate_chars());
             planned.push(plan);
         }
         Ok(planned)
@@ -339,19 +316,22 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
     ) -> Result<Planned<'a>> {
         timings.tool_call_count = timings.tool_call_count.saturating_add(1);
-        // What is left of the window, shared between the calls this round still has
-        // to answer.
+        // What is left of the window, shared fairly across the batch.
         let allowance = tool_result_allowance(
             self.scope.window_chars,
             chars_in_flight(input) + self.scope.tool_schema_chars + reserved,
             calls_left,
         );
-        let answered = |output: String| {
-            Ok(Planned::Answered {
-                id: call.id.clone(),
-                output,
-            })
-        };
+        let answered =
+            |tool_name: &str, arguments: serde_json::Value, output: String, failed: bool| {
+                Ok(Planned::Answered {
+                    id: call.id.clone(),
+                    tool: tool_name.to_owned(),
+                    arguments,
+                    output,
+                    failed,
+                })
+            };
         // A call the model wrote but that cannot be run is answered with why,
         // and the model tries again.
         if let Some(problem) =
@@ -369,7 +349,7 @@ impl<'a> ToolCalls<'a> {
                 None,
                 Some(call.name.clone()),
             );
-            return answered(problem);
+            return answered(&call.name, call.arguments.clone(), problem, true);
         }
         let tool = canonical_tool_name(call.name.as_str());
         if !is_tool_allowed(tool, self.scope.tools) {
@@ -379,11 +359,16 @@ impl<'a> ToolCalls<'a> {
                 available_tools = available_tool_names(self.scope.tools).join(", "),
                 "Skipping unavailable tool requested by LLM"
             );
-            return answered(format!(
-                "There is no tool named \"{}\" in this turn. The tools you can call are: {}.",
-                call.name,
-                available_tool_names(self.scope.tools).join(", ")
-            ));
+            return answered(
+                tool,
+                call.arguments.clone(),
+                format!(
+                    "There is no tool named \"{}\" in this turn. The tools you can call are: {}.",
+                    call.name,
+                    available_tool_names(self.scope.tools).join(", ")
+                ),
+                true,
+            );
         }
         // The names the model wrote become the app's own arguments here, and
         // nothing the app owns is taken from the model.
@@ -391,17 +376,38 @@ impl<'a> ToolCalls<'a> {
             Ok(called) => called,
             Err(problem) => {
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
-                return answered(problem.0);
+                return answered(tool, call.arguments.clone(), problem.0, true);
             }
         };
         let tool = called.tool.as_str();
         if !is_tool_allowed(tool, self.scope.tools) {
-            return answered(format!(
-                "That result's tool, {tool}, is not available in this turn. The tools you can call are: {}.",
-                available_tool_names(self.scope.tools).join(", ")
-            ));
+            return answered(
+                tool,
+                called.arguments.clone(),
+                format!(
+                    "That result's tool, {tool}, is not available in this turn. The tools you can call are: {}.",
+                    available_tool_names(self.scope.tools).join(", ")
+                ),
+                true,
+            );
         }
         let call_arguments = &called.arguments;
+        let read_freshness = self
+            .scope
+            .source
+            .and_then(|source| source.read_freshness(tool, call_arguments));
+        if let Some(hit) = self
+            .memo
+            .check_read(tool, call_arguments, read_freshness.as_deref())
+        {
+            info!(
+                requested_function = call.name.as_str(),
+                resolved_function = tool,
+                "Answered a duplicate Explorer/Review read from this turn's read dedup cache"
+            );
+            timings.tool_success_count = timings.tool_success_count.saturating_add(1);
+            return answered(tool, call_arguments.clone(), hit.notice, false);
+        }
         let mut reread_from = None;
         if let Some(url) = page_read_target(tool, call_arguments) {
             // A URL this turn already failed on is answered from memory rather than
@@ -418,7 +424,7 @@ impl<'a> ToolCalls<'a> {
                     "Not retried: {url} already failed this turn ({reason}). Use a different source.",
                 );
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
-                return answered(notice);
+                return answered(tool, call_arguments.clone(), notice, true);
             }
             // A page whose result was condensed into notes is not "above"
             // any more: it is read again, from the conversation's archive.
@@ -448,7 +454,12 @@ impl<'a> ToolCalls<'a> {
                     );
                     timings.tool_success_count = timings.tool_success_count.saturating_add(1);
                     let view = CallView::new(tool, call_arguments, &self.handles);
-                    return answered(recalled_page_notice(url, &recall, &view)?);
+                    return answered(
+                        tool,
+                        call_arguments.clone(),
+                        recalled_page_notice(url, &recall, &view)?,
+                        false,
+                    );
                 }
                 None => {}
             }
@@ -494,6 +505,7 @@ impl<'a> ToolCalls<'a> {
             name: call.name.clone(),
             tool: tool.to_string(),
             arguments,
+            read_freshness,
             allowance,
             step,
         }))
@@ -548,11 +560,7 @@ impl<'a> ToolCalls<'a> {
     async fn execute_one(&self, pending: &Pending<'_>) -> Result<FunctionResult> {
         let scope = &self.scope;
         let tool = pending.tool.as_str();
-        let call = FunctionCall::new(
-            uuid::Uuid::new_v4().to_string(),
-            tool,
-            pending.arguments.clone(),
-        );
+        let call = FunctionCall::new(pending.id.clone(), tool, pending.arguments.clone());
         if let Some(source) = scope.source.filter(|source| source.owns_tool(tool)) {
             // Cut to the same allowance as every other result, at a line
             // boundary, with a note saying where to read on.
@@ -627,11 +635,27 @@ impl<'a> ToolCalls<'a> {
         timings: &mut ToolLoopTimingMetrics,
         sources: &mut Vec<SourceDto>,
         retrieval_trace: &mut Option<RetrievalTraceDto>,
-    ) -> Result<()> {
+    ) -> Result<RoundCallObservation> {
         let pending = match plan {
-            Planned::Answered { id, output } => {
-                input.push(CompletionInput::ToolResult { id, output });
-                return Ok(());
+            Planned::Answered {
+                id,
+                tool,
+                arguments,
+                output,
+                failed,
+            } => {
+                if failed {
+                    self.memo.record_failure(&tool, &arguments, Some(&output));
+                }
+                input.push(CompletionInput::ToolResult {
+                    id: id.clone(),
+                    output,
+                });
+                return Ok(RoundCallObservation {
+                    id,
+                    tool,
+                    arguments,
+                });
             }
             Planned::Run(pending) => pending,
         };
@@ -651,14 +675,17 @@ impl<'a> ToolCalls<'a> {
             name,
             tool,
             arguments,
+            read_freshness,
             allowance,
             step,
         } = pending;
-        let tool = tool.as_str();
+        let tool_name = tool;
+        let tool = tool_name.as_str();
         let result = match executed {
             Ok(result) => result,
             Err(error) => {
-                step.failed(Some(error.to_string()));
+                let error_text = error.to_string();
+                step.failed(Some(error_text.clone()));
                 timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
                 warn!(
                     requested_function = name.as_str(),
@@ -666,14 +693,20 @@ impl<'a> ToolCalls<'a> {
                     error = %error,
                     "Tool call failed"
                 );
+                self.memo
+                    .record_failure(tool, &arguments, Some(&error_text));
                 input.push(CompletionInput::ToolResult {
-                    id,
+                    id: id.clone(),
                     output: format!("Tool failed: {error}"),
                 });
                 if let Some(url) = page_read_target(tool, &arguments) {
-                    self.fetch_memory.record_failure(url, &error.to_string());
+                    self.fetch_memory.record_failure(url, &error_text);
                 }
-                return Ok(());
+                return Ok(RoundCallObservation {
+                    id,
+                    tool: tool_name,
+                    arguments,
+                });
             }
         };
         // What a turn source's tool read is decoded before its step is
@@ -770,6 +803,18 @@ impl<'a> ToolCalls<'a> {
                     matches!(item, CompletionInput::ToolResult { output, .. } if output == excerpt)
                 })
             });
+        if result.success {
+            self.memo.record_success(
+                &id,
+                tool,
+                &arguments,
+                read_freshness.as_deref(),
+                read.as_ref(),
+            );
+        } else {
+            self.memo
+                .record_failure(tool, &arguments, result.error_message.as_deref());
+        }
         self.labels.keep(&id, rendered.passages, rendered.legend);
         input.push(CompletionInput::ToolResult {
             id: id.clone(),
@@ -809,7 +854,7 @@ impl<'a> ToolCalls<'a> {
                 };
                 self.fetch_memory.record_page(url, text, delivery);
                 self.fetched.push(url.to_string());
-                self.pages_in_results.push((identity(url), id));
+                self.pages_in_results.push((identity(url), id.clone()));
                 // A live read becomes the conversation's permanent archive; an
                 // archived one already is.
                 source_snapshots::archive_page_for_url(
@@ -838,7 +883,11 @@ impl<'a> ToolCalls<'a> {
             success = result.success,
             "Tool call executed"
         );
-        Ok(())
+        Ok(RoundCallObservation {
+            id,
+            tool: tool_name,
+            arguments,
+        })
     }
 }
 

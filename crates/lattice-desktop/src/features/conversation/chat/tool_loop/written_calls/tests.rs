@@ -119,11 +119,58 @@ fn malformed_xml_is_not_read() {
         "<function=web_search>\n<parameter=query\n</function>",
         // Only the wrapper, with no call inside.
         "<tool_call>\n</tool_call>",
-        // A marker it does not read.
-        "[TOOL_CALLS][{\"name\": \"web_search\", \"arguments\": {\"query\": \"x\"}}]",
+        // Unclosed special-token wrapper with garbage after.
+        "<|tool_call_start|>not json",
     ] {
         assert!(recover(text, &offered()).is_none(), "{text}");
     }
+}
+
+#[test]
+fn mistral_and_special_token_tool_calls_are_recovered() {
+    let mistral = r#"[TOOL_CALLS][{"name": "web_search", "arguments": {"query": "x"}}]"#;
+    let recovered = recover(mistral, &offered()).expect("mistral tool call");
+    assert_eq!(
+        calls_of(&recovered),
+        [("web_search", &json!({"query": "x"}))]
+    );
+
+    let special = r#"<|tool_call_start|>{"name": "web_search", "arguments": {"query": "y",}}<|tool_call_end|>"#;
+    let recovered = recover(special, &offered()).expect("special token tool call");
+    assert_eq!(
+        calls_of(&recovered),
+        [("web_search", &json!({"query": "y"}))]
+    );
+}
+
+#[test]
+fn recovered_written_calls_preserve_native_reasoning_metadata() {
+    let mut response = CompletionResponse {
+        text:
+            "Checking.\n<function=web_search>\n<parameter=query>\nbridge\n</parameter>\n</function>"
+                .into(),
+        reasoning: Some("Need to verify the bridge year.".into()),
+        replay: vec![CompletionInput::Native {
+            value: json!({
+                "role": "assistant",
+                "content": "Checking.\n<function=web_search>...",
+                "reasoning_content": "Need to verify the bridge year."
+            }),
+        }],
+        ..Default::default()
+    };
+    assert!(run_written_calls(&mut response, &offered()));
+    assert_eq!(
+        response.reasoning.as_deref(),
+        Some("Need to verify the bridge year.")
+    );
+    assert!(matches!(
+        &response.replay[..],
+        [CompletionInput::Native { value }]
+            if value.get("reasoning_content").and_then(Value::as_str) == Some("Need to verify the bridge year.")
+                && value.get("content").and_then(Value::as_str) == Some("Checking.")
+                && value.get("tool_calls").and_then(Value::as_array).is_some_and(|calls| calls.len() == 1)
+    ));
 }
 
 #[test]

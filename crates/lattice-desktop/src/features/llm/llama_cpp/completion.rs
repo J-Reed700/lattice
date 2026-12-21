@@ -6,6 +6,7 @@ use crate::features::llm::fitting::ResponseBudget;
 use lattice_core::application::ports::llm_port::{
     first_token_logprobs, invalid_tool_arguments, CompletionInput, CompletionResponse,
 };
+use lattice_core::application::services::harness::json_repair::repair_tool_arguments;
 use lattice_core::shared::error::{AppError, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -81,7 +82,18 @@ pub(crate) fn parse_completion_with_budget(
         // A call that parses whole was finished even when the round then hit
         // its output limit; only the one whose arguments broke off was cut.
         let cut_off = finish_reason == "length" && index + 1 == raw_calls.len();
-        let problem = match (name, serde_json::from_str::<Value>(raw_arguments)) {
+        let parsed_args = match serde_json::from_str::<Value>(raw_arguments) {
+            Ok(val) => Ok(val),
+            Err(error) if !cut_off => match repair_tool_arguments(raw_arguments) {
+                Some(val) => {
+                    repaired = true;
+                    Ok(val)
+                }
+                None => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        let problem = match (name, parsed_args) {
             (None, _) => Some("the call named no tool".to_owned()),
             (Some(name), Ok(arguments)) if arguments.is_object() => {
                 calls.push(CompletionInput::ToolCall {
@@ -138,14 +150,12 @@ pub(crate) fn parse_completion_with_budget(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let cleaned_content = streaming::strip_unmatched_think_close(raw_content);
-    // Reasoning is shown, not replayed. Carried through a tool loop it soon
-    // outweighs everything else in the prompt. Dropping it costs the server a
-    // re-read of the newest turn's visible output, which it cached with the
-    // reasoning still in place; that is small next to carrying every round's.
+    // Preserve reasoning keys on `response.replay` during in-turn tool loops so
+    // modern reasoning models keep interleaved chain-of-thought continuity and
+    // llama-server retains the assistant turn's KV cache prefix. Cross-turn
+    // history replayed by `ContextAssembler` only carries persisted answer text,
+    // so reasoning never leaks across completed turns.
     if let Some(object) = assistant.as_object_mut() {
-        for key in REASONING_KEYS {
-            object.remove(key);
-        }
         if let Some(cleaned) = &cleaned_content {
             object.insert("content".into(), json!(cleaned));
         }

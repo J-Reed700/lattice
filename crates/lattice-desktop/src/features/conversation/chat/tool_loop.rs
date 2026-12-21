@@ -41,8 +41,11 @@ use super::ChatStreamEventDto;
 use super::{ChatEventSink, ChatTurn};
 use emitter::StreamEmitter;
 use final_round::LastRound;
+use lattice_core::application::services::harness::observation_masking::ObservationMasker;
+use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::tool_handles::{picture_line, Picture};
 use room::{chars_in_flight, tool_result_allowance, window_has_room_for_a_result};
+use stagnation::{LoopAction, LoopStopReason};
 use written_calls::WrittenCalls;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
@@ -65,6 +68,9 @@ pub struct ToolLoopOutcome {
     /// round; `None` when it reported none (absent is not zero).
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    /// Compact cross-turn working-state summary of tool calls made in this
+    /// turn, persisted so a follow-up `"continue"` retains working state.
+    pub work_summary: Option<TurnWorkSummary>,
 }
 
 /// The request the turn assembled, as the loop sends its first round.
@@ -276,7 +282,9 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     // short: the deadline passed, or the prompt no longer fit.
     let mut forced: Option<LastRound> = None;
     let mut stagnation = stagnation::StagnationGuard::default();
+    let mut observation_masker = ObservationMasker::default();
     let mut condensed = 0;
+    let mut successful_condenses = 0usize;
     let mut iteration = first_round;
     // A reply with nothing in it is asked for once more: Claude's classifiers
     // can stop one after its thinking, and the next may not be.
@@ -297,19 +305,25 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 tokens,
             );
             calls.set_window_chars(window.chars());
-            if tokens > window.tokens()
-                && limits::shed(
+            if tokens > window.tokens() {
+                if let Some(shed_ids) = limits::shed(
                     legacy::says(&mut native_request).input,
                     planned_len,
                     window.chars_in(tokens - window.tokens()),
                     &mut calls,
-                )
-            {
-                forced = Some(LastRound::WindowFull);
+                ) {
+                    stagnation.on_results_masked(&shed_ids);
+                    forced = Some(LastRound::WindowFull);
+                }
             }
         }
-        // Before judging the window full, condense results that outgrew their share
-        // into notes; the full-window ending below is the last resort.
+        // Before judging the window full, condense results that outgrew their
+        // share into research notes FIRST (condensation preserves facts and
+        // citation labels). Only when condensation's budget is exhausted on a
+        // later round does discrete-watermark observation masking activate as
+        // a KV-cache-safe fallback; the full-window ending below is the last
+        // resort.
+        let mut ran_condense_this_round = false;
         if iteration > 0
             && !out_of_rounds
             && forced.is_none()
@@ -320,6 +334,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 condensed,
             )
         {
+            ran_condense_this_round = true;
             condensed += 1;
             let condense_start = Instant::now();
             match research_notes::condense(
@@ -334,6 +349,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             .await
             {
                 Ok(Some(notes)) => {
+                    successful_condenses += 1;
                     info!(
                         iteration,
                         chars_before = notes.chars_before,
@@ -341,7 +357,8 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                         "Condensed earlier tool results to keep researching"
                     );
                     calls.results_condensed(&notes.result_ids);
-                    stagnation.reset();
+                    observation_masker.reset_watermark(planned_len);
+                    stagnation.on_condensation();
                 }
                 Ok(None) => {}
                 Err(error) if limits::ran_out(&clock, &turn_cancel) => {
@@ -353,6 +370,35 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             timings.llm_stream_ms = timings
                 .llm_stream_ms
                 .saturating_add(elapsed_ms(condense_start));
+        }
+        // Fallback discrete-watermark observation masking: runs ONLY once the
+        // condensation budget has been exhausted on earlier rounds so
+        // condensation always gets first crack at preserving facts/citations
+        // and a refused condensation still reports `WindowFull` cleanly.
+        if iteration > 0
+            && !out_of_rounds
+            && forced.is_none()
+            && !ran_condense_this_round
+            && successful_condenses >= research_notes::MAX_CONDENSES_PER_TURN
+        {
+            let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
+            let masked = observation_masker.mask_oldest_batch(
+                legacy::says(&mut native_request).input,
+                planned_len,
+                window.chars(),
+                in_flight,
+            );
+            if !masked.masked_ids.is_empty() {
+                info!(
+                    iteration,
+                    masked_results = masked.masked_ids.len(),
+                    chars_freed = masked.chars_freed,
+                    watermark = masked.new_watermark,
+                    "Masked aged tool results in a discrete watermark fallback batch"
+                );
+                calls.results_condensed(&masked.masked_ids);
+                stagnation.on_results_masked(&masked.masked_ids);
+            }
         }
         // A window with no room left for another result is the last round too:
         // calls made now would come back cut to nothing.
@@ -369,6 +415,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             .or(window_full.then_some(LastRound::WindowFull));
         // The last round is for answering: a model still calling tools would end the
         // turn with an error and lose what it gathered, so it may call none.
+        let interleaved_thinking = llm.supports_interleaved_tool_thinking();
         let answer_only = last_round.filter(|_| tools_ref.is_some_and(|tools| !tools.is_empty()));
         if let Some(last_round) = answer_only {
             info!(
@@ -376,17 +423,21 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 ?last_round,
                 "Last tool round: asking for the answer with calls forbidden"
             );
-            // A round asked again after the firmer retry has no tools left
-            // to forbid, and a provider refuses a choice that names none.
-            if answer_thinking || native_request.tools().is_empty() {
-                // Thinking with the tools still in the prompt wrote the call
-                // as text and answered nothing, so this answer has none.
+            // A round asked again after the firmer retry has no tools left to
+            // forbid, and a provider refuses a choice that names none. When
+            // `answer_thinking` is on for a model that does not support
+            // interleaved tool thinking (e.g. Qwen 3.5 per `track-a.md`),
+            // withdraw tools so thinking with `tool_choice: none` cannot emit
+            // tool calls as text; verified interleaved-thinking models keep
+            // tools with `tool_choice: none` so the KV prefix cache stays warm.
+            if (answer_thinking && !interleaved_thinking) || native_request.tools().is_empty() {
                 final_round::ask_for_answer_without_tools(&mut native_request, last_round);
             } else {
                 final_round::ask_for_answer(&mut native_request, last_round);
             }
         }
-        native_request.thinking = ThinkingMode::for_answer(answer_thinking, &native_request);
+        native_request.thinking =
+            ThinkingMode::for_round(answer_thinking, interleaved_thinking, &native_request);
         if turn_cancel.is_cancelled() {
             return Err(cancellation_error());
         }
@@ -447,15 +498,17 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             calls.set_window_chars(window.chars());
         }
         if let Some(last_round) =
-            answer_only.filter(|_| final_round::wrote_only_calls(&round.response))
+            answer_only.filter(|_| final_round::has_forbidden_calls(&round.response))
         {
-            // Forbidding calls does not stop a model writing them into its text (Qwen 3.5
-            // with thinking does). Retry once with no tools in the prompt, so the turn
-            // still ends with an answer.
+            // Forbidding calls does not stop a model emitting native tool_calls
+            // (even alongside brief preamble text) or writing them as text.
+            // Discard any streamed preamble and retry once without tools so the
+            // turn never silently persists a tool-call preamble as a final answer.
             warn!(
                 iteration,
                 "Model answered the last round with tool calls; asking again without tools"
             );
+            emitter.discard_round_partial();
             round
                 .step
                 .done(Some("tool calls instead of an answer".into()));
@@ -587,15 +640,20 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             }
             None => response_text,
         };
-        // A last round that only called, even asked again, ends with the note
-        // in place of an answer rather than an error: the turn keeps the
-        // sources and results it gathered, and can be continued.
-        if let Some(last_round) =
-            last_round.filter(|_| dropped_calls && response_text.trim().is_empty())
-        {
-            let note = last_round.note().trim_start();
-            emitter.content(note)?;
-            response_text = note.to_string();
+        // A last round that still emitted forbidden tool calls (whether with
+        // empty text or a brief preamble like "Let me inspect the parser.")
+        // must never silently persist as a finished answer: append the stop
+        // note so the user knows it stopped early and can say "continue".
+        if let Some(last_round) = last_round.filter(|_| dropped_calls) {
+            let note = last_round.note();
+            if response_text.trim().is_empty() {
+                let trimmed = note.trim_start();
+                emitter.content(trimmed)?;
+                response_text = trimmed.to_string();
+            } else if !response_text.ends_with(note) {
+                emitter.content(note)?;
+                response_text.push_str(note);
+            }
         }
         timings.llm_stream_ms = timings
             .llm_stream_ms
@@ -604,6 +662,15 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         if tool_calls.is_empty() {
             if response_text.trim().is_empty() {
                 return Err(AppError::InvalidState("Model returned no answer".into()));
+            }
+            if let Some(stop) = last_round {
+                let stop_label = match stop {
+                    LastRound::OutOfRounds => "out_of_rounds",
+                    LastRound::WindowFull => "window_full",
+                    LastRound::OutOfTime => "out_of_time",
+                    LastRound::RepeatedCalls => "repeated_calls",
+                };
+                calls.set_stop_reason(stop_label);
             }
             tracing::info!(
                 conversation_id = conv_id,
@@ -624,44 +691,64 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
                 timings,
                 input_tokens,
                 output_tokens,
+                work_summary: calls.take_work_summary(),
             });
         }
 
         emitter.discard_round_partial();
-        // Where this round's results start, for telling a call that read on
-        // from one that brought back what it brought back before.
-        let results_from = native_request.input().len();
-        if let Err(error) = calls
+        // Where this round's results start, for pairing each call with its
+        // exact appended ToolResult fingerprint so paginated reads stay progress.
+        let round_input = legacy::says(&mut native_request).input;
+        let results_from = round_input.len();
+        match calls
             .run_round(
                 &tool_calls,
-                legacy::says(&mut native_request).input,
+                round_input,
                 &mut timings,
                 sources,
                 retrieval_trace,
             )
             .await
         {
-            if !limits::ran_out(&clock, &turn_cancel) {
-                return Err(error);
-            }
-            warn!(%error, "The turn ran out of time running its tools; answering from what they found");
-            final_round::answer_open_calls(
-                legacy::says(&mut native_request).input,
-                tool_calls.iter().map(|call| call.id.as_str()),
-                final_round::OUT_OF_TIME_RESULT,
-            );
-            forced = Some(LastRound::OutOfTime);
-        } else if forced.is_none() {
-            let appended = native_request.input().get(results_from..).unwrap_or_default();
-            if let Some(hit) = stagnation.record_round(&tool_calls, appended) {
-                warn!(
-                    conversation_id = conv_id,
-                    tool = %hit.tool,
-                    occurrences = hit.occurrences,
-                    "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
+            Err(error) => {
+                if !limits::ran_out(&clock, &turn_cancel) {
+                    return Err(error);
+                }
+                warn!(%error, "The turn ran out of time running its tools; answering from what they found");
+                final_round::answer_open_calls(
+                    round_input,
+                    tool_calls.iter().map(|call| call.id.as_str()),
+                    final_round::OUT_OF_TIME_RESULT,
                 );
-                forced = Some(LastRound::RepeatedCalls);
+                forced = Some(LastRound::OutOfTime);
             }
+            Ok(observations) if forced.is_none() => {
+                let action = stagnation.record_round(
+                    &observations,
+                    round_input.get(results_from..).unwrap_or_default(),
+                );
+                match action {
+                    LoopAction::Continue => {}
+                    LoopAction::Steer(notice) => {
+                        warn!(
+                            conversation_id = conv_id,
+                            tool = %notice.tool,
+                            "Tool loop stagnation warning; injecting mid-loop steering hint"
+                        );
+                        final_round::say_last(round_input, &notice.message);
+                    }
+                    LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences }) => {
+                        warn!(
+                            conversation_id = conv_id,
+                            tool = %tool,
+                            occurrences,
+                            "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
+                        );
+                        forced = Some(LastRound::RepeatedCalls);
+                    }
+                }
+            }
+            Ok(_) => {}
         }
         names.save().await?;
         if let Some(journal) = journal {

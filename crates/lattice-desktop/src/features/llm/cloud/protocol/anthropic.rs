@@ -3,8 +3,8 @@
 use lattice_core::application::{
     contracts::settings::ModelWindowDto,
     ports::llm_port::{
-        CompletionInput, CompletionRequest, CompletionResponse, ContentPart, ThinkingMode,
-        ToolChoice,
+        CompletionInput, CompletionRequest, CompletionResponse, ContentPart, InferencePriority,
+        ThinkingMode, ToolChoice,
     },
 };
 use lattice_core::domain::models::model_ref::CloudProvider;
@@ -173,9 +173,10 @@ impl CompletionProtocol for Anthropic {
         }
         // Requests that share a cache key share a prompt prefix, so Claude is
         // asked to cache it; a one-off request is not, since a cache write costs
-        // more than a plain input token.
+        // more than a plain input token. Heavy round-0 RAG or tool-capable turns
+        // also cache the full prompt prefix so round 1+ tool loops read from cache.
         if request.cache_key.is_some() {
-            body = with_cache_breakpoints(body, continues_an_exchange(request.input()))?;
+            body = with_cache_breakpoints(body, should_cache_whole_prompt(request))?;
         }
         Ok(body)
     }
@@ -401,6 +402,20 @@ fn with_cache_breakpoints(mut body: Value, continues: bool) -> Result<Value> {
         set_field(&mut body, "cache_control", json!({"type": "ephemeral"}))?;
     }
     Ok(body)
+}
+
+/// Whether Anthropic should write a whole-prompt ephemeral cache breakpoint:
+/// - Any request continuing an exchange (multi-turn or round 1+ tool loop), OR
+/// - Round 0 of an interactive tool-capable chat turn (without a one-off
+///   structured JSON schema), since subsequent tool rounds will read back this
+///   exact prefix. One-off structured or background utility calls skip the
+///   whole-prompt write so they never pay a 1.25x cache write premium that is
+///   never read back.
+fn should_cache_whole_prompt(request: &CompletionRequest) -> bool {
+    continues_an_exchange(request.input())
+        || (!request.tools().is_empty()
+            && request.schema().is_none()
+            && request.priority == InferencePriority::Interactive)
 }
 
 fn continues_an_exchange(input: &[CompletionInput]) -> bool {

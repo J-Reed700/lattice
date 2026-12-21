@@ -17,8 +17,8 @@ use futures::StreamExt;
 use lattice_core::application::{
     contracts::settings::{LLMSettingsDto, LlamaCppSettingsDto},
     ports::llm_port::{
-        CompletionInput, CompletionRequest, CompletionResponse, LLMPort, RemoteHeader,
-        ThinkingPolicy,
+        is_qwen35_model, CompletionInput, CompletionRequest, CompletionResponse, LLMPort,
+        RemoteHeader, ThinkingPolicy,
     },
 };
 use lattice_core::domain::models::vision::VisionGeometry;
@@ -185,9 +185,24 @@ impl LlamaCppLlm {
             .or(self.config.model_thinking)
         {
             ThinkingPolicy::AlwaysOn => true,
-            ThinkingPolicy::PerRequest => self.config.supports_thinking,
+            ThinkingPolicy::PerRequest | ThinkingPolicy::InterleavedTools => {
+                self.config.supports_thinking
+            }
             ThinkingPolicy::AlwaysOff => false,
         }
+    }
+
+    /// Whether this llama.cpp client is explicitly configured for interleaved
+    /// thinking across tool rounds (always disabled for Qwen 3.5 models).
+    pub fn supports_interleaved_tool_thinking(&self) -> bool {
+        matches!(
+            self.config
+                .generation
+                .thinking_override
+                .or(self.config.model_thinking),
+            ThinkingPolicy::InterleavedTools
+        ) && !is_qwen35_model(&self.config.model)
+            && self.config.supports_thinking
     }
 
     /// A client for the llama-server at `endpoint` that authenticates with a
@@ -388,6 +403,9 @@ impl ModelBackend for LlamaCppLlm {
     }
     fn supports_native_thinking(&self) -> bool {
         Self::supports_native_thinking(self)
+    }
+    fn supports_interleaved_tool_thinking(&self) -> bool {
+        Self::supports_interleaved_tool_thinking(self)
     }
     /// A crashed bundled server leaves this client cached with a dead port;
     /// saying so lets the role cache drop it and start a fresh server.

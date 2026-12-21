@@ -275,12 +275,12 @@ fn summary_request(
     *says.selection = EvidenceSelection::All;
     *says.output_tokens = CALL_MAX_OUTPUT_TOKENS;
     request.call = CallOptions {
-        // The user is waiting for the new chat to open, and every part
-        // reads the same conversation, so it returns to the slot that holds
-        // it.
+        // Namespace the slot key so handoff summarization never evicts the
+        // live conversation's `id_slot` KV cache on llama-server while still
+        // sharing a dedicated slot across multi-part handoff chunks.
         priority: InferencePriority::Interactive,
         cancel: None,
-        cache_key: Some(conversation_id.to_string()),
+        cache_key: Some(format!("{conversation_id}:handoff")),
         // A summary needs no hidden chain of thought, and a reasoning model
         // left to it can spend the whole budget before writing a word. Keep
         // the configured non-thinking sampling profile rather than greedy

@@ -65,6 +65,9 @@ impl CompletionProtocol for OpenAi {
         let reasons = fitted.thinking().is_on();
         let input = input_items(request.input())?;
         let mut body = json!({"model":model,"input":input,"stream":stream,"store":false,"include":["reasoning.encrypted_content"]});
+        if let Some(cache_key) = request.cache_key.as_deref().filter(|key| !key.is_empty()) {
+            set_field(&mut body, "prompt_cache_key", json!(cache_key))?;
+        }
         if let Some(max_output) = fitted.ceiling() {
             set_field(&mut body, "max_output_tokens", json!(max_output))?;
         }

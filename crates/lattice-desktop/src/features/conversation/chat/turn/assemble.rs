@@ -649,8 +649,7 @@ const SAVED_KNOWLEDGE_GUIDANCE: &str =
     "\nUse search_saved_knowledge only for something from before \
     that is not already in front of you.";
 
-/// What the tools a turn offers need said about them, the line that comes with
-/// nearly every turn first, so the picture guidance never moves it.
+/// What the tools a turn offers need said about them, for the system prompt.
 fn tool_guidance(tools: &[ToolDefinition]) -> String {
     let offers = |name: &str| tools.iter().any(|tool| tool.name == name);
     let mut guidance = String::new();
@@ -731,6 +730,11 @@ pub(super) fn offered_tools(
     grounding: Grounding,
 ) -> Vec<ToolDefinition> {
     let supports_tools = llm.supports_tool_calling();
+    // Enforce the security boundary: `fetch_url_content` and `follow_links`
+    // are offered only when web tools are explicitly enabled or the turn
+    // already carries allowed web pages (`grounding.can_open_pages`), never on
+    // non-web / vault-only turns where prompt-injected documents could attempt
+    // URL exfiltration.
     let tool_definitions = build_llm_tool_definitions(
         container,
         llm,
@@ -797,5 +801,8 @@ pub(super) fn offered_tools(
         });
         source.add_tools(&mut turn_tools);
     }
+    // Sort the final offered tool list by name so turns offering the same tool
+    // set emit a deterministic tool-schema prefix.
+    turn_tools.sort_by(|a, b| a.name.cmp(&b.name));
     turn_tools
 }
