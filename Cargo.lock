@@ -5390,6 +5390,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-trait",
+ "axum",
  "base64 0.23.1",
  "bip39",
  "candle-core",
@@ -5414,8 +5415,10 @@ dependencies = [
  "lattice-core",
  "lattice-forge",
  "lattice-git",
+ "lattice-hub",
  "lattice-index",
  "lattice-learning",
+ "lattice-mcp",
  "lattice-store",
  "lazy-regex",
  "lol_html",
@@ -5530,6 +5533,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-hub"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "lattice-index"
 version = "1.0.0"
 dependencies = [
@@ -5588,6 +5606,46 @@ dependencies = [
  "wasmtime-wasi",
  "wiremock",
  "zstd",
+]
+
+[[package]]
+name = "lattice-mcp"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "hex",
+ "http",
+ "http-body-util",
+ "lattice-hub",
+ "rand 0.8.6",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "lattice-mcp-stdio"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "keyring",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

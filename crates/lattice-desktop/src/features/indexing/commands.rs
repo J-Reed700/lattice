@@ -174,7 +174,18 @@ pub async fn index_file_impl(
     };
 
     match index_single_file(&indexing, space, request).await {
-        Ok(response) => ApiResult::success(response),
+        Ok(response) => {
+            if let Some(space_id) = requested_space_id.as_deref() {
+                container
+                    .hub_spoke_trigger()
+                    .on_documents_assigned_to_space(
+                        space_id,
+                        std::slice::from_ref(&response.document_id),
+                    )
+                    .await;
+            }
+            ApiResult::success(response)
+        }
         Err(failure) => ApiResult::error(failure.code, failure.error.to_string()),
     }
 }
@@ -337,6 +348,12 @@ pub async fn index_directory_impl(
                 {
                     tracing::error!(error = %e, space_id = %space_id, "Command: index_directory - SPACE_ASSIGNMENT_ERROR");
                     return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
+                }
+                if !response.document_ids.is_empty() {
+                    container
+                        .hub_spoke_trigger()
+                        .on_documents_assigned_to_space(space_id, &response.document_ids)
+                        .await;
                 }
             }
 

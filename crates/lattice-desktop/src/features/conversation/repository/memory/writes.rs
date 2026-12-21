@@ -20,7 +20,7 @@ impl ConversationRepository {
     /// Separate from a commit on purpose: a memory-maintenance failure must not
     /// be able to disturb an already-completed chat turn (invariant 16).
     pub async fn record_memory_error(&self, conversation_id: &str, code: &str) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut tx = self.db.begin_write().await?;
         sqlx::query(
             "INSERT INTO conversation_memory_state \
@@ -47,7 +47,7 @@ impl ConversationRepository {
         conversation_id: &str,
         code: &str,
     ) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut tx = self
             .db
             .begin_write()
@@ -102,7 +102,7 @@ impl ConversationRepository {
         candidate: &MemoryCommitCandidate,
     ) -> std::result::Result<CommittedMemorySnapshot, MemoryCommitError> {
         let conversation_id = preconditions.conversation_id.as_str();
-        let now = Utc::now().to_rfc3339();
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
         let mut tx = self
             .db

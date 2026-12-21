@@ -1,29 +1,8 @@
 //! Content-addressed file storage for the library.
 //!
-//! This module implements content-addressed storage that:
-//! - Copies files to `~/.lattice/files/{sha256_hash}/original_filename.ext`
-//! - Computes SHA256 hash of file content for deduplication
-//! - Detects duplicates by hash (not path)
-//! - Preserves original filename for UX
-//! - Owns the deletion of those copies, and only those copies
-//!
-//! # Architecture
-//!
-//! Content-addressed storage solves the problem of files being moved or deleted
-//! after indexing. Once a file is imported, it lives in the library permanently
-//! at a hash-based location.
-//!
-//! # Storage Layout
-//!
-//! ```text
-//! ~/.lattice/files/
-//!   ├── a3d5f7.../
-//!   │   └── document.pdf
-//!   ├── b8e2c1.../
-//!   │   └── notes.txt
-//!   └── f4d9a2.../
-//!       └── paper.pdf
-//! ```
+//! Stores immutable copies at `~/.lattice/files/{sha256_hash}/original_filename.ext`,
+//! deduplicates by SHA-256 content hash, preserves original filenames for UX,
+//! and owns deletion of those copies.
 //!
 //! # Concurrency
 //!
@@ -47,10 +26,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
 
-/// Above this many cached per-hash locks, drop the ones nobody is holding.
-/// A sweep touches every blob in the library, and a lock no task holds carries
-/// no state worth keeping.
+/// Clears a copied read-only bit for the owner only; group and world access
+/// stay exactly as the source had them.
+async fn make_owner_writable(path: &Path) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(path).await?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    // The lint warns of world-writable files, which only Unix modes can give.
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions).await
+}
+
+/// Drop unheld per-hash locks above this count after sweeps.
 const LOCK_CACHE_HIGH_WATER: usize = 256;
+
+/// Age before orphaned `.tmp-*` CAS staging files are swept (1h exceeds max
+/// local copy duration on slow/network disks while reclaiming crash debris).
+pub const STALE_CAS_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Content-addressed file storage implementation.
 ///
@@ -109,6 +106,59 @@ impl ContentAddressedStorage {
         lattice_core::shared::fs::roots::library_root()
     }
 
+    /// Removes orphaned `.tmp-*` staging files in `library_root` left behind by
+    /// interrupted copies older than `max_age` (default 1 hour in `LibraryGc`,
+    /// guarding active in-flight copies from premature deletion).
+    pub async fn sweep_stale_tmp_files(&self, max_age: std::time::Duration) -> Result<usize> {
+        let mut entries = match fs::read_dir(&self.library_root).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => {
+                return Err(AppError::FileStorage(format!(
+                    "Failed to list library root for tmp sweep: {error}"
+                )))
+            }
+        };
+        let now = std::time::SystemTime::now();
+        let mut removed = 0usize;
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| AppError::FileStorage(format!("Failed to read entry: {error}")))?
+        {
+            let name = entry.file_name();
+            if !name.to_string_lossy().starts_with(".tmp-") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata().await else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let is_stale = metadata
+                .modified()
+                .ok()
+                .and_then(|mtime| now.duration_since(mtime).ok())
+                .is_some_and(|age| age >= max_age);
+            if !is_stale {
+                continue;
+            }
+            match fs::remove_file(entry.path()).await {
+                Ok(()) => removed += 1,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        %error,
+                        "Failed to remove stale CAS temp file"
+                    );
+                }
+            }
+        }
+        Ok(removed)
+    }
+
     /// The lock guarding mutations of one blob.
     fn hash_lock(&self, hash: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self.locks.lock();
@@ -156,15 +206,19 @@ impl ContentAddressedStorage {
             })
     }
 
-    /// Place the source file's content under `{root}/{hash}`, or return the
-    /// copy that is already there, and whether this call copied it. The
-    /// caller holds the per-hash lock.
-    async fn place_in_library(&self, source_path: &Path, hash: &str) -> Result<(PathBuf, bool)> {
+    /// Place the source file's content under `{root}/{hash}/{filename}`, or
+    /// return the copy that is already there, and whether this call copied it.
+    /// The caller holds the per-hash lock.
+    async fn place_in_library_named(
+        &self,
+        source_path: &Path,
+        hash: &str,
+        filename: &str,
+    ) -> Result<(PathBuf, bool)> {
         let hash_dir = self.hash_directory(hash);
 
         if hash_dir.exists() {
-            let filename = Self::extract_filename(source_path)?;
-            let library_path = hash_dir.join(&filename);
+            let library_path = hash_dir.join(filename);
 
             if library_path.exists() {
                 tracing::info!(
@@ -196,16 +250,50 @@ impl ContentAddressedStorage {
             // Directory exists but is empty — fall through and copy.
         }
 
+        let hash_dir_existed = hash_dir.exists();
         fs::create_dir_all(&hash_dir).await.map_err(|e| {
             AppError::FileStorage(format!("Failed to create hash directory: {}", e))
         })?;
 
-        let filename = Self::extract_filename(source_path)?;
-        let library_path = hash_dir.join(&filename);
+        let library_path = hash_dir.join(filename);
+        // Copy to a unique staging file, then atomically rename it into place.
+        // `fs::copy` clones instantly on APFS and keeps the source's privacy
+        // bits, but also a read-only bit, which must go before the fsync open.
+        let tmp_path = self
+            .library_root
+            .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
+        let copy_result = async {
+            fs::copy(source_path, &tmp_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to copy file to library staging: {e}"))
+            })?;
+            make_owner_writable(&tmp_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to make staged file writable: {e}"))
+            })?;
+            // Windows' `FlushFileBuffers` needs a handle opened for writing.
+            let staged = fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp_path)
+                .await
+                .map_err(|e| {
+                    AppError::FileStorage(format!("Failed to open staged library file: {e}"))
+                })?;
+            staged.sync_all().await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to fsync staged library file: {e}"))
+            })?;
+            drop(staged);
+            fs::rename(&tmp_path, &library_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to commit staged library file: {e}"))
+            })
+        }
+        .await;
 
-        fs::copy(source_path, &library_path)
-            .await
-            .map_err(|e| AppError::FileStorage(format!("Failed to copy file to library: {}", e)))?;
+        if let Err(err) = copy_result {
+            let _ = fs::remove_file(&tmp_path).await;
+            if !hash_dir_existed {
+                let _ = fs::remove_dir(&hash_dir).await;
+            }
+            return Err(err);
+        }
 
         tracing::info!(
             %hash,
@@ -215,6 +303,22 @@ impl ContentAddressedStorage {
         );
 
         Ok((library_path, true))
+    }
+
+    async fn place_in_library(&self, source_path: &Path, hash: &str) -> Result<(PathBuf, bool)> {
+        let filename = Self::extract_filename(source_path)?;
+        self.place_in_library_named(source_path, hash, &filename)
+            .await
+    }
+
+    fn is_safe_single_segment_filename(filename: &str) -> bool {
+        !filename.is_empty()
+            && filename.trim() == filename
+            && filename != "."
+            && filename != ".."
+            && filename.len() <= 255
+            && !filename.contains(['/', '\\'])
+            && !filename.chars().any(char::is_control)
     }
 
     /// Total size of every file under `dir`.
@@ -284,6 +388,44 @@ impl ContentAddressedStoragePort for ContentAddressedStorage {
         Ok(ImportedBlob {
             path,
             hash,
+            lease,
+            created,
+        })
+    }
+
+    async fn import_file_named(
+        &self,
+        source_path: &Path,
+        expected_hash: &str,
+        filename: &str,
+    ) -> Result<ImportedBlob> {
+        if !is_blob_hash(expected_hash) {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid SHA-256 blob hash: {expected_hash}"
+            )));
+        }
+        if !Self::is_safe_single_segment_filename(filename) {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid single-segment filename for CAS adoption: {filename:?}"
+            )));
+        }
+        let actual_hash = self.compute_file_hash(source_path).await?;
+        if actual_hash != expected_hash {
+            return Err(AppError::InvalidInput(format!(
+                "Staged blob digest mismatch: expected {expected_hash}, got {actual_hash}"
+            )));
+        }
+
+        let lock = self.hash_lock(expected_hash);
+        let _guard = lock.lock().await;
+        let lease = self.leases.acquire(expected_hash);
+        let (path, created) = self
+            .place_in_library_named(source_path, expected_hash, filename)
+            .await?;
+
+        Ok(ImportedBlob {
+            path,
+            hash: expected_hash.to_owned(),
             lease,
             created,
         })
@@ -821,5 +963,36 @@ mod tests {
             );
             assert!(blob.path.exists());
         }
+    }
+
+    #[tokio::test]
+    async fn sweep_stale_tmp_files_removes_only_aged_temp_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().join("library");
+        fs::create_dir_all(&root).await.unwrap();
+        let storage = ContentAddressedStorage::with_root(root.clone());
+        let (stale, fresh, keep) = (
+            root.join(".tmp-deadbeef-1"),
+            root.join(".tmp-deadbeef-2"),
+            root.join("keep.txt"),
+        );
+        for (p, data) in [(&stale, "partial"), (&fresh, "in-flight"), (&keep, "keep")] {
+            fs::write(p, data).await.unwrap();
+        }
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        assert_eq!(
+            storage
+                .sweep_stale_tmp_files(std::time::Duration::from_secs(10))
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!stale.exists() && fresh.exists() && keep.exists());
     }
 }

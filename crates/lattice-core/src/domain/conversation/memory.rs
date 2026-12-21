@@ -52,6 +52,56 @@ pub use validation::{parse_patch, validate_patch, SourceIndex};
 /// than being parsed as empty memory (invariant 14).
 pub const MEMORY_SCHEMA_VERSION: i64 = 1;
 
+/// Memory kinds that share automatically inside a plain space chat's pool
+/// unless the user keeps them to one conversation. Pure domain single source
+/// of truth shared by pool reads and hub sync/recall logic.
+pub const SHARED_POOL_MEMORY_KINDS: &[&str] = &["user_fact", "preference", "goal"];
+
+/// Effective visibility scope of a memory item when evaluated for cross-chat
+/// pool sharing or hub export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareableMemoryScope<'a> {
+    /// Explicitly marked personal (visible across spaces when granted).
+    Personal,
+    /// Shared within the named space identifier.
+    Space(&'a str),
+}
+
+/// Evaluates whether a memory item is shareable outside its owning
+/// conversation, and under which scope.
+///
+/// Pure domain rule (single source of truth for SQL adapters and tests):
+/// - `Some("personal")` => [`ShareableMemoryScope::Personal`].
+/// - `Some("space")` => [`ShareableMemoryScope::Space`] with non-blank `scope_key`.
+/// - `None` => [`ShareableMemoryScope::Space`] with non-blank `conv_space_id`
+///   when the item belongs to a plain space chat and its `kind` is in
+///   [`SHARED_POOL_MEMORY_KINDS`].
+/// - Otherwise `None` (private to conversation, folder, course, or review).
+pub fn effective_shareable_scope<'a>(
+    scope_kind: Option<&'a str>,
+    scope_key: Option<&'a str>,
+    kind: &str,
+    conv_space_id: &'a str,
+    is_plain_space_chat: bool,
+) -> Option<ShareableMemoryScope<'a>> {
+    match scope_kind {
+        Some("personal") => Some(ShareableMemoryScope::Personal),
+        Some("space") => scope_key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(ShareableMemoryScope::Space),
+        None if is_plain_space_chat && SHARED_POOL_MEMORY_KINDS.contains(&kind) => {
+            let trimmed = conv_space_id.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(ShareableMemoryScope::Space(trimmed))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Prefix on every stored digest, so the hash function is part of the value and
 /// a future change is detectable rather than silently compared across schemes.
 pub const DIGEST_SCHEME: &str = "sha256:";
@@ -738,3 +788,91 @@ impl SummaryRefold {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod shareable_scope_tests {
+    use super::{effective_shareable_scope, ShareableMemoryScope, SHARED_POOL_MEMORY_KINDS};
+
+    #[test]
+    fn explicit_personal_scope_always_shares_as_personal() {
+        assert_eq!(
+            effective_shareable_scope(Some("personal"), None, "constraint", "space-1", false),
+            Some(ShareableMemoryScope::Personal)
+        );
+        assert_eq!(
+            effective_shareable_scope(
+                Some("personal"),
+                Some("ignored"),
+                "open_question",
+                "",
+                false
+            ),
+            Some(ShareableMemoryScope::Personal)
+        );
+    }
+
+    #[test]
+    fn explicit_space_scope_requires_non_blank_key() {
+        assert_eq!(
+            effective_shareable_scope(Some("space"), Some("space-work"), "decision", "", false),
+            Some(ShareableMemoryScope::Space("space-work"))
+        );
+        assert_eq!(
+            effective_shareable_scope(Some("space"), Some("  space-a  "), "decision", "", false),
+            Some(ShareableMemoryScope::Space("space-a"))
+        );
+        assert_eq!(
+            effective_shareable_scope(Some("space"), None, "decision", "space-fallback", true),
+            None
+        );
+        assert_eq!(
+            effective_shareable_scope(Some("space"), Some("   "), "decision", "space-1", true),
+            None
+        );
+    }
+
+    #[test]
+    fn unset_scope_shares_only_shared_kinds_in_plain_space_chats() {
+        for &kind in SHARED_POOL_MEMORY_KINDS {
+            assert_eq!(
+                effective_shareable_scope(None, None, kind, "space-general", true),
+                Some(ShareableMemoryScope::Space("space-general"))
+            );
+            assert_eq!(
+                effective_shareable_scope(None, None, kind, "  space-trim  ", true),
+                Some(ShareableMemoryScope::Space("space-trim"))
+            );
+            assert_eq!(
+                effective_shareable_scope(None, None, kind, "space-general", false),
+                None
+            );
+            assert_eq!(
+                effective_shareable_scope(None, None, kind, "   ", true),
+                None
+            );
+        }
+
+        for private_kind in [
+            "constraint",
+            "decision",
+            "open_question",
+            "established_fact",
+            "unresolved_change",
+        ] {
+            assert_eq!(
+                effective_shareable_scope(None, None, private_kind, "space-general", true),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn private_explicit_scopes_never_share() {
+        for scope in ["conversation", "folder", "course", "review", "unknown"] {
+            assert_eq!(
+                effective_shareable_scope(Some(scope), Some("k"), "user_fact", "space-1", true),
+                None
+            );
+        }
+    }
+}

@@ -469,6 +469,19 @@ impl CompactionJob {
         });
         let committed = committed.map_err(CompactionError::Commit)?;
 
+        // Notify spoke memory-forwarding only after `commit_memory` has
+        // committed and released its write transaction.
+        if let Some(trigger) = &self.spoke_trigger {
+            if !commit.inserts.is_empty() {
+                let ids: Vec<String> = commit
+                    .inserts
+                    .iter()
+                    .map(|item| item.id.as_str().to_owned())
+                    .collect();
+                trigger.on_memory_items_committed(&ids).await;
+            }
+        }
+
         // Retaining the recent tail is the design, not unfinished work. This run
         // is incomplete only when the work cap stopped the read short of the
         // transcript, a batch was rejected and the watermark stayed behind it,

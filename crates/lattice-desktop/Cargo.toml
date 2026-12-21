@@ -23,6 +23,10 @@ doctest = false
 name = "lattice-desktop"
 
 [[bin]]
+name = "lattice-hub"
+path = "src/bin/lattice-hub.rs"
+
+[[bin]]
 name = "export_bindings"
 path = "src/bin/export_bindings/main.rs"
 required-features = ["bindings-export"]
@@ -38,9 +42,12 @@ sha2 = "0.10"
 lattice-core = { path = "../lattice-core" }
 lattice-git = { path = "../lattice-git" }
 lattice-forge = { path = "../lattice-forge" }
+lattice-hub = { path = "../lattice-hub" }
 lattice-index = { path = "../lattice-index" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
+lattice-mcp = { path = "../lattice-mcp" }
 lattice-store = { path = "../lattice-store" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 tauri = { version = "=2.11.1", features = ["protocol-asset"] }
 tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
 tauri-plugin-shell = "2.0"

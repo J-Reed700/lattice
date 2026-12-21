@@ -11,6 +11,7 @@ use syn::{
     Attribute, Item, UseTree,
 };
 
+mod crate_boundaries;
 mod data_access;
 mod feature_graph;
 mod model_calls;
@@ -631,6 +632,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     data_access::check(&data_roots, &mut failures)?;
     check_app(&options.app, &mut failures)?;
     check_core(&options.core, &mut failures)?;
+    crate_boundaries::check(&options.libraries, &mut failures)?;
     if let Some(api) = &options.api {
         for part in ["sync", "error.rs"] {
             scan(

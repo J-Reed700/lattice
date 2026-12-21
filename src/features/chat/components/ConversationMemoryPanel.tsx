@@ -27,6 +27,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { HubProposalQueueSection } from '@/features/chat/components/HubProposalQueueSection';
 import { KnowledgePanel } from '@/features/chat/components/KnowledgePanel';
 import { useConversationMemoryQuery } from '@/features/chat/hooks/useConversationMemoryQuery';
 import type {
@@ -342,6 +343,8 @@ export function ConversationMemoryPanel({
         </header>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
+          <HubProposalQueueSection isOpen={isOpen} />
+
           {isLoading && !details && (
             <p className="text-ui text-text-muted">Reading memory…</p>
           )}

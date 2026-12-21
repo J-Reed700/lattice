@@ -26,6 +26,22 @@ impl Container {
         &self.content_edits
     }
 
+    /// Trigger notifying the Memory Hub spoke uplink and memory-forwarding
+    /// jobs. Defaults to a no-op until startup registers the hub job handlers.
+    pub fn hub_spoke_trigger(
+        &self,
+    ) -> Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort> {
+        self.hub_spoke_trigger.current()
+    }
+
+    /// Installs the live [`HubSpokeTriggerPort`] implementation during startup.
+    pub fn set_hub_spoke_trigger(
+        &self,
+        trigger: Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>,
+    ) {
+        self.hub_spoke_trigger.replace(trigger);
+    }
+
     /// Shut until startup finds that this database owns the files under the
     /// lattice home. Every sweep that deletes a file because no row names it
     /// reads this one gate.
