@@ -1,6 +1,7 @@
 //! The requests a model is sent. What a request says is private and built in
 //! this module's parent only; how it is sent stays public.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -25,6 +26,13 @@ pub struct CompletionRequest {
     #[serde(rename = "json_schema")]
     pub(super) schema: Option<Schema>,
     pub reasoning_effort: Option<String>,
+    /// Optional per-request cap on hidden thinking tokens (`reasoning_budget_tokens`
+    /// on llama-server/Strata). `None` leaves the backend's thinking policy or
+    /// server default in charge. Currently honored by the `llama_cpp` backend
+    /// (clamped below `max_tokens` so visible output/tool calls retain headroom);
+    /// Ollama and cloud backends currently ignore this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_budget_tokens: Option<NonZeroU32>,
     /// The model call this request belongs to; never sent to a provider.
     #[serde(skip)]
     pub(super) contract: Option<ContractCall>,
@@ -98,6 +106,7 @@ impl CompletionRequest {
             tools: Vec::new(),
             schema: None,
             reasoning_effort: None,
+            reasoning_budget_tokens: None,
             contract: None,
             tool_choice: None,
             include_reasoning: false,
