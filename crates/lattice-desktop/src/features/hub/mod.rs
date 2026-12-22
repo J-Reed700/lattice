@@ -32,6 +32,8 @@ mod upload_progress;
 #[cfg(test)]
 mod control_plane_tests;
 #[cfg(test)]
+mod outbound_tests;
+#[cfg(test)]
 mod proposal_tests;
 #[cfg(test)]
 mod pull_sync_tests;

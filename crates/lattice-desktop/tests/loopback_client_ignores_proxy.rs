@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
+use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice_core::shared::http::loopback_client_builder;
+use lattice_hub::domain::ContentDigest;
 use wiremock::{
     matchers::{method, path},
     Mock, MockServer, ResponseTemplate,
@@ -54,4 +56,14 @@ async fn a_loopback_request_does_not_go_through_the_environment_proxy() {
         .await
         .expect("a loopback request must not use the proxy");
     assert!(response.status().is_success());
+
+    // A Memory Hub on this computer is reached the same way: its token travels
+    // unencrypted, so a proxy would read it.
+    let hub =
+        SpokeHttpClient::new(server.uri().parse().unwrap(), "token".to_owned().into()).unwrap();
+    let held = hub
+        .head_blob(&ContentDigest::from_bytes([0; 32]))
+        .await
+        .expect("a Hub on this computer must not be reached through the proxy");
+    assert!(!held);
 }

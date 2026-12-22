@@ -17,6 +17,7 @@ use crate::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use crate::features::hub::HubHandle;
 use async_trait::async_trait;
 use axum::routing::get;
+use futures::StreamExt;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::testing::sqlite::migrated_in_memory;
@@ -701,6 +702,47 @@ async fn stopping_the_server_does_not_wait_for_a_request_that_never_ends() {
     client.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test]
+async fn stopping_the_server_cuts_off_a_download_and_never_ends_it_as_if_complete() {
+    let (db, _pool) = setup().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let router = axum::Router::new()
+        .route(
+            "/endless",
+            get(|| async {
+                let part = || async { Ok::<_, std::io::Error>("part of a file") };
+                axum::body::Body::from_stream(
+                    futures::stream::once(part()).chain(futures::stream::pending()),
+                )
+            }),
+        )
+        .route("/whole", get(|| async { "whole" }));
+    let controller = HubHostController::new();
+    let addr = bound_addr(
+        controller
+            .start(
+                "127.0.0.1:0".parse().unwrap(),
+                test_handle(&db, tmp.path(), router),
+            )
+            .await
+            .unwrap(),
+    );
+    let whole = reqwest::get(format!("http://{addr}/whole")).await.unwrap();
+    assert_eq!(whole.content_length(), Some(5));
+    let mut download = reqwest::get(format!("http://{addr}/endless"))
+        .await
+        .unwrap();
+    let first = download.chunk().await.unwrap().unwrap();
+    assert_eq!(first, "part of a file");
+
+    controller.stop(Duration::from_millis(20)).await;
+
+    let rest = tokio::time::timeout(Duration::from_secs(30), download.chunk())
+        .await
+        .expect("the download must end");
+    assert!(rest.is_err(), "a cut-off download must not look complete");
 }
 
 #[tokio::test]

@@ -126,5 +126,10 @@ pub async fn hub_set_uplink_space_impl(
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput("Space ID is required".into()));
     }
+    if enabled && spoke_store::is_restricted_space(db, trimmed).await? {
+        return Err(AppError::InvalidInput(
+            "Nothing from a Restricted space is sent to a Hub. Lower its sensitivity first.".into(),
+        ));
+    }
     spoke_store::set_uplink_space_enabled(db, trimmed, enabled).await
 }

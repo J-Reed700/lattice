@@ -21,6 +21,9 @@ use zeroize::Zeroizing;
 /// Durable job kind identifier registered on `JobRuntime`.
 pub const HUB_UPLINK_JOB_KIND: &str = "hub.uplink";
 
+const RESTRICTED_DOCUMENT: &str =
+    "This document is Restricted, so it stays on this device. Lower its space's sensitivity to send it.";
+
 /// Maximum bytes read from a bearer-token file (prevents OOM on bad paths).
 const MAX_TOKEN_FILE_BYTES: u64 = 16 * 1024;
 
@@ -226,6 +229,14 @@ impl JobHandler for HubUplinkJobHandler {
                 message: "Private chat attachments are never uplinked to the hub".to_owned(),
             });
         }
+        // Checked again here: the space may have become Restricted since the
+        // document was queued.
+        if doc.is_restricted {
+            return Ok(JobOutcome::Failed {
+                code: "restricted_space".to_owned(),
+                message: RESTRICTED_DOCUMENT.to_owned(),
+            });
+        }
 
         let token = self
             .tokens
@@ -305,8 +316,9 @@ impl HubUplinkService {
         Self { database, jobs }
     }
 
-    /// Enqueues `hub.uplink` only when this instance is in `spoke` mode and at
-    /// least one space in `space_ids` has automatic uplink enabled.
+    /// Enqueues `hub.uplink` only when this instance is in `spoke` mode, at
+    /// least one space in `space_ids` has automatic uplink enabled, and the
+    /// document is not Restricted.
     pub async fn enqueue_document_if_configured(
         &self,
         document_id: &str,
@@ -321,18 +333,36 @@ impl HubUplinkService {
         else {
             return Ok(None);
         };
+        if self.is_restricted(document_id).await? {
+            return Ok(None);
+        }
         let job_id = self
             .enqueue_document(document_id, Some(&target_vault))
             .await?;
         Ok(Some(job_id))
     }
 
+    async fn is_restricted(&self, document_id: &str) -> Result<bool> {
+        Ok(
+            spoke_store::load_document_for_uplink(&self.database, document_id)
+                .await?
+                .is_some_and(|doc| doc.is_restricted),
+        )
+    }
+
     /// Explicitly enqueues a `hub.uplink` job (used by manual "Send to hub").
+    ///
+    /// Refuses a Restricted document before queueing it: a finished job keeps its
+    /// operation id, so one that failed for this would stop the document from
+    /// being sent after its space's level is lowered.
     pub async fn enqueue_document(
         &self,
         document_id: &str,
         target_vault: Option<&str>,
     ) -> Result<String> {
+        if self.is_restricted(document_id).await? {
+            return Err(AppError::InvalidInput(RESTRICTED_DOCUMENT.to_owned()));
+        }
         let settings = spoke_store::load_spoke_settings(&self.database).await?;
         let payload = UplinkJobPayload {
             document_id: document_id.to_owned(),

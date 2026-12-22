@@ -6,11 +6,13 @@
 //! via a dedicated lifecycle lock while keeping `status()` non-blocking.
 
 use crate::features::hub::HubHandle;
+use axum::body::{Body, HttpBody};
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use futures::{stream, StreamExt};
 use lattice_core::shared::error::{AppError, Result};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -65,6 +67,34 @@ impl RunningServer {
         }
         self.handle.shutdown().await;
     }
+}
+
+/// Ends a download still being sent when `cut_off` fires. The connection that
+/// sends it outlives the server's own task, so aborting that is not enough.
+///
+/// A download cut short ends with an error, so the client never takes what it
+/// has for the whole file. A body that is already complete in memory is left as
+/// it is: it ends by itself, and keeps its length.
+fn end_when_cut_off(response: Response, cut_off: CancellationToken) -> Response {
+    if response.body().size_hint().exact().is_some() {
+        return response;
+    }
+    response.map(|body| {
+        let ended_by = cut_off.clone();
+        let cut_short = stream::once(async move { ended_by.is_cancelled() })
+            .filter(|cut| std::future::ready(*cut))
+            .map(|_| {
+                Err(axum::Error::new(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    "the Memory Hub was stopped",
+                )))
+            });
+        Body::from_stream(
+            body.into_data_stream()
+                .take_until(cut_off.cancelled_owned())
+                .chain(cut_short),
+        )
+    })
 }
 
 #[derive(Default)]
@@ -168,7 +198,7 @@ impl HubHostController {
                 let cut_off = request_cut_off.clone();
                 async move {
                     tokio::select! {
-                        response = next.run(request) => response,
+                        response = next.run(request) => end_when_cut_off(response, cut_off.clone()),
                         () = cut_off.cancelled() => StatusCode::SERVICE_UNAVAILABLE.into_response(),
                     }
                 }

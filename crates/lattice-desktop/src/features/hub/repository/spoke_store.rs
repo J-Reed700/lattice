@@ -1,11 +1,13 @@
 //! SQLite persistence for spoke uplink settings, memory forwarding, and
 //! auto-push space toggles.
 
+use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
+use crate::features::hub::scope::sensitivity_rank;
 use crate::features::hub::spoke_client::SpokeHttpClient;
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, Reading, WriteTx};
-use lattice_hub::domain::{HubError, HubResult};
+use lattice_hub::domain::{HubError, HubResult, Sensitivity};
 use sqlx::Row;
 use url::Url;
 
@@ -72,6 +74,9 @@ pub struct DocumentUplinkRow {
     pub size_bytes: u64,
     pub canonical_url: Option<String>,
     pub is_chat_attachment: bool,
+    /// In a Restricted space, or unfiled while unfiled documents are Restricted.
+    /// Such a document never leaves this device.
+    pub is_restricted: bool,
 }
 
 /// Local memory item metadata loaded for spoke -> hub `remember` forwarding.
@@ -91,6 +96,9 @@ pub struct MemoryForwardRow {
     pub verified_at: Option<String>,
     pub forgotten: bool,
     pub state: String,
+    /// Learned in a Restricted space, or shared with one. The text of such a
+    /// memory never leaves this device, whatever its own scope.
+    pub is_restricted: bool,
 }
 
 /// Cancels all pending/running durable jobs of `kinds` inside the caller's
@@ -424,6 +432,56 @@ pub async fn lookup_remote_memory_id(
     }
 }
 
+/// Records that this device asked the Hub to forget a memory it had pulled, so
+/// that the Hub's answer is not mistaken for the Hub withdrawing the memory.
+/// Does nothing for a memory that was not pulled.
+///
+/// The mark is never cleared: the Hub may answer much later, when its owner
+/// accepts the request, and nothing it sends says which request it answers.
+pub async fn record_forget_requested_here(
+    db: &Database,
+    local_memory_id: &str,
+    remote_memory_id: &str,
+) -> Result<()> {
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        "UPDATE hub_pulled_memories SET forget_requested_here = 1 \
+         WHERE local_memory_id = ? AND remote_memory_id = ?",
+    )
+    .bind(local_memory_id)
+    .bind(remote_memory_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to record the forget request: {err}")))?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// SQL condition for `cs` being a Restricted space. An unrecognised level counts
+/// as Restricted, as it does wherever the Hub reads a space's level.
+fn restricted_space_sql() -> String {
+    format!(
+        "({}) >= {}",
+        sensitivity_rank_sql(SensitivityAlias::Space),
+        sensitivity_rank(Sensitivity::Restricted)
+    )
+}
+
+/// Whether `space_id` is a Restricted space. False when there is no such space.
+pub async fn is_restricted_space(db: &Database, space_id: &str) -> Result<bool> {
+    let mut read = db.begin_read().await?;
+    let restricted: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS(SELECT 1 FROM conversation_spaces cs WHERE cs.id = ? AND {})",
+        restricted_space_sql()
+    )))
+    .bind(space_id)
+    .fetch_one(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to read space sensitivity: {err}")))?;
+    read.commit().await?;
+    Ok(restricted)
+}
+
 /// Returns the local `space_id` for the first space in `space_ids` configured
 /// for automatic uplink (remote vault mapping is resolved once inside
 /// `HubUplinkJobHandler::run` so chained mappings `a -> b -> c` never occur).
@@ -457,11 +515,23 @@ pub async fn load_document_for_uplink(
     document_id: &str,
 ) -> Result<Option<DocumentUplinkRow>> {
     let mut read = db.begin_read().await?;
-    let row = sqlx::query(
-        "SELECT id, file_path, file_name, mime_type, checksum, size_bytes, \
-                canonical_url, owner_conversation_id \
-         FROM documents WHERE id = ?",
-    )
+    // One Restricted space is enough, however many others hold the document.
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT d.id, d.file_path, d.file_name, d.mime_type, d.checksum, d.size_bytes, \
+                d.canonical_url, d.owner_conversation_id, \
+                CASE WHEN EXISTS( \
+                        SELECT 1 FROM document_space_memberships m WHERE m.document_id = d.id) \
+                    THEN EXISTS( \
+                        SELECT 1 FROM document_space_memberships m \
+                        JOIN conversation_spaces cs ON cs.id = m.space_id \
+                        WHERE m.document_id = d.id AND {}) \
+                    ELSE EXISTS( \
+                        SELECT 1 FROM hub_host_settings \
+                        WHERE id = 1 AND default_vault_sensitivity = 'restricted') \
+                END AS is_restricted \
+         FROM documents d WHERE d.id = ?",
+        restricted_space_sql()
+    )))
     .bind(document_id)
     .fetch_optional(&mut *read)
     .await
@@ -479,6 +549,7 @@ pub async fn load_document_for_uplink(
             size_bytes: u64::try_from(row.get::<i64, _>("size_bytes")).unwrap_or(0),
             canonical_url: row.get("canonical_url"),
             is_chat_attachment: owner.is_some(),
+            is_restricted: row.get("is_restricted"),
         }
     }))
 }
@@ -489,16 +560,23 @@ pub async fn load_memory_item_for_forwarding(
     memory_item_id: &str,
 ) -> Result<Option<MemoryForwardRow>> {
     let mut read = db.begin_read().await?;
-    let row = sqlx::query(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
                 c.explorer_root, c.program_id, c.review_id, \
                 a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
-                COALESCE(a.forgotten, 0) AS forgotten \
+                COALESCE(a.forgotten, 0) AS forgotten, \
+                EXISTS( \
+                    SELECT 1 FROM conversation_spaces cs \
+                    WHERE (cs.id = c.space_id \
+                           OR (a.scope_kind = 'space' AND cs.id = a.scope_key)) \
+                      AND {} \
+                ) AS is_restricted \
          FROM conversation_memory_items i \
          JOIN conversations c ON c.id = i.conversation_id \
          LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
          WHERE i.id = ?",
-    )
+        restricted_space_sql()
+    )))
     .bind(memory_item_id)
     .fetch_optional(&mut *read)
     .await
@@ -520,5 +598,6 @@ pub async fn load_memory_item_for_forwarding(
         verified_at: row.get("verified_at"),
         forgotten: row.get::<i64, _>("forgotten") != 0,
         state: row.get("state"),
+        is_restricted: row.get("is_restricted"),
     }))
 }

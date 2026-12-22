@@ -1,0 +1,423 @@
+//! What this device sends to a Hub, and what it keeps: nothing from a Restricted
+//! space goes out, and forgetting here is not taken for the Hub withdrawing.
+
+use crate::features::hub::commands::vaults::hub_set_uplink_space_impl;
+use crate::features::hub::memory_forwarding::{
+    HubMemoryForwardJobHandler, HubMemoryForwardingService,
+};
+use crate::features::hub::repository::{pull_sync_store, spoke_store};
+use crate::features::hub::uplink::{HubUplinkJobHandler, HubUplinkService, SpokeTokenProvider};
+use crate::infrastructure::persistence::memory_ledger;
+use async_trait::async_trait;
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::Database;
+use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus};
+use lattice_core::shared::testing::sqlite::migrated_in_memory;
+use lattice_hub::domain::{InstanceId, RevisionAction};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+/// Fails any job that gets as far as needing a token, which is every job that
+/// would send something.
+struct NoToken;
+
+#[async_trait]
+impl SpokeTokenProvider for NoToken {
+    async fn resolve(&self, _credential_ref: Option<&str>) -> Result<Zeroizing<String>> {
+        Err(AppError::InvalidInput("a token was asked for".into()))
+    }
+}
+
+struct AnyToken;
+
+#[async_trait]
+impl SpokeTokenProvider for AnyToken {
+    async fn resolve(&self, _credential_ref: Option<&str>) -> Result<Zeroizing<String>> {
+        Ok(Zeroizing::new("token".into()))
+    }
+}
+
+/// A device connected to a Hub where nothing listens, so whatever is sent fails.
+async fn connected_device() -> (Database, SqlitePool, Arc<JobRuntime>) {
+    let pool = migrated_in_memory().await.unwrap();
+    let db = Database::new(pool.clone());
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    spoke_store::save_spoke_settings(
+        &db,
+        &spoke_store::SpokeSettings {
+            role: spoke_store::SpokeRole::Spoke,
+            hub_url: Some(format!("http://{closed}")),
+            credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
+        },
+    )
+    .await
+    .unwrap();
+    let jobs = JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(10));
+    (db, pool, jobs)
+}
+
+async fn insert_space(pool: &SqlitePool, id: &str, sensitivity: &str) {
+    sqlx::query("INSERT INTO conversation_spaces (id, name, sensitivity) VALUES (?, ?, ?)")
+        .bind(id)
+        .bind(id)
+        .bind(sensitivity)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn set_level(pool: &SqlitePool, id: &str, sensitivity: &str) {
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = ? WHERE id = ?")
+        .bind(sensitivity)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn insert_document(pool: &SqlitePool, id: &str, spaces: &[&str]) {
+    sqlx::query(
+        "INSERT INTO documents \
+            (id, file_path, file_name, size_bytes, modified_at, checksum, owner_conversation_id) \
+         VALUES (?, '/files/' || ?, ?, 1, '2026-12-01T00:00:00Z', ?, NULL)",
+    )
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .bind("a".repeat(64))
+    .execute(pool)
+    .await
+    .unwrap();
+    for space in spaces {
+        sqlx::query("INSERT INTO document_space_memberships (document_id, space_id) VALUES (?, ?)")
+            .bind(id)
+            .bind(space)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+async fn insert_memory(pool: &SqlitePool, id: &str, space: &str, scope: (&str, Option<&str>)) {
+    sqlx::query("INSERT INTO conversations (id, title, space_id) VALUES (?, ?, ?)")
+        .bind(format!("chat_{id}"))
+        .bind(id)
+        .bind(space)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, label, created_at_sequence, changed_at_sequence) \
+         VALUES (?, ?, 'user_fact', ?, 1, 1)",
+    )
+    .bind(id)
+    .bind(format!("chat_{id}"))
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_attributes (item_id, scope_kind, scope_key) \
+         VALUES (?, ?, ?)",
+    )
+    .bind(id)
+    .bind(scope.0)
+    .bind(scope.1)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Waits for a job to end, and returns its status and what it reported.
+async fn ended(jobs: &Arc<JobRuntime>, job_id: &str) -> (JobStatus, String) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let job = jobs.store().get(job_id).await.unwrap();
+            if matches!(job.status, JobStatus::Completed | JobStatus::Failed) {
+                return (job.status, format!("{job:?}"));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the job must end")
+}
+
+#[tokio::test]
+async fn a_restricted_document_is_not_queued_until_its_level_is_lowered() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "open", "personal").await;
+    insert_space(&pool, "secret", "restricted").await;
+    insert_document(&pool, "in_both", &["open", "secret"]).await;
+    insert_document(&pool, "unfiled", &[]).await;
+    spoke_store::set_uplink_space_enabled(&db, "open", true)
+        .await
+        .unwrap();
+    let service = HubUplinkService::new(db.clone(), Arc::clone(&jobs));
+    let spaces = ["open".to_owned()];
+    let automatic = || service.enqueue_document_if_configured("in_both", &spaces);
+    let queued = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM jobs WHERE kind = 'hub.uplink'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    assert_eq!(automatic().await.unwrap(), None);
+    assert!(matches!(
+        service.enqueue_document("in_both", None).await,
+        Err(AppError::InvalidInput(_))
+    ));
+    sqlx::query("UPDATE hub_host_settings SET default_vault_sensitivity = 'restricted'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(service.enqueue_document("unfiled", None).await.is_err());
+    assert_eq!(queued().await, 0);
+
+    set_level(&pool, "secret", "sensitive").await;
+    assert!(automatic().await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_document_that_became_restricted_while_queued_is_not_sent() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "work", "personal").await;
+    insert_document(&pool, "report", &["work"]).await;
+    let job = HubUplinkService::new(db.clone(), Arc::clone(&jobs))
+        .enqueue_document("report", None)
+        .await
+        .unwrap();
+    set_level(&pool, "work", "restricted").await;
+
+    let handler = Arc::new(HubUplinkJobHandler::new(
+        db,
+        InstanceId::new("device").unwrap(),
+        Arc::new(NoToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+
+    let (status, report) = ended(&jobs, &job).await;
+    assert_eq!(status, JobStatus::Failed);
+    assert!(report.contains("restricted_space"), "{report}");
+}
+
+#[tokio::test]
+async fn automatic_sending_cannot_be_switched_on_for_a_restricted_space() {
+    let (db, pool, _jobs) = connected_device().await;
+    insert_space(&pool, "secret", "restricted").await;
+
+    assert!(matches!(
+        hub_set_uplink_space_impl(&db, "secret".into(), true).await,
+        Err(AppError::InvalidInput(_))
+    ));
+    hub_set_uplink_space_impl(&db, "secret".into(), false)
+        .await
+        .unwrap();
+    set_level(&pool, "secret", "personal").await;
+    hub_set_uplink_space_impl(&db, "secret".into(), true)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_memory_of_a_restricted_space_is_not_sent_whoever_may_read_it() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "secret", "restricted").await;
+    insert_space(&pool, "open", "personal").await;
+    insert_memory(&pool, "personal", "secret", ("personal", None)).await;
+    insert_memory(&pool, "shared", "open", ("space", Some("secret"))).await;
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        db.clone(),
+        InstanceId::new("device").unwrap(),
+        Arc::new(AnyToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+    let service = HubMemoryForwardingService::new(db, Arc::clone(&jobs));
+
+    for id in ["personal", "shared"] {
+        let correct = RevisionAction::Correct {
+            statement: "secret text".into(),
+        };
+        for job in [
+            service.enqueue(id).await.unwrap(),
+            service.enqueue_revise(id, "remote", correct).await.unwrap(),
+        ] {
+            let (status, report) = ended(&jobs, &job).await;
+            assert_eq!(status, JobStatus::Completed, "{report}");
+            assert!(report.contains("kept on this device"), "{report}");
+        }
+    }
+}
+
+/// Pulls one memory from a Hub and returns its local copy.
+async fn pull(db: &Database, pool: &SqlitePool, remote: &str) -> String {
+    sync(db, remote, "active", "2026-12-01T00:00:00.000Z").await;
+    sqlx::query_scalar("SELECT local_memory_id FROM hub_pulled_memories WHERE remote_memory_id = ?")
+        .bind(remote)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn sync(db: &Database, remote: &str, status: &str, at: &str) {
+    let entry = pull_sync_store::RemoteMemorySyncEntry {
+        id: remote.into(),
+        statement: "Works from Oslo".into(),
+        kind: "user_fact".into(),
+        scope_kind: "personal".into(),
+        vault_id: None,
+        status: status.into(),
+        valid_from: None,
+        valid_until: None,
+        verified_at: None,
+        origin_operation_id: None,
+        created_at: "2026-12-01T00:00:00.000Z".into(),
+        updated_at: at.into(),
+    };
+    pull_sync_store::reconcile_memory_page(db, "hub", &[entry], None, true)
+        .await
+        .unwrap();
+}
+
+async fn forget(db: &Database, id: &str) {
+    let mut tx = db.begin_write().await.unwrap();
+    memory_ledger::forget_memory_tx(
+        &mut tx,
+        id,
+        &[],
+        "2026-12-02T00:00:00.000Z",
+        "user_forget",
+        None,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn restore(db: &Database, id: &str) -> Result<()> {
+    let mut tx = db.begin_write().await.unwrap();
+    memory_ledger::restore_memory_tx(
+        &mut tx,
+        id,
+        "2026-12-04T00:00:00.000Z",
+        "user_restore",
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn is_active(pool: &SqlitePool, id: &str) -> bool {
+    sqlx::query_scalar::<_, String>("SELECT state FROM conversation_memory_items WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        == "active"
+}
+
+#[tokio::test]
+async fn a_memory_forgotten_here_can_be_restored_after_the_hub_forgets_it_too() {
+    let (db, pool, _jobs) = connected_device().await;
+    let forgotten_here = pull(&db, &pool, "r_here").await;
+    let restored_first = pull(&db, &pool, "r_restored").await;
+    let withdrawn = pull(&db, &pool, "r_withdrawn").await;
+
+    for (local, remote) in [(&forgotten_here, "r_here"), (&restored_first, "r_restored")] {
+        forget(&db, local).await;
+        spoke_store::record_forget_requested_here(&db, local, remote)
+            .await
+            .unwrap();
+    }
+    restore(&db, &restored_first).await.unwrap();
+    for remote in ["r_here", "r_restored", "r_withdrawn"] {
+        sync(&db, remote, "forgotten", "2026-12-03T00:00:00.000Z").await;
+    }
+
+    assert!(is_active(&pool, &restored_first).await);
+    assert!(!is_active(&pool, &forgotten_here).await);
+    restore(&db, &forgotten_here).await.unwrap();
+    assert!(is_active(&pool, &forgotten_here).await);
+    assert!(!is_active(&pool, &withdrawn).await);
+    assert!(matches!(
+        restore(&db, &withdrawn).await,
+        Err(AppError::PermissionDenied(_))
+    ));
+}
+
+#[tokio::test]
+async fn the_hub_is_asked_to_forget_only_what_is_still_forgotten() {
+    let (db, pool, jobs) = connected_device().await;
+    let undone = pull(&db, &pool, "r_undone").await;
+    let forgotten = pull(&db, &pool, "r_forgotten").await;
+    forget(&db, &undone).await;
+    forget(&db, &forgotten).await;
+    let service = HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs));
+    let undone_job = service
+        .enqueue_revise(&undone, "r_undone", RevisionAction::Forget)
+        .await
+        .unwrap();
+    service
+        .enqueue_revise(&forgotten, "r_forgotten", RevisionAction::Forget)
+        .await
+        .unwrap();
+    restore(&db, &undone).await.unwrap();
+
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        db,
+        InstanceId::new("device").unwrap(),
+        Arc::new(AnyToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+
+    let (status, report) = ended(&jobs, &undone_job).await;
+    assert_eq!(status, JobStatus::Completed, "{report}");
+    let asked = |remote: &'static str| {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT forget_requested_here FROM hub_pulled_memories WHERE remote_memory_id = ?",
+        )
+        .bind(remote)
+        .fetch_one(&pool)
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !asked("r_forgotten").await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the request is recorded before it is sent");
+    assert!(!asked("r_undone").await.unwrap());
+    jobs.close();
+    jobs.drain().await;
+}

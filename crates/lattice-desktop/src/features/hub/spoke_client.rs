@@ -249,16 +249,25 @@ impl SpokeHttpClient {
         // Validate header value up front without logging the token.
         let _ = build_auth_header(&bearer_token)?;
 
-        let http = Client::builder()
-            .redirect(redirect::Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
+        // A Hub on this computer is reached directly: through a proxy, the token
+        // of an `http://` address would leave this computer unencrypted.
+        let on_this_computer = hub_url.host_str().is_some_and(is_loopback_host);
+        let builder = || {
+            let builder = Client::builder()
+                .redirect(redirect::Policy::none())
+                .connect_timeout(CONNECT_TIMEOUT);
+            if on_this_computer {
+                builder.no_proxy()
+            } else {
+                builder
+            }
+        };
+        let http = builder()
             .read_timeout(IDLE_STREAM_TIMEOUT)
             .build()
             .map_err(|err| SpokeError::Transport(err.to_string()))?;
 
-        let upload_http = Client::builder()
-            .redirect(redirect::Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
+        let upload_http = builder()
             .build()
             .map_err(|err| SpokeError::Transport(err.to_string()))?;
 

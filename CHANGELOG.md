@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Memory** (`/memory`, ⌘9): one page for everything Lattice remembers. Add, search, check, correct, forget and restore memories, see the words each came from and its earlier versions, and change which chats use it. Restoring a memory never shares it more widely than before, and memories suggested by connected apps wait in **Proposals** for you to accept
-  - Migration `20261221180000_memory_control_plane.sql`
+  - Migrations `20261221180000_memory_control_plane.sql`, `20261221190000_memory_forget_requested_here.sql`
 - **Memory Hub settings** (**Settings → Storage & Backups → Memory Hub**): run the Hub inside the app, connect to a Hub on another machine, set each space's sensitivity, create and revoke tokens for AI apps with a preview of what each can read, and read the access log. A saved Hub token is only ever sent to the Hub it was saved for
 - **Where a document came from**: the Library's **Related** panel names the app or device that added a document through the Memory Hub, and warns about untrusted sources
 - **Review for documents, folders, and Lenses**: Review now works on standalone documents and local folder baselines in addition to Git diffs, GitHub PRs, and GitLab MRs, with domain Lenses (Code, Prose/Redline, General, and custom rubrics)

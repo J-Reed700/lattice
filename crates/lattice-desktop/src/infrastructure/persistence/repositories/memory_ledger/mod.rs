@@ -18,7 +18,7 @@ pub use catalog::{
 
 use crate::infrastructure::persistence::memory_ledger::{
     correct_memory_tx, forget_memory_tx, remember_memory_tx, restore_memory_tx, set_dates_tx,
-    set_scope_tx, verify_memory_tx, CorrectParams, RememberParams,
+    set_scope_tx, verify_memory_tx, CorrectParams, RememberParams, MEMORY_EFFECTIVE_SCOPE_SQL,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
@@ -197,15 +197,20 @@ async fn apply_command_tx(tx: &mut WriteTx, cmd: &KnowledgeCommand, now: &str) -
             let (valid_from, valid_until) =
                 normalize_validity_bounds(valid_from.as_deref(), valid_until.as_deref())?;
             let owner = active_owner_tx(tx, memory_id).await?;
-            correct_memory_tx(
+            let home = correction_home_tx(tx, memory_id).await?;
+            let anchor = match &home {
+                Some(home) => Some(ensure_manual_anchor_tx(tx, &home.space_id, now).await?),
+                None => None,
+            };
+            let corrected_id = correct_memory_tx(
                 tx,
                 CorrectParams {
-                    write_conv_id: &owner,
+                    write_conv_id: anchor.as_deref().unwrap_or(&owner),
                     target_id: memory_id,
                     target_owner_conv_id: &owner,
                     text,
-                    scope_kind: None,
-                    scope_key: None,
+                    scope_kind: home.as_ref().map(|home| home.scope_kind.as_str()),
+                    scope_key: home.as_ref().and_then(|home| home.scope_key.as_deref()),
                     keep_target_scope_if_none: true,
                     valid_from: valid_from.as_deref(),
                     valid_until: valid_until.as_deref(),
@@ -215,7 +220,11 @@ async fn apply_command_tx(tx: &mut WriteTx, cmd: &KnowledgeCommand, now: &str) -
                     event_operation_id: None,
                 },
             )
-            .await
+            .await?;
+            if home.is_some() {
+                suppress_corrected_text_tx(tx, memory_id).await?;
+            }
+            Ok(corrected_id)
         }
         KnowledgeCommand::SetScope { memory_id, scope } => {
             let (scope_kind, scope_key) = match scope {
@@ -301,6 +310,81 @@ async fn active_owner_tx(tx: &mut WriteTx, memory_id: &str) -> Result<String> {
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("This memory is no longer active".into()))
+}
+
+/// Where a correction of a memory learned in a chat is kept, and the audience it
+/// keeps there.
+#[derive(sqlx::FromRow)]
+struct CorrectionHome {
+    /// The chat's own space, so the correction is as sensitive as what it corrects.
+    space_id: String,
+    scope_kind: String,
+    scope_key: Option<String>,
+}
+
+/// Decides whether a correction moves out of the chat the memory was learned in.
+///
+/// A correction is a message, because every memory rests on one. Written into the
+/// chat it would read as something the user said there, and deleting it, or an
+/// earlier message, would take the correction's evidence with it. So it goes to
+/// the space's hidden conversation, with the audience the memory had: one that
+/// followed its chat now names the space, folder or course the chat shared it with.
+///
+/// `None` keeps it where the memory is: either that is a hidden conversation
+/// already, or the memory is the chat's alone and no other conversation could
+/// show it there.
+async fn correction_home_tx(tx: &mut WriteTx, memory_id: &str) -> Result<Option<CorrectionHome>> {
+    let home = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT space_id, scope_kind, \
+                CASE scope_kind \
+                    WHEN 'space' THEN COALESCE(own_key, space_id) \
+                    WHEN 'folder' THEN COALESCE(own_key, explorer_root) \
+                    WHEN 'course' THEN COALESCE(own_key, program_id) \
+                END AS scope_key \
+         FROM ( \
+             SELECT c.space_id, c.explorer_root, c.program_id, a.scope_key AS own_key, \
+                    {MEMORY_EFFECTIVE_SCOPE_SQL} AS scope_kind \
+             FROM conversation_memory_items i \
+             JOIN conversations c ON c.id = i.conversation_id \
+             LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+             WHERE i.id = ? AND c.is_system_ledger = 0 \
+         ) \
+         WHERE scope_kind != 'conversation'"
+    )))
+    .bind(memory_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(home)
+}
+
+/// Keeps a chat from learning a corrected statement again from the message it was
+/// learned from. The chat no longer holds the correction, so nothing else would
+/// tell it that the statement was replaced.
+///
+/// Words another memory in use rests on are left alone, or that one would be lost
+/// the next time the chat is read.
+async fn suppress_corrected_text_tx(tx: &mut WriteTx, memory_id: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversation_memory_suppressions \
+            (message_id, start_byte, end_byte, content_digest) \
+         SELECT e.message_id, e.start_byte, e.end_byte, e.content_digest \
+         FROM conversation_memory_evidence e \
+         WHERE e.item_id = ? AND e.purpose = 'assertion' \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM conversation_memory_evidence other \
+               JOIN conversation_memory_items i ON i.id = other.item_id \
+               LEFT JOIN conversation_memory_attributes a ON a.item_id = other.item_id \
+               WHERE other.message_id = e.message_id \
+                 AND other.content_digest = e.content_digest \
+                 AND other.start_byte < e.end_byte AND other.end_byte > e.start_byte \
+                 AND other.purpose = 'assertion' AND other.item_id != e.item_id \
+                 AND i.state = 'active' AND COALESCE(a.forgotten, 0) = 0 \
+           )",
+    )
+    .bind(memory_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn ensure_space_exists_tx(tx: &mut WriteTx, space_id: &str) -> Result<()> {

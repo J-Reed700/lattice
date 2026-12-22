@@ -881,7 +881,7 @@ what you added yourself, and what connected apps suggested and you accepted.
   from. **Restore**, in **Archived & forgotten**, brings it back for the same
   chats as before. If that space is gone, or Lattice no longer knows who could
   read it, the memory comes back private. A memory your Hub removed cannot be
-  restored on this device.
+  restored on this device, unless you were the one who forgot it here.
 - Tick several memories to check, forget or restore them together.
 
 **Proposals** holds memories that connected apps or your other devices suggest.
@@ -966,8 +966,9 @@ app needs a token you create.
   on this computer only unless you change its address. Another address is reachable
   from your network over unencrypted HTTP, so use a tunnel that adds HTTPS.
 - **Vaults & Sensitivity**: mark each space **Public**, **Personal**,
-  **Sensitive** or **Restricted**. No connected app can read a Restricted space.
-  Before a change gives an app access to a space, Lattice names the app and asks.
+  **Sensitive** or **Restricted**. No connected app can read a Restricted space,
+  and a Spoke sends nothing from it to the Hub. Before a change gives an app
+  access to a space, Lattice names the app and asks.
 - **Clients & Grants**: create a token for each app and choose the spaces it may
   read and what it may do. The token is shown once. You can replace or revoke it
   at any time; either one stops the old token immediately.

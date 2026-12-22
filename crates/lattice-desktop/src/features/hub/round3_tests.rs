@@ -701,6 +701,22 @@ async fn hub_never_overwrites_or_forgets_locally_authored_spoke_forwarded_memori
     assert_eq!(still_forgotten, 0);
 }
 
+/// Forgets a memory of chat `c1` on this device, as the app does before it tells the Hub.
+async fn forget_locally(db: &Database, id: &str) {
+    let mut tx = db.begin_write().await.unwrap();
+    memory_ledger::forget_memory_tx(
+        &mut tx,
+        id,
+        &["c1"],
+        "2026-12-02T00:00:00.000Z",
+        "user_forget",
+        None,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn forget_and_correct_while_hub_proposal_pending_withdraws_or_revises_cleanly() {
     let (hub_pool, hub_db) = test_db().await;
@@ -833,20 +849,7 @@ async fn forget_and_correct_while_hub_proposal_pending_withdraws_or_revises_clea
     );
 
     // (a) Forget `m1` while `p1` is still pending -> withdraws `p1` to `rejected`.
-    {
-        let mut tx = spoke_db.begin_write().await.unwrap();
-        memory_ledger::forget_memory_tx(
-            &mut tx,
-            "m1",
-            &["c1"],
-            "2026-12-02T00:00:00.000Z",
-            "user_forget",
-            None,
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-    }
+    forget_locally(&spoke_db, "m1").await;
     trigger
         .on_memory_revised("m1", MemoryRevisionForwardKind::Forget, None, None)
         .await;
@@ -896,6 +899,7 @@ async fn forget_and_correct_while_hub_proposal_pending_withdraws_or_revises_clea
     .fetch_one(&spoke_pool)
     .await
     .unwrap();
+    forget_locally(&spoke_db, "m3").await;
     trigger
         .on_memory_revised("m3", MemoryRevisionForwardKind::Forget, None, None)
         .await;

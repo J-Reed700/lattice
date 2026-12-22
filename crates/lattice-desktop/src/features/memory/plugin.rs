@@ -51,13 +51,15 @@ pub async fn memory_create(
     request: MemoryCreateRequestDto,
     container: State<'_, Container>,
 ) -> Result<MemoryMutationResultDto, ApiError> {
-    commands::memory_create_impl(
+    let saved = commands::memory_create_impl(
         container.database(),
         container.hub_spoke_trigger().as_ref(),
         request,
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?;
+    container.index_saved_memory(&saved.item_id).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -66,13 +68,18 @@ pub async fn memory_apply_command(
     request: MemoryCommandRequestDto,
     container: State<'_, Container>,
 ) -> Result<MemoryMutationResultDto, ApiError> {
-    commands::memory_apply_command_impl(
+    let writes_text = request.action.trim() == "correct";
+    let saved = commands::memory_apply_command_impl(
         container.database(),
         container.hub_spoke_trigger().as_ref(),
         request,
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?;
+    if writes_text {
+        container.index_saved_memory(&saved.item_id).await;
+    }
+    Ok(saved)
 }
 
 #[tauri::command]

@@ -150,6 +150,10 @@ impl HubMemoryForwardJobHandler {
             });
         }
 
+        if item.is_restricted {
+            return Ok(kept_on_this_device(item.id));
+        }
+
         let is_plain_space_chat =
             item.explorer_root.is_none() && item.program_id.is_none() && item.review_id.is_none();
         let shareable = effective_shareable_scope(
@@ -276,6 +280,34 @@ impl HubMemoryForwardJobHandler {
         revision_nonce: Option<&str>,
     ) -> Result<JobOutcome> {
         let is_correct = matches!(revision, RevisionAction::Correct { .. });
+        let local =
+            spoke_store::load_memory_item_for_forwarding(&self.database, memory_item_id).await?;
+        match (&revision, local) {
+            // Only a correction carries text; a forget or a check of a memory the
+            // Hub already has gives nothing away.
+            (RevisionAction::Correct { .. }, Some(item)) if item.is_restricted => {
+                return Ok(kept_on_this_device(item.id));
+            }
+            (RevisionAction::Forget, Some(item)) if !item.forgotten && item.state == "active" => {
+                return Ok(JobOutcome::Completed {
+                    result_ref: item.id,
+                    message:
+                        "Skipped: the memory was restored before the Hub was asked to forget it"
+                            .to_owned(),
+                });
+            }
+            (RevisionAction::Forget, Some(item)) => {
+                // Before sending, so a sync that sees the Hub's answer first
+                // already knows who asked.
+                spoke_store::record_forget_requested_here(
+                    &self.database,
+                    &item.id,
+                    &target_remote_memory_id,
+                )
+                .await?;
+            }
+            _ => {}
+        }
         let operation_id = deterministic_revise_operation_id(
             &self.instance_id,
             memory_item_id,
@@ -492,6 +524,15 @@ impl JobHandler for HubMemoryForwardJobHandler {
                 .await
             }
         }
+    }
+}
+
+/// A memory of a Restricted space is not a failure to send: it stays here by
+/// the user's own setting.
+fn kept_on_this_device(memory_item_id: String) -> JobOutcome {
+    JobOutcome::Completed {
+        result_ref: memory_item_id,
+        message: "Skipped restricted memory (kept on this device)".to_owned(),
     }
 }
 
