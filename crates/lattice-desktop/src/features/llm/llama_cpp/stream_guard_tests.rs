@@ -150,38 +150,27 @@ fn tool_calls_beyond_output_budget_are_rejected_in_stream_and_whole_response() {
 }
 
 #[tokio::test]
-async fn test_connection_rejects_oversized_non_streamed_completion_response() {
+async fn test_connection_rejects_oversized_models_response() {
     let server = MockServer::start().await;
+    let oversized_id = "a".repeat(MAX_MODELS_RESPONSE_BYTES + 1024);
     Mock::given(method("GET"))
         .and(path("/v1/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": [{"id": "test-model"}]
-        })))
-        .mount(&server)
-        .await;
-    let probe_budget = ResponseBudget::for_tokens(2048);
-    let oversized_text = "a".repeat(probe_budget.max_whole_bytes + 1024);
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{
-                "message": {"role": "assistant", "content": oversized_text},
-                "finish_reason": "stop"
-            }]
+            "data": [{"id": oversized_id}]
         })))
         .mount(&server)
         .await;
 
     let connection = LlamaCppSettingsDto {
         url: server.uri(),
-        model: "test-model".into(),
+        model: "".into(),
         ..Default::default()
     };
     let error = LlamaCppLlm::test_connection(&connection, None)
         .await
         .unwrap_err();
     assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
-    assert!(error.to_string().contains("output budget"), "{error}");
+    assert!(error.to_string().contains("size limit"), "{error}");
 }
 
 #[tokio::test]
