@@ -260,51 +260,55 @@ async fn live_first_response_and_followup() {
 }
 
 #[tokio::test]
-async fn connection_test_checks_models_and_chat_with_the_same_auth() {
+async fn connection_test_lists_models_with_auth_without_loading_a_model() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
         .and(header("authorization", "Basic test-credential"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"data":[{"id":"test-model"}]})),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "first-model"}, {"id": "second-model"}, {"id": "first-model"}]
+        })))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .and(header("authorization", "Basic test-credential"))
-        .and(body_partial_json(
-            json!({"model":"test-model","stream":false}),
-        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(reply()))
-        .expect(1)
+        .expect(0)
         .mount(&server)
         .await;
-    let models = LlamaCppLlm::test_connection(
-        &settings(format!("{}/v1/", server.uri())).llama_cpp,
-        credential(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(models, ["test-model"]);
+    // Stale or mismatched saved model IDs must not block model discovery.
+    let mut cfg = settings(format!("{}/v1/", server.uri())).llama_cpp;
+    cfg.model = "stale-removed-model".into();
+    let models = LlamaCppLlm::test_connection(&cfg, credential())
+        .await
+        .unwrap();
+    assert_eq!(models, ["first-model", "second-model"]);
 }
 
 #[tokio::test]
-async fn model_listing_success_does_not_hide_a_missing_chat_endpoint() {
-    let server = MockServer::start().await;
+async fn model_listing_rejects_empty_or_non_openai_models_response() {
+    let empty_server = MockServer::start().await;
     Mock::given(path("/v1/models"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"data":[{"id":"test-model"}]})),
-        )
-        .mount(&server)
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+        .mount(&empty_server)
         .await;
-    let error = LlamaCppLlm::test_connection(&settings(server.uri()).llama_cpp, credential())
+    let error = LlamaCppLlm::test_connection(&settings(empty_server.uri()).llama_cpp, credential())
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("404"));
-    assert!(error.contains("/v1/chat/completions"));
+    assert!(error.contains("/v1/models"), "{error}");
+
+    let non_openai = MockServer::start().await;
+    Mock::given(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []})))
+        .mount(&non_openai)
+        .await;
+    assert!(
+        LlamaCppLlm::test_connection(&settings(non_openai.uri()).llama_cpp, credential())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

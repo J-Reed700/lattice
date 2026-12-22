@@ -7,16 +7,20 @@
  * with automatic protocol detection on Test connection and unified Keychain auth.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { RefreshCw } from 'lucide-react';
 
 import {
   Button,
   Input,
+  SearchableSelect,
   SettingsRow,
   SettingsSection,
   Tabs,
   TabsList,
   TabsTrigger,
+  type SearchableOption,
 } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { probeSelfHostedServer } from '@/features/settings/hooks/connectionProbes';
@@ -72,6 +76,7 @@ export function SelfHostedServerSection({
   const [authDraft, setAuthDraft] = useState<ServerAuthDraft | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [discoveredEndpoint, setDiscoveredEndpoint] = useState('');
+  const [manualModelEntry, setManualModelEntry] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const skipNextProtocolResetRef = useRef(false);
@@ -85,7 +90,39 @@ export function SelfHostedServerSection({
     setAuthDraft(null);
     setDiscoveredModels([]);
     setDiscoveredEndpoint('');
+    setManualModelEntry(false);
   }, [llmSettings, protocol]);
+
+  const modelOptions = useMemo<SearchableOption[]>(() => {
+    const trimmed = draft.model.trim();
+    const list: SearchableOption[] = discoveredModels.map((modelName) => ({
+      value: modelName,
+      label: modelName,
+    }));
+    if (trimmed && !discoveredModels.includes(trimmed)) {
+      list.unshift({ value: trimmed, label: trimmed, description: 'Custom / saved' });
+    }
+    return list;
+  }, [discoveredModels, draft.model]);
+
+  const utilityModelOptions = useMemo<SearchableOption[]>(() => {
+    const trimmed = draft.utilityModel.trim();
+    const list: SearchableOption[] = [
+      {
+        value: '',
+        label: 'Same as chat model',
+        description: 'Reuse the chat model for background tasks',
+      },
+      ...discoveredModels.map((modelName) => ({
+        value: modelName,
+        label: modelName,
+      })),
+    ];
+    if (trimmed && !discoveredModels.includes(trimmed)) {
+      list.splice(1, 0, { value: trimmed, label: trimmed, description: 'Custom / saved' });
+    }
+    return list;
+  }, [discoveredModels, draft.utilityModel]);
 
   if (!llmSettings) return null;
 
@@ -135,6 +172,7 @@ export function SelfHostedServerSection({
   const clearDiscovery = () => {
     setDiscoveredModels([]);
     setDiscoveredEndpoint('');
+    setManualModelEntry(false);
   };
 
   const updateField = (field: keyof Omit<ConnectionDraft, 'protocol'>, value: string) => {
@@ -229,6 +267,7 @@ export function SelfHostedServerSection({
       });
       setDiscoveredModels(models);
       setDiscoveredEndpoint(result.data.endpoint);
+      if (models.length > 0) setManualModelEntry(false);
 
       const protocolLabel =
         detectedProtocol === 'ollama' ? 'Ollama' : 'OpenAI-compatible';
@@ -386,7 +425,9 @@ export function SelfHostedServerSection({
         hint={
           ollamaModelSharedWithCloud
             ? 'Managed by your cloud provider. Switch Default chat source above to pick an Ollama chat model.'
-            : 'Enter a model ID or click Test connection to load models.'
+            : discoveredModels.length > 0
+              ? 'Choose a model reported by the server, or enter a model ID manually.'
+              : 'Click Load models or Test connection to fetch available models without loading one.'
         }
         stacked={discoveredModels.length > 0 || ollamaModelSharedWithCloud}
       >
@@ -414,46 +455,57 @@ export function SelfHostedServerSection({
           </div>
         ) : (
           <div className="w-full min-w-0 space-y-2">
-            <Input
-              id="serverModel"
-              type="text"
-              value={draft.model}
-              list="discoveredServerModels"
-              placeholder={protocol === 'ollama' ? 'e.g. qwen3:8b' : 'Model ID from the server'}
-              onChange={(event) => updateField('model', event.target.value)}
-              disabled={busy}
-            />
-            <datalist id="discoveredServerModels">
-              {discoveredModels.map((modelName) => (
-                <option key={modelName} value={modelName} />
-              ))}
-            </datalist>
-            {discoveredModels.length > 0 ? (
-              <div
-                className="flex min-w-0 flex-wrap gap-1.5"
-                role="group"
-                aria-label="Models reported by server"
+            <div className="flex items-center gap-2">
+              {discoveredModels.length > 0 && !manualModelEntry ? (
+                <SearchableSelect
+                  id="serverModel"
+                  label="Model"
+                  value={draft.model}
+                  options={modelOptions}
+                  onValueChange={(modelName) => updateField('model', modelName)}
+                  disabled={busy}
+                  placeholder="Choose a model"
+                  searchPlaceholder="Search server models…"
+                  className="min-w-0 flex-1"
+                />
+              ) : (
+                <div className="min-w-0 flex-1">
+                  <Input
+                    id="serverModel"
+                    type="text"
+                    value={draft.model}
+                    placeholder={
+                      protocol === 'ollama' ? 'e.g. qwen3:8b' : 'Model ID from the server'
+                    }
+                    onChange={(event) => updateField('model', event.target.value)}
+                    disabled={busy}
+                  />
+                </div>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy || !trimmedUrl}
+                onClick={() => void handleTestConnection()}
+                aria-label={discoveredModels.length > 0 ? 'Refresh models' : 'Load models'}
               >
-                {discoveredModels.map((modelName) => {
-                  const selected = trimmedModel === modelName;
-                  return (
-                    <button
-                      key={modelName}
-                      type="button"
-                      aria-pressed={selected}
-                      disabled={busy}
-                      onClick={() => updateField('model', modelName)}
-                      className={cn(
-                        'max-w-full truncate rounded-md border px-2.5 py-1 font-mono text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                        selected
-                          ? 'border-accent/35 bg-accent-muted font-medium text-accent'
-                          : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
-                      )}
-                    >
-                      {modelName}
-                    </button>
-                  );
-                })}
+                <RefreshCw
+                  className={cn('h-3.5 w-3.5', isTesting && 'animate-spin')}
+                  aria-hidden="true"
+                />
+                <span>{discoveredModels.length > 0 ? 'Refresh' : 'Load models'}</span>
+              </Button>
+            </div>
+            {discoveredModels.length > 0 ? (
+              <div className="text-xs">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="text-text-secondary transition-colors duration-fast hover:text-text-primary"
+                  onClick={() => setManualModelEntry((current) => !current)}
+                >
+                  {manualModelEntry ? 'Choose from available models' : 'Enter a model ID manually'}
+                </button>
               </div>
             ) : null}
           </div>
@@ -465,15 +517,28 @@ export function SelfHostedServerSection({
         hint="Optional faster model for background tasks. Blank uses the chat model."
         htmlFor="serverUtilityModel"
       >
-        <Input
-          id="serverUtilityModel"
-          type="text"
-          value={draft.utilityModel}
-          list="discoveredServerModels"
-          placeholder="Optional — reuses chat model if blank"
-          onChange={(event) => updateField('utilityModel', event.target.value)}
-          disabled={busy}
-        />
+        {discoveredModels.length > 0 && !manualModelEntry ? (
+          <SearchableSelect
+            id="serverUtilityModel"
+            label="Utility model"
+            value={draft.utilityModel}
+            options={utilityModelOptions}
+            onValueChange={(modelName) => updateField('utilityModel', modelName)}
+            disabled={busy}
+            placeholder="Same as chat model"
+            searchPlaceholder="Search server models…"
+            className="w-full"
+          />
+        ) : (
+          <Input
+            id="serverUtilityModel"
+            type="text"
+            value={draft.utilityModel}
+            placeholder="Optional — reuses chat model if blank"
+            onChange={(event) => updateField('utilityModel', event.target.value)}
+            disabled={busy}
+          />
+        )}
       </SettingsRow>
 
       <ServerAuthSection

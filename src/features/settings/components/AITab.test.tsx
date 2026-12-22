@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VaultAPI } from '@/lib/api';
+import '@/tests/interactionDom';
 
 import { ChatTab } from './AITab/ChatTab';
 import { PromptsTab } from './AITab/PromptsTab';
@@ -101,12 +102,12 @@ describe('Connections (ChatTab)', () => {
     expect(screen.queryByText('Active models')).not.toBeInTheDocument();
   });
 
-  it('displays saved server model immediately on mount and lists discovered models as clickable pills on test', async () => {
+  it('displays saved server model immediately on mount and lists discovered models in a dropdown on test', async () => {
     const user = userEvent.setup();
     vi.spyOn(VaultAPI, 'testLlamaCppConnection').mockResolvedValueOnce({
       ok: true,
       data: {
-        endpoint: '/v1/chat/completions',
+        endpoint: '/v1/models',
         models: ['qwen.gguf', 'qwen2.5-coder.gguf'],
       },
     });
@@ -124,9 +125,10 @@ describe('Connections (ChatTab)', () => {
       authHeaderValue: '',
     });
 
-    const coderChip = await screen.findByRole('button', { name: 'qwen2.5-coder.gguf' });
-    await user.click(coderChip);
-    expect(modelInput).toHaveValue('qwen2.5-coder.gguf');
+    const modelPicker = await screen.findByRole('combobox', { name: 'Model' });
+    await user.click(modelPicker);
+    await user.click(screen.getByRole('option', { name: 'qwen2.5-coder.gguf' }));
+    expect(modelPicker).toHaveTextContent('qwen2.5-coder.gguf');
 
     await user.click(screen.getByRole('button', { name: 'Save connection' }));
     expect(mockLlmSettings.saveLlmUpdates).toHaveBeenCalledWith({
@@ -161,7 +163,9 @@ describe('Connections (ChatTab)', () => {
     await user.click(screen.getByRole('button', { name: 'Test connection' }));
     expect(VaultAPI.testLlamaCppConnection).toHaveBeenCalled();
     expect(VaultAPI.testOllamaConnection).toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('llama3.2:latest'));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('llama3.2:latest'),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Save connection' }));
     expect(mockLlmSettings.saveLlmUpdates).toHaveBeenCalledWith({

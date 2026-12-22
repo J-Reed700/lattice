@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { deferred } from '@/tests/deferred';
+import '@/tests/interactionDom';
 import { render } from '@/tests/renderWithQueryClient';
 
 import { ChatTab } from './ChatTab';
@@ -173,31 +174,34 @@ describe('ChatTab (Connections)', () => {
       expect(h.probe).not.toHaveBeenCalled();
     });
 
-    it('discovers models on Test connection, preserves them while editing, and saves the whole connection', async () => {
+    it('discovers models on Test connection, exposes them in dropdowns, and saves the whole connection', async () => {
+      const user = userEvent.setup();
       h.probe.mockResolvedValueOnce({
         ok: true,
         data: {
-          models: ['mistral', 'phi'],
+          models: ['mistral', 'phi', 'phi-mini'],
           endpoint: 'http://garden.local:11434/api/tags',
           protocol: 'ollama',
           autoDetected: false,
         },
       });
       render(<ChatTab />);
-      fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      await user.click(screen.getByRole('button', { name: 'Test connection' }));
       await waitFor(() =>
-        expect(h.toast.success).toHaveBeenCalledWith('Connected — 2 models available'),
+        expect(h.toast.success).toHaveBeenCalledWith('Connected — 3 models available'),
       );
       expect(
-        screen.getByText('2 models from http://garden.local:11434/api/tags'),
+        screen.getByText('3 models from http://garden.local:11434/api/tags'),
       ).toBeInTheDocument();
-      expect(screen.getByRole('group', { name: 'Models reported by server' })).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'phi' }));
-      expect(screen.getByLabelText('Model')).toHaveValue('phi');
-      fireEvent.change(screen.getByLabelText('Utility model'), { target: { value: 'phi-mini' } });
+      await user.click(screen.getByRole('combobox', { name: 'Model' }));
+      await user.click(screen.getByRole('option', { name: 'phi' }));
+      expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('phi');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+      await user.click(screen.getByRole('combobox', { name: 'Utility model' }));
+      await user.click(screen.getByRole('option', { name: 'phi-mini' }));
+
+      await user.click(screen.getByRole('button', { name: 'Save connection' }));
       await waitFor(() =>
         expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
           ollamaConfigured: true,

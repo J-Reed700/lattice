@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RemoteAuthStatusDto } from '@/lib/bindings';
+import '@/tests/interactionDom';
 
 import { SelfHostedServerSection } from './SelfHostedServerSection';
 
@@ -148,7 +149,8 @@ describe('SelfHostedServerSection', () => {
   });
 
   // Ported from LlamaCppConnection.test.tsx (4/4)
-  it('shows all discovered models from a multi-model server and preserves them while editing the model field', async () => {
+  it('shows all discovered models in a searchable dropdown and preserves them across manual entry', async () => {
+    const user = userEvent.setup();
     h.llm.llmSettings = {
       ...h.llm.llmSettings,
       llamaCpp: {
@@ -161,7 +163,7 @@ describe('SelfHostedServerSection', () => {
     h.probe.mockResolvedValueOnce({
       ok: true,
       data: {
-        endpoint: '/v1/chat/completions',
+        endpoint: '/v1/models',
         models: ['qwen4-35b-a3b-ud-q6_k_xl', 'qwen3.8-27b-ud-q4_k_xl', 'qwen3.8-flash-next'],
         protocol: 'openai_compat',
         autoDetected: false,
@@ -169,37 +171,24 @@ describe('SelfHostedServerSection', () => {
     });
 
     renderSection('openai_compat');
-    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await user.click(screen.getByRole('button', { name: 'Load models' }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('group', { name: 'Models reported by server' })).toBeInTheDocument(),
-    );
-    expect(screen.getByRole('button', { name: 'qwen4-35b-a3b-ud-q6_k_xl' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-    expect(screen.getByRole('button', { name: 'qwen3.8-flash-next' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
+    const modelPicker = await screen.findByRole('combobox', { name: 'Model' });
+    expect(modelPicker).toHaveTextContent('qwen4-35b-a3b-ud-q6_k_xl');
 
-    // Editing the model text box must not wipe the discovered models list.
+    // Switching to manual entry and editing must not wipe the discovered models list.
+    await user.click(screen.getByRole('button', { name: 'Enter a model ID manually' }));
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: '' } });
-    expect(screen.getByRole('button', { name: 'qwen3.8-flash-next' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Choose from available models' }));
 
-    // Clicking another discovered model selects it and saves it.
-    fireEvent.click(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' }));
-    expect(screen.getByLabelText('Model')).toHaveValue('qwen3.8-27b-ud-q4_k_xl');
-    expect(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    // Picking another discovered model from the dropdown selects and saves it.
+    await user.click(screen.getByRole('combobox', { name: 'Model' }));
+    await user.click(screen.getByRole('option', { name: 'qwen3.8-27b-ud-q4_k_xl' }));
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent(
+      'qwen3.8-27b-ud-q4_k_xl',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    await user.click(screen.getByRole('button', { name: 'Save connection' }));
     await waitFor(() =>
       expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
         llamaCpp: {
