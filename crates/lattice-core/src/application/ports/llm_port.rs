@@ -463,19 +463,21 @@ pub fn is_qwen35_model(model_name: &str) -> bool {
     lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5")
 }
 
-/// Default per-round thinking token cap for tool-capable rounds when
-/// [`ThinkingPolicy::InterleavedTools`] or [`ThinkingPolicy::AlwaysOn`] is active.
+/// Default per-round thinking token cap for tool-capable rounds under
+/// [`ThinkingPolicy::InterleavedTools`], the policy a model opts in to.
 ///
 /// Rationale: empirical multi-seed debugging evals showed verbose local
 /// reasoning models (e.g. Qwen 3.8 27B at ~8K chars/turn and Mistral 5 Nano at
 /// ~13K chars/turn) stalling in runaway thinking loops while tools are offered
 /// (before emitting a search call), whereas concise models (e.g. Glimmer 1.5 at
 /// ~700 chars/turn) stay far below 3,072 tokens. Applied whenever
-/// `request.may_call_tools()` is true (including round 0 when tools are offered);
-/// post-tool final answer rounds (`tool_choice: None` or no tools) remain
-/// uncapped unless the caller sets an explicit budget. Callers sending to a
-/// finite `max_tokens` ceiling must still clamp this budget below `max_tokens`
-/// so visible output / tool calls retain headroom.
+/// `request.may_call_tools()` is true, which includes an answer the model writes
+/// while tools are still offered; only a round whose tools were withdrawn is
+/// uncapped. That is why [`ThinkingPolicy::AlwaysOn`] never gets this cap: there
+/// the user, or a model that breaks with thinking off, asked for full thinking,
+/// and most of its answers are written in rounds that offer tools. Callers
+/// sending to a finite `max_tokens` ceiling must still clamp this budget below
+/// `max_tokens` so visible output / tool calls retain headroom.
 pub const INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS: u32 = 3072;
 
 impl ThinkingPolicy {
@@ -517,10 +519,10 @@ impl ThinkingPolicy {
     /// or `None` when thinking is off or unrestricted.
     ///
     /// An explicit [`CompletionRequest::reasoning_budget_tokens`] always wins
-    /// when thinking is enabled; otherwise [`Self::InterleavedTools`] and
-    /// [`Self::AlwaysOn`] bound tool-capable rounds (`request.may_call_tools()`)
-    /// to [`INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS`] while leaving
-    /// non-tool / withdrawn-tool final answer rounds uncapped.
+    /// when thinking is enabled; otherwise only [`Self::InterleavedTools`] bounds
+    /// tool-capable rounds (`request.may_call_tools()`) to
+    /// [`INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS`]. [`Self::AlwaysOn`]
+    /// thinks without a cap.
     pub fn reasoning_budget_for_model(
         self,
         model_name: &str,
@@ -532,7 +534,7 @@ impl ThinkingPolicy {
         if let Some(budget) = request.reasoning_budget_tokens {
             return Some(budget.get());
         }
-        if matches!(self, Self::InterleavedTools | Self::AlwaysOn) && request.may_call_tools() {
+        if matches!(self, Self::InterleavedTools) && request.may_call_tools() {
             return Some(INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS);
         }
         None

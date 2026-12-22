@@ -161,15 +161,18 @@ fn a_pinned_policy_overrides_the_request_and_interleaved_tools_is_explicit_opt_i
         per_request.reasoning_budget_for_model("Qwen3.8-27B-Q4_K_M.gguf", &explicit),
         None
     );
-    // AlwaysOn (including user ThinkingOverride::On over InterleavedTools) keeps
-    // tool-capable rounds bounded while leaving non-tool answers uncapped.
+    // AlwaysOn never gets the default cap, even while tools are offered: most of
+    // its answers are written in those rounds. An explicit budget still applies.
+    let always_on = ThinkingPolicy::AlwaysOn;
+    for request in [&tool_round, &thinking] {
+        assert_eq!(
+            always_on.reasoning_budget_for_model("Qwen3.8-27B-Q4_K_M.gguf", request),
+            None
+        );
+    }
     assert_eq!(
-        ThinkingPolicy::AlwaysOn.reasoning_budget_for_model("Qwen3.8-27B-Q4_K_M.gguf", &tool_round),
-        Some(INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS)
-    );
-    assert_eq!(
-        ThinkingPolicy::AlwaysOn.reasoning_budget_for_model("Qwen3.8-27B-Q4_K_M.gguf", &thinking),
-        None
+        always_on.reasoning_budget_for_model("Qwen3.8-27B-Q4_K_M.gguf", &explicit),
+        Some(1536)
     );
 }
 

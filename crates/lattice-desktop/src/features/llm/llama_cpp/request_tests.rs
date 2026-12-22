@@ -209,14 +209,17 @@ fn a_round_that_can_call_tools_never_thinks_but_a_withdrawn_one_may() {
     assert_eq!(tight_body["max_tokens"], 1_024);
     assert_eq!(tight_body["reasoning_budget_tokens"], 512);
 
-    // Pinned `ThinkingOverrideDto::On` over `InterleavedTools` keeps the
-    // tool-round cap instead of dropping it on intermediate rounds.
-    let pinned_on = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::On);
-    let pinned_body = body_of(&pinned_on, &request).unwrap();
-    assert_eq!(
-        pinned_body["reasoning_budget_tokens"],
-        lattice_core::application::ports::llm_port::INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS
-    );
+    // "Always on" thinks without a cap, whether the user pinned it or the model
+    // needs it.
+    for uncapped in [
+        local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::On),
+        local_client(ThinkingPolicy::PerRequest, ThinkingOverrideDto::On),
+        local_client(ThinkingPolicy::AlwaysOn, ThinkingOverrideDto::Auto),
+    ] {
+        let body = body_of(&uncapped, &request).unwrap();
+        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+        assert!(body.get("reasoning_budget_tokens").is_none());
+    }
 }
 
 #[test]
