@@ -193,6 +193,30 @@ fn a_round_that_can_call_tools_never_thinks_but_a_withdrawn_one_may() {
     let body = body_of(&qwen35, &request).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
     assert!(body.get("reasoning_budget_tokens").is_none());
+
+    // A tight output ceiling clamps `reasoning_budget_tokens` strictly below
+    // `max_tokens` so hidden reasoning cannot starve the tool call.
+    let tight_fit = Fitted::with_room(
+        &interleaved,
+        &request,
+        PromptMeasure {
+            tokens: 6_144,
+            counted_exactly: true,
+        },
+        1_024,
+    );
+    let tight_body = interleaved.body(&tight_fit).unwrap();
+    assert_eq!(tight_body["max_tokens"], 1_024);
+    assert_eq!(tight_body["reasoning_budget_tokens"], 512);
+
+    // Pinned `ThinkingOverrideDto::On` over `InterleavedTools` keeps the
+    // tool-round cap instead of dropping it on intermediate rounds.
+    let pinned_on = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::On);
+    let pinned_body = body_of(&pinned_on, &request).unwrap();
+    assert_eq!(
+        pinned_body["reasoning_budget_tokens"],
+        lattice_core::application::ports::llm_port::INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS
+    );
 }
 
 #[test]

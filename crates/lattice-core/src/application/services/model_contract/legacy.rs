@@ -6,6 +6,7 @@
 //! Written `legacy::…` at every use, never imported by item, so the count is
 //! the number of uses.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
@@ -27,7 +28,7 @@ pub struct Completion {
     pub tools: Vec<ToolDefinition>,
     pub json_schema: Option<serde_json::Value>,
     pub reasoning_effort: Option<String>,
-    pub reasoning_budget_tokens: Option<u32>,
+    pub reasoning_budget_tokens: Option<NonZeroU32>,
     pub contract: Option<ContractCall>,
     pub tool_choice: Option<ToolChoice>,
     pub include_reasoning: bool,
