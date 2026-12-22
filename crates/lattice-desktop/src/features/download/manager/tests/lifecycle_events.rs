@@ -154,6 +154,76 @@ async fn root_cancellation_cleans_active_download_with_full_event_channel() {
     );
 }
 
+/// A finished download frees its slot even while its terminal event waits for room.
+#[tokio::test(start_paused = true)]
+async fn a_finished_download_frees_its_slot_before_its_event_is_delivered() {
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Arc::new(MockDownloadRepository::new());
+    let engine = Arc::new(MockDownloadEngine::new());
+    engine.set_write_len(Some(1000));
+    let manager = DownloadManagerService::new(
+        repository.clone(),
+        engine.clone(),
+        temp.path().to_path_buf(),
+        Arc::default(),
+    );
+    let mut stalled_receiver = stall_event_receiver(&manager).await;
+
+    let url = "https://example.com/finished-backpressure.bin";
+    engine.set_file_size(url, Some(1000));
+    let id = manager
+        .start_download(DownloadRequest {
+            destination: temp.path().join("finished-backpressure.bin"),
+            ..request(url, "finished-backpressure.bin", "finished-secret")
+        })
+        .await
+        .unwrap();
+
+    // The paused clock moves only when every task is waiting (file I/O holds it
+    // still), so the delivery timeout cannot run out on a slow machine.
+    timeout(Duration::from_secs(1), async {
+        while !repository
+            .get(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state()
+            .is_terminal()
+        {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the transfer must finish");
+
+    // 50 ms is well inside the 250 ms delivery timeout, so only an early release
+    // of the lock, not an abandoned delivery, can satisfy this.
+    timeout(Duration::from_millis(50), async {
+        while manager.active_downloads.read().await.contains_key(&id) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the slot must be free while the terminal event still waits for room");
+    assert!(!manager.auth_tokens.read().await.contains_key(&id));
+
+    // Making room lets the waiting event through: it was still undelivered above.
+    let delivered = timeout(Duration::from_secs(1), async {
+        loop {
+            match stalled_receiver.recv().await {
+                Some(DownloadEvent::Progress { .. }) => {}
+                other => break other,
+            }
+        }
+    })
+    .await
+    .expect("the terminal event must be delivered once there is room");
+    assert!(matches!(
+        delivered,
+        Some(DownloadEvent::Completed { id: completed }) if completed == id
+    ));
+}
+
 #[tokio::test]
 async fn full_event_channel_drops_terminal_hint_but_keeps_reconciliation_candidate() {
     let repository = Arc::new(MockDownloadRepository::new());
