@@ -1,10 +1,10 @@
 import { Globe, Lock, Shield, ShieldAlert } from 'lucide-react';
 
+import { cn } from '@/lib/utils';
 import {
   normalizeSensitivity,
   SENSITIVITY_META,
-} from '@/features/memory/model/formatters';
-import { cn } from '@/lib/utils';
+} from '@/shared/memory/formatters';
 
 interface SensitivityBadgeProps {
   sensitivity: string | null | undefined;

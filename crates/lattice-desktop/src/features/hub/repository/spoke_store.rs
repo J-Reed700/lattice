@@ -93,6 +93,32 @@ pub struct MemoryForwardRow {
     pub state: String,
 }
 
+/// Cancels all pending/running durable jobs of `kinds` inside the caller's
+/// transaction, returning the cancelled job IDs so callers can notify
+/// `JobRuntime::cancelled` once the transaction commits.
+pub async fn cancel_live_spoke_jobs_in(tx: &mut WriteTx, kinds: &[&str]) -> Result<Vec<String>> {
+    use lattice_core::shared::runtime::jobs::{JobStatus, JobStore};
+
+    let mut cancelled = Vec::new();
+    for kind in kinds {
+        let rows = sqlx::query(
+            "SELECT id FROM jobs WHERE kind = ? AND status IN (?, ?) ORDER BY created_at, rowid",
+        )
+        .bind(kind)
+        .bind(JobStatus::Pending.as_str())
+        .bind(JobStatus::Running.as_str())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|err| AppError::Database(format!("Failed to list live spoke jobs: {err}")))?;
+        for row in rows {
+            let id: String = row.get("id");
+            JobStore::cancel_in(tx, &id).await?;
+            cancelled.push(id);
+        }
+    }
+    Ok(cancelled)
+}
+
 /// Reads the singleton spoke configuration row.
 pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
     let mut read = db.begin_read().await?;

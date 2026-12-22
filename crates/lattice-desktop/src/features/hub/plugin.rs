@@ -307,6 +307,7 @@ pub async fn hub_save_spoke_config(
         container.database(),
         container.core.data_dir(),
         &EnvOrFileTokenProvider,
+        Some(container.jobs().as_ref()),
         request,
     )
     .await

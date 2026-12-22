@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   Brain,
@@ -25,11 +25,11 @@ import {
   useMemoryMutations,
   useMemorySummaryCountsQuery,
 } from '@/features/memory/api/queries';
-import { ALL_MEMORY_KINDS, MEMORY_ORIGIN_LABELS } from '@/features/memory/model/formatters';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useDebounce } from '@/hooks/useDebounce';
 import type { MemoryCatalogItemDto, MemoryCatalogRequestDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { ALL_MEMORY_KINDS, MEMORY_ORIGIN_LABELS } from '@/shared/memory/formatters';
 import { toast } from '@/stores/toastStore';
 
 import { MemoryComposerDialog } from './MemoryComposerDialog';
@@ -98,12 +98,27 @@ export function MemoryWorkspace() {
     () => catalogQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [catalogQuery.data],
   );
-  // A bulk action only ever reaches memories the list is showing, so a search or
-  // filter that hides a ticked one also takes it out of the action.
+  // A bulk action only ever reaches memories the list is showing, and anything
+  // hidden by a search or filter is pruned from checkedIds so it never silently
+  // resurrects as selected when the filter is later cleared.
   const selectedIds = useMemo(
     () => items.filter((item) => checkedIds.has(item.id)).map((item) => item.id),
     [items, checkedIds],
   );
+  useEffect(() => {
+    if (catalogQuery.isPending || catalogQuery.isFetching) return;
+    setCheckedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const visible = new Set(items.map((item) => item.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visible.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [items, catalogQuery.isPending, catalogQuery.isFetching]);
   const { fetchNextPage } = catalogQuery;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   const spaces = countsQuery.data?.bySpace ?? [];
@@ -350,23 +365,40 @@ export function MemoryWorkspace() {
         )}
 
         {view.kind !== 'proposals' && items.length > 0 ? (
-          <MemoryList
-            // A new view or search starts at its top.
-            key={JSON.stringify(catalogFilter)}
-            items={items}
-            selectedId={selectedId}
-            checkedIds={checkedIds}
-            hasMore={catalogQuery.hasNextPage}
-            isLoadingMore={catalogQuery.isFetchingNextPage}
-            loadMoreError={
-              catalogQuery.isFetchNextPageError ? catalogQuery.error.message : null
-            }
-            onLoadMore={loadMore}
-            onOpen={setSelectedId}
-            onToggleChecked={toggleChecked}
-            onQuickAction={(item, action) => void handleQuickAction(item, action)}
-            actionsDisabled={isBusy}
-          />
+          <>
+            {catalogQuery.error && !catalogQuery.isFetchNextPageError && (
+              <div
+                role="alert"
+                className="mx-6 mt-3 flex items-center justify-between gap-3 rounded-lg border border-danger-fg/30 bg-danger/10 px-3.5 py-2 text-xs text-danger-fg"
+              >
+                <span>Could not refresh memories: {catalogQuery.error.message}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void catalogQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+            <MemoryList
+              // A new view or search starts at its top.
+              key={JSON.stringify(catalogFilter)}
+              items={items}
+              selectedId={selectedId}
+              checkedIds={checkedIds}
+              hasMore={catalogQuery.hasNextPage}
+              isLoadingMore={catalogQuery.isFetchingNextPage}
+              loadMoreError={
+                catalogQuery.isFetchNextPageError ? catalogQuery.error.message : null
+              }
+              onLoadMore={loadMore}
+              onOpen={setSelectedId}
+              onToggleChecked={toggleChecked}
+              onQuickAction={(item, action) => void handleQuickAction(item, action)}
+              actionsDisabled={isBusy}
+            />
+          </>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
             <div className="mx-auto max-w-3xl">

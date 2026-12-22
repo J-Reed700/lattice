@@ -61,6 +61,7 @@ impl RunningServer {
             tracing::warn!("Memory Hub requests were still open; ending them");
             self.cut_off.cancel();
             self.server_task.abort();
+            let _ = self.server_task.await;
         }
         self.handle.shutdown().await;
     }

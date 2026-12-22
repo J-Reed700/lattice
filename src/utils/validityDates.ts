@@ -46,3 +46,31 @@ export function validFromInstant(day: string, original?: string | null): string 
 export function validUntilInstant(day: string, original?: string | null): string | null {
   return instantOn(day, original, (date) => date.setHours(23, 59, 59, 999));
 }
+
+/**
+ * Converts a picked `(fromDay, untilDay)` pair into UTC instants. Preserves
+ * unchanged stored timestamps, unless a same-day edit collides with a stored
+ * boundary timestamp (e.g. a legacy midnight `validUntil` paired with a newly
+ * picked `validFrom` on the same day), in which case it spans the full local day.
+ */
+export function validityRangeInstants(
+  fromDay: string,
+  untilDay: string,
+  originalFrom?: string | null,
+  originalUntil?: string | null,
+): { validFrom: string | null; validUntil: string | null } {
+  const validFrom = validFromInstant(fromDay, originalFrom);
+  const validUntil = validUntilInstant(untilDay, originalUntil);
+  if (
+    validFrom &&
+    validUntil &&
+    fromDay === untilDay &&
+    new Date(validFrom).getTime() >= new Date(validUntil).getTime()
+  ) {
+    return {
+      validFrom: validFromInstant(fromDay),
+      validUntil: validUntilInstant(untilDay),
+    };
+  }
+  return { validFrom, validUntil };
+}

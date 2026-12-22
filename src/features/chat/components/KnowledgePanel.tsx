@@ -18,8 +18,7 @@ import {
   dateToDay,
   dayToDate,
   localDayOf,
-  validFromInstant,
-  validUntilInstant,
+  validityRangeInstants,
 } from '@/utils/validityDates';
 
 const requestFor = (conversationId: string, action: string): KnowledgeRequestDto => ({
@@ -73,6 +72,8 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
     setFrom(localDayOf(item.validFrom)); setUntil(localDayOf(item.validUntil));
   };
 
+  const endsBeforeStart = from !== '' && until !== '' && until < from;
+
   return (
     <section className="mt-5 space-y-4 border-t border-border-subtle pt-4">
       <div>
@@ -86,14 +87,20 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
         className="space-y-3 rounded-xl border border-border-subtle bg-surface-sunken/40 p-3"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!text.trim() || mutation.isPending || endsBeforeStart) return;
+          const dates = validityRangeInstants(
+            from,
+            until,
+            editing?.validFrom,
+            editing?.validUntil,
+          );
           mutation.mutate({
             ...requestFor(conversationId, editing ? 'correct' : 'remember'),
             itemId: editing?.id ?? null,
             text,
             scope,
             kind,
-            validFrom: validFromInstant(from, editing?.validFrom),
-            validUntil: validUntilInstant(until, editing?.validUntil),
+            ...dates,
           });
         }}
       >
@@ -146,6 +153,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-from">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid from</span>
             <DatePicker
+              ariaLabel="Valid from"
               selected={dayToDate(from)}
               onSelect={(selected) => setFrom(dateToDay(selected))}
               placeholder="Start date"
@@ -155,16 +163,26 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-until">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid until</span>
             <DatePicker
+              ariaLabel="Valid until"
               selected={dayToDate(until)}
+              minDate={dayToDate(from)}
               onSelect={(selected) => setUntil(dateToDay(selected))}
               placeholder="End date"
               className="w-full"
             />
+            {until && (
+              <p className="mt-1 text-xxs text-text-muted">Used through the end of that day.</p>
+            )}
           </div>
         </div>
+        {endsBeforeStart && (
+          <p role="alert" className="text-xs text-danger-fg">
+            Valid until must be on or after Valid from.
+          </p>
+        )}
 
         <div className="flex items-center gap-2 pt-0.5">
-          <Button size="sm" disabled={!text.trim() || mutation.isPending} type="submit">
+          <Button size="sm" disabled={!text.trim() || mutation.isPending || endsBeforeStart} type="submit">
             {editing ? 'Save correction' : 'Remember'}
           </Button>
           {editing && (

@@ -4,17 +4,17 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { CheckCircle2, RotateCcw } from 'lucide-react';
 
 import { Button } from '@/components/ui';
+import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
+import type { MemoryCatalogItemDto } from '@/lib/bindings';
+import { cn } from '@/lib/utils';
 import {
   formatMemoryAudience,
   formatMemoryKind,
   formatMemoryOrigin,
   formatShortDate,
   isPrivateScope,
-} from '@/features/memory/model/formatters';
-import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
-import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
-import type { MemoryCatalogItemDto } from '@/lib/bindings';
-import { cn } from '@/lib/utils';
+} from '@/shared/memory/formatters';
+import { SensitivityBadge } from '@/shared/memory/SensitivityBadge';
 
 const ESTIMATED_ROW_HEIGHT = 84;
 /** Rows drawn past each edge. The next page loads once the last one is drawn. */

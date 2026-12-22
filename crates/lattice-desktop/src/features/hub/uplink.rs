@@ -1,7 +1,7 @@
 //! Durable `hub.uplink` job handler and enqueue service on `JobRuntime`.
 
 use crate::features::hub::repository::spoke_store::{self, SpokeRole};
-use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
+use crate::features::hub::spoke_client::{is_same_hub, SpokeError, SpokeHttpClient};
 use async_trait::async_trait;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
@@ -29,6 +29,10 @@ const MAX_TOKEN_FILE_BYTES: u64 = 16 * 1024;
 pub struct UplinkJobPayload {
     pub document_id: String,
     pub target_vault: Option<String>,
+    /// Hub address configured when this uplink was queued, so switching to
+    /// another Hub never sends queued documents to the wrong server.
+    #[serde(default)]
+    pub hub_url: Option<String>,
 }
 
 /// Resolves a spoke bearer token without logging or leaking it.
@@ -195,6 +199,18 @@ impl JobHandler for HubUplinkJobHandler {
         };
         let hub_url = Url::parse(hub_url_raw)
             .map_err(|err| AppError::InvalidInput(format!("Invalid configured hub URL: {err}")))?;
+        if payload
+            .hub_url
+            .as_deref()
+            .is_some_and(|queued_for| !is_same_hub(queued_for, &hub_url))
+        {
+            return Ok(JobOutcome::Failed {
+                code: "hub_changed".to_owned(),
+                message:
+                    "The Hub address changed after this uplink was queued. Send the document again."
+                        .to_owned(),
+            });
+        }
 
         let Some(doc) =
             spoke_store::load_document_for_uplink(&self.database, &payload.document_id).await?
@@ -317,9 +333,11 @@ impl HubUplinkService {
         document_id: &str,
         target_vault: Option<&str>,
     ) -> Result<String> {
+        let settings = spoke_store::load_spoke_settings(&self.database).await?;
         let payload = UplinkJobPayload {
             document_id: document_id.to_owned(),
             target_vault: target_vault.map(str::to_owned),
+            hub_url: settings.hub_url,
         };
         let requested = serde_json::to_value(&payload).map_err(|err| {
             AppError::InternalError(format!("Failed to encode uplink job: {err}"))

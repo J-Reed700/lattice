@@ -1,2 +1,2 @@
+export { SensitivityBadge } from '@/shared/memory/SensitivityBadge';
 export { MemoryWorkspace } from './components/MemoryWorkspace';
-export { SensitivityBadge } from './shared/SensitivityBadge';

@@ -577,4 +577,23 @@ describe('MemoryHubTab', () => {
     await queryClient.refetchQueries({ queryKey: ['hub', 'spoke'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['memory'] });
   });
+
+  it('clears a typed bearer token and hides the saved-token badge when the Hub URL changes', async () => {
+    renderHubTab({
+      hubGetSpokeStatus: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { ...spokeStatus, hubUrl: 'https://hub-a.example', hasCredential: true },
+      }),
+    });
+    const urlInput = await screen.findByLabelText('Hub URL');
+    const tokenInput = screen.getByLabelText('Spoke bearer token');
+    expect(screen.getByText('Token saved')).toBeInTheDocument();
+
+    fireEvent.change(tokenInput, { target: { value: 'hub-a-secret' } });
+    expect(tokenInput).toHaveValue('hub-a-secret');
+
+    fireEvent.change(urlInput, { target: { value: 'https://hub-b.example' } });
+    expect(tokenInput).toHaveValue('');
+    expect(screen.queryByText('Token saved')).not.toBeInTheDocument();
+  });
 });

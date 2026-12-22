@@ -35,14 +35,14 @@ import {
   useHubControlMutations,
   useHubVaultsQuery,
 } from '@/features/hub/api/queries';
+import type { HubClientDto, HubClientTokenResultDto, HubGrantDto } from '@/lib/bindings';
+import { cn } from '@/lib/utils';
 import {
   formatBlockReason,
   formatShortDate,
   normalizeSensitivity,
   SENSITIVITY_META,
-} from '@/features/memory/model/formatters';
-import type { HubClientDto, HubClientTokenResultDto, HubGrantDto } from '@/lib/bindings';
-import { cn } from '@/lib/utils';
+} from '@/shared/memory/formatters';
 import { toast } from '@/stores/toastStore';
 
 import { ClientTokenRevealDialog } from './ClientTokenRevealDialog';

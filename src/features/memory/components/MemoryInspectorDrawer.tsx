@@ -25,6 +25,8 @@ import {
   useMemoryMutations,
 } from '@/features/memory/api/queries';
 import { useCoveringPanel } from '@/features/memory/hooks/useCoveringPanel';
+import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
+import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
 import {
   formatBlockReason,
   formatClientAccess,
@@ -33,10 +35,8 @@ import {
   formatRevisionStatus,
   formatShortDate,
   isPrivateScope,
-} from '@/features/memory/model/formatters';
-import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
-import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
-import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
+} from '@/shared/memory/formatters';
+import { SensitivityBadge } from '@/shared/memory/SensitivityBadge';
 import { toast } from '@/stores/toastStore';
 
 interface MemoryInspectorDrawerProps {

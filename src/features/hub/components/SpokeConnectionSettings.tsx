@@ -24,6 +24,16 @@ export const asForwarding = (value: string): Forwarding =>
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+function hubOrigin(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+}
+
 /** This installation's connection to another machine's Memory Hub. */
 export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto }) {
   const { saveSpokeConfig, testConnection } = useHubControlMutations();
@@ -33,6 +43,11 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
   const [tokenInput, setTokenInput] = useState('');
   const hubUrl = draft.hubUrl ?? spoke.hubUrl ?? '';
   const forwarding = draft.forwarding ?? asForwarding(spoke.memoryForwarding);
+  const savedOrigin = hubOrigin(spoke.hubUrl);
+  const draftOrigin = hubOrigin(hubUrl);
+  const savedMatchesDraft = Boolean(
+    spoke.hasCredential && savedOrigin !== null && savedOrigin === draftOrigin,
+  );
 
   const handleSave = async () => {
     try {
@@ -82,7 +97,11 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
             <Input
               id="spoke-hub-url"
               value={hubUrl}
-              onChange={(e) => setDraft((prev) => ({ ...prev, hubUrl: e.target.value }))}
+              onChange={(e) => {
+                setDraft((prev) => ({ ...prev, hubUrl: e.target.value }));
+                // Never carry a typed bearer token across a Hub address change.
+                setTokenInput('');
+              }}
               placeholder="https://hub.example.com"
               className="h-8 font-mono text-xs"
             />
@@ -92,7 +111,7 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
               <label htmlFor="spoke-hub-token" className="text-xs font-medium text-text-secondary">
                 Spoke bearer token
               </label>
-              {spoke.hasCredential && (
+              {savedMatchesDraft && (
                 <span className="inline-flex items-center gap-1 text-xxs text-[hsl(var(--success-fg))]">
                   <CheckCircle2 className="h-3 w-3" />
                   Token saved
@@ -105,7 +124,13 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
               autoComplete="off"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={spoke.hasCredential ? '•••••••• (leave blank to keep current)' : 'Paste spoke token'}
+              placeholder={
+                savedMatchesDraft
+                  ? '•••••••• (leave blank to keep current)'
+                  : spoke.hasCredential && hubUrl.trim()
+                    ? 'Paste token for this Hub'
+                    : 'Paste spoke token'
+              }
               className="h-8 font-mono text-xs"
             />
           </div>

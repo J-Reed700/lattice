@@ -237,6 +237,26 @@ describe('MemoryWorkspace', () => {
     expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
   });
 
+  it('does not resurrect hidden selections when a search filter is cleared', async () => {
+    renderWorkspace({
+      memoryListCatalog: catalogOf([memory({ id: 'tea', label: 'Likes tea' }), memory({ id: 'cats', label: 'Has two cats' })]),
+    });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select memory Likes tea' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select memory Has two cats' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    const search = screen.getByLabelText('Search memories');
+    fireEvent.change(search, { target: { value: 'tea' } });
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select memory Likes tea' }));
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '' } });
+    expect(await screen.findByText('Has two cats')).toBeInTheDocument();
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
+  });
+
   it('searches once typing pauses, not on every key', async () => {
     const memoryListCatalog = catalogOf([memory({ id: 'tea', label: 'Likes tea' })]);
     renderWorkspace({ memoryListCatalog });

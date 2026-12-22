@@ -40,6 +40,8 @@ const PULLED_CONTENT_KEYS = [
   ['memory'],
   ['hubProposals'],
   ['hub', 'vaults'],
+  ['hub', 'memoryAccess'],
+  ['hub', 'documentProvenance'],
   ['conversationKnowledge'],
   ['conversationMemory'],
   ['library-documents'],

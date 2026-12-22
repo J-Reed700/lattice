@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { invalidateAllMemoryQueries } from '@/features/memory/api/queries';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { KnowledgeRequestDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { invalidateAllMemoryQueries } from '@/shared/memory/invalidation';
 
 const listRequest = (conversationId: string, offset: number): KnowledgeRequestDto => ({
   conversationId, action: 'list', itemId: null, text: null, scope: null, kind: null,

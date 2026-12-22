@@ -3,9 +3,9 @@ import { type ReactNode, useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useApi } from '@/contexts/ApiContext';
 import { useHubControlMutations } from '@/features/hub/api/queries';
-import { normalizeSensitivity, SENSITIVITY_META } from '@/features/memory/model/formatters';
-import type { SensitivityLevel } from '@/features/memory/model/formatters';
 import type { HubSensitivityImpactDto } from '@/lib/bindings';
+import { normalizeSensitivity, SENSITIVITY_META } from '@/shared/memory/formatters';
+import type { SensitivityLevel } from '@/shared/memory/formatters';
 import { toast } from '@/stores/toastStore';
 
 interface SpaceRef {

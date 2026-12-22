@@ -3,7 +3,7 @@
 
 use crate::features::hub::repository::spoke_store::{self, MemoryForwarding, SpokeRole};
 use crate::features::hub::scope::parse_timestamp;
-use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
+use crate::features::hub::spoke_client::{is_same_hub, SpokeError, SpokeHttpClient};
 use crate::features::hub::uplink::SpokeTokenProvider;
 use async_trait::async_trait;
 use lattice_core::domain::conversation::memory::{effective_shareable_scope, ShareableMemoryScope};
@@ -60,6 +60,10 @@ pub struct MemoryForwardJobPayload {
     /// idempotent while repeated `Verify`/`Forget` edits queue fresh hub proposals.
     #[serde(default)]
     pub revision_nonce: Option<String>,
+    /// Hub address configured when this forward was queued, so switching to
+    /// another Hub never leaks queued memories or revisions to the wrong server.
+    #[serde(default)]
+    pub hub_url: Option<String>,
 }
 
 /// Durable job handler forwarding spoke memories to the hub's `remember` and
@@ -434,6 +438,16 @@ impl JobHandler for HubMemoryForwardJobHandler {
         };
         let hub_url = Url::parse(hub_url_raw)
             .map_err(|err| AppError::InvalidInput(format!("Invalid configured hub URL: {err}")))?;
+        if payload
+            .hub_url
+            .as_deref()
+            .is_some_and(|queued_for| !is_same_hub(queued_for, &hub_url))
+        {
+            return Ok(JobOutcome::Failed {
+                code: "hub_changed".to_owned(),
+                message: "The Hub address changed after this memory forward was queued.".to_owned(),
+            });
+        }
         let token = self
             .tokens
             .resolve(settings.credential_ref.as_deref())
@@ -618,6 +632,7 @@ impl HubMemoryForwardingService {
                 revision,
             },
             revision_nonce: Some(nonce.clone()),
+            hub_url: None,
         };
         let payload_hash = hex::encode(Sha256::digest(
             serde_json::to_string(&payload)
@@ -632,7 +647,7 @@ impl HubMemoryForwardingService {
         let operation_id = format!(
             "hub.memory_revise_pending:{target_local_memory_id}:{action_tag}:{nonce}:{short_hash}"
         );
-        self.submit_payload(memory_item_id, &operation_id, &payload)
+        self.submit_payload(memory_item_id, &operation_id, payload)
             .await
     }
 
@@ -642,9 +657,10 @@ impl HubMemoryForwardingService {
             memory_item_id: memory_item_id.to_owned(),
             action: MemoryForwardAction::Remember,
             revision_nonce: None,
+            hub_url: None,
         };
         let operation_id = format!("hub.memory_forward:{memory_item_id}");
-        self.submit_payload(memory_item_id, &operation_id, &payload)
+        self.submit_payload(memory_item_id, &operation_id, payload)
             .await
     }
 
@@ -667,6 +683,7 @@ impl HubMemoryForwardingService {
                 revision,
             },
             revision_nonce: Some(nonce.clone()),
+            hub_url: None,
         };
         let payload_hash = hex::encode(Sha256::digest(
             serde_json::to_string(&payload)
@@ -678,7 +695,7 @@ impl HubMemoryForwardingService {
         let short_hash = payload_hash.get(..16).unwrap_or(payload_hash.as_str());
         let operation_id =
             format!("hub.memory_revise:{memory_item_id}:{action_tag}:{nonce}:{short_hash}");
-        self.submit_payload(memory_item_id, &operation_id, &payload)
+        self.submit_payload(memory_item_id, &operation_id, payload)
             .await
     }
 
@@ -693,9 +710,14 @@ impl HubMemoryForwardingService {
         &self,
         subject_id: &str,
         operation_id: &str,
-        payload: &MemoryForwardJobPayload,
+        mut payload: MemoryForwardJobPayload,
     ) -> Result<String> {
-        let requested = serde_json::to_value(payload).map_err(|err| {
+        if payload.hub_url.is_none() {
+            payload.hub_url = spoke_store::load_spoke_settings(&self.database)
+                .await?
+                .hub_url;
+        }
+        let requested = serde_json::to_value(&payload).map_err(|err| {
             AppError::InternalError(format!("Failed to encode memory forward job: {err}"))
         })?;
         let payload_hash = hex::encode(Sha256::digest(requested.to_string().as_bytes()));

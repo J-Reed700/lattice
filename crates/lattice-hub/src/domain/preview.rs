@@ -257,6 +257,9 @@ impl Policy {
         grant: &Grant,
         default_sensitivity: Sensitivity,
     ) -> Result<(), AccessBlockReason> {
+        if !reads_documents(grant) {
+            return Err(AccessBlockReason::MissingCapability);
+        }
         evaluate_vault_read(grant, None, default_sensitivity)
     }
 

@@ -12,13 +12,13 @@ import {
 } from 'lucide-react';
 
 import { SidebarHeader } from '@/components/ui';
-import { normalizeSensitivity } from '@/features/memory/model/formatters';
 import type {
   HubHostStatusDto,
   HubSpokeStatusDto,
   MemorySummaryCountsDto,
 } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { normalizeSensitivity } from '@/shared/memory/formatters';
 
 export type MemorySidebarView =
   | { kind: 'active' }

@@ -6,6 +6,7 @@ use crate::features::hub::dto::{
     HubConnectionTestResultDto, HubHostStatusDto, HubPullSyncStatusDto,
     HubSaveHostConfigRequestDto, HubSaveSpokeConfigRequestDto, HubSpokeStatusDto,
 };
+use crate::features::hub::memory_forwarding::HUB_MEMORY_FORWARD_JOB_KIND;
 use crate::features::hub::pull_sync::{PullSyncJobPayload, HUB_PULL_SYNC_JOB_KIND};
 use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
 use crate::features::hub::repository::pull_sync_store;
@@ -15,7 +16,7 @@ use crate::features::hub::repository::spoke_store::{
 use crate::features::hub::runtime_host::{HubHostController, HubHostRuntimeState, UI_DRAIN};
 use crate::features::hub::spoke_client::{is_same_hub, SpokeError, SpokeHttpClient};
 use crate::features::hub::spoke_token;
-use crate::features::hub::uplink::{HubUplinkService, SpokeTokenProvider};
+use crate::features::hub::uplink::{HubUplinkService, SpokeTokenProvider, HUB_UPLINK_JOB_KIND};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus, JobStore, NewJob};
@@ -265,9 +266,15 @@ pub async fn hub_save_spoke_config_impl(
     db: &Database,
     data_dir: &Path,
     tokens: &dyn SpokeTokenProvider,
+    jobs: Option<&JobRuntime>,
     request: HubSaveSpokeConfigRequestDto,
 ) -> Result<HubSpokeStatusDto> {
-    save_connection(db, data_dir, tokens, request).await?;
+    let cancelled_jobs = save_connection(db, data_dir, tokens, request).await?;
+    if let Some(jobs) = jobs {
+        for job_id in &cancelled_jobs {
+            jobs.cancelled(job_id).await;
+        }
+    }
     if let Err(error) = spoke_token::clean_up(db, data_dir).await {
         tracing::warn!(%error, "Could not remove the token of a replaced Hub connection");
     }
@@ -275,13 +282,14 @@ pub async fn hub_save_spoke_config_impl(
 }
 
 /// Saves the connection and any new token as one change, so neither can be
-/// saved without the other.
+/// saved without the other. Also cancels any live spoke jobs atomically when
+/// leaving spoke mode or changing the target Hub.
 async fn save_connection(
     db: &Database,
     data_dir: &Path,
     tokens: &dyn SpokeTokenProvider,
     request: HubSaveSpokeConfigRequestDto,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let role = match request.role.trim() {
         "hub" => SpokeRole::Hub,
         "spoke" => SpokeRole::Spoke,
@@ -314,7 +322,7 @@ async fn save_connection(
     }
     let mut tx = db.begin_write().await?;
     let existing = spoke_store::load_spoke_settings_in(tx.reading()).await?;
-    let (hub_url, allow_insecure_http) = match request
+    let (hub_url, allow_insecure_http, same_hub) = match request
         .hub_url
         .as_deref()
         .map(str::trim)
@@ -323,12 +331,12 @@ async fn save_connection(
         Some(raw) => {
             let parsed = Url::parse(raw)
                 .map_err(|e| AppError::InvalidInput(format!("Invalid hub URL '{raw}': {e}")))?;
+            let same_hub = existing
+                .hub_url
+                .as_deref()
+                .is_some_and(|saved| is_same_hub(saved, &parsed));
             // The opt-in to plain `http://` belongs to one Hub too.
-            let allow_insecure_http = existing.allow_insecure_http
-                && existing
-                    .hub_url
-                    .as_deref()
-                    .is_some_and(|saved| is_same_hub(saved, &parsed));
+            let allow_insecure_http = existing.allow_insecure_http && same_hub;
             SpokeHttpClient::validate_hub_url(&parsed, allow_insecure_http)
                 .map_err(|e| AppError::InvalidInput(e.to_string()))?;
             if new_token.is_none() {
@@ -337,26 +345,50 @@ async fn save_connection(
             (
                 Some(raw.trim_end_matches('/').to_owned()),
                 allow_insecure_http,
+                same_hub,
             )
         }
-        None => (None, false),
+        None => (None, false, false),
     };
 
     let written = new_token
         .map(|token| spoke_token::write_new(data_dir, token))
         .transpose()?;
+    let target_changed =
+        role != SpokeRole::Spoke || hub_url.is_none() || (existing.hub_url.is_some() && !same_hub);
     let settings = SpokeSettings {
         role,
         hub_url,
+        // Never keep a prior Hub's credential file when clearing the URL or
+        // switching to a different Hub.
         credential_ref: match &written {
             Some(path) => Some(path.display().to_string()),
-            None => existing.credential_ref,
+            None if same_hub => existing.credential_ref,
+            None => None,
         },
         memory_forwarding,
         allow_insecure_http,
     };
     let saved = match spoke_store::save_spoke_settings_in(&mut tx, &settings).await {
-        Ok(()) => tx.commit().await.map_err(AppError::from),
+        Ok(()) => {
+            let cancelled = if target_changed {
+                spoke_store::cancel_live_spoke_jobs_in(
+                    &mut tx,
+                    &[
+                        HUB_UPLINK_JOB_KIND,
+                        HUB_MEMORY_FORWARD_JOB_KIND,
+                        HUB_PULL_SYNC_JOB_KIND,
+                    ],
+                )
+                .await
+            } else {
+                Ok(Vec::new())
+            };
+            match cancelled {
+                Ok(ids) => tx.commit().await.map(|()| ids).map_err(AppError::from),
+                Err(error) => Err(error),
+            }
+        }
         Err(error) => Err(error),
     };
     if let (Err(_), Some(path)) = (&saved, &written) {

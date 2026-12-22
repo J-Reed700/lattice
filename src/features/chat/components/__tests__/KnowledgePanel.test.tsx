@@ -69,8 +69,11 @@ describe('saved knowledge controls', () => {
     try {
       setup();
       fireEvent.change(screen.getByLabelText('Memory text'), { target: { value: 'Parking permit' } });
-      for (const field of ['knowledge-valid-from', 'knowledge-valid-until']) {
-        fireEvent.click(within(screen.getByTestId(field)).getByRole('button', { name: 'Choose date' }));
+      for (const [field, label] of [
+        ['knowledge-valid-from', 'Valid from'],
+        ['knowledge-valid-until', 'Valid until'],
+      ] as const) {
+        fireEvent.click(within(screen.getByTestId(field)).getByRole('button', { name: label }));
         fireEvent.click(screen.getByRole('button', { name: 'Today' }));
       }
       fireEvent.click(screen.getByRole('button', { name: 'Remember' }));

@@ -3,8 +3,8 @@ import { useCallback, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
-import { invalidateAllMemoryQueries } from '@/features/memory/api/queries';
 import type { HubProposalDecisionDto, HubProposalPageDto } from '@/lib/bindings';
+import { invalidateAllMemoryQueries } from '@/shared/memory/invalidation';
 
 export type HubProposalAction = 'accept' | 'reject';
 

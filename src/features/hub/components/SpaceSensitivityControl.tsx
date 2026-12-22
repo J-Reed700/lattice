@@ -11,8 +11,8 @@ import {
   SENSITIVITY_LEVELS,
   SENSITIVITY_META,
   type SensitivityLevel,
-} from '@/features/memory/model/formatters';
-import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
+} from '@/shared/memory/formatters';
+import { SensitivityBadge } from '@/shared/memory/SensitivityBadge';
 
 interface SpaceSensitivityControlProps {
   spaceId: string;

@@ -1,6 +1,6 @@
-import { memoryStatusLabels } from '@/features/memory/model/formatters';
 import type { MemoryCatalogItemDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { memoryStatusLabels } from '@/shared/memory/formatters';
 
 const TONE_CLASS = {
   Replaced: 'bg-[hsl(var(--text-primary)/0.06)] text-text-tertiary',

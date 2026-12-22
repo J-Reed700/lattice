@@ -4,7 +4,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type QueryClient,
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
@@ -15,30 +14,21 @@ import type {
   MemoryCommandRequestDto,
   MemoryCreateRequestDto,
 } from '@/lib/bindings';
+import {
+  invalidateAllMemoryQueries,
+  MEMORY_ROOT_QUERY_KEY,
+} from '@/shared/memory/invalidation';
+
+export { invalidateAllMemoryQueries };
 
 export const memoryKeys = {
-  all: ['memory'] as const,
+  all: MEMORY_ROOT_QUERY_KEY,
   catalog: (filter: Omit<MemoryCatalogRequestDto, 'cursor'>) =>
     ['memory', 'catalog', filter] as const,
   counts: () => ['memory', 'counts'] as const,
   detail: (memoryId: string | null) => ['memory', 'detail', memoryId] as const,
   command: () => ['memory', 'command'] as const,
 };
-
-/**
- * Invalidates every view of a memory: the Memory page, the in-chat drawers, and
- * who outside Lattice can read it.
- */
-export async function invalidateAllMemoryQueries(queryClient: QueryClient): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: memoryKeys.all }),
-    queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
-    queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
-    queryClient.invalidateQueries({ queryKey: ['hubProposals'] }),
-    queryClient.invalidateQueries({ queryKey: ['hub', 'vaults'] }),
-    queryClient.invalidateQueries({ queryKey: ['hub', 'memoryAccess'] }),
-  ]);
-}
 
 export function useMemoryCatalogInfiniteQuery(
   filter: Omit<MemoryCatalogRequestDto, 'cursor'>,

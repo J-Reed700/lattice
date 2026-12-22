@@ -4,7 +4,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { Button } from '@/components/ui';
 import { useHubProposalDecisions, useHubProposalsQuery } from '@/features/chat/hooks/useHubProposals';
 import { useHubControlMutations } from '@/features/hub/api/queries';
-import { formatMemoryKind, formatShortDate } from '@/features/memory/model/formatters';
+import { formatMemoryKind, formatShortDate } from '@/shared/memory/formatters';
 import { toast } from '@/stores/toastStore';
 
 const proposalCount = (count: number) => `${count} proposal${count === 1 ? '' : 's'}`;

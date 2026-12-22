@@ -18,8 +18,8 @@ import {
   useHubControlMutations,
   useHubStagingStatusQuery,
 } from '@/features/hub/api/queries';
-import { formatByteSize } from '@/features/memory/model/formatters';
 import { cn } from '@/lib/utils';
+import { formatByteSize } from '@/shared/memory/formatters';
 import { toast } from '@/stores/toastStore';
 
 /** Every operation the Hub records, as named in both the filter and the table. */
@@ -283,12 +283,23 @@ export function AuditActivitySection() {
         <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-text-secondary [&::-webkit-details-marker]:hidden">
           <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
           Staged blob uploads
-          {stagingQuery.data
-            ? ` (${stagingQuery.data.blobCount} files · ${formatByteSize(stagingQuery.data.totalBytes)})`
-            : stagingQuery.error
-              ? ' (could not check)'
+          {stagingQuery.error
+            ? ' (could not check)'
+            : stagingQuery.data
+              ? ` (${stagingQuery.data.blobCount} files · ${formatByteSize(stagingQuery.data.totalBytes)})`
               : ''}
         </summary>
+        {stagingQuery.error && (
+          <div
+            role="alert"
+            className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-danger-fg/30 bg-danger/10 px-3 py-2 text-xs text-danger-fg"
+          >
+            <span>Could not check staged uploads: {stagingQuery.error.message}</span>
+            <Button size="sm" variant="outline" onClick={() => void stagingQuery.refetch()}>
+              Retry
+            </Button>
+          </div>
+        )}
         <div className="mt-3 flex items-center justify-between gap-3 border-t border-border-subtle pt-3 text-xs text-text-muted">
           <p>
             Unclaimed uploads older than 24 hours are swept automatically when the Hub runs.

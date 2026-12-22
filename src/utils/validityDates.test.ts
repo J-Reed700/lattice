@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { dateToDay, dayToDate, localDayOf, validFromInstant, validUntilInstant } from './validityDates';
+import {
+  dateToDay,
+  dayToDate,
+  localDayOf,
+  validFromInstant,
+  validityRangeInstants,
+  validUntilInstant,
+} from './validityDates';
 
 // Every expectation reads local `Date` parts, so these hold in any time zone.
 const localParts = (iso: string | null) => {
@@ -61,5 +68,15 @@ describe('validity dates', () => {
     expect(dateToDay(new Date(Number.NaN))).toBe('');
     expect(localDayOf(null)).toBe('');
     expect(localDayOf('not a date')).toBe('');
+  });
+
+  it('normalizes a same-day edit when a preserved boundary instant would collide', () => {
+    const midnight = validFromInstant('2026-10-20') as string;
+    const range = validityRangeInstants('2026-10-20', '2026-10-20', null, midnight);
+    expect(localParts(range.validFrom)).toEqual([2026, 10, 20, 0, 0, 0, 0]);
+    expect(localParts(range.validUntil)).toEqual([2026, 10, 20, 23, 59, 59, 999]);
+    expect(new Date(range.validUntil as string).getTime()).toBeGreaterThan(
+      new Date(range.validFrom as string).getTime(),
+    );
   });
 });

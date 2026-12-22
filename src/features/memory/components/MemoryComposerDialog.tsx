@@ -15,20 +15,19 @@ import {
 } from '@/components/ui';
 import { DatePicker } from '@/components/ui/DatePicker';
 import { useMemoryMutations } from '@/features/memory/api/queries';
+import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
 import {
   normalizeSensitivity,
   SENSITIVITY_META,
   WRITABLE_MEMORY_KINDS,
-} from '@/features/memory/model/formatters';
-import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
-import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
+} from '@/shared/memory/formatters';
+import { SensitivityBadge } from '@/shared/memory/SensitivityBadge';
 import { toast } from '@/stores/toastStore';
 import {
   dateToDay,
   dayToDate,
   localDayOf,
-  validFromInstant,
-  validUntilInstant,
+  validityRangeInstants,
 } from '@/utils/validityDates';
 
 interface MemoryComposerFormProps {
@@ -93,10 +92,12 @@ function MemoryComposerForm({
     event.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || isPending || endsBeforeStart) return;
-    const dates = {
-      validFrom: validFromInstant(validFrom, editingItem?.validFrom),
-      validUntil: validUntilInstant(validUntil, editingItem?.validUntil),
-    };
+    const dates = validityRangeInstants(
+      validFrom,
+      validUntil,
+      editingItem?.validFrom,
+      editingItem?.validUntil,
+    );
 
     try {
       const saved = editingItem

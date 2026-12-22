@@ -390,6 +390,7 @@ async fn audit_keyset_pagination_jsonl_export_and_spoke_token_file_security() {
         &db,
         tmp.path(),
         &SavedTokens,
+        None,
         HubSaveSpokeConfigRequestDto {
             role: "spoke".into(),
             hub_url: Some("https://hub.example.com".into()),
@@ -433,6 +434,7 @@ async fn a_saved_token_is_never_sent_to_another_hub() {
             &db,
             tmp.path(),
             &SavedTokens,
+            None,
             spoke_config(url, token),
         )
     };
@@ -475,13 +477,20 @@ async fn a_saved_token_is_never_sent_to_another_hub() {
         Some("https://hub.example.com/lattice")
     );
 
-    // Clearing the address does not free the token for the next one.
-    save(None, None).await.unwrap();
-    assert!(save(Some("https://other.example.com"), None).await.is_err());
+    // Clearing the address deletes the saved token immediately so it can never
+    // be inherited by a different Hub (even after switching via LATTICE_HUB_TOKEN).
+    let cleared = save(None, None).await.unwrap();
+    assert!(!cleared.has_credential);
+    assert!(
+        token_files(tmp.path()).is_empty(),
+        "the first token is gone"
+    );
+    let no_token_other = save(Some("https://other.example.com"), None).await.unwrap();
+    assert!(!no_token_other.has_credential);
     save(Some("https://other.example.com"), Some("second-token"))
         .await
         .unwrap();
-    assert_eq!(token_files(tmp.path()).len(), 1, "the first token is gone");
+    assert_eq!(token_files(tmp.path()).len(), 1);
 }
 
 #[tokio::test]
@@ -493,11 +502,21 @@ async fn a_token_from_the_environment_is_never_sent_to_another_hub() {
             &db,
             tmp.path(),
             &EnvironmentToken,
+            None,
             spoke_config(url, token),
         )
     };
-    // With no Hub saved yet, the environment names the token for the first one.
-    save(Some("https://hub.example.com"), None).await.unwrap();
+    // Save Hub A with a file-backed token first (without env override).
+    host_spoke::hub_save_spoke_config_impl(
+        &db,
+        tmp.path(),
+        &SavedTokens,
+        None,
+        spoke_config(Some("https://hub.example.com"), Some("hub-a-token")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(token_files(tmp.path()).len(), 1);
 
     let other = "https://other.example.com";
     assert!(save(Some(other), None).await.is_err());
@@ -511,11 +530,18 @@ async fn a_token_from_the_environment_is_never_sent_to_another_hub() {
     .is_err());
     // A typed token would be saved and then never used.
     assert!(save(Some(other), Some("typed")).await.is_err());
-    assert!(token_files(tmp.path()).is_empty());
+    assert_eq!(token_files(tmp.path()).len(), 1);
 
-    // Clearing the address first says the token is meant for the next Hub.
+    // Clearing the address first deletes Hub A's token file so saving Hub B
+    // under LATTICE_HUB_TOKEN never pairs Hub B with Hub A's credential_ref.
     save(None, None).await.unwrap();
+    assert!(token_files(tmp.path()).is_empty());
     save(Some(other), None).await.unwrap();
+    let after_env_unset = host_spoke::hub_get_spoke_status_impl(&db, &SavedTokens)
+        .await
+        .unwrap();
+    assert!(!after_env_unset.has_credential);
+    assert!(token_files(tmp.path()).is_empty());
 }
 
 #[tokio::test]
@@ -527,6 +553,7 @@ async fn a_connection_that_cannot_be_saved_keeps_the_token_that_works() {
             &db,
             tmp.path(),
             &SavedTokens,
+            None,
             spoke_config(Some("https://hub.example.com"), Some(token)),
         )
     };
@@ -570,6 +597,7 @@ async fn a_sync_shows_as_running_only_while_something_is_running_it() {
         &db,
         tmp.path(),
         &SavedTokens,
+        Some(jobs.as_ref()),
         spoke_config(Some("https://hub.example.com"), Some("token")),
     )
     .await
@@ -583,10 +611,42 @@ async fn a_sync_shows_as_running_only_while_something_is_running_it() {
     assert_eq!(abandoned.state, "failed");
     assert!(abandoned.last_error.is_some());
 
-    host_spoke::hub_start_pull_sync_impl(&db, jobs, false)
+    let sync_job_id = host_spoke::hub_start_pull_sync_impl(&db, Arc::clone(&jobs), false)
         .await
         .unwrap();
     assert_eq!(state().await.state, "running");
+
+    // Switching to another Hub cancels pending spoke jobs so nothing queued for
+    // Hub A is ever sent to Hub B.
+    let uplink_job_id =
+        crate::features::hub::uplink::HubUplinkService::new(db.clone(), Arc::clone(&jobs))
+            .enqueue_document("doc_1", None)
+            .await
+            .unwrap();
+    let forward_job_id = crate::features::hub::memory_forwarding::HubMemoryForwardingService::new(
+        db.clone(),
+        Arc::clone(&jobs),
+    )
+    .enqueue("mem_1")
+    .await
+    .unwrap();
+    host_spoke::hub_save_spoke_config_impl(
+        &db,
+        tmp.path(),
+        &SavedTokens,
+        Some(jobs.as_ref()),
+        spoke_config(Some("https://other.example.com"), Some("other-token")),
+    )
+    .await
+    .unwrap();
+    for id in [&sync_job_id, &uplink_job_id, &forward_job_id] {
+        let rec = jobs.store().get(id).await.unwrap();
+        assert_eq!(
+            rec.status,
+            lattice_core::shared::runtime::jobs::JobStatus::Cancelled,
+            "job {id} should be cancelled when switching Hub URLs"
+        );
+    }
 }
 
 fn test_handle(db: &Database, data_dir: &Path, router: axum::Router) -> HubHandle {
@@ -694,6 +754,7 @@ async fn a_token_is_not_sent_over_plain_http_to_another_machine() {
         &db,
         tmp.path(),
         &SavedTokens,
+        None,
         spoke_config(Some("http://192.0.2.10:7420"), Some("token")),
     )
     .await;
@@ -702,6 +763,7 @@ async fn a_token_is_not_sent_over_plain_http_to_another_machine() {
         &db,
         tmp.path(),
         &SavedTokens,
+        None,
         spoke_config(Some("http://127.0.0.1:7420"), Some("token")),
     )
     .await
