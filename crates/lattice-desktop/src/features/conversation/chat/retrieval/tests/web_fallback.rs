@@ -26,6 +26,16 @@ const QUESTION: &str = "Which HTTP failures may the client retry?";
 
 /// The records retrieval reads: one handbook in the General space.
 async fn handbook_records() -> Arc<dyn ChatRecords> {
+    records(
+        "INSERT INTO documents VALUES ('handbook', 'Handbook.md', '/vault/Handbook.md', NULL, NULL);
+         INSERT INTO text_chunks (id, document_id, content, chunk_index, section, page_number)
+             VALUES ('handbook-0', 'handbook', 'Engineering handbook', 0, NULL, NULL);",
+    )
+    .await
+}
+
+/// The chat's records, with `documents` added to a library that starts empty.
+async fn records(documents: &'static str) -> Arc<dyn ChatRecords> {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect(":memory:")
@@ -38,14 +48,12 @@ async fn handbook_records() -> Arc<dyn ChatRecords> {
          CREATE TABLE text_chunks (id TEXT, document_id TEXT, content TEXT, chunk_index INTEGER,
              section TEXT, page_number INTEGER, from_ocr BOOLEAN NOT NULL DEFAULT 0);
          CREATE TABLE document_space_memberships (document_id TEXT, space_id TEXT);
-         INSERT INTO conversations VALUES ('fallback-chat', 'space_general');
-         INSERT INTO documents VALUES ('handbook', 'Handbook.md', '/vault/Handbook.md', NULL, NULL);
-         INSERT INTO text_chunks (id, document_id, content, chunk_index, section, page_number)
-             VALUES ('handbook-0', 'handbook', 'Engineering handbook', 0, NULL, NULL);",
+         INSERT INTO conversations VALUES ('fallback-chat', 'space_general');",
     )
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(documents).execute(&pool).await.unwrap();
     Arc::new(ConversationRepository::new(Database::new(pool)))
 }
 
@@ -239,6 +247,23 @@ async fn run_turn(
     turn: &str,
     standalone_question: Option<&str>,
 ) -> Ran {
+    run_over(
+        handbook_records().await,
+        passages,
+        flags,
+        turn,
+        standalone_question,
+    )
+    .await
+}
+
+async fn run_over(
+    records: Arc<dyn ChatRecords>,
+    passages: Vec<SearchResultDto>,
+    flags: SearchFlags,
+    turn: &str,
+    standalone_question: Option<&str>,
+) -> Ran {
     let web = Arc::new(RecordingWeb::default());
     let library = Arc::new(FixedLibrary {
         passages,
@@ -247,7 +272,7 @@ async fn run_turn(
     let runtime = FakeRuntime {
         tools: Some(web.clone()),
         vault: Some(TestVault {
-            records: handbook_records().await,
+            records,
             search: library.clone(),
         }),
         ..FakeRuntime::default()
@@ -384,6 +409,28 @@ async fn an_intent_web_search_runs_after_an_empty_vault() {
     assert_eq!(
         ran.web_step().map(|step| step.label.as_str()),
         Some(WebSearchReason::VaultEmpty.step_label())
+    );
+}
+
+/// With no documents to search, the web step must not claim they were searched
+/// and had nothing.
+#[tokio::test]
+async fn an_intent_web_search_over_a_library_without_documents_says_it_was_not_searched() {
+    let ran = run_over(
+        records("").await,
+        Vec::new(),
+        intent_wants_the_web(),
+        "fallback-no-documents",
+        None,
+    )
+    .await;
+
+    assert!(ran.library_queries.is_empty());
+    assert!(ran.position(TurnStepKind::SearchDocuments).is_none());
+    assert_eq!(ran.web_queries.len(), 1);
+    assert_eq!(
+        ran.web_step().map(|step| step.label.as_str()),
+        Some("Searching the web, since your documents could not be searched")
     );
 }
 

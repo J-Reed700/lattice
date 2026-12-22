@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "waitingOn": "cheerio@1.2.0",
+    "reason": "The fix is only in domutils 4.1.0, which cheerio 1.2.0 cannot use: the css-select 5 it needs calls functions domutils 4 removed, so every selector throws. Only webdriverio, the desktop test driver, pulls cheerio in; nothing in the app does.",
+    "added": "2026-12-22"
+  },
+  {
+    "id": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "waitingOn": "cheerio@1.2.0",
+    "reason": "Fixed in the same domutils 4.1.0, so it waits on cheerio as GHSA-42h4-gpjh-8xhf does. It needs an untrusted RSS or Atom feed, which the desktop test driver never parses.",
+    "added": "2026-12-22"
+  }
+]

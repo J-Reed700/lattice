@@ -27,7 +27,7 @@ impl LearningBuiltinRuntime {
     /// exercises keep their outputs and cannot silently rerun on a new guest.
     pub fn version(self) -> &'static str {
         match self {
-            Self::Javascript => "quickjs-rquickjs-0.14.0-v1",
+            Self::Javascript => "quickjs-rquickjs-0.15.0-v1",
             Self::Python => "cpython-3.14.8-wasi-v1",
         }
     }
