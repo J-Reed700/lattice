@@ -508,7 +508,7 @@ mod tests {
             .expect("in-memory sqlite");
 
         for statement in [
-            "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, model_choice TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, model_choice TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, is_system_ledger INTEGER NOT NULL DEFAULT 0)",
             "CREATE TABLE conversation_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'completed', metadata TEXT)",
             "CREATE TABLE daily_notes_workspace (id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
             "CREATE TABLE chat_images (id TEXT PRIMARY KEY, message_id TEXT, ref TEXT NOT NULL, ext TEXT NOT NULL, source_url TEXT, source_title TEXT, license TEXT, original_name TEXT)",

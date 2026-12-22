@@ -204,6 +204,7 @@ pub async fn hub_get_spoke_status_impl(db: &Database) -> Result<HubSpokeStatusDt
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        // repository-barrier-allow: the token is a file outside the database, and this reports whether it is there.
         .is_some_and(|p| Path::new(p).is_file());
 
     Ok(HubSpokeStatusDto {
