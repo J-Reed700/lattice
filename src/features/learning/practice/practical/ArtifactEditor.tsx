@@ -67,7 +67,20 @@ export function ArtifactEditor({
           </h3>
         </div>
 
-        <div className="space-y-1">
+        {/* What is saved and why it cannot run read up to the button they are about. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span role="status" aria-live="polite" className="text-xs text-text-muted">
+            {draft.loadState === 'loading'
+              ? 'Restoring your work…'
+              : draft.saveState === 'saving'
+                ? 'Saving…'
+                : draft.saveState === 'dirty'
+                  ? 'Unsaved changes'
+                  : draft.error
+                    ? 'Your changes need attention'
+                    : 'Saved on this device'}
+          </span>
+          {runDisabledReason && <p className="text-xs text-text-secondary">{runDisabledReason}</p>}
           <button
             type="button"
             disabled={Boolean(runDisabledReason)}
@@ -81,20 +94,7 @@ export function ArtifactEditor({
             )}
             {startingRun || runPending ? 'Starting run…' : activeRun ? 'Run in progress…' : 'Run locally'}
           </button>
-          {runDisabledReason && <p className="text-xs text-text-secondary">{runDisabledReason}</p>}
         </div>
-
-        <span role="status" aria-live="polite" className="text-xs text-text-muted">
-          {draft.loadState === 'loading'
-            ? 'Restoring your work…'
-            : draft.saveState === 'saving'
-              ? 'Saving…'
-              : draft.saveState === 'dirty'
-                ? 'Unsaved changes'
-                : draft.error
-                  ? 'Your changes need attention'
-                  : 'Saved on this device'}
-        </span>
       </div>
 
       {draft.error && (

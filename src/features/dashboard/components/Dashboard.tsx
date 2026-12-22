@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import {
+  ArrowRight,
   Bookmark,
   BookOpenCheck,
   Combine,
@@ -250,11 +251,11 @@ export const Dashboard = () => {
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-1">
                   <span className="truncate font-sans text-ui font-semibold tracking-[-0.015em] text-text-primary">{label}</span>
-                  <kbd className="hidden font-sans text-[10px] tabular-nums text-text-muted opacity-0 transition-opacity duration-fast group-hover:opacity-100 sm:inline">
+                  <kbd className="hidden font-sans text-xxs tabular-nums text-text-muted opacity-0 transition-opacity duration-fast group-hover:opacity-100 sm:inline">
                     {shortcut}
                   </kbd>
                 </span>
-                <span className="block truncate text-[11px] text-text-muted">{detail}</span>
+                <span className="block truncate text-xxs text-text-muted">{detail}</span>
               </span>
             </button>
           ))}
@@ -280,7 +281,7 @@ export const Dashboard = () => {
                   className="pressable group w-full rounded-xl border border-border-subtle bg-surface p-5 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="flex items-baseline justify-between gap-3">
-                    <div className="truncate font-sans text-[17px] font-semibold tracking-[-0.025em] text-text-primary">
+                    <div className="truncate font-sans text-lg font-semibold tracking-[-0.025em] text-text-primary">
                       {todayEntry.title || 'Untitled entry'}
                     </div>
                     <div className="shrink-0 text-xs tabular-nums text-text-muted">
@@ -292,7 +293,10 @@ export const Dashboard = () => {
                       {truncate(todayEntry.lastMessagePreview, 240)}
                     </p>
                   ) : null}
-                  <div className="mt-3 text-xs font-semibold text-accent">Continue writing →</div>
+                  <div className="mt-3 flex items-center gap-1 text-xs font-semibold text-accent">
+                    Continue writing
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-fast group-hover:translate-x-0.5" strokeWidth={1.75} aria-hidden="true" />
+                  </div>
                 </button>
               ) : (
                 <div className="rounded-xl border border-border-subtle bg-surface p-1.5 shadow-sm">
@@ -393,7 +397,7 @@ export const Dashboard = () => {
                 <div className="grid grid-cols-2 gap-x-4 gap-y-4">
                   {tiles.map((tile) => (
                     <div key={tile.label}>
-                      <div className="font-sans text-[22px] font-semibold leading-none tracking-[-0.025em] tabular-nums text-text-primary">{tile.value}</div>
+                      <div className="font-sans text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-text-primary">{tile.value}</div>
                       <div className="mt-1.5 text-xs text-text-muted">{tile.label}</div>
                     </div>
                   ))}

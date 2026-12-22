@@ -68,7 +68,7 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false, embedded 
         ) : (
           <h3
             onDoubleClick={() => setRenaming(true)}
-            className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-text-primary"
+            className="min-w-0 flex-1 truncate text-ui font-medium text-text-primary"
             title={tangent.title}
           >
             {tangent.title}
@@ -76,7 +76,7 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false, embedded 
           </h3>
         )}
         {!renaming && tangent.replies > 0 && (
-          <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{tangent.replies === 1 ? '1 answer' : `${tangent.replies} answers`}</span>
+          <span className="shrink-0 text-xxs tabular-nums text-text-muted">{tangent.replies === 1 ? '1 answer' : `${tangent.replies} answers`}</span>
         )}
         {!renaming && (
           <IconButton label="Rename tangent" onClick={() => setRenaming(true)}>

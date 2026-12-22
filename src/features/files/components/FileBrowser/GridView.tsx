@@ -11,7 +11,7 @@ import { MoreHorizontal } from 'lucide-react';
 
 import { FileBrowserSkeleton } from '@/components/Skeleton';
 import { useLibraryDocumentsQuery } from '@/features/files/hooks/useLibraryDocumentsQuery';
-import { formatDisplayPath, metaLine } from '@/features/files/model/documentMetadata';
+import { formatDisplayPath, metaLine, nameShowsType } from '@/features/files/model/documentMetadata';
 import { useFileBrowserStore } from '@/features/files/stores/fileBrowserStore';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 
@@ -212,7 +212,7 @@ const FileCard = memo(({ doc, isSelected, onClick, onDoubleClick, onContextMenu 
         <div className="flex min-w-0 items-center gap-2">
           <FileIcon file={doc} size={16} className="shrink-0" />
           {sourceLocation && (
-            <span className="truncate text-[11px] text-text-muted" title={doc.filePath}>
+            <span className="truncate text-xxs text-text-muted" title={doc.filePath}>
               {sourceLocation}
             </span>
           )}
@@ -231,7 +231,7 @@ const FileCard = memo(({ doc, isSelected, onClick, onDoubleClick, onContextMenu 
         <p className="truncate font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary" title={doc.fileName}>
           {doc.fileName}
         </p>
-        <p className="mt-0.5 truncate text-xs tabular-nums text-text-muted">{metaLine(doc)}</p>
+        <p className="mt-0.5 truncate text-xs tabular-nums text-text-muted">{metaLine(doc, { includeType: !nameShowsType(doc) })}</p>
       </div>
     </div>
   );

@@ -151,7 +151,7 @@ export const UrlImport: React.FC<UrlImportProps> = ({ onImport, onImportComplete
           <Globe className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h2 className="font-sans text-[15px] font-semibold tracking-[-0.02em] text-text-primary">Save a web page</h2>
+          <h2 className="font-sans text-md font-semibold tracking-[-0.02em] text-text-primary">Save a web page</h2>
           <p className="mt-0.5 text-sm leading-relaxed text-text-secondary">
             Save a clean offline copy for search and chat.
           </p>
@@ -202,7 +202,7 @@ export const UrlImport: React.FC<UrlImportProps> = ({ onImport, onImportComplete
           {SUPPORTED_WEB_HINTS.map((hint) => (
             <span
               key={hint}
-              className="inline-flex items-center rounded-md bg-[hsl(var(--text-primary)/0.05)] px-2 py-0.5 text-[11px] font-medium text-text-secondary"
+              className="inline-flex items-center rounded-md bg-[hsl(var(--text-primary)/0.05)] px-2 py-0.5 text-xxs font-medium text-text-secondary"
             >
               {hint}
             </span>

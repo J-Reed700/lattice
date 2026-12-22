@@ -18,7 +18,7 @@ export function StatusBadge({ status, className }: { status: ChangeStatus; class
       aria-label={statusLabel(status)}
       title={statusLabel(status)}
       className={cn(
-        'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] font-mono text-[10px] font-semibold leading-none',
+        'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] font-mono text-xxs font-semibold leading-none',
         TONES[status] ?? 'bg-surface-sunken text-text-secondary',
         className,
       )}

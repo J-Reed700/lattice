@@ -295,6 +295,18 @@ describe('CommandPalette actions', () => {
     await waitFor(() => expect(logger.error).toHaveBeenCalledWith('Palette command failed:', expect.objectContaining({ id: 'journal.capture' })));
   });
 
+  it("lists the screen's own commands first and the app-wide ones after Go to", async () => {
+    usePaletteCommandsStore.getState().register([
+      { id: 'iris.hide', label: 'Hide Iris', group: 'Vault', run: vi.fn() },
+      { id: 'chat.regenerate', label: 'Regenerate answer', group: 'Chat', run: vi.fn() },
+    ]);
+    renderPalette();
+    const labels = within(await open()).getAllByRole('option').map((option) => option.textContent ?? '');
+    const at = (label: string) => labels.findIndex((text) => text.includes(label));
+    expect(at('Regenerate answer')).toBe(0);
+    expect(at('Hide Iris')).toBeGreaterThan(at('Settings'));
+  });
+
   it('toggles with Ctrl+K and closes on Escape', async () => {
     renderPalette();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });

@@ -149,7 +149,7 @@ export function EvidenceMargin({
                         ) : null}
                         {claims ? (
                           <span
-                            className={`mt-1.5 block text-[11px] ${
+                            className={`mt-1.5 block text-xxs ${
                               claims.flagged ? 'text-[hsl(var(--warning-fg))]' : 'text-text-muted'
                             }`}
                           >

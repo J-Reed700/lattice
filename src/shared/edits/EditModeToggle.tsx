@@ -7,7 +7,12 @@ import { cn } from '@/lib/utils';
 
 import { useEditMode } from './editMode';
 
-export function EditModeToggle({ size = 'default', className }: { size?: 'default' | 'sm'; className?: string } = {}): ReactNode {
+export function EditModeToggle({ size = 'default', compact = false, className }: {
+  size?: 'default' | 'sm';
+  /** Shows only the icon; the name stays for assistive tech and in the tooltip. */
+  compact?: boolean;
+  className?: string;
+} = {}): ReactNode {
   const on = useEditMode((state) => state.on);
   const toggle = useEditMode((state) => state.toggle);
 
@@ -15,6 +20,7 @@ export function EditModeToggle({ size = 'default', className }: { size?: 'defaul
     <button
       type="button"
       aria-pressed={on}
+      title={compact ? 'Edit mode' : undefined}
       onClick={toggle}
       className={cn(
         buttonVariants({ variant: 'outline', size }),
@@ -23,7 +29,7 @@ export function EditModeToggle({ size = 'default', className }: { size?: 'defaul
       )}
     >
       <Pencil aria-hidden="true" />
-      Edit mode
+      <span className={compact ? 'sr-only' : undefined}>Edit mode</span>
     </button>
   );
 }

@@ -27,19 +27,19 @@ export interface CourseProgress {
   quizzes: { passed: number; total: number } | null;
 }
 
-function ProgressPill({ progress }: { progress: CourseProgress }) {
+function CourseProgressLine({ progress }: { progress: CourseProgress }) {
   const { lessonsDone, lessonsTotal, quizzes } = progress;
   return (
-    <div className="studio-progress-pill" aria-label="Course progress">
-      <span className="studio-progress-pill-part">
+    <div className="studio-course-progress" aria-label="Course progress">
+      <span className="studio-course-progress-part">
         <span>Lessons complete</span>
         <strong>{lessonsDone}<span className="font-normal text-text-muted">/{lessonsTotal}</span></strong>
-        <span className="studio-progress-pill-bar" aria-hidden="true">
+        <span className="studio-course-progress-bar" aria-hidden="true">
           <span style={{ width: `${lessonsTotal ? (lessonsDone / lessonsTotal) * 100 : 0}%` }} />
         </span>
       </span>
       {quizzes && (
-        <span className="studio-progress-pill-part">
+        <span className="studio-course-progress-part">
           <span aria-hidden="true" className="text-border-strong">·</span>
           <span>Quizzes passed</span>
           <strong>{quizzes.passed}<span className="font-normal text-text-muted">/{quizzes.total}</span></strong>
@@ -85,7 +85,7 @@ export function WorkspaceHeader({ program, coursePlan, title, onTitleChange, out
   const showGoal = Boolean(goal) && goal !== shownTitle && !shownTitle.startsWith(goal.slice(0, GOAL_ECHO_CHARS));
   return (
     <div className="studio-ws-header">
-      {/* Row 1 (~44px): Left = Identity & Goal; Right = Progress pill, Topics & Primary Next-Step CTA */}
+      {/* Row 1: the course and its goal, then how far the learner is and the next step. */}
       <header className="studio-header-row-1">
         <div className="studio-header-identity">
           <button
@@ -120,7 +120,7 @@ export function WorkspaceHeader({ program, coursePlan, title, onTitleChange, out
 
         <div className="studio-header-actions">
           <div className="studio-header-meta">
-            <ProgressPill progress={progress} />
+            <CourseProgressLine progress={progress} />
             {onReviewTopics && (
               <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onReviewTopics} className="h-7 px-2 text-xs text-text-secondary hover:bg-surface-raised hover:text-text-primary">
                 Review topics

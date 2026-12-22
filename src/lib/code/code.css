@@ -64,7 +64,7 @@
   height: 36px;
   padding: 0 6px 0 10px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: hsl(var(--text-secondary));
 }
 
@@ -108,7 +108,7 @@
   color: hsl(var(--text-primary));
   font: inherit;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .cm-find-input::placeholder {

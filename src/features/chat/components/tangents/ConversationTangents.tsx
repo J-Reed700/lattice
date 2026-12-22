@@ -91,13 +91,13 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
                   />
                 ) : (
                   <>
-                    <span
+                    <h1
                       onDoubleClick={() => setRenamingConversation(true)}
                       title={conversationTitle}
-                      className="min-w-0 truncate text-[13px] font-medium text-text-primary"
+                      className="min-w-0 truncate text-ui font-medium text-text-primary"
                     >
                       {conversationTitle}
-                    </span>
+                    </h1>
                     <IconButton
                       label="Rename conversation"
                       onClick={() => setRenamingConversation(true)}
@@ -202,7 +202,7 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
                       >
                         <span className="block truncate text-sm font-medium">{tangent.title}</span>
                         {tangent.code
-                          ? <span className="mt-1 line-clamp-2 whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-text-muted">{quotedLines(tangent.code.excerpt)}</span>
+                          ? <span className="mt-1 line-clamp-2 whitespace-pre-wrap font-mono text-xs leading-relaxed text-text-muted">{quotedLines(tangent.code.excerpt)}</span>
                           : <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-text-muted">{tangent.selectedText}</span>}
                       </button>
                       <IconButton

@@ -1,4 +1,4 @@
-export const eyebrow = 'text-[11px] font-semibold uppercase tracking-[.14em] text-text-muted';
+export const eyebrow = 'text-xxs font-semibold uppercase tracking-[.14em] text-text-muted';
 export const sectionHeading = 'font-sans text-lg font-semibold tracking-[-0.02em] leading-snug text-text-primary';
 export const panel = 'rounded-xl border border-border-subtle bg-surface shadow-sm';
 export const jumpButton =

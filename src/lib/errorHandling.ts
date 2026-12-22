@@ -135,7 +135,7 @@ function detailText(value: unknown): string | null {
  *
  * Handles 5 cases:
  * 1. Structured backend error: { code, message, details? }
- * 2. JavaScript Error object: message, with the stack as details
+ * 2. JavaScript Error object: its message; the stack belongs in diagnostics, not in what a person reads
  * 3. Any other object with a message: that message, as UNKNOWN
  * 4. String errors: a serialized backend error, or text wrapped as UNKNOWN
  * 5. Unknown types: Safe fallback
@@ -160,8 +160,8 @@ export function parseApiError(error: unknown): ApiError {
   if (error instanceof Error) {
     return {
       code: ErrorCode.UNKNOWN,
-      message: error.message,
-      details: error.stack ?? error.name,
+      message: error.message || 'Unknown error',
+      details: null,
     };
   }
 

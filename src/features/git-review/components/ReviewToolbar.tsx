@@ -46,6 +46,9 @@ export interface ReviewToolbarProps {
   onRefresh: () => void;
   /** The review was deleted from the menu: leave the page that showed it. */
   onDeleted: () => void;
+  /** The file list is beside the columns. In a narrow window the page may hold it back for the chat. */
+  fileListShown: boolean;
+  onToggleFileList: () => void;
   /** The chat column is shown. With `onToggleChat`, the toolbar has a button for it; without, none. */
   chatOpen?: boolean;
   onToggleChat?: () => void;
@@ -61,6 +64,10 @@ export interface ReviewToolbarProps {
   /** Some file has text that is not saved. */
   editDirty?: boolean;
 }
+
+/** A labelled button in a narrow bar keeps its icon; its words stay for screen readers and in its tooltip. */
+const ICON_ONLY_NARROW = '@max-5xl:w-7 @max-5xl:px-0';
+const LABEL_NARROW = '@max-5xl:sr-only';
 
 function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
   return (
@@ -120,6 +127,8 @@ export function ReviewToolbar({
   refreshing,
   onRefresh,
   onDeleted,
+  fileListShown,
+  onToggleFileList,
   chatOpen = false,
   onToggleChat,
   onReviewWithAi,
@@ -137,8 +146,6 @@ export function ReviewToolbar({
   const drafts = useDiscussions(review.id, null, drafting);
   const acceptDrafts = useAcceptDrafts();
   const draftIds = draftIdsOf(drafts.data ?? []);
-  const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
-  const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
   const [peeking, setPeeking] = useState(false);
   const [reviewDialog, setReviewDialog] = useState<ReviewDialog | null>(null);
   const [presetDialog, setPresetDialog] = useState<PresetDialog | null>(null);
@@ -203,11 +210,11 @@ export function ReviewToolbar({
     settle();
   };
 
-  const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
+  const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle @max-3xl:hidden" />;
 
   const rowOne = (
     <div className="flex min-h-10 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1">
-      <IconButton label="File list" active={fileRailOpen} onClick={toggleFileRail}>
+      <IconButton label="File list" active={fileListShown} onClick={onToggleFileList}>
         <PanelLeft />
       </IconButton>
       {divider}
@@ -219,7 +226,7 @@ export function ReviewToolbar({
           >
             {baseName(review.root)}
           </span>
-          <span aria-hidden="true" className="shrink-0 text-text-disabled">
+          <span aria-hidden="true" className="shrink-0 text-text-muted">
             /
           </span>
           <ComparisonTrigger review={review} />
@@ -227,7 +234,7 @@ export function ReviewToolbar({
         </>
       ) : (
         <>
-          <span className="shrink-0 rounded-full bg-accent-muted px-2 py-0.5 text-[11px] font-medium text-accent">
+          <span className="shrink-0 rounded-full bg-accent-muted px-2 py-0.5 text-xxs font-medium text-accent">
             {sourceKindLabel(sourceKind)}
           </span>
           <span
@@ -267,75 +274,90 @@ export function ReviewToolbar({
           {hidden > 0 && ` · ${hidden.toLocaleString()} hidden`}
         </p>
       )}
-      <span className="flex-1" aria-hidden="true" />
-      <LensPicker reviewId={review.id} value={lens} />
-      {hasWorkflowActions && (
-        <>
-          {gitSource && <ForgeToolbarItems part="overview" onRefresh={onRefresh} refreshing={refreshing} />}
-          {drafting && (
+      {/* One group: a bar too narrow for both puts the actions on a line of their own, not the last of them. */}
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
+        <LensPicker reviewId={review.id} value={lens} />
+        {hasWorkflowActions && (
+          <>
+            {gitSource && <ForgeToolbarItems part="overview" onRefresh={onRefresh} refreshing={refreshing} />}
+            {drafting && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={acceptDrafts.isPending || draftIds.length === 0}
+                title="Make the model's drafts your comments"
+                onClick={() => acceptDrafts.mutate({ reviewId: review.id, commentIds: draftIds })}
+              >
+                <CheckCheck aria-hidden="true" />
+                Accept all drafts ({review.draftComments})
+              </Button>
+            )}
+            {onReviewWithAi && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={reviewWithAiBusy}
+                title="Review with AI"
+                onClick={onReviewWithAi}
+                className={ICON_ONLY_NARROW}
+              >
+                <Sparkles aria-hidden="true" />
+                <span className={LABEL_NARROW}>Review with AI</span>
+              </Button>
+            )}
+            {divider}
+          </>
+        )}
+        <IconButton label="Hide resolved discussions" active={hideResolved} onClick={toggleHideResolved}>
+          <EyeOff />
+        </IconButton>
+        <Button
+          type="button"
+          variant={stale && !staleBannerVisible ? 'default' : 'outline'}
+          size="sm"
+          disabled={refreshing}
+          title={refreshTitle}
+          onClick={onRefresh}
+          className={cn(!refreshing && !(stale && !staleBannerVisible) && '@max-7xl:w-7 @max-7xl:px-0')}
+        >
+          <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin')} />
+          <span className={cn(!refreshing && !(stale && !staleBannerVisible) && '@max-7xl:sr-only')}>
+            {refreshing ? 'Refreshing…' : 'Refresh'}
+          </span>
+        </Button>
+        {divider}
+        {(gitSource || review.root !== null) && (
+          <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} />
+        )}
+        {onToggleEdit && <EditToggle editing={editing} onToggle={onToggleEdit} disabledReason={editBlocked} dirty={editDirty} />}
+        {/* Kept together, so the menu never wraps onto a line by itself. */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onToggleChat && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={acceptDrafts.isPending || draftIds.length === 0}
-              title="Make the model's drafts your comments"
-              onClick={() => acceptDrafts.mutate({ reviewId: review.id, commentIds: draftIds })}
+              aria-pressed={chatOpen}
+              title={`Show or hide the chat${chatKey ? ` (${chatKey})` : ''}`}
+              onClick={onToggleChat}
+              className={ICON_ONLY_NARROW}
             >
-              <CheckCheck aria-hidden="true" />
-              Accept all drafts ({review.draftComments})
+              <MessagesSquare aria-hidden="true" />
+              <span className={LABEL_NARROW}>Chat</span>
             </Button>
           )}
-          {onReviewWithAi && (
-            <Button type="button" variant="outline" size="sm" disabled={reviewWithAiBusy} onClick={onReviewWithAi}>
-              <Sparkles aria-hidden="true" />
-              Review with AI
-            </Button>
-          )}
-          {divider}
-        </>
-      )}
-      <IconButton label="Hide resolved discussions" active={hideResolved} onClick={toggleHideResolved}>
-        <EyeOff />
-      </IconButton>
-      <Button
-        type="button"
-        variant={stale && !staleBannerVisible ? 'default' : 'outline'}
-        size="sm"
-        disabled={refreshing}
-        title={refreshTitle}
-        onClick={onRefresh}
-        className={cn(!refreshing && !(stale && !staleBannerVisible) && '@max-6xl:w-7 @max-6xl:px-0')}
-      >
-        <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin')} />
-        <span className={cn(!refreshing && !(stale && !staleBannerVisible) && '@max-6xl:sr-only')}>
-          {refreshing ? 'Refreshing…' : 'Refresh'}
-        </span>
-      </Button>
-      {divider}
-      {(gitSource || review.root !== null) && (
-        <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} />
-      )}
-      {onToggleEdit && <EditToggle editing={editing} onToggle={onToggleEdit} disabledReason={editBlocked} dirty={editDirty} />}
-      {onToggleChat && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-pressed={chatOpen}
-          title={`Show or hide the chat${chatKey ? ` (${chatKey})` : ''}`}
-          onClick={onToggleChat}
-        >
-          <MessagesSquare aria-hidden="true" />
-          Chat
-        </Button>
-      )}
-      <ReviewMenu review={review} onOpen={setReviewDialog} />
+          <ReviewMenu review={review} onOpen={setReviewDialog} />
+        </div>
+      </div>
     </div>
   );
 
   const rowTwo = (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border-subtle px-3 py-1.5">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      {/* Room for Filter and Presets side by side: with less, the view controls take the next line. */}
+      <div className="flex min-w-44 flex-1 flex-wrap items-center gap-1.5">
         <FilterBar
           filter={filter}
           onChange={onFilterChange}
@@ -347,7 +369,7 @@ export function ReviewToolbar({
         {divider}
         <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
       </div>
-      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="shrink-0" />
+      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="max-w-full shrink-0" />
     </div>
   );
 
@@ -389,7 +411,7 @@ export function ReviewToolbar({
           <header
             ref={overlay}
             aria-label="Review toolbar"
-            className="review-toolbar-overlay @container border-b border-border-subtle bg-surface"
+            className="review-toolbar review-toolbar-overlay @container border-b border-border-subtle bg-surface"
             onMouseEnter={() => {
               pointerInside.current = true;
             }}
@@ -410,7 +432,7 @@ export function ReviewToolbar({
 
   return (
     <>
-      <header aria-label="Review toolbar" className="@container shrink-0 border-b border-border-subtle bg-surface">
+      <header aria-label="Review toolbar" className="review-toolbar @container shrink-0 border-b border-border-subtle bg-surface">
         {rowOne}
         {toolbar === 'full' && rowTwo}
       </header>

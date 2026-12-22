@@ -185,7 +185,7 @@ export function BackupSection() {
       {
         id: 'vault.backup',
         label: 'Back up now',
-        group: 'Vault',
+        group: 'Backup',
         icon: Archive,
         enabled: !isBackingUp && !restored,
         run: runBackup,
@@ -193,7 +193,7 @@ export function BackupSection() {
       {
         id: 'vault.export.markdown',
         label: 'Export conversations and journals',
-        group: 'Vault',
+        group: 'Backup',
         icon: Download,
         enabled: !isExporting && !restored,
         run: () => runExport('markdown'),
@@ -201,7 +201,7 @@ export function BackupSection() {
       {
         id: 'vault.archive.backup',
         label: 'Back up to cloud folder now',
-        group: 'Vault',
+        group: 'Backup',
         icon: Upload,
         enabled: archiveReady && !isArchiving && !isIndexing && !restored,
         run: runArchiveNow,
@@ -209,7 +209,7 @@ export function BackupSection() {
       {
         id: 'vault.archive.restore',
         label: 'Restore from backup file',
-        group: 'Vault',
+        group: 'Backup',
         icon: Download,
         enabled: archiveConfigured && !isRestoringArchive && !restored,
         run: () => runArchiveRestore(null),

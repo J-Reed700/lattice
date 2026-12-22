@@ -230,7 +230,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
                   {item.evidence.map((e, i) => (
                     <blockquote key={`${e.messageId}-${i}`} className="border-l-2 border-border-default pl-2.5 text-text-secondary">
                       {e.text ?? 'Source changed or was removed.'}
-                      <span className="mt-0.5 block text-[11px] text-text-muted">
+                      <span className="mt-0.5 block text-xxs text-text-muted">
                         {e.role} · message {e.sequence}
                       </span>
                     </blockquote>

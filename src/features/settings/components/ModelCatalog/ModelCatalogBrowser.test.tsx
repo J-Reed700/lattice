@@ -87,7 +87,7 @@ describe('ModelCatalogBrowser', () => {
   it('toggles between categories and every model', () => {
     render(<ModelCatalogBrowser />);
     fireEvent.click(screen.getByRole('button', { name: 'Browse all models' }));
-    expect(screen.getByRole('heading', { name: 'Browse models' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'All models' })).toBeInTheDocument();
     expect(h.props.ModelListView.overview).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Explore categories' }));
     expect(screen.getByRole('heading', { name: 'Explore by purpose' })).toBeInTheDocument();
@@ -123,7 +123,7 @@ describe('ModelCatalogBrowser', () => {
     h.catalog.filters = { ...noFilters, category: 'LLM', max_size_gb: 8, min_downloads: 100, required_capabilities: ['vision'] };
     render(<ModelCatalogBrowser />);
     expect(listed()).toEqual(['unsized', 'chat-small']);
-    expect(screen.getByRole('heading', { name: 'Browse models' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Matching models' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Browse all models' })).not.toBeInTheDocument();
     expect(h.props.ModelListView.filtersActive).toBe(true);
   });

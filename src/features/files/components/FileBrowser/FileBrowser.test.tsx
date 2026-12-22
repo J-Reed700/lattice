@@ -204,7 +204,8 @@ describe('FileBrowser', () => {
     expect(screen.getByRole('heading', { name: 'Library' })).toBeInTheDocument();
     expect(screen.getByText('2 documents · 2 local')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'All documents' })).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
+    // The header already gives the total; the scope adds a count only once a filter hides something.
+    expect(screen.queryByText('2')).not.toBeInTheDocument();
     expect(screen.getByTestId('ListView')).toBeInTheDocument();
     expect(screen.queryByTestId('SelectionBar')).not.toBeInTheDocument();
     expect(preview().isOpen).toBe(false);

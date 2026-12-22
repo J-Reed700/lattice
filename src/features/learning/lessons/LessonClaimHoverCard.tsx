@@ -52,7 +52,7 @@ export function LessonClaimHoverCard({ hover, claim, citations }: {
         <ul className="mt-2.5 space-y-1">
           {cited.map(({ number, title }) => (
             <li key={number} className="flex items-center gap-2 text-xs text-text-secondary">
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-accent-muted px-1 text-[10px] font-semibold tabular-nums text-accent">
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-accent-muted px-1 text-xxs font-semibold tabular-nums text-accent">
                 {number}
               </span>
               <span className="truncate">{sanitizeFileName(title)}</span>

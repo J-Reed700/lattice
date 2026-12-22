@@ -67,7 +67,7 @@ export function ReviewChat({
       composerChips={
         showLensChip ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+            <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-xxs font-medium text-text-secondary">
               Lens: {defaultLensLabel(lens)}
             </span>
             <ReviewSelectionChip />

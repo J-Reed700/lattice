@@ -65,7 +65,7 @@ export const DEFAULT_CHAT_SOURCE_OPTIONS: ReadonlyArray<{
   value: DefaultChatSource;
   label: string;
 }> = [
-  { value: 'auto', label: 'Auto — local first, then self-hosted server' },
+  { value: 'auto', label: 'Auto — local, then self-hosted' },
   { value: 'local', label: 'On this computer only' },
   { value: 'self_hosted', label: 'Self-hosted server' },
   { value: 'openai', label: 'OpenAI' },

@@ -77,6 +77,15 @@ export function DiscussionWidget({
   const resolved = isResolved(discussion);
   const [first] = discussion.comments;
   const place = anchorLabel(discussion.anchor);
+  const lastComment = discussion.comments[discussion.comments.length - 1];
+  // Under a suggestion Reply shares the line with Apply, so the two ways to answer it are read together.
+  const replyBesideApply =
+    applyRoot !== null && !imported && !replying && lastComment !== undefined && canApplySuggestion(discussion, lastComment);
+  const replyButton = (
+    <button type="button" className={cn(LINK_BUTTON, !replyBesideApply && 'self-start')} onClick={() => setReplying(true)}>
+      Reply
+    </button>
+  );
 
   // Walked to by a key: the discussion takes focus, unless the reader is already working inside it.
   useEffect(() => {
@@ -102,7 +111,7 @@ export function DiscussionWidget({
       onFocusCapture={onFocusDiscussion}
       onPointerDownCapture={onFocusDiscussion}
     >
-      <header className="flex min-w-0 items-center gap-2 text-xs">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <button
           type="button"
           aria-expanded={!folded}
@@ -114,7 +123,7 @@ export function DiscussionWidget({
         </button>
         {first && <KindChip kind={first.kind} />}
         <span className="shrink-0 text-text-secondary">{place}</span>
-        {resolved && <span className="shrink-0 rounded-[4px] bg-success-muted px-1.5 text-[10px] font-semibold uppercase leading-4 text-success-fg">Resolved</span>}
+        {resolved && <span className="shrink-0 rounded-[4px] bg-success-muted px-1.5 text-xxs font-semibold uppercase leading-4 text-success-fg">Resolved</span>}
         {folded && first ? (
           <span className="min-w-0 flex-1 truncate text-text-muted">
             {excerpt(first.body)} · {commentCount(discussion)}
@@ -163,7 +172,9 @@ export function DiscussionWidget({
                   <CommentItem reviewId={reviewId} discussion={discussion} comment={comment} />
                 )}
                 {applyRoot !== null && canApplySuggestion(discussion, comment) && (
-                  <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment} />
+                  <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment}>
+                    {replyBesideApply && comment === lastComment ? replyButton : null}
+                  </ApplySuggestion>
                 )}
               </div>
             ))}
@@ -197,10 +208,8 @@ export function DiscussionWidget({
                 setReplying(false);
               }}
             />
-          ) : (
-            <button type="button" className={cn(LINK_BUTTON, 'self-start')} onClick={() => setReplying(true)}>
-              Reply
-            </button>
+          ) : replyBesideApply ? null : (
+            replyButton
           )}
         </>
       )}

@@ -26,7 +26,7 @@ export function EntryActionRail({
   weekCandidates,
 }: EntryActionRailProps) {
   return (
-    <div className="flex min-w-0 items-center justify-between gap-4">
+    <div className="-ml-2 flex min-w-0 items-center justify-between gap-4">
       <SynthesizePopover
         selectedEntryId={selectedEntryId}
         pinnedCount={pinnedCount}

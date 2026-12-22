@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { Search, SearchX } from 'lucide-react';
 
+import { Skeleton } from '@/components/Skeleton/Skeleton';
 import { SectionHeading } from '@/components/ui';
 
 interface SearchEmptyStateProps {
@@ -67,7 +68,19 @@ export function SearchEmptyState({ hasSearched, query, isSearching, onPickRecent
     );
   }
 
-  if (isSearching) return null;
+  if (isSearching) {
+    return (
+      <div role="status" aria-label="Searching" className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
+        {[62, 48, 55].map((width) => (
+          <div key={width} className="space-y-2.5 border-b border-border-subtle px-4 py-4 last:border-b-0">
+            <Skeleton width={`${width}%`} height={15} />
+            <Skeleton width="32%" height={11} />
+            <Skeleton width="88%" height={12} />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface p-5 shadow-sm">

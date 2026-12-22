@@ -52,7 +52,7 @@ function MissingFile({ root, path, message }: { root: string; path: string; mess
               <button
                 type="button"
                 onClick={() => retarget(path, match)}
-                className="w-full truncate rounded-sm px-2 py-1 text-left font-mono text-[12px] text-text-primary hover:bg-[hsl(var(--text-primary)/0.06)]"
+                className="w-full truncate rounded-sm px-2 py-1 text-left font-mono text-xs text-text-primary hover:bg-[hsl(var(--text-primary)/0.06)]"
                 title={match}
               >
                 {match}
@@ -182,7 +182,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
-        <p className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-[12.5px] text-text-secondary" title={openPath}>
+        <p className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-ui text-text-secondary" title={openPath}>
           {segments.length > 1 && (
             <>
               <span className="hidden min-w-0 shrink-[999] truncate text-text-muted @sm:inline">{segments.slice(0, -1).join(' / ')}</span>
@@ -192,7 +192,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           <span className="min-w-0 truncate font-medium text-text-primary">{fileName}</span>
         </p>
         {selection && (
-          <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-[hsl(var(--text-primary)/0.06)] pl-1.5 pr-0.5 text-[11px] tabular-nums text-text-secondary">
+          <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-[hsl(var(--text-primary)/0.06)] pl-1.5 pr-0.5 text-xxs tabular-nums text-text-secondary">
             {describeLines(selection)}
             <button
               type="button"
@@ -205,12 +205,12 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           </span>
         )}
         {data && !data.binary && !data.tooLarge && (
-          <span className="hidden shrink-0 text-[11px] tabular-nums text-text-muted @sm:inline">
+          <span className="hidden shrink-0 text-xxs tabular-nums text-text-muted @sm:inline">
             {data.lineCount.toLocaleString()} {data.lineCount === 1 ? 'line' : 'lines'}{languageLabel ? ` · ${languageLabel}` : ''}
           </span>
         )}
         {data && richPreview && (
-          <span className="hidden shrink-0 text-[11px] tabular-nums text-text-muted @sm:inline">
+          <span className="hidden shrink-0 text-xxs tabular-nums text-text-muted @sm:inline">
             {formatBytes(data.sizeBytes)}
           </span>
         )}
@@ -219,7 +219,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             <div
               role="group"
               aria-label="View mode"
-              className="inline-flex h-7 shrink-0 items-center rounded-md border border-border-subtle bg-surface-sunken/70 p-0.5 text-[11.5px]"
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-border-subtle bg-surface-sunken/70 p-0.5 text-xs"
             >
               <button
                 type="button"

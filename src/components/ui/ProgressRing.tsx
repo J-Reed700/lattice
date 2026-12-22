@@ -71,7 +71,7 @@ export function ProgressRing({
       </svg>
       <span
         aria-hidden="true"
-        className="absolute font-sans text-[11px] font-semibold tabular-nums leading-none tracking-[-0.02em] text-text-primary"
+        className="absolute font-sans text-xxs font-semibold tabular-nums leading-none tracking-[-0.02em] text-text-primary"
       >
         {clamped}%
       </span>

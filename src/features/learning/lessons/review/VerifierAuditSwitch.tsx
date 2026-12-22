@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Switch } from '@/components/ui/switch';
 import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useProgramVerifierAudit, useSetProgramVerifierAudit } from '@/features/learning/lessons/review/useVerifierAudit';
 import type { LearningProgramDto } from '@/lib/bindings';
@@ -22,6 +23,7 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
   const set = useSetProgramVerifierAudit(programId);
   const [consentOpen, setConsentOpen] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
+  const titleId = useId();
   const helpId = useId();
   const course = client.getQueryData<LearningProgramDto>(learningProgramKey(programId))?.summary.title ?? 'this course';
   const data = audit.data;
@@ -43,19 +45,16 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
 
   return (
     <section aria-label="Verifier audit" className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-2 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary"><ShieldCheck size={18} className="text-accent" aria-hidden="true" />Audit lessons with your Verifier</h3>
+          <h3 id={titleId} className="flex items-center gap-2 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary"><ShieldCheck size={18} className="text-accent" aria-hidden="true" />Audit lessons with your Verifier</h3>
           <p id={helpId} className="mt-2 max-w-2xl text-xs leading-5 text-text-secondary">
             {data.destination
               ? `Sends each lesson and its cited passages to ${data.destination} for a second check before publishing. Disputed statements wait for your review.`
               : 'No Verifier model is set. Choose one in Settings → Models & Roles.'}
           </p>
         </div>
-        <button type="button" role="switch" aria-checked={data.on} aria-describedby={helpId} disabled={set.isPending || (!data.on && !data.destination)} onClick={toggle}
-          className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3.5 text-xs font-medium transition-colors disabled:opacity-50 ${data.on ? 'border-accent/40 bg-accent-muted text-accent' : 'border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'}`}>
-          {data.on ? 'On' : 'Off'}
-        </button>
+        <Switch checked={data.on} aria-labelledby={titleId} aria-describedby={helpId} disabled={set.isPending || (!data.on && !data.destination)} onCheckedChange={toggle} className="mt-1 shrink-0" />
       </div>
       {data.blocked && <p role="status" className="mt-3 rounded-lg border border-warning/30 bg-warning-muted/35 p-3 text-xs leading-5 text-text-primary">{data.blocked}
         {provider && data.on && <button type="button" onClick={() => { setWebSearch(data.webSearch); setConsentOpen(true); }} className="ml-2 font-semibold underline">Confirm again</button>}

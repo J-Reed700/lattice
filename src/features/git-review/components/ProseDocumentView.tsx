@@ -304,7 +304,7 @@ export function ProseDocumentView({
                             aria-pressed={isSelected}
                             onClick={(event) => handleLineClick(lineNo, event)}
                             className={cn(
-                              'min-w-[1.75rem] rounded-sm px-1 text-right font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                              'min-w-[1.75rem] rounded-sm px-1 text-right font-mono text-xxs tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                               isSelected
                                 ? 'font-medium text-accent'
                                 : 'text-text-muted/55 group-hover:text-text-secondary',

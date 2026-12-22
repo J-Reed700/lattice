@@ -29,7 +29,7 @@ describe('Verifier audit switch', () => {
   it('asks for consent naming the provider and what is sent, and turns on only from the confirm button', async () => {
     show(off);
     api.set.mockResolvedValue({ ok: true, data: { ...off, on: true, webSearch: true, consentAt: 1, consentProvider: 'anthropic' } });
-    await userEvent.click(await screen.findByRole('switch', { name: /Off/ }));
+    await userEvent.click(await screen.findByRole('switch', { name: 'Audit lessons with your Verifier' }));
     const dialog = await screen.findByRole('dialog', { name: 'Audit lessons with your Verifier model before publishing' });
     expect(dialog).toHaveTextContent('Before a lesson of “Field methods” becomes ready');
     expect(dialog).toHaveTextContent('Anthropic (claude-x)');

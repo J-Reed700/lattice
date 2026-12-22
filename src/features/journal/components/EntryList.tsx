@@ -258,7 +258,7 @@ export function EntryList({
           <div className="flex h-8 items-center justify-between pl-4 pr-2">
             <h3 className="flex items-center gap-1.5 text-xs font-medium text-text-muted">
               <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-              Conversations{entries.length > 0 ? <span className="tabular-nums text-text-disabled">{entries.length}</span> : null}
+              Conversations{entries.length > 0 ? <span className="tabular-nums text-text-muted">{entries.length}</span> : null}
             </h3>
             <NewConversationButton onNewEntry={onNewEntry}>
               <IconButton label="Start a chat in this journal">
@@ -307,7 +307,7 @@ export function EntryList({
           <div className="pb-2">
             {groups.map((group) => (
               <div key={group.key}>
-                <h3 className="px-4 pb-1 pt-3 text-[11px] font-medium text-text-muted">
+                <h3 className="px-4 pb-1 pt-3 text-xxs font-medium text-text-muted">
                   {group.label}
                 </h3>
                 {group.entries.map((entry) => (

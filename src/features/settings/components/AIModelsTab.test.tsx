@@ -37,8 +37,11 @@ function activeFor(llm: LLMSettings, rows: DownloadedModel[]): ActiveModels {
   return { chat: chat ? [chat] : [], chat_unset: null, utility: [], llama_cpp: llamaCpp, ollama, ollama_utility_tag: ollama ? llm.model.trim() : null };
 }
 
+/** A model's row, not the overview above it, which names the model each role runs on. */
+const inRow = { exact: true, selector: ':not(dd)' };
+
 function row(name: string) {
-  return within(screen.getByText(name, { exact: true }).parentElement!.parentElement!);
+  return within(screen.getByText(name, inRow).parentElement!.parentElement!);
 }
 
 async function openRowConfig(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -62,7 +65,7 @@ async function renderModels() {
       <LlmSettingsProvider><AIModelsTab /></LlmSettingsProvider>
     </QueryClientProvider>,
   );
-  await screen.findByText('Local model', { exact: true });
+  await screen.findByText('Local model', inRow);
   const active = activeFor(settings.llm, models);
   if (active.llama_cpp) await screen.findByText('OpenAI-compatible server', { exact: true });
   if (active.ollama) await screen.findByText('Ollama connection', { exact: true });
@@ -139,6 +142,49 @@ describe('Downloaded model chat selection', () => {
     expect(settings.llm.llamaCpp).toEqual(connection);
     expect(settings.llm.model).toBe(ollamaModel);
     expect(models[0].is_active_for_utility).toBe(true);
+  });
+
+  it('says at the top which model each role runs on, and follows a change', async () => {
+    const user = await renderModels();
+    const overview = screen.getByLabelText('Model for each role');
+    const holder = (role: string) => within(overview).getByText(role, { selector: 'dt' }).nextElementSibling;
+    await waitFor(() => expect(holder('Chat')).toHaveTextContent('Local model'));
+    expect(holder('Utility')).toHaveTextContent('Same as Chat');
+    expect(holder('Verifier')).toHaveTextContent('Not set');
+
+    const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
+    await user.click(llamaDialog.getByRole('button', { name: 'Verifier' }));
+    await waitFor(() => expect(holder('Verifier')).toHaveTextContent('remote-model.gguf'));
+  });
+
+  it('opens the catalog and the connections from the sections they belong to', async () => {
+    const user = await renderModels();
+    const listener = vi.fn();
+    window.addEventListener('settings:navigate-tab', listener);
+    try {
+      await user.click(screen.getByRole('button', { name: 'Browse catalog' }));
+      await user.click(screen.getByRole('button', { name: 'Manage connections' }));
+      expect(listener.mock.calls.map(([event]) => (event as CustomEvent).detail.tab)).toEqual(['models', 'chat']);
+    } finally {
+      window.removeEventListener('settings:navigate-tab', listener);
+    }
+  });
+
+  it('still leads to the connections while nothing is connected', async () => {
+    settings.llm.llamaCpp = { url: '', model: '', authHeaderName: '' };
+    settings.llm.ollamaConfigured = false;
+    await renderModels();
+    expect(await screen.findByText('Nothing connected yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage connections' })).toBeInTheDocument();
+  });
+
+  it('shows a model id only where the name is not enough to tell two models apart', async () => {
+    models = [models[0], { ...models[0], id: 'local-2', model_id: 'twin-a', model_name: 'Twin', is_active_for_chat: false, is_active_for_utility: false }, { ...models[0], id: 'local-3', model_id: 'twin-b', model_name: 'Twin', is_active_for_chat: false, is_active_for_utility: false }, models[1]];
+    await renderModels();
+    expect(screen.getByText('twin-a')).toBeInTheDocument();
+    expect(screen.getByText('twin-b')).toBeInTheDocument();
+    expect(screen.queryByText('local-model')).not.toBeInTheDocument();
+    expect(screen.getByText('Local model', inRow)).toHaveAttribute('title', 'local-model');
   });
 
   it('allows assigning OpenAI-compatible server to Utility and Verifier', async () => {
@@ -342,7 +388,7 @@ describe('Downloaded model chat selection', () => {
       expect.objectContaining({ type: 'error', title: 'Failed to set chat role' }),
     ]));
     await closeRowConfig(user);
-    await screen.findByText('Local model', { exact: true });
+    await screen.findByText('Local model', inRow);
     expect(VaultAPI.setActiveChatModel).toHaveBeenCalledWith('local-model');
     expect(row('Local model').queryByText('Chat')).not.toBeInTheDocument();
     await waitFor(() => expect(row('OpenAI-compatible server').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));

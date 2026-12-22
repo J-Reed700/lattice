@@ -180,7 +180,7 @@ const Slider = forwardRef<HTMLInputElement, SliderProps>(
         </div>
 
         {(minLabel || maxLabel) && (
-          <div className="mt-0.5 flex items-center justify-between text-[11px] text-text-muted tabular-nums">
+          <div className="mt-0.5 flex items-center justify-between text-xxs text-text-muted tabular-nums">
             <span>{minLabel}</span>
             <span>{maxLabel}</span>
           </div>

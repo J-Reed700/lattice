@@ -27,7 +27,7 @@ export function SpaceGlyph({
         aria-hidden="true"
         className={cn(
           'relative flex shrink-0 items-center justify-center leading-none',
-          size === 'sm' ? 'h-4 w-4 text-[13px]' : 'h-6 w-6 text-sm',
+          size === 'sm' ? 'h-4 w-4 text-ui' : 'h-6 w-6 text-sm',
           iconClassName,
         )}
       >

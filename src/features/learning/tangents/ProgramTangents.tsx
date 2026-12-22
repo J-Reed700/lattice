@@ -478,7 +478,7 @@ export function ProgramTangentsTrigger() {
           : 'text-text-secondary hover:bg-surface-raised hover:text-text-primary'
       }`}
     >
-      <GitBranch className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+      <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
       <span>Tangents</span>
       {tangents.length > 0 && (
         <span className="rounded-full bg-accent-muted px-1.5 text-xxs font-semibold tabular-nums text-accent">

@@ -185,7 +185,7 @@ export function EntryHighlightsStrip({
                   const isPinned = pinnedIds.has(highlight.id);
                   return (
                     <li key={highlight.id}>
-                      <blockquote className={`border-l-2 border-[hsl(var(--accent)/0.55)] pl-3.5 font-serif italic leading-relaxed text-[hsl(var(--text-secondary))] ${embedded ? 'text-[14.5px]' : 'text-base'}`}>
+                      <blockquote className={`border-l-2 border-[hsl(var(--accent)/0.55)] pl-3.5 font-serif italic leading-relaxed text-[hsl(var(--text-secondary))] ${embedded ? 'text-sm' : 'text-base'}`}>
                         {highlight.text}
                       </blockquote>
                       <div className="mt-1.5 flex items-center gap-3 pl-4 text-xs text-[hsl(var(--text-muted))]">

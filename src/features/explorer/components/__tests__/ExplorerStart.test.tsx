@@ -241,9 +241,9 @@ describe('ExplorerStart "From your Library" section', () => {
 
     renderStart();
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Folder Explorer' })).toBeInTheDocument();
-    });
+    // Shown once the folder list has answered; until then the page's own loading outline is a status.
+    expect(await screen.findByRole('heading', { name: 'Open a local folder workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Folder Explorer' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'From your Library' })).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });

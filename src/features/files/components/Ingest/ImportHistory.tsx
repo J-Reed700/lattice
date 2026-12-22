@@ -17,6 +17,11 @@ interface ImportHistoryProps { onRefresh?: () => void; }
 const isActive = (job: BatchJobSummary) => ['running', 'pending', 'processing'].includes(job.status);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const itemPriority = (status: string) => ['processing', 'running'].includes(status) ? 0 : status === 'failed' ? 1 : status === 'pending' ? 2 : 3;
+/** When an import was added, or nothing when its time cannot be read. */
+const addedAt = (iso: string) => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : `Added ${at.toLocaleString()}`;
+};
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 function jobStatusLabel(job: BatchJobSummary): string {
@@ -186,7 +191,7 @@ export const ImportHistory: FC<ImportHistoryProps> = ({ onRefresh }) => {
               <div className="flex flex-wrap items-center gap-3 py-3">
                 <button type="button" onClick={() => setToggled(prev => ({ ...prev, [job.id]: !opened }))} aria-expanded={opened} className="min-w-0 flex-1 text-left">
                   <div className="wrap-break-word text-sm text-text-primary">{title}</div>
-                  <div className="text-xs text-text-muted">Added {new Date(job.createdAt).toLocaleString()}</div>
+                  {addedAt(job.createdAt) && <div className="text-xs text-text-muted">{addedAt(job.createdAt)}</div>}
                 </button>
                 <span role="status" className="text-xs text-text-secondary">{detailError ? 'Status unavailable' : jobStatusLabel(job)}</span>
                 {job.failedItems > 0 && <button type="button" disabled={disabled} onClick={() => { void recover(job); }} className="text-xs text-accent hover:underline disabled:opacity-50">Retry all failed</button>}

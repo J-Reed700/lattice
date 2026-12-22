@@ -43,7 +43,7 @@ export function OutlineCitation({
     <details
       className={
         inline
-          ? `group inline-block max-w-full wrap-anywhere rounded-lg border border-border-subtle bg-surface px-2.5 py-1 open:mt-2 open:block open:w-full open:py-2 ${className}`
+          ? `group inline-block max-w-full wrap-anywhere open:mt-2 open:block open:w-full open:rounded-lg open:border open:border-border-subtle open:bg-surface open:px-2.5 open:py-2 ${className}`
           : `mt-2 wrap-anywhere rounded-lg border border-accent/15 bg-accent/[.035] px-3 py-2 ${className}`
       }
     >

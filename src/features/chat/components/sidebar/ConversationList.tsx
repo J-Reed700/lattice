@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { flushSync } from 'react-dom';
 
+import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -72,6 +73,8 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   const allConversations = useConversationsStore((state) => state.conversations);
   const activeConversationId = useConversationsStore((state) => state.activeConversationId);
   const isLoading = useConversationsStore((state) => state.isLoading);
+  const isUnavailable = useConversationsStore((state) => state.conversationsUnavailable);
+  const loadConversations = useConversationsStore((state) => state.loadConversations);
   const selectConversation = useConversationsStore((state) => state.selectConversation);
   const renameConversation = useConversationsStore((state) => state.renameConversation);
   const deleteConversation = useConversationsStore((state) => state.deleteConversation);
@@ -557,7 +560,18 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   };
 
   return (<>
-    {isLoading && conversations.length === 0 ? (
+    {/* Above the open chat, which is still shown when the list it belongs to is not. */}
+    {isUnavailable && (
+      <div className="px-4 py-6">
+        <p className="text-sm text-text-secondary">
+          {isJournalScope ? "Your entries couldn't be listed." : "Your conversations couldn't be listed."}
+        </p>
+        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void loadConversations()}>
+          Try again
+        </Button>
+      </div>
+    )}
+    {isUnavailable && conversations.length === 0 ? null : isLoading && conversations.length === 0 ? (
       <div className="flex h-32 items-center justify-center text-text-muted">
         <Loader2 className="h-5 w-5 animate-spin" />
       </div>

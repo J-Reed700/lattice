@@ -20,7 +20,7 @@ export function CompareTable({ table, onOpenCitation }: CompareTableProps) {
   const [hoverState, setHoverState] = useState<{ hover: CitationHover; source: SourceWithMetadata } | null>(null);
 
   return (
-    <div className="overflow-x-auto border-t border-b border-border-subtle">
+    <div className="overflow-x-auto border-b border-border-subtle">
       <table className="w-full border-collapse text-sm">
         <thead>
           <tr>
@@ -91,7 +91,7 @@ export function CompareTable({ table, onOpenCitation }: CompareTableProps) {
                             onMouseLeave={() => setHoverState(null)}
                             onFocus={(e) => showHover(e.currentTarget)}
                             onBlur={() => setHoverState(null)}
-                            className="mt-1 block max-w-[34ch] truncate text-left text-xs text-text-muted transition-colors duration-fast hover:text-accent"
+                            className="mt-1 line-clamp-2 min-w-[14ch] max-w-[44ch] text-left text-xs text-text-muted transition-colors duration-fast hover:text-accent"
                           >
                             [{citation.number}] {citation.support.relation === 'quotes' ? `“${citation.excerpt}”` : citation.excerpt}
                           </button>

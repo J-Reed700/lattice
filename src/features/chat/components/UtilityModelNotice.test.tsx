@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,7 @@ function show() {
 describe('UtilityModelNotice', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    localStorage.clear();
     mocks.settings.mockReturnValue({ data: { llm: { utilityModel: null } }, isPending: false, error: null });
   });
 
@@ -90,5 +91,49 @@ describe('UtilityModelNotice', () => {
     expect(screen.getByRole('status')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss utility model notice' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('stays dismissed when Chat is opened again, until it has something else to say', async () => {
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss utility model notice' }));
+    cleanup();
+
+    show();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    cleanup();
+
+    mocks.models.mockReturnValue({ downloadedModels: [{ model_id: 'local', model_name: 'Utility', backend: 'local', is_active_for_utility: true }], isLoading: false });
+    mocks.downloaded.mockResolvedValue({ ok: true, data: false });
+    show();
+    expect(await screen.findByRole('status')).toHaveTextContent('missing or incomplete');
+  });
+
+  it('keeps a notice dismissed through a failed check that was dismissed too', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = () => <QueryClientProvider client={client}><MemoryRouter><UtilityModelNotice /></MemoryRouter></QueryClientProvider>;
+    const dismiss = () => fireEvent.click(screen.getByRole('button', { name: 'Dismiss utility model notice' }));
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
+    const { rerender } = render(view());
+    dismiss();
+
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: 'Offline' });
+    rerender(view());
+    dismiss();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
+    rerender(view());
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('reports a failed check again even after it was dismissed', () => {
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: 'Offline' });
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss utility model notice' }));
+    cleanup();
+
+    show();
+    expect(screen.getByRole('status')).toHaveTextContent('availability could not be checked');
   });
 });

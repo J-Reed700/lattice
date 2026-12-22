@@ -1,3 +1,5 @@
+import { type ReactNode } from 'react';
+
 import { Replace } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -12,6 +14,8 @@ export interface ApplySuggestionProps {
   discussion: Wire.DiscussionDto;
   /** A comment with a suggestion: the reader's, the model's or the model's draft. */
   comment: Wire.CommentDto;
+  /** What else may be done here, on the same line. */
+  children?: ReactNode;
 }
 
 /**
@@ -20,10 +24,10 @@ export interface ApplySuggestionProps {
  * draft once the suggestion is in the file: an Apply that changes nothing (the
  * lines moved, the reader kept the disk's version) leaves the draft a draft.
  */
-export function ApplySuggestion({ root, reviewId, discussion, comment }: ApplySuggestionProps) {
+export function ApplySuggestion({ root, reviewId, discussion, comment, children }: ApplySuggestionProps) {
   const { apply, working } = useApplySuggestion({ root, reviewId, discussion, comment });
   return (
-    <div className="flex">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <Button
         type="button"
         size="sm"
@@ -39,6 +43,7 @@ export function ApplySuggestion({ root, reviewId, discussion, comment }: ApplySu
         <Replace aria-hidden="true" />
         {working ? 'Applying…' : 'Apply'}
       </Button>
+      {children}
     </div>
   );
 }

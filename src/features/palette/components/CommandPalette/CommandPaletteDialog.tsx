@@ -8,6 +8,7 @@ import {
   Clock,
   Columns3,
   FilePlus,
+  FilePlus2,
   FileSearch,
   FileText,
   FolderOpen,
@@ -21,7 +22,6 @@ import {
   MessageCircle,
   MessageSquarePlus,
   NotebookPen,
-  Plus,
   Search,
   Settings as SettingsIcon,
   Trash2,
@@ -35,7 +35,7 @@ import { chooseFiles, chooseFolder } from '@/features/files/hooks/filePickers'
 import { useAddToLibrary } from '@/features/files/hooks/useAddToLibrary'
 import { fetchDocument, openFilePath } from '@/features/files/hooks/useLibraryDocumentActions'
 import type { RecentItem } from '@/features/palette/hooks/useCommandPalette'
-import { selectPaletteGroups, usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore'
+import { APP_WIDE_PALETTE_GROUPS, selectPaletteGroups, usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore'
 import { quickSearchDocuments } from '@/features/search/hooks/useSearchQuery'
 import { useAppNavigate } from '@/hooks/useAppNavigate'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -256,6 +256,27 @@ export function CommandPaletteDialog({
   const cmd = isMac ? '⌘' : 'Ctrl+'
   const showCommands = searchQuery.length < 2
 
+  const renderRegisteredGroup = (group: (typeof registeredGroups)[number]) => (
+    <Command.Group key={group.heading} heading={group.heading} className="command-group">
+      {group.commands.map((command) => (
+        <CommandItem
+          key={command.id}
+          icon={command.icon ?? Zap}
+          label={command.label}
+          shortcut={command.shortcut}
+          description={command.description}
+          value={[command.label, ...(command.keywords ?? [])].join(' ')}
+          onSelect={() => {
+            close()
+            void Promise.resolve(command.run()).catch((error: unknown) => {
+              logger.error('Palette command failed:', { id: command.id, error })
+            })
+          }}
+        />
+      ))}
+    </Command.Group>
+  )
+
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent
@@ -352,27 +373,7 @@ export function CommandPaletteDialog({
               </Command.Group>
             )}
 
-            {showCommands &&
-              registeredGroups.map((group) => (
-                <Command.Group key={group.heading} heading={group.heading} className="command-group">
-                  {group.commands.map((command) => (
-                    <CommandItem
-                      key={command.id}
-                      icon={command.icon ?? Zap}
-                      label={command.label}
-                      shortcut={command.shortcut}
-                      description={command.description}
-                      value={[command.label, ...(command.keywords ?? [])].join(' ')}
-                      onSelect={() => {
-                        close()
-                        void Promise.resolve(command.run()).catch((error: unknown) => {
-                          logger.error('Palette command failed:', { id: command.id, error })
-                        })
-                      }}
-                    />
-                  ))}
-                </Command.Group>
-              ))}
+            {showCommands && registeredGroups.filter((group) => !APP_WIDE_PALETTE_GROUPS.has(group.heading)).map(renderRegisteredGroup)}
 
             {showCommands && (
               <Command.Group heading="New" className="command-group">
@@ -399,10 +400,12 @@ export function CommandPaletteDialog({
                 <CommandItem icon={Columns3} label="Compare" onSelect={goTo('/compare')} />
                 <CommandItem icon={Layers} label="Flashcards" onSelect={goTo('/studio?section=flashcards')} />
                 <CommandItem icon={FileSearch} label="Review drills" onSelect={goTo('/studio?drills=open')} />
-                <CommandItem icon={Plus} label="Import" shortcut={`${cmd}I`} onSelect={goToImport('files')} />
+                <CommandItem icon={FilePlus2} label="Import" shortcut={`${cmd}I`} onSelect={goToImport('files')} />
                 <CommandItem icon={SettingsIcon} label="Settings" shortcut={`${cmd},`} onSelect={goTo('/settings')} />
               </Command.Group>
             )}
+
+            {showCommands && registeredGroups.filter((group) => APP_WIDE_PALETTE_GROUPS.has(group.heading)).map(renderRegisteredGroup)}
 
             {showCommands && (
               <Command.Group heading="More" className="command-group">

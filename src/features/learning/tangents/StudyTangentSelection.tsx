@@ -319,9 +319,9 @@ export function SectionTangentBar({
         data-testid={testId}
         disabled={tangentsContext.isCreating}
         onClick={handleStartClick}
-        className="text-text-muted hover:text-accent"
+        className={sectionIndex != null ? 'studio-section-tools text-text-tertiary hover:text-text-primary' : 'text-text-tertiary hover:text-text-primary'}
       >
-        <GitBranch className="text-accent/80" aria-hidden="true" />
+        <GitBranch aria-hidden="true" />
         {displayLabel}
       </Button>
     </div>

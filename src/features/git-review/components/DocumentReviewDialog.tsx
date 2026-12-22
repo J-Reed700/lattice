@@ -180,7 +180,7 @@ function DocumentSourceField({
                       className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="min-w-0 truncate font-medium text-text-primary">{doc.fileName}</span>
-                      <span className="shrink-0 uppercase text-[10px] text-text-muted">{doc.fileType}</span>
+                      <span className="shrink-0 uppercase text-xxs text-text-muted">{doc.fileType}</span>
                     </button>
                   </li>
                 ))}

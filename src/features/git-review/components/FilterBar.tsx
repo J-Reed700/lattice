@@ -158,7 +158,7 @@ export function FilterBar({ filter, onChange, languages, hiddenBy, request = nul
         <Menu
           label="Add a filter"
           align="start"
-          className="w-64"
+          className="w-72"
           trigger={
             <Button type="button" variant="ghost" size="sm" className="text-text-secondary">
               <Plus aria-hidden="true" />

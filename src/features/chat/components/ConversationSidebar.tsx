@@ -47,6 +47,8 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
   const searchQuery = useConversationsStore((state) => state.searchQuery);
   const conversations = useConversationsStore((state) => state.conversations);
   const error = useConversationsStore((state) => state.error);
+  const isLoadingConversations = useConversationsStore((state) => state.isLoading);
+  const isListUnavailable = useConversationsStore((state) => state.conversationsUnavailable);
   const loadConversations = useConversationsStore((state) => state.loadConversations);
   const setSelectedSpace = useConversationsStore((state) => state.setSelectedSpace);
   const setFilterMode = useConversationsStore((state) => state.setFilterMode);
@@ -155,6 +157,8 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
     () => conversations.filter((conversation) => !isBoundChat(conversation)),
     [conversations],
   );
+  // A list still loading, or one that failed, has no count yet: the open chat is shown either way, and is not the list.
+  const countKnown = !isListUnavailable && (visibleConversations.length > 0 || !isLoadingConversations);
   const activeOverflowOption = overflowFilterOptions.find((option) => option.id === filterMode) ?? null;
   const hasActivePrimaryFilter = primaryFilterOptions.some((option) => option.id === filterMode);
 
@@ -438,9 +442,9 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
 
       <div className="flex h-8 shrink-0 items-center justify-end border-t border-border-subtle px-4">
         <span className="text-xs tabular-nums text-text-muted">
-          {visibleConversations.length} {isJournalScope
+          {countKnown && `${visibleConversations.length} ${isJournalScope
             ? (visibleConversations.length === 1 ? 'entry' : 'entries')
-            : (visibleConversations.length === 1 ? 'conversation' : 'conversations')}
+            : (visibleConversations.length === 1 ? 'conversation' : 'conversations')}`}
         </span>
       </div>
 

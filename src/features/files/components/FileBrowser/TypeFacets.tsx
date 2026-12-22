@@ -20,38 +20,32 @@ export function TypeFacets({ buckets, activeType, onSelect }: TypeFacetsProps) {
     <div
       role="tablist"
       aria-label="Filter by type"
-      className="-mt-1 flex flex-wrap items-center gap-x-3 pb-3"
+      className="-ml-2 -mt-1 flex flex-wrap items-center gap-1 pb-3"
     >
-      {buckets.map((bucket, index) => {
+      {buckets.map((bucket) => {
         const isActive = activeType === bucket.label;
         return (
-          // `role="presentation"` keeps the tab a direct child of the tablist in
-          // the accessibility tree; the wrapper only carries the `·` separator.
-          <span key={bucket.label} role="presentation" className="flex items-center gap-x-3">
-            {index > 0 ? (
-              <span aria-hidden className="text-text-muted">
-                ·
-              </span>
-            ) : null}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => onSelect(isActive ? null : bucket.label)}
-              className={`text-xs tabular-nums transition-colors duration-fast ${
-                isActive ? 'text-text-primary' : 'text-text-muted hover:text-text-secondary'
-              }`}
-            >
-              {bucket.count.toLocaleString()} {bucket.label}
-            </button>
-          </span>
+          <button
+            key={bucket.label}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onSelect(isActive ? null : bucket.label)}
+            className={`h-6 rounded-md px-2 text-xs tabular-nums transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+              isActive
+                ? 'bg-accent-muted text-accent'
+                : 'text-text-tertiary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary'
+            }`}
+          >
+            {bucket.count.toLocaleString()} {bucket.label}
+          </button>
         );
       })}
       {activeType ? (
         <button
           type="button"
           onClick={() => onSelect(null)}
-          className="text-xs text-text-muted transition-colors duration-fast hover:text-text-secondary"
+          className="h-6 rounded-md px-2 text-xs text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           Clear
         </button>

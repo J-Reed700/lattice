@@ -50,7 +50,7 @@ export function ClozeEditor({ item, draft, disabled, promptId, onChange }: Edito
     className="mx-1 inline-block h-9 w-36 max-w-full rounded-md border-0 border-b-2 border-accent/50 bg-accent-muted/35 px-2 align-baseline font-sans text-sm text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-ring/25 disabled:opacity-60" />;
   const inline = segments.some((segment) => 'blank' in segment);
   return <div>
-    <div id={promptId} className="max-w-3xl font-serif text-[1.35rem] leading-[2.6rem] text-text-primary">
+    <div id={promptId} className="max-w-3xl font-serif text-xl font-normal leading-[2.6rem] text-text-primary">
       {segments.map((segment, index) => ('blank' in segment ? input(segment.blank) : <ClozeText key={index} text={segment.text} />))}
     </div>
     {!inline && <div className="mt-4 flex flex-wrap gap-3">{Array.from({ length: total }, (_, index) => input(index))}</div>}

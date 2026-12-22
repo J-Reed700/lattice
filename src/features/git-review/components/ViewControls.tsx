@@ -63,7 +63,7 @@ const WIDTHS: ReadonlyArray<{ value: WidthChoice; label: string }> = [
 
 const SELECT_CLASS =
   'h-7 w-auto min-w-0 gap-1 rounded-md border-border-subtle bg-transparent px-2 text-xs text-text-secondary shadow-none hover:border-border-default hover:bg-surface-raised hover:text-text-primary';
-const DIVIDER = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
+const DIVIDER = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle @max-3xl:hidden" />;
 /** A column's width steps by this much with the stepper's arrows. */
 const WIDTH_STEP_PX = 40;
 
@@ -238,7 +238,11 @@ export function ViewControls({ review, activePath = null, className }: ViewContr
             if (preset) view.setDiffOptions(preset.options);
           }}
         >
-          <SelectTrigger aria-label="Whitespace" className={SELECT_CLASS}>
+          <SelectTrigger
+            aria-label="Whitespace"
+            title={whitespacePresetFor(view.diffOptions).label}
+            className={cn(SELECT_CLASS, '@max-5xl:max-w-28 @max-3xl:max-w-20 [&>span]:block [&>span]:truncate')}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

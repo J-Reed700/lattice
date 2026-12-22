@@ -10,7 +10,7 @@ export function StarterList({ starters, onPick, note, className }: {
 }) {
   return (
     <>
-      {note && <p className="text-sm text-[hsl(var(--text-muted))]">{note}</p>}
+      {note && <p className={cn('text-sm text-[hsl(var(--text-muted))]', starters.length === 0 && 'text-center')}>{note}</p>}
       {starters.length > 0 && (
         <ul className={cn('border-t border-border-subtle', note && 'mt-4', className)}>
           {starters.map((starter) => (

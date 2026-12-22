@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
@@ -19,7 +19,6 @@ export function useConversationNavigationActions({
   addRequestedId,
 }: Pick<ConversationActionsDependencies, 'queryClient' | 'addRequestedId'>) {
   const api = useApi();
-  const lastListErrorRef = useRef<string | null>(null);
 
   const invalidateLists = useCallback(async () => {
     await Promise.all([
@@ -66,12 +65,10 @@ export function useConversationNavigationActions({
       filterMode: overrides?.filterMode ?? current.filterMode,
       searchQuery: overrides?.searchQuery ?? current.searchQuery,
     };
-    const shouldClearListError = lastListErrorRef.current !== null && current.error === lastListErrorRef.current;
     conversationUiStore.setState({
       selectedSpaceId: params.spaceId,
       filterMode: params.filterMode,
       searchQuery: params.searchQuery,
-      ...(shouldClearListError ? { error: null } : {}),
       ...(params.spaceId !== current.selectedSpaceId
         ? { activeConversationId: activeChatAfterSpaceChange(params.spaceId) }
         : {}),
@@ -82,10 +79,9 @@ export function useConversationNavigationActions({
         queryFn: () => fetchConversationList(params, api),
         staleTime: 0,
       });
-      lastListErrorRef.current = null;
-    } catch (error) {
-      lastListErrorRef.current = error instanceof Error ? error.message : String(error);
-      setUiError(error);
+    } catch {
+      // The query keeps its failure, and the controller shows it from there: it goes when the list is read, however
+      // that comes about, or when another list is asked for.
     }
   }, [activeChatAfterSpaceChange, queryClient, api]);
 

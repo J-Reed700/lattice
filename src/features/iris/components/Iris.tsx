@@ -107,7 +107,7 @@ function IrisPresence({ compact }: IrisProps) {
               </span>
               <span className={cn('relative hidden min-w-0 flex-1 items-baseline justify-between gap-2', !compact && 'xl:flex')}>
                 <span className="text-ui text-text-secondary group-hover:text-text-primary">Iris</span>
-                <span className="truncate text-[11px] tabular-nums text-text-muted">{reading.short}</span>
+                <span className="truncate text-xxs tabular-nums text-text-muted">{reading.short}</span>
               </span>
             </button>
           </PopoverTrigger>

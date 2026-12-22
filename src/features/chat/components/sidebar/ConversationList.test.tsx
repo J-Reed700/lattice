@@ -116,6 +116,23 @@ describe('ConversationList', () => {
     expect(screen.queryByText('No conversations yet.')).not.toBeInTheDocument();
   });
 
+  it('says the list failed, and offers to try again, instead of claiming there are none', async () => {
+    const loadConversations = vi.fn().mockResolvedValue(undefined);
+    h.store = store({ conversationsUnavailable: true, loadConversations });
+    renderList();
+    expect(screen.queryByText('No conversations yet.')).not.toBeInTheDocument();
+    expect(screen.getByText("Your conversations couldn't be listed.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(loadConversations).toHaveBeenCalledOnce();
+  });
+
+  it('says the list failed even while the open chat is shown without it', () => {
+    h.store = store({ conversationsUnavailable: true, conversations: [makeConversation('open', 'The open chat')] });
+    renderList();
+    expect(screen.getByText("Your conversations couldn't be listed.")).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Conversations' })).toBeInTheDocument();
+  });
+
   it('says when there are no conversations, or no journal entries', () => {
     const { unmount } = renderList();
     expect(screen.getByText('No conversations yet.')).toBeInTheDocument();

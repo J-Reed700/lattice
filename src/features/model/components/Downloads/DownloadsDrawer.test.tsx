@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { DOWNLOADS_QUERY_KEY } from '@/features/model/hooks/useDownloads';
 import { useDownloadStore } from '@/features/model/stores/downloadStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -12,7 +13,7 @@ import { deferred } from '@/tests/deferred';
 import type { DownloadState, DownloadStatus } from '@/types/downloads';
 
 import { DownloadsDrawer } from './DownloadsDrawer';
-import { DrawerTrigger } from './DrawerTrigger';
+import { HeaderDownloadsIndicator } from './HeaderDownloadsIndicator';
 
 const actions = vi.hoisted(() => ({
   pauseDownload: vi.fn(),
@@ -35,11 +36,11 @@ const row = (id: string, state: DownloadState, overrides: Partial<DownloadStatus
   created_at: '2026-10-01T00:00:00Z', started_at: null, completed_at: null, model_name: '', model_id: null, ...overrides,
 });
 
-function renderDownloads(entries: Array<[string, DownloadStatus]>, children: ReactNode = <><DownloadsDrawer /><DrawerTrigger /></>) {
+function renderDownloads(entries: Array<[string, DownloadStatus]>, children: ReactNode = <><DownloadsDrawer /><HeaderDownloadsIndicator /></>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(DOWNLOADS_QUERY_KEY, new Map(entries));
   api.listDownloads.mockResolvedValue({ ok: true, data: entries.map(([, value]) => value) });
-  render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
+  render(<QueryClientProvider client={client}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider>);
   return client;
 }
 
@@ -51,32 +52,55 @@ beforeEach(() => {
   useToastStore.setState({ toasts: [] });
 });
 
-describe('DrawerTrigger', () => {
-  it('shows aggregate progress of active downloads and opens the drawer', async () => {
+describe('HeaderDownloadsIndicator', () => {
+  const entry = () => screen.queryByRole('button', { name: /^Downloads/ });
+
+  it('shows how far the active downloads have come and opens the drawer', async () => {
     const user = userEvent.setup();
     renderDownloads([
       ['a', row('a', 'Downloading', { bytes_downloaded: 300, total_bytes: 1000 })],
       ['b', row('b', 'Pending', { bytes_downloaded: 0, total_bytes: null })],
       ['c', row('c', 'Completed')],
     ]);
-    const trigger = screen.getByRole('button', { name: 'Show downloads (2 active)' });
-    expect(trigger).toHaveTextContent('2 downloads');
-    expect(trigger.querySelector('[style]')).toHaveStyle({ width: '30%' });
-    await user.click(trigger);
+    expect(entry()).toHaveAccessibleName('Downloads (2 in progress, 30%)');
+    expect(screen.getByTestId('downloads-progress')).toHaveStyle({ width: '30%' });
+    await user.click(entry()!);
     expect(await screen.findByRole('dialog', { name: 'Downloads' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Show downloads/ })).not.toBeInTheDocument());
   });
 
-  it('pulses when no active download has a known size, and hides with nothing active', () => {
-    renderDownloads([['a', row('a', 'Paused', { total_bytes: null })]]);
-    const trigger = screen.getByRole('button', { name: 'Show downloads (1 active)' });
-    expect(trigger).toHaveTextContent('1 download');
-    expect(trigger.querySelector('[style]')).toBeNull();
+  it('counts a model once, however many files it has, and gives no percentage while no size is known', () => {
+    renderDownloads([
+      ['m/a', row('a', 'Paused', { model_id: 'm', total_bytes: null })],
+      ['m/b', row('b', 'Pending', { model_id: 'm', total_bytes: null })],
+    ]);
+    expect(entry()).toHaveAccessibleName('Downloads (1 paused)');
+    expect(screen.queryByTestId('downloads-progress')).not.toBeInTheDocument();
   });
 
-  it('stays hidden when nothing is downloading', () => {
-    renderDownloads([['a', row('a', 'Completed')]]);
-    expect(screen.queryByRole('button', { name: /Show downloads/ })).not.toBeInTheDocument();
+  it('shows the number the drawer shows, which leaves paused downloads out', () => {
+    useDownloadStore.setState({ isDrawerOpen: true });
+    renderDownloads([
+      ['a', row('a', 'Downloading', { bytes_downloaded: 10, total_bytes: 100 })],
+      ['b', row('b', 'Pending', { bytes_downloaded: 10, total_bytes: 100 })],
+      ['c', row('c', 'Paused', { bytes_downloaded: 90, total_bytes: 100 })],
+    ]);
+    // The open drawer hides the rail behind it from the accessibility tree.
+    expect(screen.getByRole('button', { name: /^Downloads/, hidden: true })).toHaveAccessibleName('Downloads (2 in progress, 10%)');
+    expect(screen.getByRole('progressbar', { name: 'Progress of all downloads' })).toHaveAttribute('aria-valuenow', '10');
+  });
+
+  it('stays out of the rail until there is something to show', () => {
+    renderDownloads([]);
+    expect(entry()).not.toBeInTheDocument();
+  });
+
+  // The drawer is the only place the error is shown, and this the only way there.
+  it('is there when the list could not be read, though it has no downloads', async () => {
+    const user = userEvent.setup();
+    useDownloadStore.setState({ listenerError: 'database is locked' });
+    renderDownloads([]);
+    await user.click(screen.getByRole('button', { name: 'Downloads (has failures)' }));
+    expect(await screen.findByText('database is locked')).toBeInTheDocument();
   });
 });
 
@@ -164,7 +188,7 @@ describe('DownloadsDrawer', () => {
       ['bird/config.json', row('row-1', 'Completed', { model_id: 'bird', model_name: 'Bird calls', destination: '/models/bird/config.json', bytes_downloaded: 1024 })],
       ['bird/weights', row('row-2', 'Downloading', { model_id: 'bird', model_name: 'Bird calls', destination: '/models/bird/1_Pooling/weights.bin', bytes_per_second: 4096 })],
     ]);
-    const group = screen.getByRole('button', { name: /Bird calls/ });
+    const group = screen.getByRole('button', { name: /^Bird calls/ });
     expect(group).toHaveAttribute('aria-expanded', 'false');
     expect(group).toHaveTextContent('1/2 files');
     expect(screen.getByRole('progressbar', { name: 'Bird calls download progress' })).toBeInTheDocument();
@@ -185,5 +209,97 @@ describe('DownloadsDrawer', () => {
     ]);
     expect(screen.getByText('Disk full')).toBeInTheDocument();
     expect(screen.queryByRole('progressbar', { name: 'Lichen download progress' })).not.toBeInTheDocument();
+  });
+
+  it('puts downloads in sections by what they need, and queued ones after running ones', () => {
+    useDownloadStore.setState({ isDrawerOpen: true });
+    renderDownloads([
+      ['old', row('old', 'Completed', { completed_at: '2026-10-01T00:00:00Z' })],
+      ['queued', row('queued', 'Pending')],
+      ['paused', row('paused', 'Paused')],
+      ['new', row('new', 'Completed', { completed_at: '2026-10-03T00:00:00Z' })],
+      ['dropped', row('dropped', 'Cancelled', { completed_at: '2026-10-02T00:00:00Z' })],
+      ['running', row('running', 'Downloading')],
+      ['broken', row('broken', 'Failed', { error_message: 'Disk full' })],
+    ]);
+    const drawer = screen.getByRole('dialog', { name: 'Downloads' });
+    const listed = within(drawer).getAllByRole('region').map((section) => [
+      section.getAttribute('aria-label'),
+      ...within(section).getAllByText(/\.gguf$/).map((name) => name.textContent),
+    ]);
+    expect(listed).toEqual([
+      ['Needs attention', 'broken.gguf'],
+      ['In progress', 'running.gguf', 'queued.gguf'],
+      ['Paused', 'paused.gguf'],
+      ['History', 'new.gguf', 'dropped.gguf', 'old.gguf'],
+    ]);
+  });
+
+  it('adds up what is in progress from the second download on', () => {
+    useDownloadStore.setState({ isDrawerOpen: true });
+    const mb = 1024 * 1024;
+    renderDownloads([
+      ['a', row('a', 'Downloading', { bytes_downloaded: 40 * mb, total_bytes: 100 * mb, bytes_per_second: 6 * mb })],
+      ['b', row('b', 'Downloading', { bytes_downloaded: 10 * mb, total_bytes: 100 * mb, bytes_per_second: 4 * mb })],
+      ['c', row('c', 'Paused', { bytes_downloaded: 90 * mb, total_bytes: 100 * mb, bytes_per_second: 9 * mb })],
+    ]);
+    expect(screen.getByText('2 downloads in progress')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Progress of all downloads' })).toHaveAttribute('aria-valuenow', '25');
+    expect(screen.getByText('10 MB/s')).toBeInTheDocument();
+    expect(screen.getByText('15s left')).toBeInTheDocument();
+  });
+
+  it('calls downloads that all wait queued, not in progress', () => {
+    useDownloadStore.setState({ isDrawerOpen: true });
+    renderDownloads([
+      ['a', row('a', 'Pending', { bytes_per_second: 0 })],
+      ['b', row('b', 'Pending', { bytes_per_second: 0 })],
+    ]);
+    expect(screen.getByText('2 downloads queued')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for data')).not.toBeInTheDocument();
+  });
+
+  it('still reaches a model’s other files when acting on one files them under new keys', async () => {
+    const user = userEvent.setup();
+    useDownloadStore.setState({ isDrawerOpen: true });
+    const file = (id: string) => row(id, 'Paused', { model_id: 'bird', model_name: 'Bird calls' });
+    const client = renderDownloads([['a', file('a')], ['b', file('b')]]);
+    actions.resumeDownload.mockImplementationOnce(async () => {
+      client.setQueryData(DOWNLOADS_QUERY_KEY, new Map([['bird:a', { ...file('a'), state: 'Downloading' }], ['bird:b', file('b')]]));
+    });
+    await user.click(screen.getByRole('button', { name: 'Resume Bird calls' }));
+    await waitFor(() => expect(actions.resumeDownload.mock.calls).toEqual([['a'], ['bird:b']]));
+  });
+
+  it('acts on all of a model’s files the action applies to, queued ones first', async () => {
+    const user = userEvent.setup();
+    useDownloadStore.setState({ isDrawerOpen: true });
+    const file = (id: string, state: DownloadState) => row(id, state, { model_id: 'bird', model_name: 'Bird calls' });
+    const client = renderDownloads([
+      ['bird/a', file('a', 'Downloading')],
+      ['bird/b', file('b', 'Pending')],
+      ['bird/c', file('c', 'Completed')],
+      ['bird/d', file('d', 'Downloading')],
+    ]);
+    // Finishes while the others are being paused, so there is nothing left of it to pause.
+    actions.pauseDownload.mockImplementationOnce(async () => {
+      client.setQueryData<Map<string, DownloadStatus>>(DOWNLOADS_QUERY_KEY, (now) => new Map(now).set('bird/d', file('d', 'Completed')));
+    });
+    await user.click(screen.getByRole('button', { name: 'Pause Bird calls' }));
+    await waitFor(() => expect(actions.pauseDownload.mock.calls).toEqual([['bird/b'], ['bird/a']]));
+    expect(screen.queryByRole('button', { name: 'Remove Bird calls from list' })).not.toBeInTheDocument();
+  });
+
+  it('asks before cancelling a whole model', async () => {
+    const user = userEvent.setup();
+    useDownloadStore.setState({ isDrawerOpen: true });
+    renderDownloads([
+      ['bird/a', row('a', 'Downloading', { model_id: 'bird', model_name: 'Bird calls' })],
+      ['bird/b', row('b', 'Paused', { model_id: 'bird', model_name: 'Bird calls' })],
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Cancel Bird calls' }));
+    expect(actions.cancelDownload).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: /^Cancel download/ }));
+    await waitFor(() => expect(actions.cancelDownload.mock.calls).toEqual([['bird/b'], ['bird/a']]));
   });
 });

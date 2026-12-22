@@ -32,7 +32,7 @@ export const SearchInput = memo(({ value, onChange, onClear, isSearching }: Sear
         aria-label="Search your documents"
         value={value}
         onChange={onChange}
-        className="h-11 w-full rounded-xl border border-border-default bg-surface pl-10 pr-10 text-[15px] tracking-[-0.01em] text-text-primary shadow-control placeholder:text-text-muted outline-hidden transition-[border-color,box-shadow] duration-fast hover:border-border-strong focus-visible:border-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-11 w-full rounded-xl border border-border-default bg-surface pl-10 pr-10 text-md tracking-[-0.01em] text-text-primary shadow-control placeholder:text-text-muted outline-hidden transition-[border-color,box-shadow] duration-fast hover:border-border-strong focus-visible:border-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
       />
       {isSearching && (
         <Loader2

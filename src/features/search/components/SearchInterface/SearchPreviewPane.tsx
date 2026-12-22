@@ -50,7 +50,7 @@ export function SearchPreviewPane({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-text-muted">
-          <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold', getSearchTypeTone(meta.typeLabel))}>
+          <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xxs font-semibold', getSearchTypeTone(meta.typeLabel))}>
             {isWeb ? (
               <Globe className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
             ) : (
@@ -71,7 +71,7 @@ export function SearchPreviewPane({
         />
       </div>
 
-      <h2 className="mt-3 font-sans text-[18px] font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+      <h2 className="mt-3 font-sans text-lg font-semibold leading-snug tracking-[-0.02em] text-text-primary">
         {meta.displayTitle}
       </h2>
 
@@ -86,10 +86,10 @@ export function SearchPreviewPane({
 
       <div className="mt-4 border-t border-border-subtle pt-4">
         <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-[11px] font-medium tracking-[0.04em] uppercase text-text-tertiary">
+          <span className="text-xxs font-medium tracking-[0.04em] uppercase text-text-tertiary">
             Matched passages
           </span>
-          <span className="text-[11px] tabular-nums text-text-muted">
+          <span className="text-xxs tabular-nums text-text-muted">
             {excerpts.length} {excerpts.length === 1 ? 'excerpt' : 'excerpts'}
           </span>
         </div>
@@ -99,7 +99,7 @@ export function SearchPreviewPane({
             {excerpts.map((excerpt, index) => (
               <blockquote
                 key={`${result.id}-preview-${index}`}
-                className="border-l-2 border-accent/45 pl-3.5 font-serif text-[14.5px] leading-relaxed text-text-secondary"
+                className="border-l-2 border-accent/45 pl-3.5 font-serif text-sm leading-relaxed text-text-secondary"
               >
                 {renderHighlightedExcerpt(excerpt, queryTerms)}
               </blockquote>

@@ -15,7 +15,7 @@ export function ForgeAvatar({ user, className }: { user: ForgeUser; className?: 
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-[9px] font-semibold text-text-secondary ring-1 ring-inset ring-border-subtle',
+        'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-xxs font-semibold leading-none tracking-tighter text-text-secondary ring-1 ring-inset ring-border-subtle',
         className,
       )}
     >

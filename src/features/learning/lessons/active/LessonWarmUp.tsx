@@ -107,7 +107,7 @@ export function LessonWarmUp({ programId }: { programId: string }) {
   };
 
   return (
-    <section aria-labelledby="warm-up-heading" className="mb-6 rounded-xl border border-border-subtle bg-surface p-5">
+    <section aria-labelledby="warm-up-heading" className="mb-6 max-w-[780px] rounded-xl border border-border-subtle bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Brain size={16} className="text-accent" aria-hidden="true" />

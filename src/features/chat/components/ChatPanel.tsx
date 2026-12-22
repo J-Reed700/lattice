@@ -377,6 +377,7 @@ export function ChatPanel({
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
         {errorBanner}
         <NoConversationOpen
+          hasConversations={conversations.some((conversation) => !isBoundChat(conversation))}
           isCreatingConversation={isCreatingConversation}
           onCreate={handleCreateEmptyStateConversation}
         />

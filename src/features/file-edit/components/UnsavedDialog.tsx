@@ -72,7 +72,7 @@ export function UnsavedDialog({ request, open, onChoose }: UnsavedDialogProps) {
             {many ? 'These files have changes that are not saved:' : 'This file has changes that are not saved:'}
           </DialogDescription>
         </DialogHeader>
-        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto text-[13px] text-text-secondary">
+        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto text-ui text-text-secondary">
           {request.paths.map((path) => (
             <li key={path} className="flex min-w-0">
               <Where path={path} />

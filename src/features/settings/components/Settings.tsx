@@ -123,7 +123,7 @@ export function Settings() {
                     />
                     <span className="min-w-0 flex-1 truncate">{domain.label}</span>
                     {isSearching && matchCount ? (
-                      <span className="shrink-0 rounded-full bg-accent-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-accent">
+                      <span className="shrink-0 rounded-full bg-accent-muted px-1.5 py-0.5 text-xxs font-medium tabular-nums text-accent">
                         {matchCount}
                       </span>
                     ) : null}
@@ -144,21 +144,20 @@ export function Settings() {
         aria-label="Settings content"
       >
         <div
-          className={cn(
-            'settings-content mx-auto w-full px-8 pt-8 pb-16',
-            !isSearching && isWideContentTab ? 'max-w-[1060px]' : 'max-w-[760px]',
-          )}
+          className="settings-content mx-auto w-full max-w-[1060px] px-8 pt-8 pb-16"
         >
           {isSearching ? (
-            <SettingsSearchResults
-              query={trimmedQuery}
-              matches={searchMatches}
-              onClear={() => {
-                clearSearch();
-                searchInputRef.current?.focus();
-              }}
-              onSelectMatch={handleSelectMatch}
-            />
+            <div className="max-w-[696px]">
+              <SettingsSearchResults
+                query={trimmedQuery}
+                matches={searchMatches}
+                onClear={() => {
+                  clearSearch();
+                  searchInputRef.current?.focus();
+                }}
+                onSelectMatch={handleSelectMatch}
+              />
+            </div>
           ) : (
             <>
               {/* In-pane underline sub-tabs whenever a domain groups 2+ sub-sections */}
@@ -185,9 +184,12 @@ export function Settings() {
                 </div>
               ) : null}
 
-              <LlmSettingsProvider>
-                <ActiveTabComponent />
-              </LlmSettingsProvider>
+              {/* Every pane starts at the same left edge, so the tabs hold still. */}
+              <div className={cn(!isWideContentTab && 'max-w-[696px]')}>
+                <LlmSettingsProvider>
+                  <ActiveTabComponent />
+                </LlmSettingsProvider>
+              </div>
             </>
           )}
         </div>

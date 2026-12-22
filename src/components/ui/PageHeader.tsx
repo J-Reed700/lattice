@@ -27,7 +27,7 @@ export function PageHeader({ title, description, meta, actions, className }: Pag
   return (
     <header className={cn('mb-6 flex flex-wrap items-end justify-between gap-4', className)}>
       <div className="min-w-0">
-        <h1 className="font-sans text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] text-text-primary">
+        <h1 className="font-sans text-3xl font-semibold leading-[1.15] tracking-[-0.025em] text-text-primary">
           {title}
         </h1>
         {description ? (
@@ -49,6 +49,6 @@ export function PageHeader({ title, description, meta, actions, className }: Pag
  */
 export function SectionHeading({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <h2 className={cn('pb-2.5 text-[15px] font-medium tracking-[-0.005em] text-text-primary', className)}>{children}</h2>
+    <h2 className={cn('pb-2.5 text-md font-medium tracking-[-0.005em] text-text-primary', className)}>{children}</h2>
   );
 }

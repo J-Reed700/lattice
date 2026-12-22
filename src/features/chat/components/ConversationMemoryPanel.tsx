@@ -145,7 +145,7 @@ function MemoryEvidence({ quote, onOpenSource, isUnreachable }: MemoryEvidencePr
   return (
     <li className="mt-2" data-testid="memory-evidence-quote">
       <blockquote className="border-l-2 border-[hsl(var(--accent)/0.5)] pl-3">
-        <p className="font-serif text-[15px] italic leading-relaxed text-text-secondary">
+        <p className="font-serif text-md italic leading-relaxed text-text-secondary">
           “{quote.text}”
         </p>
       </blockquote>

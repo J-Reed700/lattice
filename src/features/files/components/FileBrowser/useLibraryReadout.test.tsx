@@ -33,9 +33,16 @@ describe('useLibraryReadout', () => {
     expect(result.identity).toBe(h.identity);
   });
 
-  it('counts no folders before they load', () => {
+  it('leaves folders out until they load', () => {
     h.folders = undefined;
-    expect(readout({ kind: 'all' } as LibraryScope, 'all', []).headerMeta).toBe('0 documents · 0 local · 0 web · 0 folders');
+    expect(readout({ kind: 'all' } as LibraryScope, 'all', []).headerMeta).toBe('0 documents · 0 local · 0 web');
+  });
+
+  it('claims nothing about the library before its documents load', () => {
+    const { result } = renderHook(() => useLibraryReadout({
+      documents: [], documentsLoaded: false, customCollections: [], scope: { kind: 'all' } as LibraryScope, filterBySource: 'all', themes,
+    }));
+    expect(result.current.headerMeta.trim()).toBe('');
   });
 
   it.each([

@@ -72,7 +72,7 @@ export function ConnectionRolesDialog({
             <div>
               <div className="mb-1.5 text-xs font-medium text-text-secondary">Roles</div>
               <div className="flex flex-wrap items-center gap-1.5">{children}</div>
-              <p className="mt-1.5 text-[11px] text-text-muted">{hint}</p>
+              <p className="mt-1.5 text-xxs text-text-muted">{hint}</p>
             </div>
 
             {limits ? <div className="space-y-5 border-t border-border-subtle pt-4">{limits}</div> : null}

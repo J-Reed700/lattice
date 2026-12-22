@@ -39,6 +39,8 @@ interface ModelRolesContextValue {
   llmSettings: LLMSettings | undefined;
   /** What a chat on the Settings default and utility work run on now. */
   activeModels: ActiveModels | null;
+  /** They could not be read, so nothing says what Chat and Utility resolve to. */
+  activeModelsFailed: boolean;
   isLoading: boolean;
   /** The model list has been re-read since this page opened. */
   modelsFetchedAfterMount: boolean;
@@ -73,7 +75,8 @@ export function ModelRolesProvider({ children }: ProviderProps) {
   const { mutateAsync: updateSettings } = useUpdateSettingsMutation();
   const llmSettings = settings?.llm;
   const chatProvider = llmSettings?.provider;
-  const { activeModels } = useActiveModels();
+  const { activeModels, error: activeModelsError } = useActiveModels();
+  const activeModelsFailed = activeModels === null && activeModelsError !== null;
   const {
     downloadedModels: models = EMPTY_MODELS,
     isLoading = false,
@@ -201,6 +204,7 @@ export function ModelRolesProvider({ children }: ProviderProps) {
       chatProvider,
       llmSettings,
       activeModels,
+      activeModelsFailed,
       isLoading,
       modelsFetchedAfterMount,
       error,
@@ -208,7 +212,7 @@ export function ModelRolesProvider({ children }: ProviderProps) {
       assignRole,
       assignUtilityReference,
     };
-  }, [models, chatProvider, llmSettings, activeModels, isLoading, modelsFetchedAfterMount, error, refresh, assignRole, assignUtilityReference]);
+  }, [models, chatProvider, llmSettings, activeModels, activeModelsFailed, isLoading, modelsFetchedAfterMount, error, refresh, assignRole, assignUtilityReference]);
 
   return <ModelRolesContext.Provider value={value}>{children}</ModelRolesContext.Provider>;
 }

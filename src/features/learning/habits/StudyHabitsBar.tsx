@@ -25,6 +25,8 @@ export type { FrameworkAction };
 
 export interface StudyHabitsBarProps {
   onSelectFramework?: (action: FrameworkAction) => void;
+  /** Whether the guide has its own button here. A toolbar that offers the guide in its menu turns it off. */
+  showGuide?: boolean;
   hasActiveCourse?: boolean;
 }
 
@@ -34,11 +36,13 @@ function formatSeconds(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-/** The focus timer, study-habits checklist and learning guide, as one inline toolbar group. */
-export function StudyHabitsBar({ onSelectFramework, hasActiveCourse = true }: StudyHabitsBarProps) {
+/** The focus timer with the study-habits checklist, and the learning guide's button where the toolbar has room for it. */
+export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveCourse = true }: StudyHabitsBarProps) {
   const timer = useFocusTimer();
   const running = timer.endsAt !== null;
   const finished = timer.remainingSeconds === 0;
+  // A clock that was never started has nothing to read out, so the toolbar shows only its icon.
+  const untouched = !running && PRESETS.some((preset) => preset.key === timer.preset && preset.durationSeconds === timer.remainingSeconds);
   const studiedMinutes = Math.floor(timer.studiedSeconds / SECONDS_PER_MINUTE);
   const showBreakSuggestion = studiedMinutes >= BREAK_SUGGESTION_MINUTES && !timer.breakSuggestionDismissed;
 
@@ -71,7 +75,7 @@ export function StudyHabitsBar({ onSelectFramework, hasActiveCourse = true }: St
             aria-label="Focus timer and study habits"
           >
             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="font-mono text-xs tabular-nums">{formatSeconds(timer.remainingSeconds)}</span>
+            <span className={untouched ? 'sr-only' : 'font-mono text-xs tabular-nums'}>{formatSeconds(timer.remainingSeconds)}</span>
             {running && <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />}
             {showBreakSuggestion && <AlertTriangle className="size-3.5 text-warning-fg" aria-hidden="true" />}
           </Button>
@@ -92,7 +96,7 @@ export function StudyHabitsBar({ onSelectFramework, hasActiveCourse = true }: St
                   type="button"
                   onClick={() => timer.select(preset.key)}
                   className={cn(
-                    'rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors',
+                    'rounded-md px-1.5 py-1 text-xxs font-medium transition-colors',
                     isSelected
                       ? 'bg-surface text-text-primary shadow-control'
                       : 'text-text-muted hover:text-text-primary',
@@ -150,17 +154,19 @@ export function StudyHabitsBar({ onSelectFramework, hasActiveCourse = true }: St
         </PopoverContent>
       </Popover>
 
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-8 gap-1.5 px-2 text-xs font-medium text-text-secondary hover:text-text-primary"
-        onClick={() => openFrameworksModal('frameworks')}
-        aria-label="How to learn so it lasts"
-        title="How to learn so it lasts"
-      >
-        <GraduationCap className="size-3.5 text-accent" aria-hidden="true" />
-        <span className="hidden xl:inline">Guide</span>
-      </Button>
+      {showGuide && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 gap-1.5 px-2 text-xs font-medium text-text-secondary hover:text-text-primary"
+          onClick={() => openFrameworksModal('frameworks')}
+          aria-label="How to learn so it lasts"
+          title="How to learn so it lasts"
+        >
+          <GraduationCap className="size-3.5" aria-hidden="true" />
+          <span className="hidden xl:inline">Guide</span>
+        </Button>
+      )}
 
       <RetentionFrameworksModal
         open={isModalOpen}

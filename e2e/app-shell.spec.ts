@@ -1084,7 +1084,7 @@ test('Models & Roles switches chat between OpenAI-compatible server and local wh
   page.on('pageerror', error => errors.push(error));
   await page.goto('/settings');
   await openSettingsSection(page, 'Models & AI', 'Models & Roles');
-  const local = page.getByText('Local model', { exact: true }).locator('../..');
+  const local = page.locator('.downloaded-model-row', { hasText: 'Local model' });
   const remote = page.getByText('OpenAI-compatible server', { exact: true }).locator('../..');
   await expect(heldRole(remote, 'chat')).toHaveCount(1);
   await expect(heldRole(local, 'chat')).toHaveCount(0);
@@ -1161,7 +1161,7 @@ test('Models & Roles assigns the Learning model in Settings without touching the
   await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   await expect(page.getByText('Learning: not set — lessons, outlines and study decks will not run until you choose one')).toBeVisible();
 
-  const local = page.getByText('Local model', { exact: true }).locator('../..');
+  const local = page.locator('.downloaded-model-row', { hasText: 'Local model' });
   const roles = await openRoles(page, local);
   await expect(roles.getByRole('button', { name: 'Learning', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await roles.getByRole('button', { name: 'Learning', exact: true }).click();
@@ -1223,7 +1223,7 @@ test('Models & Roles only lists configured connections and remembers a saved loc
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('llama3.2:latest');
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   await expect(page.getByText('Server connection saved')).toBeVisible();
-  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local, then self-hosted');
   await chooseOption(page, 'Default chat source', 'On this computer only');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test:settings')!).llm.provider)).toBe('local');
 
@@ -1707,10 +1707,10 @@ test('keeps both remote connections in Auto settings after saving and reloading'
   await openSettingsSection(page, 'Models & AI', 'Connections');
   await page.getByLabel('Model', { exact: true }).fill('qwen.gguf');
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
-  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local, then self-hosted');
   await page.reload();
   await openSettingsSection(page, 'Models & AI', 'Connections');
-  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local, then self-hosted');
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('qwen.gguf');
   await expect(page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' })).toBeVisible();
   await page.screenshot({ path: '/tmp/lattice-auto-connections.png', fullPage: true });

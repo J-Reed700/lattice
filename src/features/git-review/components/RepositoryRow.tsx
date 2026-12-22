@@ -63,7 +63,7 @@ export function RepositoryRow({ repository, expanded = false }: RepositoryRowPro
           <Folder className="h-[18px] w-[18px]" strokeWidth={1.5} />
         </span>
         <div className="min-w-0 flex-1 basis-56">
-          <p className="truncate font-sans text-[14.5px] font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+          <p className="truncate font-sans text-sm font-semibold leading-snug tracking-[-0.02em] text-text-primary">
             {repository.name}
           </p>
           <p className="mt-0.5 truncate text-xs text-text-muted" title={repository.root}>

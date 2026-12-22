@@ -17,7 +17,10 @@ interface DownloadProgressBarProps {
  */
 export function DownloadProgressBar({ percentage, state, label }: DownloadProgressBarProps) {
   const indeterminate = percentage === null;
+  // Rounded down, as every written percentage is, so nothing is called 100% before it is.
+  const whole = Math.floor(percentage ?? 0);
   const barClass = STATE_BAR_CLASS[state];
+  const moving = state === 'Downloading' || state === 'Pending';
 
   return (
     <div
@@ -26,11 +29,11 @@ export function DownloadProgressBar({ percentage, state, label }: DownloadProgre
       aria-label={label}
       aria-valuemin={indeterminate ? undefined : 0}
       aria-valuemax={indeterminate ? undefined : 100}
-      aria-valuenow={indeterminate ? undefined : Math.round(percentage)}
-      aria-valuetext={indeterminate ? 'Progress unknown' : `${Math.round(percentage)}%`}
+      aria-valuenow={indeterminate ? undefined : whole}
+      aria-valuetext={indeterminate ? 'Progress unknown' : `${whole}%`}
     >
       {indeterminate ? (
-        <div className={`h-full w-1/3 animate-pulse rounded-full ${barClass} opacity-60`} />
+        <div className={`h-full w-1/3 rounded-full ${barClass} opacity-60 ${moving ? 'animate-pulse' : ''}`} />
       ) : (
         <div
           className={`h-full rounded-full transition-[width] duration-300 ease-out ${barClass}`}

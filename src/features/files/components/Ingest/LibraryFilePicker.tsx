@@ -24,7 +24,7 @@ export function LibraryFilePicker({ onAdd, disabled }: { onAdd: (paths: string[]
   };
   const visible = documents?.filter(doc => `${doc.fileName} ${doc.filePath}`.toLowerCase().includes(filter.toLowerCase())) ?? [];
   return <div className="mt-3 space-y-3">
-    <Button variant="ghost" disabled={disabled || loading} onClick={() => { if (documents) setDocuments(null); else void load(); }}>
+    <Button variant="outline" disabled={disabled || loading} onClick={() => { if (documents) setDocuments(null); else void load(); }}>
       {loading ? 'Loading library…' : documents ? 'Close library picker' : 'Choose files already in library'}
     </Button>
     {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}

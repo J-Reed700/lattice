@@ -88,7 +88,7 @@ export function ClaimHoverCard({ hover, verdict, citationMap }: ClaimHoverCardPr
           <p className="mb-1 text-xxs font-medium uppercase tracking-wide text-text-muted">
             {verdict.verdict === 'contradicted' ? 'What the source says' : 'Source passage'}
           </p>
-          <p className="line-clamp-5 border-l-2 border-accent/50 pl-2.5 font-serif text-[13.5px] leading-relaxed text-text-secondary">
+          <p className="line-clamp-5 border-l-2 border-accent/50 pl-2.5 font-serif text-ui leading-relaxed text-text-secondary">
             &ldquo;{verdict.evidenceQuote}&rdquo;
           </p>
         </div>
@@ -97,7 +97,7 @@ export function ClaimHoverCard({ hover, verdict, citationMap }: ClaimHoverCardPr
         <ul className="mt-2.5 space-y-1">
           {cited.map(({ id, source }) => (
             <li key={id} className="flex items-center gap-2 text-xs text-text-secondary">
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-accent-muted px-1 text-[10px] font-semibold tabular-nums text-accent">
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-accent-muted px-1 text-xxs font-semibold tabular-nums text-accent">
                 {id}
               </span>
               <span className="truncate">{sanitizeFileName(source.fileName)}</span>

@@ -50,13 +50,13 @@ export function PassageReader({
 
   const displayTitle = passageTitle(passage);
   const locator = passage.locator?.trim();
-  const capturedOn = formatDate(passage.createdAt);
+  const place = [locator, formatDate(passage.createdAt)].filter(Boolean).join(' · ');
 
   return (
     <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
       <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col px-8 pt-8 pb-16">
         <header>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-muted px-2 py-0.5 text-[11px] font-semibold text-accent ring-1 ring-inset ring-accent/12">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-semibold text-accent ring-1 ring-inset ring-accent/12">
             <Quote className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
             Saved passage
           </span>
@@ -64,16 +64,21 @@ export function PassageReader({
             {displayTitle}
           </h1>
           <p className="mt-1.5 text-sm text-text-tertiary">
-            From{' '}
-            <button
-              type="button"
-              onClick={onOpenSource}
-              className="font-medium text-text-secondary underline-offset-2 transition-colors duration-fast hover:text-accent hover:underline"
-            >
-              {passage.fileName}
-            </button>
-            {locator ? <span> · {locator}</span> : null}
-            {capturedOn ? <span> · {capturedOn}</span> : null}
+            {/* An untitled passage is headed by its file's name already. */}
+            {displayTitle === passage.fileName ? null : (
+              <>
+                From{' '}
+                <button
+                  type="button"
+                  onClick={onOpenSource}
+                  className="font-medium text-text-secondary underline-offset-2 transition-colors duration-fast hover:text-accent hover:underline"
+                >
+                  {passage.fileName}
+                </button>
+                {place ? ' · ' : null}
+              </>
+            )}
+            {place}
           </p>
         </header>
 
@@ -93,7 +98,7 @@ export function PassageReader({
         </p>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-4">
-          <div className="flex items-center gap-1">
+          <div className="-ml-2.5 flex items-center gap-1">
             <Button
               type="button"
               variant="ghost"
@@ -124,7 +129,7 @@ export function PassageReader({
             variant="ghost"
             onClick={onDelete}
             title="Delete reference"
-            className="ml-auto px-2.5 text-text-muted hover:bg-danger-muted hover:text-danger-fg"
+            className="-mr-2.5 ml-auto px-2.5 text-text-muted hover:bg-danger-muted hover:text-danger-fg"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Delete

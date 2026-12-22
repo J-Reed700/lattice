@@ -103,20 +103,6 @@ describe('ChatTab (Connections)', () => {
       render(<ChatTab />);
       expect(screen.getByText('Self-hosted server')).toBeInTheDocument();
     });
-
-    it('jumps to Models & Roles from the header action', () => {
-      const listener = vi.fn();
-      window.addEventListener('settings:navigate-tab', listener);
-      try {
-        render(<ChatTab />);
-        fireEvent.click(screen.getByRole('button', { name: 'Models & Roles' }));
-        expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
-          tab: 'downloaded-models',
-        });
-      } finally {
-        window.removeEventListener('settings:navigate-tab', listener);
-      }
-    });
   });
 
   describe('cloud connection', () => {

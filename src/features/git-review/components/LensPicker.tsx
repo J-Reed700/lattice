@@ -91,7 +91,7 @@ export function LensPicker({
 
         <PopoverContent align={align} aria-label="Review lenses" className="w-80 p-1.5">
           <div className="px-2 py-1.5">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-text-muted">Review lens</p>
+            <p className="text-xxs font-medium uppercase tracking-wider text-text-muted">Review lens</p>
           </div>
 
           <div role="listbox" aria-label="Built-in review lenses" className="space-y-0.5">
@@ -123,7 +123,7 @@ export function LensPicker({
 
           {(savedLenses.data?.length ?? 0) > 0 && (
             <div className="mt-1.5 border-t border-border-subtle pt-1.5">
-              <p className="px-2 py-1 text-[11px] font-medium uppercase tracking-wider text-text-muted">
+              <p className="px-2 py-1 text-xxs font-medium uppercase tracking-wider text-text-muted">
                 Saved rubrics
               </p>
               <div className="space-y-0.5">

@@ -89,7 +89,7 @@ export function IndexStatusPill({ status, onRebuild, onRetry }: IndexStatusPillP
             aria-label={`Folder index: ${label}`}
             title={label}
             data-state-index={status.state}
-            className={`relative inline-flex h-6 min-w-0 max-w-68 items-center overflow-hidden rounded-full border px-2.5 text-[11.5px] tabular-nums transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] ${
+            className={`relative inline-flex h-6 min-w-0 max-w-68 items-center overflow-hidden rounded-full border px-2.5 text-xs tabular-nums transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] ${
               failed ? 'border-[hsl(var(--danger)/0.4)] text-[hsl(var(--danger))]' : 'border-border-subtle text-text-secondary'
             }`}
           >
@@ -107,16 +107,16 @@ export function IndexStatusPill({ status, onRebuild, onRetry }: IndexStatusPillP
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 p-2">
           <div className="px-2 py-1.5">
-            <p className="text-[12.5px] text-text-primary">{label}</p>
-            {counts && <p className="mt-1 text-[12px] tabular-nums leading-5 text-text-secondary">{counts}</p>}
+            <p className="text-ui text-text-primary">{label}</p>
+            {counts && <p className="mt-1 text-xs tabular-nums leading-5 text-text-secondary">{counts}</p>}
             {status.state === 'indexing' && status.passagesPerSecond !== null && (
-              <p className="text-[12px] tabular-nums leading-5 text-text-secondary">{formatRate(status.passagesPerSecond)}</p>
+              <p className="text-xs tabular-nums leading-5 text-text-secondary">{formatRate(status.passagesPerSecond)}</p>
             )}
-            {status.message && <p className="mt-1 text-[12px] leading-5 text-text-secondary">{status.message}</p>}
+            {status.message && <p className="mt-1 text-xs leading-5 text-text-secondary">{status.message}</p>}
             {status.indexRoot !== status.root && (
-              <p className="mt-1 text-[12px] leading-5 text-text-secondary">Uses the index of {status.indexRoot}.</p>
+              <p className="mt-1 text-xs leading-5 text-text-secondary">Uses the index of {status.indexRoot}.</p>
             )}
-            <p className="mt-1 text-[11.5px] leading-5 text-text-muted">
+            <p className="mt-1 text-xs leading-5 text-text-muted">
               {busy ? 'Search covers what is indexed so far. ' : ''}The index lives in Lattice&apos;s data, not in the folder.
             </p>
           </div>
@@ -127,7 +127,7 @@ export function IndexStatusPill({ status, onRebuild, onRetry }: IndexStatusPillP
               setOpen(false);
               onRebuild();
             }}
-            className="mt-1 flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px] text-text-primary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] disabled:opacity-40"
+            className="mt-1 flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-ui text-text-primary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
             Rebuild index
@@ -138,7 +138,7 @@ export function IndexStatusPill({ status, onRebuild, onRetry }: IndexStatusPillP
         <button
           type="button"
           onClick={onRetry}
-          className="h-6 rounded-md px-1.5 text-[12px] font-medium text-text-primary underline-offset-2 transition-colors duration-fast hover:underline"
+          className="h-6 rounded-md px-1.5 text-xs font-medium text-text-primary underline-offset-2 transition-colors duration-fast hover:underline"
         >
           Retry
         </button>

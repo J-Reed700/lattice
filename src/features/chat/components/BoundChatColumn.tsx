@@ -110,19 +110,19 @@ export function BoundChatColumn({
                 <button
                   type="button"
                   disabled={threads.threads.length === 0}
-                  className="row-hover inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] font-medium text-text-primary disabled:opacity-60"
+                  className="row-hover inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-ui font-medium text-text-primary disabled:opacity-60"
                 >
                   <span className="min-w-0 truncate">{active?.title ?? (threads.preparing ? 'Opening thread…' : 'No thread')}</span>
                   {threads.threads.length > 1 && (
                     <>
-                      <span className="shrink-0 text-[11px] font-normal tabular-nums text-text-muted">{threads.threads.length}</span>
+                      <span className="shrink-0 text-xxs font-normal tabular-nums text-text-muted">{threads.threads.length}</span>
                       <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
                     </>
                   )}
                 </button>
               </PopoverTrigger>
               <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto p-1">
-                <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-[.08em] text-text-muted">
+                <p className="px-2.5 pb-1 pt-1.5 text-xxs font-medium uppercase tracking-[.08em] text-text-muted">
                   {listHeading}
                 </p>
                 {threads.threads.map((thread) =>
@@ -147,7 +147,7 @@ export function BoundChatColumn({
                           threads.select(thread.id);
                         }}
                         className={cn(
-                          'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden',
+                          'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-ui focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden',
                           thread.id === threads.activeId ? 'text-text-primary' : 'text-text-secondary',
                         )}
                       >
@@ -157,7 +157,7 @@ export function BoundChatColumn({
                           aria-hidden="true"
                         />
                         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                        <span className="shrink-0 text-[11px] text-text-muted">{relativeDay(thread.updatedAt)}</span>
+                        <span className="shrink-0 text-xxs text-text-muted">{relativeDay(thread.updatedAt)}</span>
                       </button>
                       <IconButton
                         label="Rename thread"
@@ -243,7 +243,7 @@ export function BoundChatColumn({
               <button
                 type="button"
                 onClick={threads.retry}
-                className="rounded-md border border-border-subtle px-3 py-1.5 text-[13px] text-text-primary hover:bg-[hsl(var(--text-primary)/0.05)]"
+                className="rounded-md border border-border-subtle px-3 py-1.5 text-ui text-text-primary hover:bg-[hsl(var(--text-primary)/0.05)]"
               >
                 Try again
               </button>

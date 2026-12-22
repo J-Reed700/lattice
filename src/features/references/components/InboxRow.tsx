@@ -74,7 +74,7 @@ export function InboxRow({
         </span>
       </div>
 
-      <p className="mt-1 truncate text-[11.5px] text-text-muted">{metaLine}</p>
+      <p className="mt-1 truncate text-xs text-text-muted">{metaLine}</p>
 
       {preview && <p className="mt-0.5 truncate text-xs text-text-tertiary">{preview}</p>}
 

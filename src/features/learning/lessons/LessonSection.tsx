@@ -29,7 +29,7 @@ import { Editable } from '@/shared/edits/Editable';
 import type { SourceWithMetadata } from '@/types/conversation';
 
 const LISTEN_CLASS =
-  'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xxs text-text-muted opacity-75 transition-all duration-fast hover:bg-surface-raised hover:text-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+  'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xxs text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 export const blockLabels: Record<LearningBlockKind, string> = {
   explanation: 'The idea', worked_example: 'Worked example', contrast: 'Don’t confuse it with', check: 'Your turn',
@@ -169,15 +169,17 @@ export function LessonSection({
 
   const section = (
     <section id={`lesson-${lessonId}-section-${index}`} className="studio-lesson-section">
-      <div className="flex items-center justify-between gap-2">
+      <div className="studio-section-head">
         <div className="studio-section-label">{blockLabels[block.kind]}</div>
         {!heldRecap && (
-          <ListenButton
-            sourceId={`lesson:${lessonId}:${index}`}
-            markdown={`# ${block.title}\n\n${check ? check.question : block.body}`}
-            subject={`the section “${block.title}”`}
-            className={LISTEN_CLASS}
-          />
+          <div className="studio-section-tools">
+            <ListenButton
+              sourceId={`lesson:${lessonId}:${index}`}
+              markdown={`# ${block.title}\n\n${check ? check.question : block.body}`}
+              subject={`the section “${block.title}”`}
+              className={LISTEN_CLASS}
+            />
+          </div>
         )}
       </div>
       {body}

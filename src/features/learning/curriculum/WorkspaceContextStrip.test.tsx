@@ -67,9 +67,9 @@ describe('WorkspaceContextStrip', () => {
   });
 
   it.each(['recall', 'plan', 'sources', 'workbench'] as const)('keeps only the course controls on the %s tab', (tab) => {
-    strip({ tab });
+    strip({ tab, preparation: preparing({ attentionCount: 1 }) });
 
-    expect(within(preparationGroup()).getByRole('button', { name: 'Preparation' })).toBeVisible();
+    expect(within(preparationGroup()).getByRole('button', { name: /Preparation/ })).toBeVisible();
     expect(screen.getByRole('group', { name: 'View options' })).toBeVisible();
     expect(screen.queryByText('Preparing 2 of 5 lessons')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prepare all lessons' })).not.toBeInTheDocument();
@@ -77,9 +77,24 @@ describe('WorkspaceContextStrip', () => {
     expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
   });
 
-  it('shows nothing on Import & export', () => {
-    const { container } = strip({ tab: 'portability' });
+  it('leaves preparation out while there is nothing to report or start', () => {
+    const quiet = preparing({ courseLine: null, prepareModule: null });
+    const { unmount } = strip({ tab: 'lessons', preparation: quiet });
+    expect(screen.queryByRole('group', { name: 'Lesson preparation controls' })).not.toBeInTheDocument();
+    unmount();
+
+    strip({ tab: 'plan', preparation: preparing() });
+    expect(screen.queryByRole('group', { name: 'Lesson preparation controls' })).not.toBeInTheDocument();
+  });
+
+  it('shows only the syllabus on Import & export, and nothing without one', () => {
+    const { container, unmount } = strip({ tab: 'portability' });
     expect(container).toBeEmptyDOMElement();
+    unmount();
+
+    strip({ tab: 'portability', syllabus: <button type="button">Syllabus</button> });
+    expect(screen.getByRole('button', { name: 'Syllabus' })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'View options' })).not.toBeInTheDocument();
   });
 
   it('has no preparation controls until the course is accepted', () => {

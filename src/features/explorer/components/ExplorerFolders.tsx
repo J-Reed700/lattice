@@ -70,7 +70,7 @@ function FolderStatusChip({ folder }: { folder: ExplorerFolder }) {
     <span
       title={folder.index.message ?? undefined}
       data-tone={chip.tone}
-      className="relative inline-flex h-5 shrink-0 items-center gap-1.5 overflow-hidden rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-[11px] font-medium tabular-nums leading-none text-text-secondary"
+      className="relative inline-flex h-5 shrink-0 items-center gap-1.5 overflow-hidden rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-xxs font-medium tabular-nums leading-none text-text-secondary"
     >
       <span
         aria-hidden="true"
@@ -153,7 +153,7 @@ function FolderCard({
           {renaming ? (
             <RenameField name={folder.name} onDone={onRename} />
           ) : (
-            <div className={cn('truncate font-sans text-[14.5px] font-semibold leading-snug tracking-[-0.02em]', missing ? 'text-text-tertiary' : 'text-text-primary')}>
+            <div className={cn('truncate font-sans text-sm font-semibold leading-snug tracking-[-0.02em]', missing ? 'text-text-tertiary' : 'text-text-primary')}>
               {folder.name}
             </div>
           )}
@@ -165,7 +165,7 @@ function FolderCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
         <FolderStatusChip folder={folder} />
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11.5px] tabular-nums text-text-muted">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs tabular-nums text-text-muted">
           {meta.map((item, position) => (
             <span key={item} className="shrink-0">
               {position > 0 && (
@@ -436,8 +436,8 @@ export function YourFolders({ list, opening, onOpen }: YourFoldersProps) {
 
   return (
     <section aria-labelledby="explorer-your-folders" className="mt-2">
-      <div className="flex items-baseline justify-between gap-3 px-0.5">
-        <h2 id="explorer-your-folders" className="text-[11px] font-medium uppercase tracking-[.08em] text-text-muted">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="explorer-your-folders" className="text-xxs font-medium uppercase tracking-[.08em] text-text-muted">
           Your folders
         </h2>
         <p className="text-xs tabular-nums text-text-muted">{totals}</p>

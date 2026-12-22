@@ -315,19 +315,19 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
           acceptance={acceptance}
           syllabus={draftSyllabus}
         >
-          {/* Row 2 (~40px): Clean underline tabs dock + clustered course utilities */}
+          {/* Row 2 (~40px): the tabs, and the tools used while studying. */}
           <WorkspaceTabs
             tab={tab}
             activeProgram={activeProgram}
             saving={savingBeforeMove}
             dueCount={dueCount}
-            syllabus={compactSyllabus}
             onSelect={selectTab}
             onSelectMore={selectMoreTab}
             onReselect={(reselected) => { if (reselected === 'workbench') practiceView.openHome(); }}
+            onManagePreparation={activeProgram ? () => setControlCenterOpen(true) : null}
             onSelectFramework={handleSelectFramework}
           />
-          {/* Row 3 (~38px): Left = Module/Lesson navigation & Module details; Right = Preparation cluster | View options cluster */}
+          {/* Where the learner is, as a line of the page rather than a third toolbar. */}
           <WorkspaceContextStrip
             tab={tab}
             modules={program.modules}
@@ -338,6 +338,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             onLessonChange={(id) => void nav.selectLesson(id)}
             citations={{ show: showCitations, evidence: visibleOutlineEvidence, onOpen: openOutlineCitation }}
             preparation={preparationControls}
+            syllabus={compactSyllabus}
             contextVisible={contextVisible}
             onToggleContext={() => void afterSaving(() => setContextVisible((visible) => !visible))}
           />

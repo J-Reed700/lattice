@@ -101,7 +101,7 @@ export function EntryListItem({
             >
               {entry.title}
             </span>
-            <time className="shrink-0 text-[11px] tabular-nums text-text-muted group-focus-within:opacity-0 group-hover:opacity-0">
+            <time className="shrink-0 text-xxs tabular-nums text-text-muted group-focus-within:opacity-0 group-hover:opacity-0">
               {formatTime(entry.updatedAt)}
             </time>
           </>

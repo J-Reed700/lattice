@@ -19,10 +19,15 @@ export interface AggregatedDownload {
   model_id: string;
   model_name: string;
   downloads: DownloadStatus[];
+  /** The files whose size is known; 0 when none is. */
   total_bytes: number;
   bytes_downloaded: number;
-  percentage: number;
-  average_speed: number;
+  /** `null` while no file's size is known. */
+  percentage: number | null;
+  /** What the running files transfer together. */
+  bytes_per_second: number;
+  /** For everything still to transfer, at that speed; `null` when it cannot be told. */
+  eta_seconds: number | null;
   state: DownloadState;
   error_message: string | null;
 }

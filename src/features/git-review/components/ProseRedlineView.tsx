@@ -309,7 +309,7 @@ export function ProseRedlineView({
                         aria-pressed={isSelected}
                         onClick={(event) => handleRowClick(row, event)}
                         className={cn(
-                          'min-w-[2rem] rounded-sm px-1 text-right font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          'min-w-[2rem] rounded-sm px-1 text-right font-mono text-xxs tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           isSelected
                             ? 'font-medium text-accent'
                             : row.kind === 'deleted'

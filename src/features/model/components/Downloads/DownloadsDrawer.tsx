@@ -1,24 +1,25 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, ChevronDown, ChevronRight, Download, X } from 'lucide-react';
+import { AlertTriangle, Download, X } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { IconButton } from '@/components/ui/IconButton';
 import { useAggregatedDownloads } from '@/features/model/hooks/useAggregatedDownloads';
 import { useDownloadActions } from '@/features/model/hooks/useDownloads';
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
-import type { AggregatedDownload, DownloadStatus } from '@/types/downloads';
+import type { DownloadStatus } from '@/types/downloads';
 import { showErrorToast } from '@/utils/toast';
 
-import {
-  formatProgressBytes,
-  formatSpeed,
-  normalizePercentage,
-  STATE_LABELS,
-  STATE_TEXT_CLASS,
-} from './downloadFormat';
+import { formatProgressBytes, formatTransfer } from './downloadFormat';
+import { DownloadGroup } from './DownloadGroup';
 import { DownloadProgressBar } from './DownloadProgressBar';
-import { DownloadRow, type DownloadRowActions } from './DownloadRow';
+import { DownloadRow } from './DownloadRow';
+import { RowMeta } from './DownloadRowParts';
+import { type DownloadEntry, progressOf, sectionsOf, toEntries } from './downloadSections';
+
+import type { DownloadRowActions } from './downloadActions';
 
 /**
  * Maps each `DownloadStatus` object back to the store key it is filed under.
@@ -43,88 +44,26 @@ function useStoreKeyLookup(
   );
 }
 
-interface AggregatedGroupProps {
-  group: AggregatedDownload;
-  actions: DownloadRowActions;
-  storeKeyFor: (download: DownloadStatus) => string;
-}
-
-/** A multi-file model download, collapsed to one summary row by default. */
-function AggregatedGroup({ group, actions, storeKeyFor }: AggregatedGroupProps) {
-  const [expanded, setExpanded] = useState(false);
-  const completed = group.downloads.filter((d) => d.state === 'Completed').length;
-  const percentage = normalizePercentage(
-    group.percentage,
-    group.bytes_downloaded,
-    group.total_bytes
-  );
+/**
+ * Everything running and queued taken together. With one download its own row
+ * already says all of this, so it is shown from the second.
+ */
+function OverallProgress({ entries }: { entries: readonly DownloadEntry[] }) {
+  const progress = progressOf(entries);
+  const percentage = progress.percentage === null ? null : Math.floor(progress.percentage);
+  const running = entries.some((entry) => entry.state === 'Downloading');
 
   return (
-    <div className="rounded-lg border border-border-subtle bg-surface p-3">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        className="flex w-full items-start gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="mt-0.5 shrink-0 text-text-muted">
-          {expanded ? (
-            <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
-          ) : (
-            <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-text-primary">
-            {group.model_name}
-          </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-text-muted">
-            <span className={STATE_TEXT_CLASS[group.state]}>{STATE_LABELS[group.state]}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {completed}/{group.downloads.length} files
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{formatProgressBytes(group.bytes_downloaded, group.total_bytes)}</span>
-            {group.state === 'Downloading' && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{formatSpeed(group.average_speed)}</span>
-              </>
-            )}
-          </span>
-        </span>
-      </button>
-
-      {group.state !== 'Completed' && (
-        <div className="mt-2">
-          <DownloadProgressBar
-            percentage={percentage}
-            state={group.state}
-            label={`${group.model_name} download progress`}
-          />
-        </div>
-      )}
-
-      {group.error_message && (
-        <p className="mt-1.5 wrap-break-word text-xs text-danger-fg">
-          {group.error_message}
-        </p>
-      )}
-
-      {expanded && (
-        <div className="mt-2 divide-y divide-border-subtle border-t border-border-subtle">
-          {group.downloads.map((file) => (
-            <DownloadRow
-              key={storeKeyFor(file)}
-              storeKey={storeKeyFor(file)}
-              download={file}
-              actions={actions}
-              nested
-            />
-          ))}
-        </div>
-      )}
+    <div className="border-b border-border-subtle bg-surface px-4 pb-3.5 pt-3">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <p className="text-ui font-medium text-text-primary">{entries.length} downloads {running ? 'in progress' : 'queued'}</p>
+        {percentage !== null && <p className="text-ui font-medium tabular-nums text-text-primary">{percentage}%</p>}
+      </div>
+      <DownloadProgressBar percentage={progress.percentage} state={running ? 'Downloading' : 'Pending'} label="Progress of all downloads" />
+      <RowMeta
+        parts={running ? formatTransfer(progress.bytesPerSecond, progress.etaSeconds) : []}
+        amount={formatProgressBytes(progress.bytesDownloaded, progress.totalBytes)}
+      />
     </div>
   );
 }
@@ -163,8 +102,10 @@ export function DownloadsDrawer() {
   const allDownloads = useMemo(() => Array.from(downloads.values()), [downloads]);
   const { aggregated, standalone } = useAggregatedDownloads(allDownloads);
 
+  const sections = useMemo(() => sectionsOf(toEntries(aggregated, standalone)), [aggregated, standalone]);
+  const inProgress = sections.find((section) => section.id === 'progress')?.entries ?? [];
+
   const hasCompleted = allDownloads.some((d) => d.state === 'Completed');
-  const isEmpty = aggregated.length === 0 && standalone.length === 0;
 
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -194,87 +135,77 @@ export function DownloadsDrawer() {
             <motion.div
               ref={panelRef}
               tabIndex={-1}
-              className="fixed right-0 top-0 z-50 flex h-full w-full max-w-sm flex-col border-l border-border-subtle bg-bg shadow-lg outline-hidden"
+              className="fixed right-0 top-0 z-50 flex h-full w-full max-w-[440px] flex-col border-l border-border-subtle bg-bg shadow-lg outline-hidden"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'tween', duration: 0.2, ease: 'easeOut' }}
             >
-              <header className="flex h-11 items-center gap-2 border-b border-border-subtle px-4">
-                <Download className="h-4 w-4 text-text-muted" strokeWidth={1.75} />
+              <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border-subtle pl-4 pr-2.5">
                 <DialogTitle asChild>
                   <h2 className="flex-1 font-sans text-sm font-semibold tracking-[-0.01em] text-text-primary">
                     Downloads
                   </h2>
                 </DialogTitle>
                 {hasCompleted && (
-                  <button
-                    type="button"
-                    onClick={() => void handleClearCompleted()}
-                    className="rounded-md px-2 py-1 text-xs text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => void handleClearCompleted()}>
                     Clear completed
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  onClick={closeDrawer}
-                  aria-label="Close downloads"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
+                <IconButton label="Close downloads" tooltip="Close" onClick={closeDrawer}>
+                  <X strokeWidth={1.75} />
+                </IconButton>
               </header>
 
               {listenerError && (
-                <div className="flex items-start gap-2 border-b border-border-subtle bg-surface px-4 py-2">
-                  <AlertTriangle
-                    className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg"
-                    strokeWidth={1.75}
-                  />
-                  <p className="flex-1 text-xs text-text-secondary">{listenerError}</p>
-                  <button
-                    type="button"
+                <div role="alert" className="flex items-start gap-2.5 border-b border-border-subtle bg-danger-muted px-4 py-2.5">
+                  <AlertTriangle className="mt-px h-4 w-4 shrink-0 text-danger-fg" strokeWidth={1.75} aria-hidden="true" />
+                  <p className="min-w-0 flex-1 wrap-break-word text-xs leading-relaxed text-text-primary">{listenerError}</p>
+                  <IconButton
+                    label="Dismiss download error"
+                    tooltip="Dismiss"
                     onClick={() => setListenerError(null)}
-                    aria-label="Dismiss download error"
-                    className="rounded-sm text-text-muted transition-colors duration-fast hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="-my-1 -mr-1.5"
                   >
-                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  </button>
+                    <X strokeWidth={1.75} />
+                  </IconButton>
                 </div>
               )}
 
-              <div className="flex-1 space-y-2 overflow-y-auto p-3">
-                {isEmpty ? (
+              {inProgress.length > 1 && <OverallProgress entries={inProgress} />}
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+                {sections.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-                    <Download
-                      className="h-6 w-6 text-text-muted"
-                      strokeWidth={1.5}
-                    />
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-sunken text-text-tertiary">
+                      <Download className="h-[18px] w-[18px]" strokeWidth={1.6} aria-hidden="true" />
+                    </span>
                     <p className="mt-3 text-sm font-medium text-text-primary">No downloads</p>
-                    <p className="mt-1 text-xs text-text-muted">
-                      Models you download will appear here.
-                    </p>
+                    <p className="mt-1 text-xs text-text-tertiary">Models you download will appear here.</p>
                   </div>
                 ) : (
-                  <>
-                    {aggregated.map((group) => (
-                      <AggregatedGroup
-                        key={group.model_id}
-                        group={group}
-                        actions={actions}
-                        storeKeyFor={storeKeyFor}
-                      />
-                    ))}
-                    {standalone.map((download) => (
-                      <DownloadRow
-                        key={storeKeyFor(download)}
-                        storeKey={storeKeyFor(download)}
-                        download={download}
-                        actions={actions}
-                      />
-                    ))}
-                  </>
+                  sections.map(({ id, title, entries }) => (
+                    <section key={id} aria-label={title} className="pt-4">
+                      <h3 className="mb-1.5 flex items-baseline gap-1.5 text-xs font-medium text-text-secondary">
+                        {title}
+                        <span className="font-normal tabular-nums text-text-tertiary">{entries.length}</span>
+                      </h3>
+                      <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-surface">
+                        {entries.map((entry) =>
+                          entry.kind === 'group' ? (
+                            <DownloadGroup key={entry.group.model_id} group={entry.group} actions={actions} storeKeyFor={storeKeyFor} />
+                          ) : (
+                            <DownloadRow
+                              key={storeKeyFor(entry.download)}
+                              storeKey={storeKeyFor(entry.download)}
+                              download={entry.download}
+                              actions={actions}
+                            />
+                          )
+                        )}
+                      </ul>
+                    </section>
+                  ))
                 )}
               </div>
             </motion.div>

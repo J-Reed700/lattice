@@ -67,7 +67,7 @@ import { NeighborhoodPanel } from '../Neighborhood';
 
 export function FileBrowser() {
   const api = useApi();
-  const { documents, filteredDocuments, refreshFiles, collections: customCollections, collectionsError, refreshCollections } = useLibraryDocumentsQuery();
+  const { documents, filteredDocuments, isLoading: isLoadingDocuments, error: documentsError, refreshFiles, collections: customCollections, collectionsError, refreshCollections } = useLibraryDocumentsQuery();
   const viewMode = useFileBrowserStore(state => state.viewMode);
   const setViewMode = useFileBrowserStore(state => state.setViewMode);
   const selectedDocumentIds = useFileBrowserStore(state => state.selectedDocumentIds);
@@ -224,8 +224,10 @@ export function FileBrowser() {
     hasRunThemes,
     handleFindThemes,
   } = useLibraryThemes({ documents, scope, setScope });
+  const documentsLoaded = documents.length > 0 || (!isLoadingDocuments && !documentsError);
   const { sourceCounts, identity, headerMeta, scopeName } = useLibraryReadout({
     documents,
+    documentsLoaded,
     customCollections,
     scope,
     filterBySource,
@@ -451,7 +453,7 @@ export function FileBrowser() {
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
             isContentSearchLoading={!isCorpusScope && isContentSearchLoading}
-            sourceCounts={sourceCounts}
+            sourceCounts={documentsLoaded ? sourceCounts : null}
             filterBySource={filterBySource}
             onFilterBySourceChange={setFilterBySource}
             sortField={sortField}
@@ -506,10 +508,13 @@ export function FileBrowser() {
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="flex items-baseline gap-2 pb-2.5">
-                <h2 className="min-w-0 truncate font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">{scopeName}</h2>
-                <span className="text-xs font-medium tabular-nums text-text-muted">
-                  {filteredDocuments.length.toLocaleString()}
-                </span>
+                <h2 className="min-w-0 truncate font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">{scopeName}</h2>
+                {/* The page header counts the whole library; this counts what a scope, filter or search leaves of it. */}
+                {filteredDocuments.length !== documents.length ? (
+                  <span className="text-xs font-medium tabular-nums text-text-muted">
+                    {filteredDocuments.length.toLocaleString()}
+                  </span>
+                ) : null}
                 {activeCollection?.kind === 'manual' ? (
                   <Button
                     type="button"

@@ -26,7 +26,7 @@ export function KindChip({ kind, className }: { kind: CommentKind; className?: s
   return (
     <span
       className={cn(
-        'inline-flex h-4 shrink-0 items-center rounded-[4px] px-1.5 text-[10px] font-semibold uppercase leading-none tracking-wide',
+        'inline-flex h-4 shrink-0 items-center rounded-[4px] px-1.5 text-xxs font-semibold uppercase leading-none tracking-wide',
         KIND_TONES[kind] ?? 'bg-surface-raised text-text-secondary',
         className,
       )}

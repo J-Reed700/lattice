@@ -203,7 +203,7 @@ export function ModelCatalogBrowser({ routerModelId, onSetRouterModel }: ModelCa
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-xs text-text-secondary">
           <Monitor className="h-4 w-4 text-accent" aria-hidden="true" />
           <span className="font-medium text-text-primary">This computer</span>
-          {systemCapabilities ? <span className="tabular-nums">{Math.round(systemCapabilities.total_ram_gb)} GB memory · {systemCapabilities.gpu_acceleration}</span> : <span>Hardware and available memory</span>}
+          {systemCapabilities ? <span className="tabular-nums">{Math.round(systemCapabilities.total_ram_gb)} GB memory · {systemCapabilities.gpu_acceleration.toLowerCase() === 'none' ? 'no GPU acceleration' : systemCapabilities.gpu_acceleration}</span> : <span>Hardware and available memory</span>}
           <ChevronDown className="ml-auto h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
         <div className="px-4 pb-2"><SystemCapabilitiesCard /></div>
@@ -215,7 +215,7 @@ export function ModelCatalogBrowser({ routerModelId, onSetRouterModel }: ModelCa
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-base font-medium text-text-primary">
-            {overview ? 'Explore by purpose' : isSearching ? 'Search results' : 'Browse models'}
+            {overview ? 'Explore by purpose' : isSearching ? 'Search results' : filtersActive ? 'Matching models' : 'All models'}
           </h3>
           {overview ? <p className="mt-1 text-xs text-text-muted">Choose a purpose, then compare models and versions.</p> : null}
         </div>

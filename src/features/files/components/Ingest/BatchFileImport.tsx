@@ -66,7 +66,6 @@ const isRetryableStatus = (status: FileItem['status']): boolean =>
 const EMPTY_CUSTOM_COLLECTIONS: CustomCollection[] = [];
 const EMPTY_SPACES: ConversationSpaceDto[] = [];
 const NONE_SELECT_VALUE = '__none__';
-const SUPPORTED_FORMAT_CHIPS = ['PDF', 'DOCX', 'Markdown', 'TXT', 'HTML', 'CSV / JSON', 'Code'];
 
 export const BatchFileImport: FC<BatchFileImportProps> = ({
   onImportComplete,
@@ -508,18 +507,8 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           </button>
         </p>
         <p className="mt-1.5 text-xs text-text-muted">
-          PDF, DOCX, RTF, ODT, XLSX, PPTX, TXT, MD, HTML, CSV, JSON, code
+          PDF, DOCX, RTF, ODT, XLSX, PPTX, TXT, Markdown, HTML, CSV, JSON and code
         </p>
-        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
-          {SUPPORTED_FORMAT_CHIPS.map((fmt) => (
-            <span
-              key={fmt}
-              className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-medium text-text-secondary ring-1 ring-inset ring-border-subtle"
-            >
-              {fmt}
-            </span>
-          ))}
-        </div>
       </div>
 
       <div className="mt-6 border-t border-border-subtle">

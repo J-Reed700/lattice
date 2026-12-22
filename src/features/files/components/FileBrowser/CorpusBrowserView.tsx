@@ -102,7 +102,7 @@ export function CorpusBrowserView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 pb-2.5">
-        <h2 className="min-w-0 truncate font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+        <h2 className="min-w-0 truncate font-sans text-md font-semibold tracking-[-0.015em] text-text-primary">
           {source.name}
         </h2>
         <span className="truncate text-xs tabular-nums text-text-muted" title={source.displayPath}>

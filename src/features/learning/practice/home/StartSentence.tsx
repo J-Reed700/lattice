@@ -149,7 +149,7 @@ export function StartSentence({ programId, cardId, legend, slots, parts, describ
   return (
     <fieldset aria-describedby={describedBy} className="m-0 min-w-0 border-0 p-0">
       <legend className="sr-only">{legend}</legend>
-      <p className={`m-0 text-sm text-text-primary ${hasMenus ? 'leading-7' : 'leading-relaxed'}`}>
+      <p className={`m-0 text-sm text-text-primary ${hasMenus ? 'leading-8' : 'leading-relaxed'}`}>
         {nodes}
       </p>
     </fieldset>

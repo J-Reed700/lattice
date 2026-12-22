@@ -1,7 +1,7 @@
 import { GitBranch, MessageSquare } from 'lucide-react';
 
 const ACTION =
-  'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45';
+  'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45';
 
 /**
  * What a reader can do with the lines they picked, in a small bar under them.
@@ -22,7 +22,7 @@ export function SelectionActions({ label, problem, onAskTangent, onAskInChat }: 
       <button type="button" className={ACTION} disabled={problem !== null} title={problem ?? 'Ask a tangent about these lines (T)'} onClick={onAskTangent}>
         <GitBranch className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
         Ask a tangent
-        <kbd className="rounded-sm bg-[hsl(var(--text-primary)/0.07)] px-1 font-mono text-[10px] text-text-muted" aria-hidden="true">T</kbd>
+        <kbd className="rounded-sm bg-[hsl(var(--text-primary)/0.07)] px-1 font-mono text-xxs text-text-muted" aria-hidden="true">T</kbd>
       </button>
       {onAskInChat && (
         <>

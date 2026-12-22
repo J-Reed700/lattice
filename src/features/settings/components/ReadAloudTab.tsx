@@ -207,15 +207,13 @@ export function ReadAloudTab() {
                     return (
                       <div
                         key={option.id}
-                        className={cn(
-                          'flex items-center justify-between gap-4 border-b border-border-subtle py-2.5 transition-colors duration-fast',
-                          isSelected && 'bg-[hsl(var(--accent)/0.04)]',
-                        )}
+                        className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5 last:border-b-0"
                       >
                         <label
                           className={cn(
-                            'flex min-w-0 flex-1 items-center gap-3 text-sm text-text-primary',
-                            option.downloaded ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+                            'flex min-w-0 flex-1 items-center gap-3 text-sm',
+                            // Muted rather than faded: the row still has to say why it can't be picked.
+                            option.downloaded ? 'cursor-pointer text-text-primary' : 'cursor-not-allowed text-text-muted',
                           )}
                         >
                           <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
@@ -236,6 +234,7 @@ export function ReadAloudTab() {
                                 isSelected
                                   ? 'border-accent bg-accent/10'
                                   : 'border-border-strong bg-surface',
+                                !option.downloaded && 'opacity-50',
                               )}
                             >
                               {isSelected ? (

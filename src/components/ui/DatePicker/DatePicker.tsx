@@ -192,7 +192,7 @@ export function DatePicker({
               nav_button_next: 'absolute right-1',
               table: 'w-full border-collapse space-y-1',
               head_row: 'flex',
-              head_cell: 'text-[hsl(var(--text-secondary))] rounded-md w-9 font-normal text-[0.8rem]',
+              head_cell: 'text-[hsl(var(--text-secondary))] rounded-md w-9 font-normal text-ui',
               row: 'flex w-full mt-2',
               cell: 'text-center text-sm p-0 relative has-aria-[selected]:bg-[hsl(var(--accent-muted))] first:has-aria-[selected]:rounded-l-md last:has-aria-[selected]:rounded-r-md focus-within:relative focus-within:z-20',
               day: 'h-9 w-9 p-0 font-normal hover:bg-[hsl(var(--surface))] rounded-md transition-colors duration-fast aria-selected:bg-[hsl(var(--accent))] aria-selected:text-[hsl(var(--accent-fg))] aria-selected:hover:bg-[hsl(var(--accent-hover))] aria-selected:focus:bg-[hsl(var(--accent))]',

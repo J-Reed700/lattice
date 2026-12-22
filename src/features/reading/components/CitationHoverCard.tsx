@@ -59,7 +59,7 @@ export function CitationHoverCard({ hover, source, location, provenanceLabel }: 
         footer={
           <>
             {meta ? <p className="mt-2 truncate text-xs text-text-muted">{meta}</p> : null}
-            <p className="mt-2.5 text-[11px] text-text-muted">Click to open the source</p>
+            <p className="mt-2.5 text-xxs text-text-muted">Click to open the source</p>
           </>
         }
       />

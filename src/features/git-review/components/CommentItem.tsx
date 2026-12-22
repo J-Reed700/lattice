@@ -35,7 +35,7 @@ export function CommentItem({ reviewId, discussion, comment }: CommentItemProps)
 
   return (
     <div data-comment={comment.id} className="flex flex-col gap-1">
-      <p className="flex items-center gap-1.5 text-xs text-text-secondary">
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-text-secondary">
         <span className="font-medium text-text-primary">{authorLabel(comment.author)}</span>
         <KindChip kind={comment.kind} />
         <span className="text-text-muted">

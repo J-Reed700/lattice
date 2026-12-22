@@ -29,6 +29,8 @@ export const CONNECTION_ROLES: ReadonlyArray<ConnectionRole> = ['chat', 'utility
 export interface RoleDescriptor {
   id: RoleId;
   label: string;
+  /** What the role is used for, in a few words. */
+  purpose: string;
   /** Short verb used on buttons — "Set as Chat", "Set as Utility", etc. */
   assignLabel: string;
   /** Verb shown while the button is mid-flight. */
@@ -75,6 +77,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
   {
     id: 'chat',
     label: 'Chat',
+    purpose: 'Conversations',
     assignLabel: 'Set as Chat',
     pendingLabel: 'Setting…',
     activeLabel: 'Active (Chat)',
@@ -85,6 +88,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
   {
     id: 'utility',
     label: 'Utility',
+    purpose: 'Background tasks',
     assignLabel: 'Set as Utility',
     pendingLabel: 'Setting…',
     activeLabel: 'Active (Utility)',
@@ -95,6 +99,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
   {
     id: 'embedding',
     label: 'Embedding',
+    purpose: 'Library search',
     assignLabel: 'Set as Embedding',
     pendingLabel: 'Setting…',
     activeLabel: 'Active (Embedding)',
@@ -105,6 +110,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
   {
     id: 'learning',
     label: 'Learning',
+    purpose: 'Lessons and study decks',
     assignLabel: 'Set as Learning',
     pendingLabel: 'Setting…',
     activeLabel: 'Active (Learning)',
@@ -115,6 +121,7 @@ export const ROLES: ReadonlyArray<RoleDescriptor> = [
   {
     id: 'verifier',
     label: 'Verifier',
+    purpose: 'Lesson statement audits',
     assignLabel: 'Set as Verifier',
     pendingLabel: 'Setting…',
     activeLabel: 'Active (Verifier)',

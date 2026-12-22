@@ -55,7 +55,7 @@
   background: hsl(var(--surface-sunken));
   color: hsl(var(--text-muted));
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xxs);
 }
 
 .review-divider__name {
@@ -99,7 +99,7 @@
   padding: 4px 6px 4px 10px;
   border-bottom: 1px solid hsl(var(--border-subtle));
   background: hsl(var(--surface));
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .review-column__viewed {
@@ -142,7 +142,7 @@
   align-items: baseline;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 /* The directory gives way first, from its right; the name is kept whole. */
@@ -175,7 +175,7 @@
   flex: none;
   color: hsl(var(--text-secondary));
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xxs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -191,7 +191,7 @@
   border-radius: var(--radius-sm);
   background: hsl(var(--text-primary) / 0.07);
   color: hsl(var(--text-secondary));
-  font-size: 11px;
+  font-size: var(--text-xxs);
   line-height: 16px;
 }
 
@@ -254,28 +254,61 @@
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 /* The diff ------------------------------------------------------------------- */
 
 .review-diff {
   --code-bg: hsl(var(--bg));
-  /* What a change is tinted with: the line, and the words changed inside it. The tints are tuned per theme, since
-     the same alpha reads weaker on the dark ground than on the light one. */
-  --review-add-line: hsl(var(--success) / 0.11);
-  --review-add-word: hsl(var(--success) / 0.3);
-  --review-del-line: hsl(var(--danger) / 0.1);
-  --review-del-word: hsl(var(--danger) / 0.3);
+  /* What a change is tinted with: the line, and the words changed inside it. The word's tint lies over the line's,
+     and code has to stay readable on both, so it is light and an underline says the rest. The tints are tuned per
+     theme, since the same alpha reads weaker on the dark ground than on the light one. */
+  --review-add-line: hsl(var(--success) / 0.1);
+  --review-add-word: hsl(var(--success) / 0.13);
+  --review-add-mark: hsl(var(--success) / 0.75);
+  --review-del-line: hsl(var(--danger) / 0.08);
+  --review-del-word: hsl(var(--danger) / 0.13);
+  --review-del-mark: hsl(var(--danger) / 0.6);
+  /* The code palette is tuned for the page's own ground. These are its colours that fell under 4.5:1 on a changed
+     word, moved only as far as it takes to clear it on both tints. */
+  --code-keyword: #7140b6;
+  --code-type: #136751;
+  --code-property: #0b6374;
+  --code-tag: #a42d5d;
+  --code-string: #95421f;
+  --code-number: #893f82;
+  --code-regexp: #a92e28;
+  --code-escape: #0b6374;
+  --code-meta: #665b00;
+  --code-comment: #5f5a56;
+  --code-punctuation: #4e5c6f;
+  --code-inserted: hsl(152 62% 24%);
+  --code-invalid: #ab2016;
   height: 100%;
   min-height: 0;
 }
 
 :is(.dark, [data-theme='dark']) .review-diff {
-  --review-add-line: hsl(var(--success) / 0.16);
-  --review-add-word: hsl(var(--success) / 0.38);
-  --review-del-line: hsl(var(--danger) / 0.15);
-  --review-del-word: hsl(var(--danger) / 0.4);
+  --review-add-line: hsl(var(--success) / 0.13);
+  --review-add-word: hsl(var(--success) / 0.17);
+  --review-del-line: hsl(var(--danger) / 0.14);
+  --review-del-word: hsl(var(--danger) / 0.18);
+  /* The page's dark palette already clears 4.5:1 on these, except its comments. */
+  --code-keyword: #c9a5ff;
+  --code-type: #86d6b8;
+  --code-property: #74c7d8;
+  --code-tag: #f29bb5;
+  --code-string: #f3b27d;
+  --code-number: #e6a8dc;
+  --code-regexp: #ff9e8f;
+  --code-escape: #74c7d8;
+  --code-meta: #d6c86a;
+  --code-comment: #b2aeaa;
+  --code-punctuation: #a5b4c3;
+  --code-inserted: hsl(var(--success-fg));
+  --code-deleted: hsl(0 78% 77%);
+  --code-invalid: #ff918b;
 }
 
 .review-diff .cm-editor {
@@ -326,11 +359,13 @@
 
 .review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedText {
   background: var(--review-add-word);
+  box-shadow: inset 0 -1.5px 0 var(--review-add-mark);
 }
 
 .review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedText,
 .review-diff .cm-editor.cm-editor .cm-deletedChunk .cm-deletedText {
   background: var(--review-del-word);
+  box-shadow: inset 0 -1.5px 0 var(--review-del-mark);
 }
 
 .review-diff .cm-editor.cm-editor .cm-deletedChunk {
@@ -385,7 +420,7 @@
   background: hsl(var(--surface-sunken));
   color: hsl(var(--text-muted));
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .review-diff .cm-editor.cm-editor .cm-collapsedLines:hover {
@@ -401,6 +436,9 @@
 }
 
 .review-diff .cm-editor.cm-editor .cm-review-selected {
+  /* A picked line has its own tint; a changed word keeps its underline, since a third layer would dim the code. */
+  --review-add-word: transparent;
+  --review-del-word: transparent;
   background-image: linear-gradient(hsl(var(--accent) / 0.14), hsl(var(--accent) / 0.14));
   box-shadow: inset 2px 0 0 hsl(var(--accent));
 }

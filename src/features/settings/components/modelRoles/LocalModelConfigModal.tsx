@@ -179,13 +179,16 @@ export function LocalModelConfigModal({
             <div>
               <div className="mb-1.5 text-xs font-medium text-text-secondary">Model file</div>
               <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3.5 py-2.5">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
-                  {model.model_name}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-text-primary">{model.model_name}</span>
+                  {model.model_id !== model.model_name && (
+                    <span className="mt-0.5 block wrap-anywhere font-mono text-xs text-text-muted">{model.model_id}</span>
+                  )}
                 </span>
-                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xxs text-text-secondary">
                   {quantTag}
                 </span>
-                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] uppercase text-text-secondary">
+                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xxs uppercase text-text-secondary">
                   GGUF
                 </span>
               </div>
@@ -199,7 +202,7 @@ export function LocalModelConfigModal({
                   <RoleButton key={role.id} model={model} role={role} />
                 ))}
               </div>
-              <p className="mt-1.5 text-[11px] text-text-muted">
+              <p className="mt-1.5 text-xxs text-text-muted">
                 Choose which tasks this model powers. Role changes take effect immediately.
               </p>
             </div>
@@ -219,12 +222,12 @@ export function LocalModelConfigModal({
                 }}
               >
                 {fittedWindow !== null ? (
-                  <p role="status" className="mt-1.5 text-[11px] text-text-muted">
+                  <p role="status" className="mt-1.5 text-xxs text-text-muted">
                     {`Loads at ${fittedWindow.toLocaleString('en-US')} tokens, the largest window that fits this machine's memory now.${trainedTokens === null ? '' : ` The model was trained for up to ${trainedTokens.toLocaleString('en-US')}.`}`}
                   </p>
                 ) : null}
                 {fitWarning ? (
-                  <p role="status" className="mt-1.5 text-[11px] text-warning-fg">
+                  <p role="status" className="mt-1.5 text-xxs text-warning-fg">
                     {fitWarning}
                   </p>
                 ) : null}
@@ -240,7 +243,7 @@ export function LocalModelConfigModal({
                   <div className="flex items-center gap-1.5 text-xs font-medium text-text-primary">
                     <span>Max Concurrent Predictions</span>
                     <HelpTooltip content="Parallel slots (-np) sharing the unified KV cache on llama-server." />
-                    <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-normal text-text-muted">
+                    <span className="rounded-full bg-surface px-2 py-0.5 text-xxs font-normal text-text-muted">
                       Experimental
                     </span>
                   </div>
@@ -286,7 +289,7 @@ export function LocalModelConfigModal({
                   <div className="flex items-center gap-1.5 text-xs font-medium text-text-primary">
                     <span>KV Cache Quantization</span>
                     <HelpTooltip content="Quantize the K and V caches to q8_0 (-ctk q8_0 -ctv q8_0), cutting KV cache memory in half so larger contexts fit in GPU/unified memory." />
-                    <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-normal text-text-muted">
+                    <span className="rounded-full bg-surface px-2 py-0.5 text-xxs font-normal text-text-muted">
                       Experimental
                     </span>
                   </div>
@@ -312,7 +315,7 @@ export function LocalModelConfigModal({
                     onCheckedChange={setRememberSettings}
                   />
                   <span>Remember settings for</span>
-                  <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
+                  <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xxs text-text-primary">
                     {model.model_id}
                   </code>
                 </div>

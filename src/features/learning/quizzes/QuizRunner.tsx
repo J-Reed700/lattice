@@ -29,7 +29,7 @@ function RunnerItem({ item, index, draft, practice, disabled, sources, onChange,
       {item.previouslyExposed && <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 text-xxs font-medium text-text-secondary">Seen before · a repeat from an earlier attempt</span>}
       {item.format === 'explanation' && <span className="text-xxs text-text-muted">· worth {points(item.points)} {item.points === 1 ? 'point' : 'points'}</span>}
     </div>
-    {!renderer.ownsPrompt && <div id={promptId} className="mt-3 max-w-3xl font-serif text-[1.4rem] leading-snug text-text-primary"><TiptapViewer content={item.prompt} /></div>}
+    {!renderer.ownsPrompt && <div id={promptId} className="mt-3 max-w-3xl font-serif text-2xl font-normal leading-snug text-text-primary"><TiptapViewer content={item.prompt} /></div>}
     <div className={renderer.ownsPrompt ? 'mt-3' : 'mt-6'}><Editor item={item} draft={draft} disabled={disabled} promptId={promptId} onChange={onChange} /></div>
     {practice && item.keyReveal && <section aria-label="Feedback on this answer" className="mt-6 rounded-xl border border-accent/25 bg-accent-muted/35 p-4 sm:p-5">
       <div className={eyebrow}>Feedback · practice</div>

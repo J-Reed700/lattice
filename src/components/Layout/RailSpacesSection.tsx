@@ -179,7 +179,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="text-ui font-medium text-text-primary">Spaces</div>
-          <p className="text-[11px] tabular-nums text-text-muted">
+          <p className="text-xxs tabular-nums text-text-muted">
             {openSpaces.length === 0
               ? 'Group chats and sources by topic'
               : `Showing ${resolved.visible.length} of ${openSpaces.length} in sidebar`}
@@ -189,7 +189,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
           <button
             type="button"
             onClick={handleResetPins}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xxs text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <RotateCcw className="h-3 w-3" strokeWidth={1.6} />
             Reset
@@ -289,7 +289,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                         {space.name}
                       </span>
                       {space.description ? (
-                        <span className="block truncate text-[11px] text-text-muted">
+                        <span className="block truncate text-xxs text-text-muted">
                           {space.description}
                         </span>
                       ) : null}
@@ -335,7 +335,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
 
       {/* Fixed cap explanation strip (always visible without scrolling) */}
       {pinLimitNotice || (atPinCap && openSpaces.length > MAX_RAIL_SPACES) ? (
-        <div className="border-t border-border-subtle bg-surface-sunken/35 px-3.5 py-1.5 text-[11px] text-text-muted">
+        <div className="border-t border-border-subtle bg-surface-sunken/35 px-3.5 py-1.5 text-xxs text-text-muted">
           Up to {MAX_RAIL_SPACES} spaces pinned in sidebar. Unpin one to swap.
         </div>
       ) : null}
@@ -399,7 +399,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
               wide('xl:flex'),
             )}
           >
-            <span className="text-[11px] font-medium tracking-[0.03em] text-text-muted">
+            <span className="text-xxs font-medium tracking-[0.03em] text-text-muted">
               Spaces
             </span>
             <div className="flex items-center gap-1">
@@ -408,7 +408,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                   type="button"
                   onClick={() => applySpaceSelection(null)}
                   aria-label="Show all spaces"
-                  className="rounded px-1.5 py-0.5 text-[11px] text-accent transition-colors duration-fast hover:bg-accent-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="rounded px-1.5 py-0.5 text-xxs text-accent transition-colors duration-fast hover:bg-accent-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   All
                 </button>
@@ -420,7 +420,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                 aria-expanded={popoverOpen}
                 aria-haspopup="dialog"
                 title="Manage spaces"
-                className="flex h-5 w-5 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-6 w-6 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <SlidersHorizontal className="h-3 w-3" strokeWidth={1.7} />
               </button>
@@ -511,9 +511,9 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                       <span className="flex items-center gap-1.5">
                         <span>{space.name}</span>
                         {isActivePill ? (
-                          <span className="text-[11px] text-accent">Active</span>
+                          <span className="text-xxs text-accent">Active</span>
                         ) : isSelected ? (
-                          <span className="text-[11px] text-text-muted">Chat filter</span>
+                          <span className="text-xxs text-text-muted">Chat filter</span>
                         ) : null}
                       </span>
                     </TooltipContent>
@@ -537,7 +537,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                       )}
                     >
                       <span aria-hidden="true" className="row-hover absolute inset-0 rounded-lg" />
-                      <span className={cn('relative text-[11px] font-medium tabular-nums', wide('xl:hidden'))}>
+                      <span className={cn('relative text-xxs font-medium tabular-nums', wide('xl:hidden'))}>
                         +{resolved.hiddenCount}
                       </span>
                       <Ellipsis className={cn('relative hidden h-4 w-4 shrink-0', wide('xl:block'))} strokeWidth={1.6} />
@@ -546,7 +546,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                       </span>
                       <span
                         className={cn(
-                          'relative hidden rounded-md bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-text-tertiary',
+                          'relative hidden rounded-md bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs font-medium tabular-nums text-text-tertiary',
                           wide('xl:inline-block'),
                         )}
                       >

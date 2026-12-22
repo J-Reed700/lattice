@@ -121,7 +121,7 @@ export function SearchTab() {
         description="Shape how Lattice searches and ranks passages in your local library."
       />
 
-      <SettingsSection title="Retrieval">
+      <SettingsSection title="Search and ranking">
         <RerankerRow />
 
         <SettingsRow label="Corrective retry" htmlFor="search-corrective-retry">
