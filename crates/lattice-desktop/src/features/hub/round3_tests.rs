@@ -29,7 +29,6 @@ use axum::body::Body;
 use axum::http::StatusCode;
 use axum::routing::put;
 use axum::Router;
-use futures::StreamExt;
 use lattice_core::application::ports::{
     ContentAddressedStoragePort, HubSpokeTriggerPort, MemoryRevisionForwardKind,
 };
@@ -281,34 +280,18 @@ async fn spawn_full_hub(
     (url, handle, audit_writer)
 }
 
+// An upload that keeps moving is covered in `upload_progress.rs`, on a paused
+// clock: over a real socket the kernel can take the whole payload at once, and
+// then how long the server needs to read it decides the result.
 #[tokio::test]
-async fn upload_succeeds_past_idle_timeout_when_flowing_and_aborts_when_stalled() {
-    let app = Router::new()
-        .route(
-            "/slow/v1/blobs/{sha}",
-            put(|body: Body| async move {
-                let mut stream = body.into_data_stream();
-                let mut total = 0usize;
-                while let Some(chunk) = stream.next().await {
-                    let bytes = chunk.unwrap();
-                    total += bytes.len();
-                    // Slow consumer: pause 8ms per chunk over a 4 MiB payload
-                    // (exceeding loopback socket buffers) so total transfer
-                    // lasts > 450ms (> 200ms idle timeout) while actively flowing.
-                    tokio::time::sleep(Duration::from_millis(8)).await;
-                }
-                assert!(total >= 4 * 1024 * 1024);
-                StatusCode::CREATED
-            }),
-        )
-        .route(
-            "/stall/v1/blobs/{sha}",
-            put(|_body: Body| async move {
-                tokio::time::sleep(Duration::from_millis(600)).await;
-                StatusCode::CREATED
-            }),
-        );
-
+async fn upload_to_a_hub_that_stops_reading_aborts_as_stalled() {
+    let app = Router::new().route(
+        "/v1/blobs/{sha}",
+        put(|body: Body| async move {
+            let _unread = body;
+            std::future::pending::<StatusCode>().await
+        }),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -316,33 +299,25 @@ async fn upload_succeeds_past_idle_timeout_when_flowing_and_aborts_when_stalled(
     });
 
     let tmp = tempfile::tempdir().unwrap();
-    let payload = vec![b'A'; 4 * 1024 * 1024]; // 64 × 64 KiB chunks (> loopback TCP buffer)
+    let payload = vec![b'A'; 4 * 1024 * 1024];
     let file_path = tmp.path().join("blob.bin");
     tokio::fs::write(&file_path, &payload).await.unwrap();
     let digest = ContentDigest::from_bytes(Sha256::digest(&payload).into());
 
-    // 1. Slow-but-active upload lasting > upload_idle_timeout MUST succeed.
-    let slow_url = Url::parse(&format!("http://{addr}/slow")).unwrap();
-    let slow_client = SpokeHttpClient::new(slow_url, Zeroizing::new("tok".to_owned()))
-        .unwrap()
-        .with_upload_idle_timeout(Duration::from_millis(200));
-    slow_client
+    let client = SpokeHttpClient::new(
+        Url::parse(&format!("http://{addr}")).unwrap(),
+        Zeroizing::new("tok".to_owned()),
+    )
+    .unwrap()
+    .with_upload_idle_timeout(Duration::from_millis(100));
+    let err = client
         .put_blob_file(&file_path, &digest)
         .await
-        .expect("actively flowing upload exceeding idle timeout must succeed");
-
-    // 2. Genuinely stalled upload MUST abort cleanly with a transient Transport error.
-    let stall_url = Url::parse(&format!("http://{addr}/stall")).unwrap();
-    let stall_client = SpokeHttpClient::new(stall_url, Zeroizing::new("tok".to_owned()))
-        .unwrap()
-        .with_upload_idle_timeout(Duration::from_millis(100));
-    let err = stall_client
-        .put_blob_file(&file_path, &digest)
-        .await
-        .expect_err("stalled upload must abort at idle timeout");
+        .expect_err("an upload the hub never answers must abort");
     assert!(
-        matches!(err, SpokeError::Transport(_)) && err.is_transient(),
-        "expected transient Transport error, got {err:?}"
+        matches!(&err, SpokeError::Transport(message) if message.contains("stalled"))
+            && err.is_transient(),
+        "expected a transient stall, got {err:?}"
     );
 
     server.abort();
