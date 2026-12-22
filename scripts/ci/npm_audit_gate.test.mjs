@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditFailures, patchedReleaseExists } from "./npm_audit_gate.mjs";
+import { auditFailures, isLatestRelease, patchedReleaseExists } from "./npm_audit_gate.mjs";
 
 const PICOMATCH = "GHSA-fc5q-39xc-vjpf";
 
@@ -95,6 +95,30 @@ test("an allow-listed advisory fails once a release outside its vulnerable range
   const failures = auditFailures(picomatchOnly(), allow, patched);
   assert.equal(failures.length, 1);
   assert.match(failures[0], /GHSA-fc5q-39xc-vjpf.*fix available/);
+});
+
+test("an allow-listed advisory passes while the release that keeps its fix out is the latest, and only then", () => {
+  const waiting = [{ ...allow[0], waitingOn: "micromatch@4.0.8" }];
+  const fixPublished = () => true;
+  assert.deepEqual(auditFailures(picomatchOnly(), waiting, fixPublished, () => true), []);
+
+  const failures = auditFailures(picomatchOnly(), waiting, fixPublished, () => false);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /waiting on a release after micromatch@4\.0\.8/);
+});
+
+test("a fix that installs fails an advisory that waits on another package", () => {
+  const report = picomatchOnly();
+  report.vulnerabilities.picomatch.fixAvailable = true;
+  const failures = auditFailures(report, [{ ...allow[0], waitingOn: "micromatch@4.0.8" }], noPatch, () => true);
+  assert.match(failures[0], /fix available/);
+});
+
+test("a release is compared with the newest one of its own package, scoped or not", () => {
+  const newest = (name) => ({ cheerio: ["1.2.0"], "@scope/pkg": ["2.0.0"] })[name];
+  assert.equal(isLatestRelease("cheerio@1.2.0", newest), true);
+  assert.equal(isLatestRelease("@scope/pkg@1.9.0", newest), false);
+  assert.throws(() => isLatestRelease("cheerio; true@1.2.0", newest), /unexpected package/);
 });
 
 test("an audit that gave no report fails with npm's own error", () => {
