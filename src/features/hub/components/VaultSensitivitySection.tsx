@@ -98,7 +98,7 @@ export function VaultSensitivitySection() {
 
       <SettingsSection
         title="Spaces (Vaults)"
-        description="No connected app can ever read a Restricted space."
+        description="No connected app can ever read a Restricted space, and nothing from it is sent to a Hub."
       >
         <div className="py-4">
           {vaultsQuery.isPending ? (
@@ -117,75 +117,86 @@ export function VaultSensitivitySection() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
-                  {overview.vaults.map((vault) => (
-                    <tr key={vault.spaceId}>
-                      <td className="px-3.5 py-2.5 font-medium text-text-primary">
-                        <div className="flex items-center gap-2">
-                          <span>{vault.name}</span>
-                          {vault.isArchived && (
-                            <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs font-medium text-text-muted">
-                              Archived
-                            </span>
-                          )}
-                          {vault.sensitivity === 'restricted' && (
-                            <Lock
-                              className="h-3.5 w-3.5 text-[hsl(var(--danger-fg))]"
-                              aria-label="Restricted vault"
-                            />
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-text-muted tabular-nums">
-                        {vault.documentCount} docs · {vault.memoryCount} memories
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="w-36">
-                            <Select
-                              value={vault.sensitivity}
-                              disabled={isPending}
-                              onValueChange={(next) =>
-                                void requestChange(vault, next as SensitivityLevel)
-                              }
-                            >
-                              <SelectTrigger
-                                aria-label={`Sensitivity for ${vault.name}`}
-                                className="h-7 text-xs"
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {SENSITIVITY_LEVELS.map((lvl) => (
-                                  <SelectItem key={lvl} value={lvl}>
-                                    {SENSITIVITY_META[lvl].label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                  {overview.vaults.map((vault) => {
+                    const restricted = vault.sensitivity === 'restricted';
+                    const pushNoteId = `auto-push-note-${vault.spaceId}`;
+                    return (
+                      <tr key={vault.spaceId}>
+                        <td className="px-3.5 py-2.5 font-medium text-text-primary">
+                          <div className="flex items-center gap-2">
+                            <span>{vault.name}</span>
+                            {vault.isArchived && (
+                              <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs font-medium text-text-muted">
+                                Archived
+                              </span>
+                            )}
+                            {restricted && (
+                              <Lock
+                                className="h-3.5 w-3.5 text-[hsl(var(--danger-fg))]"
+                                aria-label="Restricted vault"
+                              />
+                            )}
                           </div>
-                          <SensitivityBadge sensitivity={vault.sensitivity} compact />
-                        </div>
-                      </td>
-                      {isSpoke && (
-                        <td className="px-3 py-2.5 text-right">
-                          <Switch
-                            checked={vault.autoPushEnabled}
-                            disabled={setUplinkSpace.isPending}
-                            aria-label={`Auto-push ${vault.name} to Hub`}
-                            onCheckedChange={(enabled) => {
-                              void setUplinkSpace
-                                .mutateAsync({ spaceId: vault.spaceId, enabled })
-                                .catch((error: unknown) => {
-                                  toast.error('Could not update auto-push setting', {
-                                    message: error instanceof Error ? error.message : String(error),
-                                  });
-                                });
-                            }}
-                          />
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td className="px-3 py-2.5 text-text-muted tabular-nums">
+                          {vault.documentCount} docs · {vault.memoryCount} memories
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="w-36">
+                              <Select
+                                value={vault.sensitivity}
+                                disabled={isPending}
+                                onValueChange={(next) =>
+                                  void requestChange(vault, next as SensitivityLevel)
+                                }
+                              >
+                                <SelectTrigger
+                                  aria-label={`Sensitivity for ${vault.name}`}
+                                  className="h-7 text-xs"
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {SENSITIVITY_LEVELS.map((lvl) => (
+                                    <SelectItem key={lvl} value={lvl}>
+                                      {SENSITIVITY_META[lvl].label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <SensitivityBadge sensitivity={vault.sensitivity} compact />
+                          </div>
+                        </td>
+                        {isSpoke && (
+                          <td className="px-3 py-2.5 text-right">
+                            <Switch
+                              // A saved "on" is kept for when the level is lowered.
+                              checked={!restricted && vault.autoPushEnabled}
+                              disabled={restricted || setUplinkSpace.isPending}
+                              aria-label={`Auto-push ${vault.name} to Hub`}
+                              aria-describedby={restricted ? pushNoteId : undefined}
+                              onCheckedChange={(enabled) => {
+                                void setUplinkSpace
+                                  .mutateAsync({ spaceId: vault.spaceId, enabled })
+                                  .catch((error: unknown) => {
+                                    toast.error('Could not update auto-push setting', {
+                                      message: error instanceof Error ? error.message : String(error),
+                                    });
+                                  });
+                              }}
+                            />
+                            {restricted && (
+                              <p id={pushNoteId} className="mt-1 text-xxs text-text-muted">
+                                Never sent: this space is Restricted
+                              </p>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

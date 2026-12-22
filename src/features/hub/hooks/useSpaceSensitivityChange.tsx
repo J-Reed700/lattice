@@ -11,6 +11,8 @@ import { toast } from '@/stores/toastStore';
 interface SpaceRef {
   spaceId: string;
   name: string;
+  sensitivity: string;
+  autoPushEnabled: boolean;
 }
 
 interface PendingChange extends SpaceRef {
@@ -25,6 +27,12 @@ interface SpaceSensitivityChange {
 }
 
 const levelName = (raw: string) => SENSITIVITY_META[normalizeSensitivity(raw)].label;
+
+/** A saved auto-push waits while a space is Restricted: what to say when that ends. */
+const pushNote = (space: SpaceRef, next: SensitivityLevel) =>
+  space.sensitivity === 'restricted' && next !== 'restricted' && space.autoPushEnabled
+    ? 'Auto-push is still on for this space, so sending to the Hub resumes.'
+    : undefined;
 
 function reportFailure(error: unknown) {
   toast.error('Sensitivity not changed', {
@@ -46,6 +54,7 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
     spaceId: string,
     sensitivity: SensitivityLevel,
     confirmedGainingClientIds: string[],
+    note?: string,
   ) => {
     try {
       const { losingRead } = await setSpaceSensitivity.mutateAsync({
@@ -57,7 +66,7 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
         message:
           losingRead.length > 0
             ? `${losingRead.length} client${losingRead.length === 1 ? '' : 's'} can no longer read this space.`
-            : undefined,
+            : note,
       });
     } catch (error) {
       reportFailure(error);
@@ -73,13 +82,16 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
         setPending({ ...space, next, impact: preview.data });
         return;
       }
-      await apply(space.spaceId, next, []);
+      // No question to put it in, so it goes with the confirmation of the change.
+      await apply(space.spaceId, next, [], pushNote(space, next));
     } catch (error) {
       reportFailure(error);
     } finally {
       setIsChecking(false);
     }
   };
+
+  const resumes = pending && pushNote(pending, pending.next);
 
   return {
     requestChange,
@@ -102,7 +114,7 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
         title={`Lower sensitivity of “${pending?.name ?? ''}”?`}
         message={
           pending
-            ? `Changing from ${levelName(pending.impact.currentSensitivity)} to ${levelName(pending.impact.nextSensitivity)} will immediately grant read access to: ${pending.impact.gainingRead.map((c) => c.name).join(', ')}.`
+            ? `Changing from ${levelName(pending.impact.currentSensitivity)} to ${levelName(pending.impact.nextSensitivity)} will immediately grant read access to: ${pending.impact.gainingRead.map((c) => c.name).join(', ')}.${resumes ? ` ${resumes}` : ''}`
             : ''
         }
         confirmLabel="Confirm change"

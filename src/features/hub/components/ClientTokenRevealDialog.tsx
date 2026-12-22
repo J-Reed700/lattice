@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Check, Copy, KeyRound } from 'lucide-react';
+import { useBlocker } from 'react-router';
 
 import {
   Button,
@@ -31,6 +32,8 @@ function TokenReveal({ result, onClose }: { result: HubClientTokenResultDto; onC
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const resetTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(resetTimer.current), []);
+  // A shortcut or the palette would otherwise leave the page and lose a token shown only once.
+  useBlocker(true);
 
   const copyText = async (key: string, value: string, label: string) => {
     window.clearTimeout(resetTimer.current);

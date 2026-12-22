@@ -121,6 +121,75 @@ describe('a save that finishes late', () => {
   });
 });
 
+describe('closing the composer', () => {
+  const statement = () => screen.queryByLabelText('Statement');
+  // By text: under the question the editor is hidden from queries by role.
+  const question = () => screen.queryByRole('dialog', { name: 'Discard what you typed?' });
+  const pressEscape = () => fireEvent.keyDown(statement() as HTMLElement, { key: 'Escape' });
+  const clickOutside = async () => {
+    // Radix starts listening for outside clicks a tick after a dialog opens.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(document.body);
+  };
+  const emptyWorkspace = async (overrides?: Parameters<typeof renderWorkspace>[0]) => {
+    renderWorkspace(overrides);
+    await screen.findByText('No memories here yet');
+  };
+
+  it('closes an untouched editor on Escape or a click outside', async () => {
+    await emptyWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: 'Remember' }));
+    await screen.findByLabelText('Statement');
+    pressEscape();
+    expect(statement()).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remember' }));
+    await screen.findByLabelText('Statement');
+    await clickOutside();
+    expect(statement()).not.toBeInTheDocument();
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  it('keeps what was typed through a click outside, and asks on Escape or the X', async () => {
+    await emptyWorkspace();
+    await openComposer('Parking permit');
+    await clickOutside();
+    expect(statement()).toHaveValue('Parking permit');
+    expect(question()).not.toBeInTheDocument();
+
+    pressEscape();
+    expect(question()).toBeInTheDocument();
+    // Escape in the question answers only the question.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Keep editing' }), { key: 'Escape' });
+    expect(question()).not.toBeInTheDocument();
+    expect(statement()).toHaveValue('Parking permit');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
+    await waitFor(() => expect(statement()).not.toBeInTheDocument());
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  it('closes at once on Cancel', async () => {
+    await emptyWorkspace();
+    await openComposer('Parking permit');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(statement()).not.toBeInTheDocument();
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  it('still asks after a save that failed', async () => {
+    await emptyWorkspace({ memoryCreate: refuse('database is locked') });
+    await openComposer('Parking permit');
+    submitComposer();
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+
+    pressEscape();
+    expect(question()).toBeInTheDocument();
+    expect(statement()).toHaveValue('Parking permit');
+  });
+});
+
 describe('what a memory is shown as', () => {
   it('marks expired, scheduled and replaced memories on the row and in the details', async () => {
     const expired = memory({ id: 'a', label: 'Old plan', validUntil: '2000-01-01T00:00:00Z' });
@@ -385,6 +454,21 @@ describe('the proposals inbox', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Fact p2')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows how long a proposed memory lasts, where it came from and what it rests on', async () => {
+    await openInbox(vi.fn().mockResolvedValue(page([proposal('p1', {
+      proposalKind: 'revise', reviseAction: 'correct', targetMemoryId: 'mem_9', originInstance: 'mac-mini',
+      validFrom: new Date(2026, 9, 20).toISOString(),
+      validUntil: new Date(2026, 9, 22, 23, 59, 59, 999).toISOString(),
+      evidenceRefs: ['doc:lease', 'doc:email'],
+    })])));
+    const card = (await screen.findByText('Fact p1')).closest('li') as HTMLElement;
+    expect(card).toHaveTextContent('Target memory: mem_9');
+    expect(card).toHaveTextContent('From 2026-10-20 · Until 2026-10-22');
+    expect(card).toHaveTextContent('From Laptop · via mac-mini');
+    expect(card).toHaveTextContent('2 evidence sources');
+    expect(within(card).getByText('doc:lease')).toBeInTheDocument();
   });
 
   it('claims no scope for a proposal that names none', async () => {

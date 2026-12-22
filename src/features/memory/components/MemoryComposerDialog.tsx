@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useDiscardGuard } from '@/components/ConfirmDialog';
 import {
   Button,
   Dialog,
@@ -43,18 +44,27 @@ interface MemoryComposerDialogProps extends MemoryComposerFormProps {
 }
 
 export function MemoryComposerDialog({ isOpen, ...form }: MemoryComposerDialogProps) {
+  const [dirty, setDirty] = useState(false);
+  const discard = useDiscardGuard({ open: isOpen, dirty, onClose: form.onClose });
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && form.onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogTitle>{form.editingItem ? 'Correct memory' : 'Remember something new'}</DialogTitle>
-        <DialogDescription>
-          {form.editingItem
-            ? 'Replaces this memory. The earlier wording stays in its history.'
-            : 'Lattice uses this in the chats you share it with.'}
-        </DialogDescription>
-        <MemoryComposerForm key={form.editingItem?.id ?? 'new'} {...form} />
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={isOpen} onOpenChange={discard.onOpenChange}>
+        <DialogContent className="max-w-lg" onInteractOutside={discard.onInteractOutside}>
+          <DialogTitle>{form.editingItem ? 'Correct memory' : 'Remember something new'}</DialogTitle>
+          <DialogDescription>
+            {form.editingItem
+              ? 'Replaces this memory. The earlier wording stays in its history.'
+              : 'Lattice uses this in the chats you share it with.'}
+          </DialogDescription>
+          <MemoryComposerForm
+            key={form.editingItem?.id ?? 'new'}
+            {...form}
+            onDirtyChange={setDirty}
+          />
+        </DialogContent>
+      </Dialog>
+      {discard.confirmDialog}
+    </>
   );
 }
 
@@ -65,14 +75,36 @@ function MemoryComposerForm({
   spaces,
   defaultSpaceId = null,
   editingItem = null,
-}: MemoryComposerFormProps) {
+  onDirtyChange,
+}: MemoryComposerFormProps & { onDirtyChange: (dirty: boolean) => void }) {
   const { create, applyCommand } = useMemoryMutations();
-  const [text, setText] = useState(editingItem?.label ?? '');
-  const [kind, setKind] = useState('user_fact');
-  const [scope, setScope] = useState<'personal' | 'space'>(defaultSpaceId ? 'space' : 'personal');
-  const [chosenSpaceId, setChosenSpaceId] = useState(defaultSpaceId);
-  const [validFrom, setValidFrom] = useState(() => localDayOf(editingItem?.validFrom));
-  const [validUntil, setValidUntil] = useState(() => localDayOf(editingItem?.validUntil));
+  // What the form opened with, which a background refresh does not move.
+  const [initial] = useState(() => ({
+    text: editingItem?.label ?? '',
+    kind: 'user_fact',
+    scope: defaultSpaceId ? ('space' as const) : ('personal' as const),
+    spaceId: defaultSpaceId,
+    validFrom: localDayOf(editingItem?.validFrom),
+    validUntil: localDayOf(editingItem?.validUntil),
+  }));
+  const [text, setText] = useState(initial.text);
+  const [kind, setKind] = useState(initial.kind);
+  const [scope, setScope] = useState<'personal' | 'space'>(initial.scope);
+  const [chosenSpaceId, setChosenSpaceId] = useState(initial.spaceId);
+  const [validFrom, setValidFrom] = useState(initial.validFrom);
+  const [validUntil, setValidUntil] = useState(initial.validUntil);
+  const dirty =
+    text !== initial.text ||
+    kind !== initial.kind ||
+    scope !== initial.scope ||
+    // With none chosen, the list shows the first space.
+    (chosenSpaceId ?? spaces[0]?.spaceId) !== (initial.spaceId ?? spaces[0]?.spaceId) ||
+    validFrom !== initial.validFrom ||
+    validUntil !== initial.validUntil;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;

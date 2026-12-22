@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
@@ -46,14 +47,19 @@ function renderHubTab(overrides?: Partial<ReturnType<typeof createVaultAPIMock>>
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  // The token dialog blocks navigation, which takes a data router.
+  const router = createMemoryRouter([
+    { path: '/', element: <MemoryHubTab /> },
+    { path: '/elsewhere', element: <p>Elsewhere</p> },
+  ]);
   const utils = render(
     <QueryClientProvider client={queryClient}>
       <ApiProvider client={api as never}>
-        <MemoryHubTab />
+        <RouterProvider router={router} />
       </ApiProvider>
     </QueryClientProvider>,
   );
-  return { ...utils, api, queryClient };
+  return { ...utils, api, queryClient, router };
 }
 
 describe('MemoryHubTab', () => {
@@ -360,13 +366,13 @@ describe('MemoryHubTab', () => {
   });
 
   const revealToken = async () => {
-    renderHubTab({
+    const { router } = renderHubTab({
       hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }),
     });
     openTab(/Clients & Grants/);
     fireEvent.click(await screen.findByRole('button', { name: 'Rotate' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Replace token/ }));
-    return screen.findByTestId('hub-one-time-token');
+    return { router, token: await screen.findByTestId('hub-one-time-token') };
   };
   const stubClipboard = (writeText: (value: string) => Promise<void>) =>
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -392,7 +398,7 @@ describe('MemoryHubTab', () => {
   });
 
   it('keeps the one-time token through Esc and an outside click', async () => {
-    const token = await revealToken();
+    const { token } = await revealToken();
     // Radix starts listening for outside clicks a tick after the dialog opens.
     await new Promise((resolve) => setTimeout(resolve, 0));
     fireEvent.keyDown(token, { key: 'Escape' });
@@ -401,6 +407,116 @@ describe('MemoryHubTab', () => {
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /saved this token/i }));
     expect(screen.queryByTestId('hub-one-time-token')).not.toBeInTheDocument();
+  });
+
+  it('does not leave the page while the one-time token is shown', async () => {
+    const { router } = await revealToken();
+    await act(() => router.navigate('/elsewhere'));
+    expect(router.state.location.pathname).toBe('/');
+    expect(screen.getByTestId('hub-one-time-token')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /saved this token/i }));
+    await act(() => router.navigate('/elsewhere'));
+    expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
+  });
+
+  const grantEditor = () => screen.queryByRole('dialog', { name: /^(Add Memory Hub client|Edit grant for)/ });
+  const discardQuestion = () => screen.queryByRole('dialog', { name: 'Discard what you typed?' });
+  const pressEscape = () => fireEvent.keyDown(grantEditor() as HTMLElement, { key: 'Escape' });
+  const openGrantEditor = async (button: string | RegExp) => {
+    renderHubTab({ hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }) });
+    openTab(/Clients & Grants/);
+    fireEvent.click(await screen.findByRole('button', { name: button }));
+    await waitFor(() => expect(grantEditor()).toBeInTheDocument());
+  };
+
+  it.each([/Add client/, 'Grant'])('closes an unchanged grant editor on Escape (%s)', async (button) => {
+    await openGrantEditor(button);
+    pressEscape();
+    expect(grantEditor()).not.toBeInTheDocument();
+    expect(discardQuestion()).not.toBeInTheDocument();
+  });
+
+  it('counts a capability ticked off and on again as unchanged', async () => {
+    await openGrantEditor(/Add client/);
+    fireEvent.click(screen.getByRole('button', { name: /^Search/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Search/ }));
+    pressEscape();
+    expect(grantEditor()).not.toBeInTheDocument();
+  });
+
+  it('keeps a changed grant through a click outside, and asks before discarding it', async () => {
+    await openGrantEditor(/Add client/);
+    // Radix starts listening for outside clicks a tick after the dialog opens.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    // A preset is a change, even with no name typed.
+    fireEvent.click(screen.getByRole('button', { name: /^Spoke with sync/ }));
+    fireEvent.pointerDown(document.body);
+    expect(grantEditor()).toBeInTheDocument();
+    expect(discardQuestion()).not.toBeInTheDocument();
+
+    pressEscape();
+    expect(discardQuestion()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(discardQuestion()).not.toBeInTheDocument();
+    expect(grantEditor()).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
+    await waitFor(() => expect(grantEditor()).not.toBeInTheDocument());
+  });
+
+  it('closes a changed grant editor at once on Cancel', async () => {
+    await openGrantEditor(/Add client/);
+    fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(grantEditor()).not.toBeInTheDocument();
+    expect(discardQuestion()).not.toBeInTheDocument();
+  });
+
+  const restrictedPushing = {
+    ...restrictedVault,
+    vaults: restrictedVault.vaults.map((vault) => ({ ...vault, autoPushEnabled: true })),
+  };
+  const resumes = 'Auto-push is still on for this space, so sending to the Hub resumes.';
+
+  it('shows auto-push off and unavailable for a Restricted space, and says why', async () => {
+    renderHubTab({
+      hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: spokeStatus }),
+      hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
+    });
+    openTab(/Vaults/);
+    const push = await screen.findByRole('switch', { name: 'Auto-push Health to Hub' });
+    expect(push).toHaveAttribute('aria-checked', 'false');
+    expect(push).toBeDisabled();
+    expect(push).toHaveAccessibleDescription('Never sent: this space is Restricted');
+    expect(screen.getByText(/nothing from it is sent to a Hub/)).toBeInTheDocument();
+  });
+
+  it('says sending resumes when lowering a Restricted space that still has auto-push on', async () => {
+    renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
+      hubPreviewSensitivityChange: vi.fn().mockResolvedValue({ ok: true, data: lowering }),
+    });
+    openTab(/Vaults/);
+    await choose('Sensitivity for Health', 'Personal');
+    expect(await screen.findByText(/grant read access to: Builder\. Auto-push is still on/))
+      .toHaveTextContent(resumes);
+  });
+
+  it('says sending resumes when the change needs no confirming', async () => {
+    renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
+      hubPreviewSensitivityChange: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { ...lowering, gainingRead: [] },
+      }),
+    });
+    openTab(/Vaults/);
+    await choose('Sensitivity for Health', 'Public');
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(resumes),
+    );
   });
 
   it('offers sync, and shows access to unfiled documents even with no spaces', async () => {

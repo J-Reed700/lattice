@@ -14,6 +14,10 @@ const DialogPortal = DialogPrimitive.Portal
 
 const DialogClose = DialogPrimitive.Close
 
+/** A toast is drawn outside every dialog, so using one is not leaving the dialog. */
+const isInToast = (target: EventTarget | null) =>
+  target instanceof Element && target.closest("[data-toast-region]") !== null
+
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -43,7 +47,7 @@ interface DialogContentProps extends React.ComponentPropsWithoutRef<typeof Dialo
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, hideClose = false, unstyled = false, overlayClassName, forceMount, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+>(({ className, children, hideClose = false, unstyled = false, overlayClassName, forceMount, onOpenAutoFocus, onCloseAutoFocus, onInteractOutside, ...props }, ref) => {
   // Radix returns focus only to a `DialogTrigger`. A dialog opened any other
   // way returns it to whatever had it when the dialog opened, unless the
   // caller places it itself.
@@ -71,6 +75,11 @@ const DialogContent = React.forwardRef<
           if (event.defaultPrevented) return
           event.preventDefault()
           if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus()
+        }}
+        // Radix calls this for a pointer down and for focus moving outside.
+        onInteractOutside={(event) => {
+          if (isInToast(event.detail.originalEvent.target)) event.preventDefault()
+          onInteractOutside?.(event)
         }}
         {...props}
       >

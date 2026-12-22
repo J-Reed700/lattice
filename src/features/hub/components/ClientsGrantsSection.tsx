@@ -12,7 +12,7 @@ import {
   UserX,
 } from 'lucide-react';
 
-import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
 import {
   Button,
@@ -103,6 +103,17 @@ const PRESET_GRANTS: Record<'owner' | 'builder' | 'spoke' | 'spokeSync', HubGran
   },
 };
 
+/** Whether two grants allow the same. Their lists are sets: a box ticked again moves to the end. */
+function sameGrant(a: HubGrantDto, b: HubGrantDto): boolean {
+  return (Object.keys(a) as (keyof HubGrantDto)[]).every((key) => {
+    const left = a[key];
+    const right = b[key];
+    return Array.isArray(left) && Array.isArray(right)
+      ? left.length === right.length && left.every((id) => right.includes(id))
+      : left === right;
+  });
+}
+
 function AccessRow({
   name,
   canRead,
@@ -145,11 +156,18 @@ export function ClientsGrantsSection() {
   const [editingClient, setEditingClient] = useState<HubClientDto | null>(null);
   const [name, setName] = useState('');
   const [grant, setGrant] = useState<HubGrantDto>(PRESET_GRANTS.builder);
+  // What the editor opened with, to tell whether closing it would lose anything.
+  const [opened, setOpened] = useState({ name: '', grant: PRESET_GRANTS.builder });
   const [tokenReveal, setTokenReveal] = useState<HubClientTokenResultDto | null>(null);
   const [revokingClient, setRevokingClient] = useState<HubClientDto | null>(null);
   const [rotatingClient, setRotatingClient] = useState<HubClientDto | null>(null);
 
   const previewQuery = useHubAccessPreviewQuery(editorOpen ? grant : null);
+  const discard = useDiscardGuard({
+    open: editorOpen,
+    dirty: name !== opened.name || !sameGrant(grant, opened.grant),
+    onClose: () => setEditorOpen(false),
+  });
 
   const clients = useMemo(() => clientsQuery.data ?? [], [clientsQuery.data]);
   const activeClients = useMemo(() => clients.filter((c) => !c.revokedAt), [clients]);
@@ -163,6 +181,7 @@ export function ClientsGrantsSection() {
     setEditingClient(null);
     setName('');
     setGrant(PRESET_GRANTS.builder);
+    setOpened({ name: '', grant: PRESET_GRANTS.builder });
     setEditorOpen(true);
   };
 
@@ -170,6 +189,7 @@ export function ClientsGrantsSection() {
     setEditingClient(client);
     setName(client.name);
     setGrant({ ...client.grant });
+    setOpened({ name: client.name, grant: client.grant });
     setEditorOpen(true);
   };
 
@@ -341,8 +361,11 @@ export function ClientsGrantsSection() {
       </SettingsSection>
 
       {/* Create / Edit Grant Dialog */}
-      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+      <Dialog open={editorOpen} onOpenChange={discard.onOpenChange}>
+        <DialogContent
+          className="max-h-[85vh] max-w-2xl overflow-y-auto"
+          onInteractOutside={discard.onInteractOutside}
+        >
           <DialogTitle>
             {editingClient ? `Edit grant for ${editingClient.name}` : 'Add Memory Hub client'}
           </DialogTitle>
@@ -625,6 +648,7 @@ export function ClientsGrantsSection() {
           </form>
         </DialogContent>
       </Dialog>
+      {discard.confirmDialog}
 
       <ClientTokenRevealDialog result={tokenReveal} onClose={() => setTokenReveal(null)} />
 

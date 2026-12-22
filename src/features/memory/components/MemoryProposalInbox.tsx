@@ -5,6 +5,12 @@ import { Button } from '@/components/ui';
 import { useHubProposalDecisions, useHubProposalsQuery } from '@/features/chat/hooks/useHubProposals';
 import { useHubControlMutations } from '@/features/hub/api/queries';
 import { formatMemoryKind, formatShortDate } from '@/shared/memory/formatters';
+import {
+  ProposalDates,
+  ProposalEvidence,
+  ProposalOrigin,
+  ProposalTargetId,
+} from '@/shared/memory/ProposalFacts';
 import { toast } from '@/stores/toastStore';
 
 const proposalCount = (count: number) => `${count} proposal${count === 1 ? '' : 's'}`;
@@ -138,7 +144,7 @@ export function MemoryProposalInbox() {
                   )}
                 </div>
                 <span className="text-xxs text-text-muted tabular-nums">
-                  {p.clientName} · {formatShortDate(p.createdAt)}
+                  {formatShortDate(p.createdAt)}
                 </span>
               </div>
 
@@ -153,15 +159,22 @@ export function MemoryProposalInbox() {
                 </p>
               )}
 
+              <ProposalTargetId proposal={p} />
+
               {p.reason && (
                 <p className="mt-1.5 text-xs text-text-secondary">Reason: {p.reason}</p>
               )}
+
+              <ProposalDates proposal={p} />
 
               {isUntrusted && (
                 <p className="mt-2 text-xs text-[hsl(var(--warning-fg))]">
                   Review carefully — one or more cited sources could not be confirmed as trusted.
                 </p>
               )}
+
+              <ProposalOrigin proposal={p} />
+              <ProposalEvidence proposal={p} />
 
               {err && (
                 <p role="alert" className="mt-2 text-xs text-danger-fg">
