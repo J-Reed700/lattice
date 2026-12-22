@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocation, type SetURLSearchParams } from 'react-router';
 
 import { useApi } from '@/contexts/ApiContext';
 import { createJournal, updateJournal, deleteJournal, journalsQueryOptions } from '@/features/journal/api/queries';
@@ -11,6 +10,8 @@ import type { AppNavigate } from '@/hooks/useAppNavigate';
 import type VaultAPI from '@/lib/api';
 import type { ConversationJournalDto } from '@/types/api/conversation';
 import type { WorkspaceNote } from '@/types/api/dailyNotes';
+
+import type { SetURLSearchParams } from 'react-router';
 
 const LAST_JOURNAL_SPACE_KEY = 'journal.lastSpaceId';
 const DEFAULT_JOURNAL_ICON = '📓';
@@ -87,13 +88,14 @@ export function useJournalSpaces(options: {
   activeNote: WorkspaceNote | null;
   updateNote: (updater: (note: WorkspaceNote) => WorkspaceNote) => void;
   searchParams: URLSearchParams;
+  /** Changes with every navigation, even one to the same address. */
+  navigationKey: string;
   navigate: AppNavigate;
   notify: JournalNotify;
 }) {
   const api = useApi();
-  const { requestedJournalSpaceId, journalSpace, activeNote, updateNote, searchParams, navigate, notify } = options;
+  const { requestedJournalSpaceId, journalSpace, activeNote, updateNote, searchParams, navigationKey, navigate, notify } = options;
   const queryClient = useQueryClient();
-  const { key: navigationKey } = useLocation();
   const [topLevelError, setTopLevelError] = useState<string | null>(null);
   const [journalLoadAttempt, setJournalLoadAttempt] = useState(0);
   const [isCreatingJournal, setIsCreatingJournal] = useState(false);

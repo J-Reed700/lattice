@@ -27,7 +27,7 @@ function setup(overrides: Partial<Options> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const options: Options = {
     requestedJournalSpaceId: null, journalSpace: null, activeNote: null, updateNote: vi.fn(),
-    searchParams: new URLSearchParams(), navigate: vi.fn(), notify: vi.fn(), ...overrides,
+    searchParams: new URLSearchParams(), navigationKey: 'first', navigate: vi.fn(), notify: vi.fn(), ...overrides,
   };
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const view = renderHook((props: Options) => useJournalSpaces(props), { wrapper, initialProps: options });
