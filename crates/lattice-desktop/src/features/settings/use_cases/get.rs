@@ -80,12 +80,6 @@ mod tests {
 
         assert!(result.is_object());
         assert_eq!(result["maxResults"], 10);
-        let threshold = result["similarityThreshold"].as_f64().unwrap();
-        assert!(
-            (threshold - 0.7).abs() < 0.01,
-            "Expected ~0.7, got {}",
-            threshold
-        );
     }
 
     #[tokio::test]
@@ -100,7 +94,6 @@ mod tests {
 
         assert!(result.is_object());
         assert_eq!(result["chunkSize"], 800);
-        assert_eq!(result["chunkOverlap"], 120);
     }
 
     #[tokio::test]

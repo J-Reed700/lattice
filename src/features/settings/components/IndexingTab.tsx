@@ -13,7 +13,7 @@
  * canonical state.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { X } from 'lucide-react';
 
@@ -25,11 +25,8 @@ import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/u
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
-import { SettingsNumberField } from './SettingControls';
 import { ROW_ACTION_CLASS, SWITCH_CLASS } from './settingsStyles';
 import { usePickDirectoryDialog } from '../hooks/usePickDirectoryDialog';
-
-const DEFAULT_BATCH_SIZE = 32;
 
 export function IndexingTab() {
   const { data: settings, isLoading } = useSettingsQuery();
@@ -39,16 +36,7 @@ export function IndexingTab() {
 
   const [newPattern, setNewPattern] = useState('');
 
-  // Batch size keeps a draft so we commit once on blur/Enter/step, not per keystroke.
-  const backendBatchSize = settings?.indexing.batchSize ?? DEFAULT_BATCH_SIZE;
-  const [batchSizeDraft, setBatchSizeDraft] = useState(backendBatchSize);
-
-  useEffect(() => {
-    setBatchSizeDraft(backendBatchSize);
-  }, [backendBatchSize]);
-
   const isSyncing = isLoading;
-  const isSavingBatchSize = updateSettingsMutation.isPending;
 
   const watchFolders = settings?.indexing.indexedPaths ?? [];
   const excludePatterns = settings?.indexing.excludePatterns ?? [];
@@ -123,20 +111,6 @@ export function IndexingTab() {
     );
   };
 
-  const commitBatchSize = (next: number) => {
-    if (next === backendBatchSize) return;
-
-    updateSettingsMutation.mutate(
-      { category: 'indexing', updates: { batchSize: next } },
-      {
-        onError: (error) => {
-          setBatchSizeDraft(backendBatchSize); // roll back the draft
-          toast.error("Couldn't save batch size", { message: error.message });
-        },
-      },
-    );
-  };
-
   return (
     <>
       <PageHeader
@@ -152,23 +126,6 @@ export function IndexingTab() {
             onCheckedChange={(checked) => handleAutoIndexChange(checked)}
             disabled={isSyncing}
             className={SWITCH_CLASS}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          label="Batch size"
-          hint={isSavingBatchSize ? 'Files indexed per pass · saving…' : 'Files indexed per pass'}
-          htmlFor="batchSize"
-        >
-          <SettingsNumberField
-            id="batchSize"
-            min={1}
-            step={1}
-            integer
-            value={batchSizeDraft}
-            disabled={isSyncing || isSavingBatchSize}
-            onDraftChange={setBatchSizeDraft}
-            onCommit={commitBatchSize}
           />
         </SettingsRow>
       </SettingsSection>

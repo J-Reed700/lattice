@@ -3,13 +3,9 @@ import type { Dispatch, SetStateAction } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import { SettingsRow, SettingsSection } from '@/components/ui';
-import type {
-  RetrievalTuningSettings as ApiRetrievalTuningSettings,
-  SearchSettings as ApiSearchSettings,
-} from '@/types/api/settings';
+import type { SearchSettings as ApiSearchSettings } from '@/types/api/settings';
 
 import {
-  normalizeTuningPairBounds,
   TUNING_GROUPS,
   type NumericFieldConfig,
   type NumericTuningKey,
@@ -42,21 +38,9 @@ export function RetrievalTuningSection({
       return;
     }
 
-    const normalizedTuning = normalizeTuningPairBounds(key, {
-      ...searchSettings.retrievalTuning,
-      [key]: value,
-    });
-
-    // A paired bound can move its partner, so both drafts go.
-    const touched = Object.keys(normalizedTuning).filter(
-      (candidate) =>
-        normalizedTuning[candidate as keyof ApiRetrievalTuningSettings] !==
-        searchSettings.retrievalTuning[candidate as keyof ApiRetrievalTuningSettings],
-    );
-
     saveSearchUpdates(
-      { retrievalTuning: normalizedTuning },
-      [key, ...touched].map((candidate) => `tuning.${String(candidate)}`),
+      { retrievalTuning: { ...searchSettings.retrievalTuning, [key]: value } },
+      [`tuning.${String(key)}`],
     );
   };
 

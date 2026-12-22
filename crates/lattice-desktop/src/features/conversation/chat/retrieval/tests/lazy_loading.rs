@@ -470,7 +470,6 @@ async fn kb_retrieval_skips_embedding_load_when_already_cancelled() {
         },
         10_000,
         4.0,
-        0.5,
         &RetrievalTuningSettingsDto::default(),
         &cancel,
         None,

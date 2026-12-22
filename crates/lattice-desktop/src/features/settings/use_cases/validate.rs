@@ -78,12 +78,12 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_invalid_similarity_threshold() {
+    fn test_validate_invalid_max_results() {
         let repository = Arc::new(MockSettingsRepository::new());
         let use_case = ValidateSettingsUseCase::new(repository);
 
         let mut settings = SettingsDto::default();
-        settings.search.similarity_threshold = 1.5; // Invalid (must be 0.0-1.0)
+        settings.search.max_results = 0; // Invalid
 
         let result = use_case.execute(&settings);
 
@@ -108,22 +108,6 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_chunk_overlap_greater_than_size() {
-        let repository = Arc::new(MockSettingsRepository::new());
-        let use_case = ValidateSettingsUseCase::new(repository);
-
-        let mut settings = SettingsDto::default();
-        settings.indexing.chunk_size = 100;
-        settings.indexing.chunk_overlap = 150; // Invalid
-
-        let result = use_case.execute(&settings);
-
-        assert!(!result.valid);
-        assert!(result.has_errors());
-        assert!(result.errors.contains_key("indexing"));
-    }
-
-    #[test]
     fn test_validate_warnings() {
         let repository = Arc::new(MockSettingsRepository::new());
         let use_case = ValidateSettingsUseCase::new(repository);
@@ -145,7 +129,7 @@ mod tests {
 
         let mut settings = SettingsDto::default();
         settings.indexing.chunk_size = 0; // Invalid
-        settings.search.similarity_threshold = 1.5; // Invalid
+        settings.search.max_results = 0; // Invalid
         settings.llm.temperature = 3.0; // Invalid
 
         let result = use_case.execute(&settings);

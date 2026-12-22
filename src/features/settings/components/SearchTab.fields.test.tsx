@@ -24,8 +24,6 @@ vi.mock('./RetrievalTuningSection', () => ({
 
 const search = (overrides: Record<string, unknown> = {}) => ({
   maxResults: 10,
-  similarityThreshold: 0.3,
-  hybridSearchAlpha: 0.5,
   summaryIndexEnabled: false,
   vectorIndexCompression: { mode: 'none', dims: 256, quantization: 'f32' },
   retrievalTuning: { readWebPages: true, sufficiencyRetryEnabled: false },
@@ -70,10 +68,8 @@ describe('SearchTab fields', () => {
     expect(screen.getByLabelText('Maximum results')).toHaveValue('500');
     act(() => last()[1].onSettled?.());
     expect(screen.getByLabelText('Maximum results')).toHaveValue('10');
-    edit('Similarity threshold', '1.5');
-    expect(last()[0]).toEqual({ category: 'search', updates: { similarityThreshold: 1 } });
-    edit('Hybrid alpha', '0.75');
-    expect(last()[0]).toEqual({ category: 'search', updates: { hybridSearchAlpha: 0.75 } });
+    edit('Maximum results', '0');
+    expect(last()[0]).toEqual({ category: 'search', updates: { maxResults: 1 } });
     last()[1].onError?.(new Error('settings locked'));
     expect(h.toast.error).toHaveBeenCalledWith("Couldn't save search settings", { message: 'settings locked' });
   });
@@ -101,9 +97,9 @@ describe('SearchTab fields', () => {
     expect(h.tuningProps?.showAdvancedTuning).toBe(false);
     act(() => h.tuningProps?.setShowAdvancedTuning(true));
     expect(h.tuningProps?.showAdvancedTuning).toBe(true);
-    act(() => h.tuningProps?.setDraft('docShortlistDocMin', 4));
-    expect(h.tuningProps?.drafts).toEqual({ docShortlistDocMin: 4 });
-    act(() => h.tuningProps?.clearDrafts(['docShortlistDocMin']));
+    act(() => h.tuningProps?.setDraft('deepResearchDepth', 4));
+    expect(h.tuningProps?.drafts).toEqual({ deepResearchDepth: 4 });
+    act(() => h.tuningProps?.clearDrafts(['deepResearchDepth']));
     expect(h.tuningProps?.drafts).toEqual({});
   });
 });

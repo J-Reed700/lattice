@@ -39,8 +39,6 @@ vi.mock('@/lib/api', () => ({
 const baseSettings = {
   indexing: {
     chunkSize: 800,
-    chunkOverlap: 120,
-    batchSize: 32,
     autoIndexNewFiles: true,
     fileTypes: ['txt', 'md'],
     indexedPaths: ['/home/user/documents', '/home/user/downloads'],
@@ -97,11 +95,6 @@ describe('IndexingTab', () => {
         })
       );
     });
-  });
-
-  it('displays current batch size value from backend', async () => {
-    renderTab();
-    expect(await screen.findByLabelText('Batch size')).toHaveValue('32');
   });
 
   describe('Watch Folders', () => {

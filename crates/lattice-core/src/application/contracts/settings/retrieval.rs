@@ -9,12 +9,6 @@ pub struct IndexingSettingsDto {
     /// Chunk size for text splitting
     pub chunk_size: u32,
 
-    /// Overlap between chunks
-    pub chunk_overlap: u32,
-
-    /// Batch size for processing
-    pub batch_size: u32,
-
     /// Automatically index new files
     pub auto_index_new_files: bool,
 
@@ -39,13 +33,7 @@ pub struct SearchSettingsDto {
     /// Maximum number of results to return
     pub max_results: u32,
 
-    /// Similarity threshold (0.0 - 1.0)
-    pub similarity_threshold: f32,
-
-    /// Hybrid search alpha parameter (0.0 = vector, 1.0 = keyword)
-    pub hybrid_search_alpha: f32,
-
-    /// Retrieval pipeline tuning knobs (overlap/rerank/shortlist/web+wiki shaping)
+    /// Retrieval pipeline tuning knobs (web and wiki shaping, reranking, corrective retry)
     #[serde(default)]
     pub retrieval_tuning: RetrievalTuningSettingsDto,
 
@@ -110,18 +98,6 @@ pub struct VectorIndexCompressionSettingsDto {
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RetrievalTuningSettingsDto {
-    /// Min and max limits for document shortlist candidate collection
-    pub doc_shortlist_candidate_min: u32,
-    pub doc_shortlist_candidate_max: u32,
-
-    /// Min and max document count kept in document shortlist
-    pub doc_shortlist_doc_min: u32,
-    pub doc_shortlist_doc_max: u32,
-
-    /// Minimum shortlist confidence required before gating
-    pub shortlist_gate_min_candidates: u32,
-    pub shortlist_gate_min_docs: u32,
-
     /// How many results a wiki or web search asks for. Every result a search
     /// returns reaches the turn with its whole snippet; how many the prompt
     /// shows is the turn's budget's to decide.
@@ -160,17 +136,6 @@ pub struct RetrievalTuningSettingsDto {
     pub sufficiency_min_term_coverage: f32,
     #[serde(default = "default_sufficiency_retry_enabled")]
     pub sufficiency_retry_enabled: bool,
-
-    /// Lexical overlap precision control
-    pub overlap_min_hits_for_multi_term: u32,
-
-    /// Document support filter tuning
-    pub doc_support_multi_hit_ratio_factor: f32,
-    pub doc_support_single_hit_ratio_factor: f32,
-    pub doc_support_multi_hit_ratio_min: f32,
-    pub doc_support_multi_hit_ratio_max: f32,
-    pub doc_support_single_hit_ratio_min: f32,
-    pub doc_support_single_hit_ratio_max: f32,
 }
 
 fn default_read_web_pages() -> bool {
@@ -212,8 +177,6 @@ impl Default for IndexingSettingsDto {
     fn default() -> Self {
         Self {
             chunk_size: 800,
-            chunk_overlap: 120,
-            batch_size: 100,
             auto_index_new_files: true,
             file_types: vec![
                 "txt".to_string(),
@@ -236,8 +199,6 @@ impl Default for SearchSettingsDto {
     fn default() -> Self {
         Self {
             max_results: 10,
-            similarity_threshold: 0.7,
-            hybrid_search_alpha: 0.5,
             retrieval_tuning: RetrievalTuningSettingsDto::default(),
             vector_index_compression: VectorIndexCompressionSettingsDto::default(),
             summary_index_enabled: false,
@@ -269,12 +230,6 @@ pub const DEFAULT_VECTOR_COMPRESSION_DIMS: u32 = 256;
 impl Default for RetrievalTuningSettingsDto {
     fn default() -> Self {
         Self {
-            doc_shortlist_candidate_min: 48,
-            doc_shortlist_candidate_max: 192,
-            doc_shortlist_doc_min: 10,
-            doc_shortlist_doc_max: 32,
-            shortlist_gate_min_candidates: 8,
-            shortlist_gate_min_docs: 4,
             wiki_search_max_results: 5,
             web_search_max_results: 5,
             read_web_pages: default_read_web_pages(),
@@ -289,13 +244,6 @@ impl Default for RetrievalTuningSettingsDto {
             sufficiency_min_top_score: default_sufficiency_min_top_score(),
             sufficiency_min_term_coverage: default_sufficiency_min_term_coverage(),
             sufficiency_retry_enabled: default_sufficiency_retry_enabled(),
-            overlap_min_hits_for_multi_term: 2,
-            doc_support_multi_hit_ratio_factor: 0.35,
-            doc_support_single_hit_ratio_factor: 0.65,
-            doc_support_multi_hit_ratio_min: 0.18,
-            doc_support_multi_hit_ratio_max: 0.40,
-            doc_support_single_hit_ratio_min: 0.30,
-            doc_support_single_hit_ratio_max: 0.55,
         }
     }
 }

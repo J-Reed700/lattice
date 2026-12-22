@@ -166,7 +166,7 @@ Search (⌘1) finds documents in your library. Pick a mode under the search box:
 - **Keyword**: exact words only.
 
 Results update as you type. Open a result to read the document. Retrieval
-options such as reranking, maximum results and the similarity threshold are in
+options such as reranking and maximum results are in
 **Settings → Search & Indexing → Retrieval**.
 
 ---
@@ -906,8 +906,7 @@ defaults.
 
 - **Retrieval**: retrieval options, including reranking, a corrective retry
   when the first search comes back thin, document summaries, how vectors are
-  stored, maximum results, the similarity threshold, and the keyword/meaning
-  balance.
+  stored, and maximum results.
 - **Indexing**: indexing options and a list of folders and exclude patterns.
   Lattice doesn't watch these folders for new files; use Import or **Add
   folder** to bring files in.

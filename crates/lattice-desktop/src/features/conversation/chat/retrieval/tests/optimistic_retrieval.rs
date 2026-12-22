@@ -638,7 +638,6 @@ async fn resolved_scope_snapshot_is_reused_without_querying_document_scope() {
         },
         10_000,
         4.0,
-        0.5,
         &RetrievalTuningSettingsDto::default(),
         &cancel,
         Some(&none_snapshot),

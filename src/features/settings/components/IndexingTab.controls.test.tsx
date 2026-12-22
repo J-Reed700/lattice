@@ -8,7 +8,7 @@ type Callbacks = { onError?: (error: Error) => void };
 
 const h = vi.hoisted(() => ({
   settings: { data: undefined as unknown, isLoading: false },
-  mutation: { mutate: vi.fn(), isPending: false },
+  mutation: { mutate: vi.fn() },
   addFolder: vi.fn(),
   removeFolder: vi.fn(),
   toast: { error: vi.fn() },
@@ -24,7 +24,7 @@ vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
 vi.mock('@/features/files/components/IndexingStatus/IndexingActivitySection', () => ({ IndexingActivitySection: () => null }));
 
 const indexing = (overrides: Record<string, unknown> = {}) => ({
-  data: { indexing: { batchSize: 16, indexedPaths: ['/Users/ada/Archive'], excludePatterns: ['*.tmp'], autoIndexNewFiles: true, ...overrides } },
+  data: { indexing: { indexedPaths: ['/Users/ada/Archive'], excludePatterns: ['*.tmp'], autoIndexNewFiles: true, ...overrides } },
   isLoading: false,
 });
 const lastCallbacks = (): Callbacks => h.mutation.mutate.mock.calls.at(-1)![1];
@@ -33,7 +33,6 @@ describe('IndexingTab controls', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.settings = indexing();
-    h.mutation.isPending = false;
     h.addFolder.mockResolvedValue(undefined);
     h.removeFolder.mockResolvedValue(undefined);
   });
@@ -48,28 +47,6 @@ describe('IndexingTab controls', () => {
     expect(h.mutation.mutate.mock.calls[0][0]).toEqual({ category: 'indexing', updates: { autoIndexNewFiles: false } });
     lastCallbacks().onError?.(new Error('read-only settings'));
     expect(h.toast.error).toHaveBeenCalledWith("Couldn't save auto-index setting", { message: 'read-only settings' });
-  });
-
-  it('saves a batch size on Enter or blur, at least one, and rolls back a failure', () => {
-    render(<IndexingTab />);
-    const field = screen.getByLabelText('Batch size');
-    fireEvent.change(field, { target: { value: '500' } });
-    expect(field).toHaveValue('500');
-    fireEvent.change(field, { target: { value: 'abc' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    expect(h.mutation.mutate.mock.calls[0][0]).toEqual({ category: 'indexing', updates: { batchSize: 500 } });
-    act(() => lastCallbacks().onError?.(new Error('too large')));
-    expect(field).toHaveValue('16');
-    expect(h.toast.error).toHaveBeenCalledWith("Couldn't save batch size", { message: 'too large' });
-    fireEvent.keyDown(field, { key: 'a' });
-    fireEvent.blur(field);
-    expect(h.mutation.mutate).toHaveBeenCalledTimes(1);
-  });
-
-  it('says when it is saving the batch size', () => {
-    h.mutation.isPending = true;
-    render(<IndexingTab />);
-    expect(screen.getByText('Files indexed per pass · saving…')).toBeInTheDocument();
   });
 
   describe('watched folders', () => {
