@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -73,6 +74,19 @@ impl PhaseTiming {
             "Memory compaction phase finished"
         );
         self.finished = true;
+    }
+
+    /// Time `work` as one phase. The timing is held across the await, so
+    /// dropping this future still logs the interruption.
+    async fn timed<T, E>(
+        conversation_id: &str,
+        phase: &'static str,
+        work: impl Future<Output = std::result::Result<T, E>>,
+    ) -> std::result::Result<T, E> {
+        let timing = Self::start(conversation_id, phase);
+        let result = work.await;
+        timing.finish(if result.is_ok() { "completed" } else { "error" });
+        result
     }
 }
 
