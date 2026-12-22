@@ -237,6 +237,14 @@ impl HubHostController {
         self.stop_locked(drain).await
     }
 
+    /// Stops the server because it could not restart with what was saved, and keeps
+    /// the reason for the user.
+    pub async fn stop_after_failure(&self, message: String) {
+        let _op_guard = self.lifecycle_op.lock().await;
+        self.stop_locked(UI_DRAIN).await;
+        *self.inner.lock().await = InnerState::Failed(message);
+    }
+
     async fn stop_locked(&self, drain: Duration) -> HubHostRuntimeState {
         let taken = {
             let mut guard = self.inner.lock().await;

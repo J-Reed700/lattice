@@ -532,6 +532,32 @@ async fn restore_never_widens_who_can_read_a_memory() {
         shared_with("conversation", None)
     );
 
+    // A Hub client may read a personal memory only up to the level of the space
+    // its chat is in, so a move opens or closes it.
+    insert_space(&pool, "sp_health", "Health", "sensitive").await;
+    for (id, from, to, restored_to) in [
+        ("opened", "sp_health", "sp_work", "conversation"),
+        ("closed", "sp_work", "sp_health", "personal"),
+    ] {
+        let chat = format!("chat_{id}");
+        insert_chat(&pool, &chat, from).await;
+        insert_chat_memory(&pool, id, &chat, "preference").await;
+        set_scope(&db, id, "personal", None).await;
+        apply(&db, "forget", id).await.unwrap();
+        sqlx::query("UPDATE conversations SET space_id = ? WHERE id = ?")
+            .bind(to)
+            .bind(&chat)
+            .execute(&pool)
+            .await
+            .unwrap();
+        apply(&db, "restore", id).await.unwrap();
+        assert_eq!(
+            audience(&db, id).await,
+            shared_with(restored_to, None),
+            "{id}"
+        );
+    }
+
     // The space it was shared with is gone.
     insert_space(&pool, "sp_gone", "Gone", "personal").await;
     insert_chat_memory(&pool, "orphan", "chat", "preference").await;

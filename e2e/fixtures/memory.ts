@@ -68,7 +68,12 @@ export function proposal(overrides: Partial<HubProposalDto> & { id: string }): H
   };
 }
 
-const isArchived = (item: MemoryCatalogItemDto) => item.forgotten || item.state !== 'active';
+/** Not in use now, which includes a memory whose dates have not begun or are over. */
+const isArchived = (item: MemoryCatalogItemDto) =>
+  item.forgotten
+  || item.state !== 'active'
+  || (item.validFrom !== null && Date.parse(item.validFrom) > Date.now())
+  || (item.validUntil !== null && Date.parse(item.validUntil) <= Date.now());
 
 function matches(item: MemoryCatalogItemDto, request: MemoryCatalogRequestDto): boolean {
   if (request.lifecycle === 'archived' ? !isArchived(item) : isArchived(item)) return false;

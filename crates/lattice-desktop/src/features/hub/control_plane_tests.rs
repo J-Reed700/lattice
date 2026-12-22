@@ -4,6 +4,7 @@
 
 use super::pull_sync_tests::{build_pull_hub, register_client};
 use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
+use crate::features::hub::commands::host_spoke::HostRestart;
 use crate::features::hub::commands::{self, audit, clients, host_spoke, vaults};
 use crate::features::hub::dto::{
     HubAuditQueryDto, HubCreateClientRequestDto, HubGrantDto, HubSaveHostConfigRequestDto,
@@ -779,13 +780,61 @@ async fn an_address_in_use_leaves_the_running_server_alone_and_switching_off_sto
             bind_addr: first.to_string(),
             allow_hosts: vec![],
             allow_origins: vec![],
-            default_vault_sensitivity: "personal".into(),
         },
     )
     .await
     .unwrap();
     assert_eq!(saved.status.state, "stopped");
     assert_eq!(controller.status().await, HubHostRuntimeState::Stopped);
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_restart_after_a_change_of_access_is_stopped() {
+    let (db, _pool) = setup().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let controller = HubHostController::new();
+    let addr = bound_addr(
+        controller
+            .start(
+                "127.0.0.1:0".parse().unwrap(),
+                test_handle(&db, tmp.path(), axum::Router::new()),
+            )
+            .await
+            .unwrap(),
+    );
+    let save = |bind_addr: String, allow_hosts: &[&str]| {
+        host_spoke::hub_save_host_config_impl(
+            &db,
+            &controller,
+            HubSaveHostConfigRequestDto {
+                enabled: true,
+                auto_start: false,
+                bind_addr,
+                allow_hosts: allow_hosts.iter().map(|host| (*host).to_owned()).collect(),
+                allow_origins: vec![],
+            },
+        )
+    };
+
+    let unchanged = save(addr.to_string(), &[]).await.unwrap();
+    assert_eq!(unchanged.restart, HostRestart::NotNeeded);
+    let any_port = save("127.0.0.1:0".into(), &[]).await.unwrap();
+    assert_eq!(any_port.restart, HostRestart::NotNeeded);
+    let moved = save("127.0.0.1:1".into(), &[]).await.unwrap();
+    assert_eq!(moved.restart, HostRestart::ToMove);
+    let opened = save("127.0.0.1:1".into(), &["hub.example.com"])
+        .await
+        .unwrap();
+    assert_eq!(opened.restart, HostRestart::ToApplyAccess);
+
+    controller.stop_after_failure("no restart".into()).await;
+    assert_eq!(
+        controller.status().await,
+        HubHostRuntimeState::Failed {
+            message: "no restart".into()
+        }
+    );
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
 }
 
 #[tokio::test]
@@ -866,7 +915,6 @@ async fn host_settings_refuse_entries_the_server_could_not_start_with() {
         bind_addr: bind.into(),
         allow_hosts: vec![" hub.example.com ".into(), String::new()],
         allow_origins: vec![origin.into()],
-        default_vault_sensitivity: "sensitive".into(),
     };
     for bad in [
         request("localhost", "https://claude.ai"),
@@ -877,6 +925,10 @@ async fn host_settings_refuse_entries_the_server_could_not_start_with() {
             Err(AppError::InvalidInput(_))
         ));
     }
+    // Set in another part of the settings, while this form was open.
+    vaults::hub_set_default_vault_sensitivity_impl(&db, "sensitive".into())
+        .await
+        .unwrap();
     let saved = host_spoke::hub_save_host_config_impl(
         &db,
         &controller,
@@ -884,8 +936,9 @@ async fn host_settings_refuse_entries_the_server_could_not_start_with() {
     )
     .await
     .unwrap();
-    assert!(
-        !saved.needs_restart,
+    assert_eq!(
+        saved.restart,
+        HostRestart::NotNeeded,
         "a stopped server has nothing to restart"
     );
     assert_eq!(saved.status.configured_bind_addr, "127.0.0.1:7421");

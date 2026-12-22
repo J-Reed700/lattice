@@ -45,7 +45,7 @@ const PULLED_CONTENT_KEYS = [
   ['conversationKnowledge'],
   ['conversationMemory'],
   ['library-documents'],
-  ['spaces', 'documents'],
+  ['spaces'],
   ['corpus'],
   ['dashboard'],
   ['search'],
@@ -190,6 +190,8 @@ export function useHubAuditInfiniteQuery(
   return useInfiniteQuery({
     queryKey: hubKeys.audit(filter),
     enabled,
+    // Other apps add entries, and nothing here is told when they do.
+    staleTime: 0,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }): Promise<HubAuditPageDto> => {
       const fn = api.hubListAuditEntries;
@@ -344,7 +346,8 @@ export function useHubControlMutations() {
       const res = await fn(sensitivity);
       if (!res.ok) throw new Error(res.error);
     },
-    onSuccess: async () => {
+    // The level is saved even when the server then fails to restart with it.
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: hubKeys.vaults() }),
         queryClient.invalidateQueries({ queryKey: hubKeys.host() }),

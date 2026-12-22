@@ -220,6 +220,35 @@ describe('MemoryHubTab', () => {
     }));
   });
 
+  it('asks before a change that would stop a running sync', async () => {
+    const { api } = renderHubTab({
+      hubGetSpokeStatus: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { ...spokeStatus, pullSync: { ...spokeStatus.pullSync, state: 'running' } },
+      }),
+      hubSaveSpokeConfig: vi.fn().mockResolvedValue({ ok: true, data: spokeStatus }),
+    });
+    const hubUrl = await screen.findByLabelText('Hub URL');
+
+    // The same Hub goes on syncing, so there is nothing to ask.
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    await waitFor(() => expect(api.hubSaveSpokeConfig).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(hubUrl, { target: { value: 'https://other.example' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save connection' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Cancel/ }));
+    await waitFor(() => expect(screen.queryByText('Stop the sync?')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Hub \/ Standalone/ }));
+    expect(await screen.findByText('Stop the sync?')).toBeInTheDocument();
+    expect(api.hubSaveSpokeConfig).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /^Stop and switch/ }));
+    await waitFor(() => expect(api.hubSaveSpokeConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ role: 'hub' }),
+    ));
+  });
+
   it('asks before disconnecting, then copies everything first', async () => {
     const { api } = renderHubTab({
       hubGetSpokeStatus: vi.fn().mockResolvedValue({
@@ -666,6 +695,13 @@ describe('MemoryHubTab', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Save host settings' }));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+  });
+
+  it('never sends the level of unfiled documents with the server settings', async () => {
+    const { api } = renderHubTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save host settings' }));
+    await waitFor(() => expect(api.hubSaveHostConfig).toHaveBeenCalled());
+    expect(api.hubSaveHostConfig.mock.lastCall?.[0]).not.toHaveProperty('defaultVaultSensitivity');
   });
 
   it('keeps unsaved connection fields through a look at another tab', async () => {

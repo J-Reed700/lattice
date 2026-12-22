@@ -6,10 +6,11 @@ use crate::features::hub::memory_forwarding::{
     HubMemoryForwardJobHandler, HubMemoryForwardingService,
 };
 use crate::features::hub::repository::{pull_sync_store, spoke_store};
+use crate::features::hub::spoke_client::SpokeError;
 use crate::features::hub::uplink::{HubUplinkJobHandler, HubUplinkService, SpokeTokenProvider};
 use crate::infrastructure::persistence::memory_ledger;
 use async_trait::async_trait;
-use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::error::{AppError, ErrorClass, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus};
 use lattice_core::shared::testing::sqlite::migrated_in_memory;
@@ -321,6 +322,63 @@ async fn a_memory_of_a_restricted_space_is_not_sent_whoever_may_read_it() {
             assert!(report.contains("kept on this device"), "{report}");
         }
     }
+}
+
+/// An outage is the one failure a job waits out however often it repeats.
+#[test]
+fn only_a_hub_that_does_not_answer_is_waited_for_without_end() {
+    let http = |status| SpokeError::HttpStatus {
+        status,
+        body: String::new(),
+    };
+    for (error, class) in [
+        (SpokeError::Transport("refused".into()), ErrorClass::Outage),
+        (http(429), ErrorClass::Outage),
+        (http(502), ErrorClass::Outage),
+        (http(503), ErrorClass::Outage),
+        (http(500), ErrorClass::Unavailable),
+        (
+            SpokeError::UploadInterrupted("reset".into()),
+            ErrorClass::Unavailable,
+        ),
+        (http(413), ErrorClass::Fault),
+        (SpokeError::Unauthorized, ErrorClass::Fault),
+    ] {
+        let shown = error.to_string();
+        assert_eq!(ErrorClass::of(&error.into()), class, "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn a_correction_forgotten_before_it_was_sent_is_not_sent() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "open", "personal").await;
+    insert_memory(&pool, "fact", "open", ("personal", None)).await;
+    let correct = RevisionAction::Correct {
+        statement: "forgotten text".into(),
+    };
+    let job = HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs))
+        .enqueue_revise("fact", "remote", correct)
+        .await
+        .unwrap();
+    forget(&db, "fact").await;
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        db,
+        InstanceId::new("device").unwrap(),
+        Arc::new(AnyToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+
+    let (status, report) = ended(&jobs, &job).await;
+    assert_eq!(status, JobStatus::Completed, "{report}");
+    assert!(report.contains("forgotten or replaced"), "{report}");
 }
 
 #[tokio::test]

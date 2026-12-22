@@ -230,7 +230,6 @@ pub struct HubSaveHostConfigRequestDto {
     pub bind_addr: String,
     pub allow_hosts: Vec<String>,
     pub allow_origins: Vec<String>,
-    pub default_vault_sensitivity: String,
 }
 
 /// Spoke configuration & pull-sync status (never exposes raw token).

@@ -1,7 +1,7 @@
 //! Durable `hub.uplink` job handler and enqueue service on `JobRuntime`.
 
 use crate::features::hub::repository::spoke_store::{self, SpokeRole};
-use crate::features::hub::spoke_client::{is_same_hub, SpokeError, SpokeHttpClient};
+use crate::features::hub::spoke_client::{is_same_hub, SpokeHttpClient};
 use async_trait::async_trait;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
@@ -252,7 +252,7 @@ impl JobHandler for HubUplinkJobHandler {
             Ok(digest) => digest,
             Err(_) => SpokeHttpClient::hash_file(&file_path)
                 .await
-                .map_err(map_spoke_err)?,
+                .map_err(AppError::from)?,
         };
         let filename = ImportFilename::new(&doc.file_name)
             .map_err(|err| AppError::InvalidInput(format!("Invalid filename for uplink: {err}")))?;
@@ -292,16 +292,8 @@ impl JobHandler for HubUplinkJobHandler {
                     message: note,
                 })
             }
-            Err(err) => Err(map_spoke_err(err)),
+            Err(err) => Err(err.into()),
         }
-    }
-}
-
-fn map_spoke_err(err: SpokeError) -> AppError {
-    if err.is_transient() {
-        AppError::ServiceNotAvailable(err.to_string())
-    } else {
-        AppError::Other(err.to_string())
     }
 }
 

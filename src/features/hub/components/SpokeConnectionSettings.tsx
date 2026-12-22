@@ -17,6 +17,8 @@ import { useHubControlMutations } from '@/features/hub/api/queries';
 import type { HubPullSyncStatusDto, HubSpokeStatusDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
+import { StopSyncDialog } from './StopSyncDialog';
+
 type Forwarding = 'off' | 'propose_to_hub';
 
 export const asForwarding = (value: string): Forwarding =>
@@ -41,6 +43,7 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
   // during a sync, which must not undo an address being typed.
   const [draft, setDraft] = useState<{ hubUrl?: string; forwarding?: Forwarding }>({});
   const [tokenInput, setTokenInput] = useState('');
+  const [stopSyncOpen, setStopSyncOpen] = useState(false);
   const hubUrl = draft.hubUrl ?? spoke.hubUrl ?? '';
   const forwarding = draft.forwarding ?? asForwarding(spoke.memoryForwarding);
   const savedOrigin = hubOrigin(spoke.hubUrl);
@@ -49,7 +52,10 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
     spoke.hasCredential && savedOrigin !== null && savedOrigin === draftOrigin,
   );
 
+  const endsRunningSync = spoke.pullSync.state === 'running' && draftOrigin !== savedOrigin;
+
   const handleSave = async () => {
+    setStopSyncOpen(false);
     try {
       await saveSpokeConfig.mutateAsync({
         role: 'spoke',
@@ -154,7 +160,11 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button size="sm" disabled={saveSpokeConfig.isPending} onClick={() => void handleSave()}>
+            <Button
+              size="sm"
+              disabled={saveSpokeConfig.isPending}
+              onClick={() => (endsRunningSync ? setStopSyncOpen(true) : void handleSave())}
+            >
               Save connection
             </Button>
             <Button
@@ -171,6 +181,13 @@ export function SpokeConnectionSettings({ spoke }: { spoke: HubSpokeStatusDto })
       </SettingsSection>
 
       <PullSyncSettings sync={spoke.pullSync} />
+
+      <StopSyncDialog
+        isOpen={stopSyncOpen}
+        confirmLabel="Stop and save"
+        onCancel={() => setStopSyncOpen(false)}
+        onConfirm={() => void handleSave()}
+      />
     </>
   );
 }

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { Button, SettingsSection } from '@/components/ui';
 import {
   useHubControlMutations,
@@ -9,6 +11,7 @@ import { toast } from '@/stores/toastStore';
 
 import { HostServerSettings } from './HostServerSettings';
 import { asForwarding, SpokeConnectionSettings } from './SpokeConnectionSettings';
+import { StopSyncDialog } from './StopSyncDialog';
 
 const ROLES = [
   {
@@ -23,18 +26,22 @@ const ROLES = [
   },
 ] as const;
 
+type Role = (typeof ROLES)[number]['id'];
+
 export function ConnectionModeSection() {
   const hostQuery = useHubHostStatusQuery();
   const spokeQuery = useHubSpokeStatusQuery();
   const { saveSpokeConfig } = useHubControlMutations();
+  const [roleAfterSync, setRoleAfterSync] = useState<Role | null>(null);
 
   const host = hostQuery.data;
   const spoke = spokeQuery.data;
   const role = spoke?.role === 'spoke' ? 'spoke' : 'hub';
   const error = hostQuery.error ?? spokeQuery.error;
 
-  const handleRoleSwitch = async (nextRole: 'hub' | 'spoke') => {
-    if (!spoke || nextRole === role) return;
+  const switchRole = async (nextRole: Role) => {
+    setRoleAfterSync(null);
+    if (!spoke) return;
     try {
       await saveSpokeConfig.mutateAsync({
         role: nextRole,
@@ -49,6 +56,12 @@ export function ConnectionModeSection() {
         message: switchError instanceof Error ? switchError.message : String(switchError),
       });
     }
+  };
+
+  const chooseRole = (nextRole: Role) => {
+    if (!spoke || nextRole === role) return;
+    if (spoke.pullSync.state === 'running') setRoleAfterSync(nextRole);
+    else void switchRole(nextRole);
   };
 
   return (
@@ -66,7 +79,7 @@ export function ConnectionModeSection() {
                 type="button"
                 aria-pressed={selected}
                 disabled={!spoke || saveSpokeConfig.isPending}
-                onClick={() => void handleRoleSwitch(opt.id)}
+                onClick={() => chooseRole(opt.id)}
                 className={cn(
                   'rounded-xl border p-3.5 text-left transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                   selected
@@ -99,6 +112,15 @@ export function ConnectionModeSection() {
       {role === 'hub'
         ? host && <HostServerSettings host={host} />
         : spoke && <SpokeConnectionSettings spoke={spoke} />}
+
+      <StopSyncDialog
+        isOpen={roleAfterSync !== null}
+        confirmLabel="Stop and switch"
+        onCancel={() => setRoleAfterSync(null)}
+        onConfirm={() => {
+          if (roleAfterSync) void switchRole(roleAfterSync);
+        }}
+      />
     </div>
   );
 }

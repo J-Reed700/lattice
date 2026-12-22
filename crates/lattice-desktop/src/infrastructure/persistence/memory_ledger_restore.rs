@@ -16,6 +16,10 @@ use sqlx::Row;
 /// SQL `NULL` in the kind means the scope is unknown.
 const INHERITED: &str = "inherited";
 
+/// Shared everywhere, except that a Hub client reads it only up to the level of
+/// the space its chat is in. The key is that space.
+const PERSONAL: &str = "personal";
+
 /// Keeps the scope an item had just before it is forgotten.
 pub(super) async fn record_forgotten_scope_tx(
     tx: &mut WriteTx,
@@ -23,6 +27,7 @@ pub(super) async fn record_forgotten_scope_tx(
     meta: &MemoryScopeMeta,
 ) -> Result<()> {
     let (scope_kind, scope_key) = match meta.scope_kind.as_deref() {
+        Some(PERSONAL) => (PERSONAL, Some(meta.space_id.as_str())),
         Some(kind) => (kind, meta.scope_key.as_deref()),
         None => (INHERITED, meta.inherited_space()),
     };
@@ -39,12 +44,23 @@ pub(super) async fn record_forgotten_scope_tx(
     Ok(())
 }
 
+/// Where a space's level stands from the least to the most sensitive. One that is
+/// not recognised counts as the most, as it does wherever the Hub reads a level.
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "public" => 0,
+        "personal" => 1,
+        "sensitive" => 2,
+        _ => 3,
+    }
+}
+
 /// Brings a forgotten memory back with the scope, dates and verification it had.
 ///
 /// An item forgotten before its scope was recorded, whose space or course has
-/// since been deleted, or whose chat has since moved to another space, comes back
-/// private to its own conversation: the user can share it again, but a restore
-/// never widens who can read it.
+/// since been deleted, or whose chat has since moved to a space more can read,
+/// comes back private to its own conversation: the user can share it again, but a
+/// restore never widens who can read it.
 ///
 /// Fails with `NotFound` when the item is not forgotten or was replaced by a
 /// correction, and with `PermissionDenied` when the Hub it was pulled from has
@@ -66,12 +82,18 @@ pub async fn restore_memory_tx(
                         SELECT 1 FROM learning_programs p WHERE p.id = a.forgotten_scope_key) \
                     ELSE 1 \
                 END AS scope_exists, \
+                c.space_id AS space_now, \
+                (SELECT s.sensitivity FROM conversation_spaces s \
+                 WHERE s.id = c.space_id) AS level_now, \
+                (SELECT s.sensitivity FROM conversation_spaces s \
+                 WHERE s.id = a.forgotten_scope_key) AS level_then, \
                 EXISTS( \
                     SELECT 1 FROM hub_pulled_memories pm \
                     WHERE pm.local_memory_id = i.id \
                       AND (pm.withdrawn_by_hub = 1 OR pm.tombstoned_by_hub = 1) \
                 ) AS withdrawn \
          FROM conversation_memory_items i \
+         JOIN conversations c ON c.id = i.conversation_id \
          JOIN conversation_memory_attributes a ON a.item_id = i.id \
          WHERE i.id = ? AND a.forgotten = 1 AND i.superseded_by IS NULL",
     )
@@ -93,6 +115,14 @@ pub async fn restore_memory_tx(
     let previous_kind: Option<String> = row.get("forgotten_scope_kind");
     let previous_key: Option<String> = row.get("forgotten_scope_key");
     let scope_exists = row.get::<i64, _>("scope_exists") != 0;
+    let space_now: String = row.get("space_now");
+    let level_now: Option<String> = row.get("level_now");
+    let level_then: Option<String> = row.get("level_then");
+    let its_chat_is_no_more_open = previous_key.as_deref() == Some(space_now.as_str())
+        || matches!(
+            (&level_then, &level_now),
+            (Some(then), Some(now)) if level_rank(now) >= level_rank(then)
+        );
     let meta = load_scope_meta_tx(tx, item_id).await?;
     let still_inherits_its_audience = meta
         .inherited_space()
@@ -100,6 +130,8 @@ pub async fn restore_memory_tx(
     let (scope_kind, scope_key) = match previous_kind.as_deref() {
         Some(INHERITED) if still_inherits_its_audience => (None, None),
         Some(INHERITED) => (Some("conversation"), None),
+        Some(PERSONAL) if its_chat_is_no_more_open => (Some(PERSONAL), None),
+        Some(PERSONAL) => (Some("conversation"), None),
         Some(kind) if scope_exists => (Some(kind), previous_key.as_deref()),
         _ => (Some("conversation"), None),
     };

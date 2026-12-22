@@ -9,6 +9,7 @@ use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, Reading, WriteTx};
 use lattice_hub::domain::{HubError, HubResult, Sensitivity};
 use sqlx::Row;
+use std::collections::{HashSet, VecDeque};
 use url::Url;
 
 /// Role of this Lattice installation.
@@ -96,6 +97,8 @@ pub struct MemoryForwardRow {
     pub verified_at: Option<String>,
     pub forgotten: bool,
     pub state: String,
+    /// The later version of it, once a correction has replaced it.
+    pub superseded_by: Option<String>,
     /// Learned in a Restricted space, or shared with one. The text of such a
     /// memory never leaves this device, whatever its own scope.
     pub is_restricted: bool,
@@ -367,6 +370,86 @@ pub async fn link_forwarded_remote_memory_id(
     Ok(())
 }
 
+/// Drops a proposal the Hub no longer holds, so that nothing asks for it again.
+pub async fn clear_forwarded_proposal(
+    db: &Database,
+    local_memory_id: &str,
+    proposal_id: &str,
+) -> Result<()> {
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        "UPDATE hub_forwarded_memories SET proposal_id = NULL \
+         WHERE local_memory_id = ? AND proposal_id = ?",
+    )
+    .bind(local_memory_id)
+    .bind(proposal_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to clear the hub proposal: {err}")))?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The operation a memory was sent to the Hub with, if it was sent.
+pub async fn forwarded_operation_id(
+    db: &Database,
+    local_memory_id: &str,
+) -> Result<Option<String>> {
+    let mut read = db.begin_read().await?;
+    let operation_id: Option<String> = sqlx::query_scalar(
+        "SELECT operation_id FROM hub_forwarded_memories WHERE local_memory_id = ?",
+    )
+    .bind(local_memory_id)
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to read the forwarded memory: {err}")))?;
+    read.commit().await?;
+    Ok(operation_id)
+}
+
+/// An earlier version of a memory that the Hub has, or was asked to take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardedVersion {
+    pub local_memory_id: String,
+    pub target: ForwardedTarget,
+}
+
+/// The versions of a memory before `local_memory_id` that reached the Hub, the
+/// latest first.
+pub async fn earlier_versions_on_hub(
+    db: &Database,
+    local_memory_id: &str,
+) -> Result<Vec<ForwardedVersion>> {
+    let mut read = db.begin_read().await?;
+    let mut found = Vec::new();
+    let mut seen = HashSet::from([local_memory_id.to_owned()]);
+    let mut to_visit = VecDeque::from([local_memory_id.to_owned()]);
+    while let Some(id) = to_visit.pop_front() {
+        let replaced: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM conversation_memory_items WHERE superseded_by = ? \
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(&id)
+        .fetch_all(&mut *read)
+        .await
+        .map_err(|err| AppError::Database(format!("Failed to load earlier versions: {err}")))?;
+        for earlier in replaced {
+            if !seen.insert(earlier.clone()) {
+                continue;
+            }
+            if let Some(target) = lookup_forwarded_target_in(read.reading(), &earlier).await? {
+                found.push(ForwardedVersion {
+                    local_memory_id: earlier.clone(),
+                    target,
+                });
+            }
+            to_visit.push_back(earlier);
+        }
+    }
+    read.commit().await?;
+    Ok(found)
+}
+
 /// Looks up the remote hub memory ID or pending hub proposal ID associated with
 /// `local_memory_id`, checking `hub_pulled_memories` first and falling back to
 /// `hub_forwarded_memories`.
@@ -375,17 +458,26 @@ pub async fn lookup_forwarded_target(
     local_memory_id: &str,
 ) -> Result<Option<ForwardedTarget>> {
     let mut read = db.begin_read().await?;
+    let target = lookup_forwarded_target_in(read.reading(), local_memory_id).await?;
+    read.commit().await?;
+    Ok(target)
+}
+
+/// [`lookup_forwarded_target`] inside a transaction the caller already holds.
+async fn lookup_forwarded_target_in(
+    mut db: Reading<'_>,
+    local_memory_id: &str,
+) -> Result<Option<ForwardedTarget>> {
     let pulled: Option<String> = sqlx::query_scalar(
         "SELECT remote_memory_id FROM hub_pulled_memories \
          WHERE local_memory_id = ? \
          ORDER BY last_synced_at DESC LIMIT 1",
     )
     .bind(local_memory_id)
-    .fetch_optional(&mut *read)
+    .fetch_optional(&mut *db)
     .await
     .map_err(|err| AppError::Database(format!("Failed to look up pulled memory id: {err}")))?;
     if let Some(remote_id) = pulled {
-        read.commit().await?;
         return Ok(Some(ForwardedTarget::RemoteMemory(remote_id)));
     }
     let forwarded = sqlx::query(
@@ -393,12 +485,11 @@ pub async fn lookup_forwarded_target(
          WHERE local_memory_id = ?",
     )
     .bind(local_memory_id)
-    .fetch_optional(&mut *read)
+    .fetch_optional(&mut *db)
     .await
     .map_err(|err| {
         AppError::Database(format!("Failed to look up forwarded memory target: {err}"))
     })?;
-    read.commit().await?;
     let Some(row) = forwarded else {
         return Ok(None);
     };
@@ -561,7 +652,7 @@ pub async fn load_memory_item_for_forwarding(
 ) -> Result<Option<MemoryForwardRow>> {
     let mut read = db.begin_read().await?;
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
+        "SELECT i.id, i.kind, i.label, i.state, i.superseded_by, c.space_id AS conv_space_id, \
                 c.explorer_root, c.program_id, c.review_id, \
                 a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
                 COALESCE(a.forgotten, 0) AS forgotten, \
@@ -598,6 +689,7 @@ pub async fn load_memory_item_for_forwarding(
         verified_at: row.get("verified_at"),
         forgotten: row.get::<i64, _>("forgotten") != 0,
         state: row.get("state"),
+        superseded_by: row.get("superseded_by"),
         is_restricted: row.get("is_restricted"),
     }))
 }

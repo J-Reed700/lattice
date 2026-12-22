@@ -3,10 +3,11 @@
 //! durable jobs without introducing a cross-feature dependency into `features::hub`.
 
 use crate::features::hub::memory_forwarding::HubMemoryForwardingService;
-use crate::features::hub::repository::spoke_store;
+use crate::features::hub::repository::spoke_store::{self, ForwardedTarget, ForwardedVersion};
 use crate::features::hub::uplink::HubUplinkService;
 use async_trait::async_trait;
 use lattice_core::application::ports::{HubSpokeTriggerPort, MemoryRevisionForwardKind};
+use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::JobRuntime;
 use lattice_hub::domain::RevisionAction;
@@ -27,6 +28,29 @@ impl JobRuntimeSpokeTrigger {
             uplink: HubUplinkService::new(database.clone(), Arc::clone(&jobs)),
             memory_forwarding: HubMemoryForwardingService::new(database, jobs),
         }
+    }
+
+    /// The version of a memory that a revision of it is about on the Hub.
+    ///
+    /// To forget a correction that has not been sent yet is to forget what it
+    /// corrected, which the Hub still has.
+    async fn version_on_hub(
+        &self,
+        memory_id: &str,
+        kind: MemoryRevisionForwardKind,
+    ) -> Result<Option<ForwardedVersion>> {
+        let own = spoke_store::lookup_forwarded_target(&self.database, memory_id).await?;
+        if let Some(target) = own {
+            return Ok(Some(ForwardedVersion {
+                local_memory_id: memory_id.to_owned(),
+                target,
+            }));
+        }
+        if kind != MemoryRevisionForwardKind::Forget {
+            return Ok(None);
+        }
+        let earlier = spoke_store::earlier_versions_on_hub(&self.database, memory_id).await?;
+        Ok(earlier.into_iter().next())
     }
 }
 
@@ -71,21 +95,23 @@ impl HubSpokeTriggerPort for JobRuntimeSpokeTrigger {
         replacement_memory_id: Option<&str>,
         replacement_text: Option<&str>,
     ) {
-        let target =
-            match spoke_store::lookup_forwarded_target(&self.database, target_memory_id).await {
-                Ok(target) => target,
-                Err(err) => {
-                    tracing::warn!(
-                        target_memory_id = %target_memory_id,
-                        error = %err,
-                        "Failed to look up remote hub target for revision forwarding"
-                    );
-                    return;
-                }
-            };
+        let on_hub = match self.version_on_hub(target_memory_id, kind).await {
+            Ok(on_hub) => on_hub,
+            Err(err) => {
+                tracing::warn!(
+                    target_memory_id = %target_memory_id,
+                    error = %err,
+                    "Failed to look up remote hub target for revision forwarding"
+                );
+                return;
+            }
+        };
 
-        match target {
-            Some(spoke_store::ForwardedTarget::RemoteMemory(remote_id)) => {
+        match on_hub {
+            Some(ForwardedVersion {
+                target: ForwardedTarget::RemoteMemory(remote_id),
+                ..
+            }) => {
                 let (subject_id, revision) = match kind {
                     MemoryRevisionForwardKind::Correct => {
                         let Some(text) = replacement_text.map(str::trim).filter(|s| !s.is_empty())
@@ -115,7 +141,10 @@ impl HubSpokeTriggerPort for JobRuntimeSpokeTrigger {
                     );
                 }
             }
-            Some(spoke_store::ForwardedTarget::PendingProposal(proposal_id)) => {
+            Some(ForwardedVersion {
+                local_memory_id,
+                target: ForwardedTarget::PendingProposal(proposal_id),
+            }) => {
                 let (subject_id, revision) = match kind {
                     MemoryRevisionForwardKind::Forget => (target_memory_id, RevisionAction::Forget),
                     MemoryRevisionForwardKind::Correct => {
@@ -139,7 +168,7 @@ impl HubSpokeTriggerPort for JobRuntimeSpokeTrigger {
                     .memory_forwarding
                     .enqueue_revise_pending_if_configured(
                         subject_id,
-                        target_memory_id,
+                        &local_memory_id,
                         &proposal_id,
                         revision,
                     )

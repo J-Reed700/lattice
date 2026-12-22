@@ -3,6 +3,7 @@
 //! metadata-only audit commands.
 
 use crate::features::hub::commands;
+use crate::features::hub::commands::host_spoke::HostRestart;
 use crate::features::hub::di;
 use crate::features::hub::dto::{
     HubAccessMatrixPreviewDto, HubAuditPageDto, HubAuditQueryDto, HubBulkAcceptProposalsDto,
@@ -207,13 +208,12 @@ pub async fn hub_set_default_vault_sensitivity(
     commands::vaults::hub_set_default_vault_sensitivity_impl(container.database(), sensitivity)
         .await
         .map_err(ApiError::from)?;
-    // If the in-app host is currently running, restart it seamlessly so it picks
-    // up the new `default_vault_sensitivity` value immediately.
+    // A running server read the level when it started.
     if matches!(
         controller.status().await,
         crate::features::hub::runtime_host::HubHostRuntimeState::Running { .. }
     ) {
-        di::start_in_app_host(container.inner(), controller.inner())
+        di::restart_in_app_host(container.inner(), controller.inner())
             .await
             .map_err(ApiError::from)?;
     }
@@ -257,12 +257,14 @@ pub async fn hub_save_host_config(
     )
     .await
     .map_err(ApiError::from)?;
-    if !saved.needs_restart {
-        return Ok(saved.status);
+    match saved.restart {
+        HostRestart::NotNeeded => Ok(saved.status),
+        HostRestart::ToMove => di::start_in_app_host(container.inner(), controller.inner()).await,
+        HostRestart::ToApplyAccess => {
+            di::restart_in_app_host(container.inner(), controller.inner()).await
+        }
     }
-    di::start_in_app_host(container.inner(), controller.inner())
-        .await
-        .map_err(ApiError::from)
+    .map_err(ApiError::from)
 }
 
 #[tauri::command]

@@ -101,10 +101,20 @@ export function MemoryWorkspace() {
   // A bulk action only ever reaches memories the list is showing, and anything
   // hidden by a search or filter is pruned from checkedIds so it never silently
   // resurrects as selected when the filter is later cleared.
-  const selectedIds = useMemo(
-    () => items.filter((item) => checkedIds.has(item.id)).map((item) => item.id),
+  const selected = useMemo(
+    () => items.filter((item) => checkedIds.has(item.id)),
     [items, checkedIds],
   );
+  // The archive also holds memories that are scheduled, expired or replaced, so
+  // what can be done depends on each memory and not on the view.
+  const heldIds = selected
+    .filter((item) => item.state === 'active' && !item.forgotten)
+    .map((item) => item.id);
+  const restorableIds = selected
+    .filter((item) => item.forgotten && !item.supersededBy)
+    .map((item) => item.id);
+  const bulkLabel = (action: string, ids: string[]) =>
+    ids.length === selected.length ? action : `${action} ${ids.length}`;
   useEffect(() => {
     if (catalogQuery.isPending || catalogQuery.isFetching) return;
     setCheckedIds((prev) => {
@@ -158,12 +168,11 @@ export function MemoryWorkspace() {
     setter(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
   };
 
-  const handleBulk = async (action: 'verify' | 'forget' | 'restore') => {
-    if (selectedIds.length === 0) return;
+  const handleBulk = async (action: 'verify' | 'forget' | 'restore', memoryIds: string[]) => {
     try {
       const res = await bulkCommand.mutateAsync({
         action,
-        memoryIds: selectedIds,
+        memoryIds,
         scope: null,
         spaceId: null,
       });
@@ -439,45 +448,49 @@ export function MemoryWorkspace() {
         )}
 
         {/* Contextual floating bulk action bar */}
-        {selectedIds.length > 0 && (
+        {selected.length > 0 && (
           <div className="pointer-events-none absolute right-6 bottom-5 left-6 flex justify-center">
             <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-border-default bg-surface px-3.5 py-2 shadow-lg">
               <span className="text-xs font-medium text-text-primary tabular-nums">
-                {selectedIds.length} selected
+                {selected.length} selected
               </span>
               <div className="mx-1 h-4 w-px bg-border-subtle" />
-              {view.kind !== 'archived' && (
+              {heldIds.length > 0 && (
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={isBusy}
-                  onClick={() => void handleBulk('verify')}
+                  onClick={() => void handleBulk('verify', heldIds)}
                 >
                   <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                  Check
+                  {bulkLabel('Check', heldIds)}
                 </Button>
               )}
-              {view.kind === 'archived' ? (
+              {restorableIds.length > 0 && (
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={isBusy}
-                  onClick={() => void handleBulk('restore')}
+                  onClick={() => void handleBulk('restore', restorableIds)}
                 >
                   <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                  Restore
+                  {bulkLabel('Restore', restorableIds)}
                 </Button>
-              ) : (
+              )}
+              {heldIds.length > 0 && (
                 <Button
                   size="sm"
                   variant="ghost"
                   className="text-danger-fg"
                   disabled={isBusy}
-                  onClick={() => void handleBulk('forget')}
+                  onClick={() => void handleBulk('forget', heldIds)}
                 >
                   <Trash2 className="mr-1 h-3.5 w-3.5" />
-                  Forget
+                  {bulkLabel('Forget', heldIds)}
                 </Button>
+              )}
+              {heldIds.length === 0 && restorableIds.length === 0 && (
+                <span className="text-xs text-text-muted">Replaced memories can’t be changed.</span>
               )}
               <button
                 type="button"

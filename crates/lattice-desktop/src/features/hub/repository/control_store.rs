@@ -64,6 +64,26 @@ pub struct HubHostSettingsRow {
     pub updated_at: String,
 }
 
+impl HubHostSettingsRow {
+    /// Whether a server started with `other` serves the same content to the same
+    /// callers.
+    pub fn exposes_the_same_as(&self, other: &Self) -> bool {
+        self.default_vault_sensitivity == other.default_vault_sensitivity
+            && self.allow_hosts == other.allow_hosts
+            && self.allow_origins == other.allow_origins
+    }
+}
+
+/// The part of [`HubHostSettingsRow`] that the server's own form saves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubHostConfig {
+    pub enabled: bool,
+    pub auto_start: bool,
+    pub bind_addr: String,
+    pub allow_hosts: Vec<String>,
+    pub allow_origins: Vec<String>,
+}
+
 impl Default for HubHostSettingsRow {
     fn default() -> Self {
         Self {
@@ -531,12 +551,13 @@ pub async fn load_host_settings(db: &Database) -> HubResult<HubHostSettingsRow> 
     })
 }
 
-/// Saves singleton in-app host settings (`hub_host_settings`).
-pub async fn save_host_settings(db: &Database, settings: &HubHostSettingsRow) -> HubResult<()> {
-    let now = Utc::now().to_rfc3339();
-    let hosts_json = serde_json::to_string(&settings.allow_hosts)
+/// Saves how the in-app server runs and whom it lets in. The level of documents
+/// in no space is left alone: it is changed by [`set_default_vault_sensitivity`]
+/// only, so that saving a form opened earlier cannot put an older level back.
+pub async fn save_host_config(db: &Database, config: &HubHostConfig) -> HubResult<()> {
+    let hosts_json = serde_json::to_string(&config.allow_hosts)
         .map_err(|e| HubError::Internal(format!("failed to serialize allow_hosts: {e}")))?;
-    let origins_json = serde_json::to_string(&settings.allow_origins)
+    let origins_json = serde_json::to_string(&config.allow_origins)
         .map_err(|e| HubError::Internal(format!("failed to serialize allow_origins: {e}")))?;
 
     let mut tx = db
@@ -544,29 +565,38 @@ pub async fn save_host_settings(db: &Database, settings: &HubHostSettingsRow) ->
         .await
         .map_err(|e| HubError::Internal(format!("failed to begin write tx: {e}")))?;
     sqlx::query(
-        "INSERT INTO hub_host_settings \
-            (id, enabled, auto_start, bind_addr, allow_hosts_json, allow_origins_json, \
-             default_vault_sensitivity, updated_at) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(id) DO UPDATE SET \
-            enabled = excluded.enabled, \
-            auto_start = excluded.auto_start, \
-            bind_addr = excluded.bind_addr, \
-            allow_hosts_json = excluded.allow_hosts_json, \
-            allow_origins_json = excluded.allow_origins_json, \
-            default_vault_sensitivity = excluded.default_vault_sensitivity, \
-            updated_at = excluded.updated_at",
+        "UPDATE hub_host_settings \
+         SET enabled = ?, auto_start = ?, bind_addr = ?, allow_hosts_json = ?, \
+             allow_origins_json = ?, updated_at = ? \
+         WHERE id = 1",
     )
-    .bind(i64::from(settings.enabled))
-    .bind(i64::from(settings.auto_start))
-    .bind(&settings.bind_addr)
+    .bind(i64::from(config.enabled))
+    .bind(i64::from(config.auto_start))
+    .bind(&config.bind_addr)
     .bind(&hosts_json)
     .bind(&origins_json)
-    .bind(settings.default_vault_sensitivity.as_str())
-    .bind(&now)
+    .bind(Utc::now().to_rfc3339())
     .execute(&mut *tx)
     .await
     .map_err(|e| HubError::Internal(format!("failed to save hub host settings: {e}")))?;
+    tx.commit()
+        .await
+        .map_err(|e| HubError::Internal(format!("failed to commit write tx: {e}")))?;
+    Ok(())
+}
+
+/// Records whether the user wants the in-app server on, and nothing else.
+pub async fn set_host_enabled(db: &Database, enabled: bool) -> HubResult<()> {
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|e| HubError::Internal(format!("failed to begin write tx: {e}")))?;
+    sqlx::query("UPDATE hub_host_settings SET enabled = ?, updated_at = ? WHERE id = 1")
+        .bind(i64::from(enabled))
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| HubError::Internal(format!("failed to switch the hub host: {e}")))?;
     tx.commit()
         .await
         .map_err(|e| HubError::Internal(format!("failed to commit write tx: {e}")))?;

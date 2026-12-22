@@ -3,6 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { useApi } from '@/contexts/ApiContext';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { invalidateAllMemoryQueries } from '@/shared/memory/invalidation';
 import type { ConversationSpaceDto } from '@/types';
 import { unwrapApiResult } from '@/types/api/result';
 
@@ -37,28 +38,33 @@ type UpdateSpaceRequest = Parameters<typeof VaultAPI.updateConversationSpace>[0]
 type ArchiveSpaceRequest = Parameters<typeof VaultAPI.archiveConversationSpace>[0];
 
 /**
- * Creating, editing and archiving a space. Each refreshes the spaces list;
- * archiving also refreshes conversation lists, which leave out an archived
- * space's chats.
+ * Creating, editing and archiving a space. Each refreshes the spaces list and
+ * whatever names a space or offers one to pick; archiving also refreshes
+ * conversation lists, which leave out an archived space's chats.
  */
 export function useSpaceMutations() {
   const api = useApi();
   const client = useQueryClient();
+  const refreshSpaces = () => Promise.all([
+    client.invalidateQueries({ queryKey: spaceKeys.all }),
+    client.invalidateQueries({ queryKey: ['hub', 'accessPreview'] }),
+    invalidateAllMemoryQueries(client),
+  ]);
   const create = useMutation({
     mutationFn: async (request: CreateSpaceRequest) =>
       unwrapApiResult(await api.createConversationSpace(request)),
-    onSuccess: () => client.invalidateQueries({ queryKey: spaceKeys.all }),
+    onSuccess: refreshSpaces,
   });
   const update = useMutation({
     mutationFn: async (request: UpdateSpaceRequest) =>
       unwrapApiResult(await api.updateConversationSpace(request)),
-    onSuccess: () => client.invalidateQueries({ queryKey: spaceKeys.all }),
+    onSuccess: refreshSpaces,
   });
   const archive = useMutation({
     mutationFn: async (request: ArchiveSpaceRequest) =>
       unwrapApiResult(await api.archiveConversationSpace(request)),
     onSuccess: () => Promise.all([
-      client.invalidateQueries({ queryKey: spaceKeys.all }),
+      refreshSpaces(),
       client.invalidateQueries({ queryKey: conversationKeys.all }),
     ]),
   });

@@ -313,6 +313,34 @@ describe('changing memories', () => {
     expect(first).toBeDisabled();
   });
 
+  it('offers each selected memory only what can be done to it', async () => {
+    const memoryBulkCommand = ok({ updatedCount: 1, skippedIds: [] });
+    renderWorkspace({
+      memoryListCatalog: catalogOf([
+        memory({ id: 'gone', label: 'Forgotten one', forgotten: true }),
+        memory({ id: 'later', label: 'Scheduled one', validFrom: '2999-01-01T00:00:00Z' }),
+        memory({ id: 'old', label: 'Replaced one', state: 'superseded', supersededBy: 'new' }),
+      ]),
+      memoryBulkCommand,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Archived & forgotten/ }));
+    const tick = async (label: string) =>
+      fireEvent.click(await screen.findByRole('checkbox', { name: `Select memory ${label}` }));
+
+    await tick('Replaced one');
+    expect(await screen.findByText('Replaced memories can’t be changed.')).toBeInTheDocument();
+
+    await tick('Forgotten one');
+    await tick('Scheduled one');
+    const bar = screen.getByText('3 selected').parentElement as HTMLElement;
+    expect(within(bar).getByRole('button', { name: 'Check 1' })).toBeEnabled();
+    expect(within(bar).getByRole('button', { name: 'Forget 1' })).toBeEnabled();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Restore 1' }));
+    await waitFor(() => expect(memoryBulkCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'restore', memoryIds: ['gone'] }),
+    ));
+  });
+
   it('says restored, and why some could not be', async () => {
     renderWorkspace({
       memoryListCatalog: catalogOf([

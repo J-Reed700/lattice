@@ -30,6 +30,12 @@ export const memoryKeys = {
   command: () => ['memory', 'command'] as const,
 };
 
+/**
+ * Chats and connected apps change memories too, and nothing here is told when
+ * they do, so a memory is read again each time it comes on screen.
+ */
+const ALWAYS_STALE = 0;
+
 export function useMemoryCatalogInfiniteQuery(
   filter: Omit<MemoryCatalogRequestDto, 'cursor'>,
   enabled = true,
@@ -38,6 +44,7 @@ export function useMemoryCatalogInfiniteQuery(
   return useInfiniteQuery({
     queryKey: memoryKeys.catalog(filter),
     enabled,
+    staleTime: ALWAYS_STALE,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }): Promise<MemoryCatalogPageDto> => {
       const fn = api.memoryListCatalog;
@@ -60,6 +67,7 @@ export function useMemorySummaryCountsQuery(enabled = true) {
   return useQuery({
     queryKey: memoryKeys.counts(),
     enabled,
+    staleTime: ALWAYS_STALE,
     queryFn: async () => {
       const fn = api.memoryGetSummaryCounts;
       if (typeof fn !== 'function') {
@@ -84,6 +92,7 @@ export function useMemoryDetailQuery(memoryId: string | null) {
   return useQuery({
     queryKey: memoryKeys.detail(memoryId),
     enabled: memoryId !== null,
+    staleTime: ALWAYS_STALE,
     queryFn: async () => {
       if (!memoryId) throw new Error('Memory ID required');
       const fn = api.memoryGetDetail;

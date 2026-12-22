@@ -25,12 +25,14 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use zeroize::Zeroizing;
 
+mod error;
 mod probe;
+
+pub use error::SpokeError;
 
 /// TCP/TLS connect timeout applied to spoke-to-hub requests (fails fast when
 /// the hub host is unreachable or firewalled).
@@ -60,46 +62,6 @@ const MAX_MANIFEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum HTTP memory sync page JSON body read into memory (16 MiB, matching
 /// `MAX_CHAT_MESSAGE_CHARS`, so a single long hub memory never stalls sync).
 const MAX_MEMORY_SYNC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-
-/// Errors returned by [`SpokeHttpClient`].
-#[derive(Debug, Error)]
-pub enum SpokeError {
-    #[error("invalid hub URL: {0}")]
-    InvalidUrl(String),
-    #[error("invalid bearer token header")]
-    InvalidToken,
-    #[error("local file error: {0}")]
-    Io(String),
-    #[error("HTTP transport error: {0}")]
-    Transport(String),
-    #[error("hub rejected authentication (HTTP 401)")]
-    Unauthorized,
-    #[error("hub denied permission (HTTP 403): {0}")]
-    Forbidden(String),
-    #[error("hub resource not found (HTTP 404): {0}")]
-    NotFound(String),
-    #[error("hub rejected upload (HTTP {status}): {body}")]
-    HttpStatus { status: u16, body: String },
-    #[error("hub {tool} tool returned error ({code}): {message}")]
-    Tool {
-        tool: String,
-        code: String,
-        message: String,
-    },
-    #[error("unexpected hub response: {0}")]
-    Protocol(String),
-}
-
-impl SpokeError {
-    /// Returns `true` when retrying later may succeed (network outage, 5xx, 429).
-    pub fn is_transient(&self) -> bool {
-        match self {
-            Self::Transport(_) => true,
-            Self::HttpStatus { status, .. } => *status == 429 || *status >= 500,
-            _ => false,
-        }
-    }
-}
 
 /// Outcome of uplinking a document to the hub.
 #[derive(Debug, Clone)]
@@ -688,7 +650,15 @@ impl SpokeHttpClient {
     ) -> Result<UplinkOutcome, SpokeError> {
         let deduplicated = self.head_blob(sha256).await?;
         if !deduplicated {
-            self.put_blob_file(path, sha256).await?;
+            // The Hub has just answered, so this is not an outage to wait out: a
+            // proxy that always breaks off a large file must not get it forever.
+            self.put_blob_file(path, sha256).await.map_err(|err| {
+                if err.is_transient() {
+                    SpokeError::UploadInterrupted(err.to_string())
+                } else {
+                    err
+                }
+            })?;
         }
         let receipt = self.call_import(sha256, meta).await?;
         Ok(UplinkOutcome {

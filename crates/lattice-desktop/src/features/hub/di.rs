@@ -6,21 +6,27 @@
 use crate::features::hub::audit_log::BatchedAuditLog;
 use crate::features::hub::blob_reader::CasBlobReader;
 use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
+use crate::features::hub::commands::host_spoke::compose_host_status;
+use crate::features::hub::commands::map_hub_err;
+use crate::features::hub::dto::HubHostStatusDto;
 use crate::features::hub::ingestor::{AdoptedDocumentIndexer, CasHubIngestor};
 use crate::features::hub::manifest_adapter::SqlDocumentManifest;
 use crate::features::hub::memory_recall::HubMemoryRecall;
 use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
 use crate::features::hub::memory_writer::SqlMemoryWriter;
 use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
+use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
 use crate::features::hub::repository::grant_store::SqlGrantStore;
+use crate::features::hub::repository::manifest_repo;
 use crate::features::hub::review_queue::SqlReviewQueue;
+use crate::features::hub::runtime_host::{HubHostController, HubHostRuntimeState};
 use crate::features::hub::search_adapter::HubPassageSearch;
 use crate::features::hub::source_reader::HubSourceReader;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
 use axum::Router;
 use lattice_core::application::ports::EmbeddingPort;
-use lattice_core::shared::error::Result;
+use lattice_core::shared::error::{AppError, Result};
 use lattice_hub::domain::{InstanceId, Sensitivity};
 use lattice_hub::ports::{
     AuditLog, BlobReader, BlobStaging, DocumentManifest, GrantStore, Ingestor, MemoryRecall,
@@ -28,6 +34,7 @@ use lattice_hub::ports::{
 };
 use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -344,17 +351,73 @@ impl AdoptedDocumentIndexer for ContainerReindexAdapter {
 }
 
 /// Starts (or restarts) the optional in-app Memory Hub HTTP server from persisted
-/// `hub_host_settings`, wiring `mount_hub` against the live desktop [`Container`].
+/// `hub_host_settings`. A server that is running already goes on as it was if it
+/// cannot move to the saved address.
 pub async fn start_in_app_host(
     container: &Container,
-    controller: &crate::features::hub::runtime_host::HubHostController,
-) -> Result<crate::features::hub::dto::HubHostStatusDto> {
-    use crate::features::hub::commands::host_spoke::compose_host_status;
-    use crate::features::hub::commands::map_hub_err;
-    use crate::features::hub::repository::{control_store, manifest_repo};
-    use lattice_core::shared::error::AppError;
-    use std::net::SocketAddr;
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let started = start_with_saved_settings(container, controller).await?;
+    apply_later_changes(container, controller, started).await
+}
 
+/// Restarts the running server after a change to what it serves or to whom it
+/// lets in. If that fails the server is stopped, since it would otherwise go on
+/// serving by the settings that were just replaced.
+pub async fn restart_in_app_host(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let restarted = restart_or_stop(container, controller).await?;
+    apply_later_changes(container, controller, restarted).await
+}
+
+/// A server that has just started, and the settings it started with.
+type StartedHost = (HubHostRuntimeState, HubHostSettingsRow);
+
+/// Restarts a server whose settings were changed while it was starting. That
+/// change found no running server, so nothing else restarts it.
+async fn apply_later_changes(
+    container: &Container,
+    controller: &HubHostController,
+    started: StartedHost,
+) -> Result<HubHostStatusDto> {
+    let (mut runtime, mut serving) = started;
+    loop {
+        let saved = control_store::load_host_settings(container.database()).await;
+        if saved.is_ok_and(|saved| saved.exposes_the_same_as(&serving)) {
+            return Ok(compose_host_status(runtime, serving));
+        }
+        (runtime, serving) = restart_or_stop(container, controller).await?;
+    }
+}
+
+async fn restart_or_stop(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<StartedHost> {
+    match start_with_saved_settings(container, controller).await {
+        Ok(started) => Ok(started),
+        Err(err) => {
+            let reason = match err {
+                AppError::InvalidInput(reason) => reason,
+                other => other.to_string(),
+            };
+            let message = format!(
+                "Your change is saved, but the server could not restart with it and was \
+                 stopped. {reason}"
+            );
+            controller.stop_after_failure(message.clone()).await;
+            Err(AppError::InvalidInput(message))
+        }
+    }
+}
+
+/// Wires `mount_hub` against the live desktop [`Container`] and serves it.
+async fn start_with_saved_settings(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<StartedHost> {
     let mut settings = control_store::load_host_settings(container.database())
         .await
         .map_err(map_hub_err)?;
@@ -402,12 +465,12 @@ pub async fn start_in_app_host(
 
     let runtime = controller.start(bind_addr, handle).await?;
     if !settings.enabled {
-        settings.enabled = true;
-        control_store::save_host_settings(container.database(), &settings)
+        control_store::set_host_enabled(container.database(), true)
             .await
             .map_err(map_hub_err)?;
+        settings.enabled = true;
     }
-    Ok(compose_host_status(runtime, settings))
+    Ok((runtime, settings))
 }
 
 /// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.

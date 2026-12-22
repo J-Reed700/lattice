@@ -9589,7 +9589,7 @@ totalPending: number }
  * Spoke configuration & pull-sync status (never exposes raw token).
  */
 export type HubPullSyncStatusDto = { state: string; hubUrl: string | null; docsComplete: boolean; memoriesComplete: boolean; disconnectOnComplete: boolean; docsSynced: number; docsDeduped: number; memoriesSynced: number; memoriesDeduped: number; lastError: string | null; completedAt: string | null }
-export type HubSaveHostConfigRequestDto = { enabled: boolean; autoStart: boolean; bindAddr: string; allowHosts: string[]; allowOrigins: string[]; defaultVaultSensitivity: string }
+export type HubSaveHostConfigRequestDto = { enabled: boolean; autoStart: boolean; bindAddr: string; allowHosts: string[]; allowOrigins: string[] }
 export type HubSaveSpokeConfigRequestDto = {
 /**
  * `"hub"` or `"spoke"`.

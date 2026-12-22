@@ -42,7 +42,6 @@ export function HostServerSettings({ host }: { host: HubHostStatusDto }) {
     bindAddr: host.configuredBindAddr,
     allowHosts: host.allowHosts,
     allowOrigins: host.allowOrigins,
-    defaultVaultSensitivity: host.defaultVaultSensitivity,
   };
 
   const handleToggle = async (nextRunning: boolean) => {

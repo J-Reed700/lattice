@@ -8,7 +8,7 @@ use crate::features::hub::dto::{
 };
 use crate::features::hub::memory_forwarding::HUB_MEMORY_FORWARD_JOB_KIND;
 use crate::features::hub::pull_sync::{PullSyncJobPayload, HUB_PULL_SYNC_JOB_KIND};
-use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
+use crate::features::hub::repository::control_store::{self, HubHostConfig, HubHostSettingsRow};
 use crate::features::hub::repository::pull_sync_store;
 use crate::features::hub::repository::spoke_store::{
     self, MemoryForwarding, SpokeRole, SpokeSettings,
@@ -20,11 +20,9 @@ use crate::features::hub::uplink::{HubUplinkService, SpokeTokenProvider, HUB_UPL
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus, JobStore, NewJob};
-use lattice_hub::domain::Sensitivity;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::str::FromStr;
 use std::sync::Arc;
 use url::Url;
 
@@ -106,9 +104,47 @@ pub async fn hub_get_host_status_impl(
 #[derive(Debug)]
 pub struct SavedHostConfig {
     pub status: HubHostStatusDto,
-    /// The server is running with settings that this save replaced. A removed
-    /// allowlist entry keeps working until it restarts.
-    pub needs_restart: bool,
+    pub restart: HostRestart,
+}
+
+/// What a save asks of the server, if it is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostRestart {
+    NotNeeded,
+    /// Only its address changed, so it may stay where it is if it cannot move.
+    ToMove,
+    /// Whom it lets in changed. Until it restarts, a removed entry keeps working.
+    ToApplyAccess,
+}
+
+impl HostRestart {
+    fn after(
+        runtime: &HubHostRuntimeState,
+        previous: &HubHostSettingsRow,
+        saved: &HubHostSettingsRow,
+    ) -> Self {
+        let HubHostRuntimeState::Running { bound_addr, .. } = runtime else {
+            return Self::NotNeeded;
+        };
+        if !saved.exposes_the_same_as(previous) {
+            Self::ToApplyAccess
+        } else if !serves_on(bound_addr, &saved.bind_addr) {
+            Self::ToMove
+        } else {
+            Self::NotNeeded
+        }
+    }
+}
+
+/// Whether a server bound to `bound` is where the setting `wanted` puts it. Port
+/// 0 asks for any free port, so any port satisfies it.
+fn serves_on(bound: &str, wanted: &str) -> bool {
+    match (bound.parse::<SocketAddr>(), wanted.parse::<SocketAddr>()) {
+        (Ok(bound), Ok(wanted)) => {
+            bound.ip() == wanted.ip() && (wanted.port() == 0 || bound.port() == wanted.port())
+        }
+        _ => false,
+    }
 }
 
 pub async fn hub_save_host_config_impl(
@@ -122,8 +158,6 @@ pub async fn hub_save_host_config_impl(
             "Invalid bind address '{bind_addr}' (expected host:port, e.g. 127.0.0.1:7420)"
         )));
     }
-    let default_vault_sensitivity = Sensitivity::from_str(&request.default_vault_sensitivity)
-        .map_err(|e| AppError::InvalidInput(format!("Invalid sensitivity: {e}")))?;
     let allow_hosts: Vec<String> = request
         .allow_hosts
         .into_iter()
@@ -155,16 +189,14 @@ pub async fn hub_save_host_config_impl(
     let previous = control_store::load_host_settings(db)
         .await
         .map_err(map_hub_err)?;
-    let row = HubHostSettingsRow {
+    let config = HubHostConfig {
         enabled: request.enabled,
         auto_start: request.auto_start,
         bind_addr,
         allow_hosts,
         allow_origins,
-        default_vault_sensitivity,
-        updated_at: String::new(),
     };
-    control_store::save_host_settings(db, &row)
+    control_store::save_host_config(db, &config)
         .await
         .map_err(map_hub_err)?;
 
@@ -176,14 +208,10 @@ pub async fn hub_save_host_config_impl(
     } else {
         controller.stop(UI_DRAIN).await
     };
-    let needs_restart = matches!(runtime, HubHostRuntimeState::Running { .. })
-        && (previous.bind_addr != saved.bind_addr
-            || previous.allow_hosts != saved.allow_hosts
-            || previous.allow_origins != saved.allow_origins
-            || previous.default_vault_sensitivity != saved.default_vault_sensitivity);
+    let restart = HostRestart::after(&runtime, &previous, &saved);
     Ok(SavedHostConfig {
         status: compose_host_status(runtime, saved),
-        needs_restart,
+        restart,
     })
 }
 
@@ -192,15 +220,12 @@ pub async fn hub_stop_host_impl(
     controller: &HubHostController,
 ) -> Result<HubHostStatusDto> {
     let runtime = controller.stop(UI_DRAIN).await;
-    let mut settings = control_store::load_host_settings(db)
+    control_store::set_host_enabled(db, false)
         .await
         .map_err(map_hub_err)?;
-    if settings.enabled {
-        settings.enabled = false;
-        control_store::save_host_settings(db, &settings)
-            .await
-            .map_err(map_hub_err)?;
-    }
+    let settings = control_store::load_host_settings(db)
+        .await
+        .map_err(map_hub_err)?;
     Ok(compose_host_status(runtime, settings))
 }
 
