@@ -12,8 +12,10 @@ mod images;
 mod limits;
 #[cfg(test)]
 mod loop_tests;
+mod reply;
 mod research_notes;
 mod room;
+mod run;
 mod scoped_document_tools;
 mod stagnation;
 mod tool_sources;
@@ -22,31 +24,30 @@ mod written_calls;
 use crate::features::conversation::chat::ports::ChatRuntime;
 use lattice_core::application::contracts::settings::ToolOutputSettingsDto;
 use lattice_core::application::contracts::sources::SourceDto;
-use lattice_core::application::ports::llm_port::{CompletionInput, ThinkingMode};
+use lattice_core::application::ports::llm_port::{CompletionInput, CompletionRequest};
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::legacy;
-use lattice_core::application::services::model_contract::reply::{self, Markers, Piece, Place};
+use lattice_core::application::services::model_contract::reply::{
+    self as model_reply, Markers, Piece, Place,
+};
 use lattice_core::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use std::time::Instant;
-use tracing::{info, warn};
 
 use super::fetch_memory::FetchMemory;
-use super::turn::{ResearchRound, Rounds};
+use super::turn::Rounds;
+#[cfg(test)]
 use super::turn_record::TurnStepKind;
 #[cfg(test)]
 use super::ChatStreamEventDto;
 use super::{ChatEventSink, ChatTurn};
 use emitter::StreamEmitter;
-use final_round::LastRound;
 use lattice_core::application::services::harness::observation_masking::ObservationMasker;
 use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
 use lattice_core::application::services::tool_handles::{picture_line, Picture};
 use room::{chars_in_flight, tool_result_allowance, window_has_room_for_a_result};
-use stagnation::{LoopAction, LoopStopReason};
-use written_calls::WrittenCalls;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -218,7 +219,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     let turn_cancel = container.turn_cancellation().turn_token(request_id);
     // Background work waits for the turn rather than evicting its prompt between rounds.
     let _held = llm.hold_cache(conv_id);
-    let mut native_request = legacy::completion(legacy::Completion {
+    let native_request = legacy::completion(legacy::Completion {
         // Someone is watching this turn; it goes ahead of background work and
         // may take the slot kept free for interactive requests.
         priority: InferencePriority::Interactive,
@@ -236,7 +237,6 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
             .filter(|budget| *budget > 0),
         ..Default::default()
     });
-    let cancellation_error = super::cancellation::cancelled_error;
     // Whether the user lets the answer think. A round that can still call a
     // tool never does (see `ThinkingMode`).
     let answer_thinking = container
@@ -244,10 +244,10 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         .await
         .map(|settings| settings.llm.answer_thinking)
         .unwrap_or(false);
-    let mut window = room::Window::new(input_budget, llm.chars_per_token());
+    let window = room::Window::new(input_budget, llm.chars_per_token());
     // The schemas ride along with every round and take room like any message.
     let tool_schema_chars = tools_ref.map_or(0, |tools| tool_schema_text(tools).chars().count());
-    let mut calls = calls::ToolCalls::new(
+    let calls = calls::ToolCalls::new(
         calls::CallScope {
             container,
             conv_service,
@@ -278,517 +278,37 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         fetched,
         sources,
     );
-    // Why the next round has to answer, when a limit cut the round before it
-    // short: the deadline passed, or the prompt no longer fit.
-    let mut forced: Option<LastRound> = None;
-    let mut stagnation = stagnation::StagnationGuard::default();
-    let mut observation_masker = ObservationMasker::default();
-    let mut condensed = 0;
-    let mut successful_condenses = 0usize;
-    let mut iteration = first_round;
-    // A reply with nothing in it is asked for once more: Claude's classifiers
-    // can stop one after its thinking, and the next may not be.
-    let mut asked_again_for_nothing = false;
-    // A forced round runs even after the last: the round it stands in for was
-    // cut short, not finished.
-    let loop_result: Result<ToolLoopOutcome> = async {
-    while iteration < max_tool_rounds || forced.is_some() {
-        timings.iterations = (iteration + 1) as u32;
-        let out_of_rounds = iteration + 1 >= max_tool_rounds;
-        // The prompt as the backend counts it, where it counts exactly: the
-        // window follows what this turn has read, and a prompt already past
-        // it sheds its newest results and answers.
-        if iteration > 0 && forced.is_none() && llm.counts_tokens_exactly() {
-            let tokens = room::prompt_tokens(llm.as_ref(), &native_request).await;
-            window.measured(
-                chars_in_flight(native_request.input()) + tool_schema_chars,
-                tokens,
-            );
-            calls.set_window_chars(window.chars());
-            if tokens > window.tokens() {
-                if let Some(shed_ids) = limits::shed(
-                    legacy::says(&mut native_request).input,
-                    planned_len,
-                    window.chars_in(tokens - window.tokens()),
-                    &mut calls,
-                ) {
-                    stagnation.on_results_masked(&shed_ids);
-                    forced = Some(LastRound::WindowFull);
-                }
-            }
-        }
-        // Before judging the window full, condense results that outgrew their
-        // share into research notes FIRST (condensation preserves facts and
-        // citation labels). Only when condensation's budget is exhausted on a
-        // later round does discrete-watermark observation masking activate as
-        // a KV-cache-safe fallback; the full-window ending below is the last
-        // resort.
-        let mut ran_condense_this_round = false;
-        if iteration > 0
-            && !out_of_rounds
-            && forced.is_none()
-            && research_notes::should_condense(
-                window.chars(),
-                native_request.input(),
-                planned_len,
-                condensed,
-            )
-        {
-            ran_condense_this_round = true;
-            condensed += 1;
-            let condense_start = Instant::now();
-            match research_notes::condense(
-                llm.as_ref(),
-                &mut native_request,
-                planned_len,
-                recorder,
-                &turn_cancel,
-                &clock,
-                calls.labels_mut(),
-            )
-            .await
-            {
-                Ok(Some(notes)) => {
-                    successful_condenses += 1;
-                    info!(
-                        iteration,
-                        chars_before = notes.chars_before,
-                        chars_after = notes.chars_after,
-                        "Condensed earlier tool results to keep researching"
-                    );
-                    calls.results_condensed(&notes.result_ids);
-                    observation_masker.reset_watermark(planned_len);
-                    stagnation.on_condensation();
-                }
-                Ok(None) => {}
-                Err(error) if limits::ran_out(&clock, &turn_cancel) => {
-                    warn!(%error, "The turn ran out of time condensing its results; answering from them");
-                    forced = Some(LastRound::OutOfTime);
-                }
-                Err(error) => return Err(error),
-            }
-            timings.llm_stream_ms = timings
-                .llm_stream_ms
-                .saturating_add(elapsed_ms(condense_start));
-        }
-        // Fallback discrete-watermark observation masking: runs ONLY once the
-        // condensation budget has been exhausted on earlier rounds so
-        // condensation always gets first crack at preserving facts/citations
-        // and a refused condensation still reports `WindowFull` cleanly.
-        if iteration > 0
-            && !out_of_rounds
-            && forced.is_none()
-            && !ran_condense_this_round
-            && successful_condenses >= research_notes::MAX_CONDENSES_PER_TURN
-        {
-            let in_flight = chars_in_flight(native_request.input()) + tool_schema_chars;
-            let masked = observation_masker.mask_oldest_batch(
-                legacy::says(&mut native_request).input,
-                planned_len,
-                window.chars(),
-                in_flight,
-            );
-            if !masked.masked_ids.is_empty() {
-                info!(
-                    iteration,
-                    masked_results = masked.masked_ids.len(),
-                    chars_freed = masked.chars_freed,
-                    watermark = masked.new_watermark,
-                    "Masked aged tool results in a discrete watermark fallback batch"
-                );
-                calls.results_condensed(&masked.masked_ids);
-                stagnation.on_results_masked(&masked.masked_ids);
-            }
-        }
-        // A window with no room left for another result is the last round too:
-        // calls made now would come back cut to nothing.
-        let window_full = iteration > 0
-            && !window_has_room_for_a_result(
-                window.chars(),
-                chars_in_flight(native_request.input()) + tool_schema_chars,
-            );
-        // A forced round says what forced it. Out of rounds is named before a
-        // full window: the last round skips condensing, so its window can
-        // look fuller than it would have been.
-        let last_round = forced
-            .or(out_of_rounds.then_some(LastRound::OutOfRounds))
-            .or(window_full.then_some(LastRound::WindowFull));
-        // The last round is for answering: a model still calling tools would end the
-        // turn with an error and lose what it gathered, so it may call none.
-        let interleaved_thinking = llm.supports_interleaved_tool_thinking();
-        let answer_only = last_round.filter(|_| tools_ref.is_some_and(|tools| !tools.is_empty()));
-        if let Some(last_round) = answer_only {
-            info!(
-                iteration,
-                ?last_round,
-                "Last tool round: asking for the answer with calls forbidden"
-            );
-            // A round asked again after the firmer retry has no tools left to
-            // forbid, and a provider refuses a choice that names none. When
-            // `answer_thinking` is on for a model that does not support
-            // interleaved tool thinking (e.g. Qwen 3.5 per `track-a.md`),
-            // withdraw tools so thinking with `tool_choice: none` cannot emit
-            // tool calls as text; verified interleaved-thinking models keep
-            // tools with `tool_choice: none` so the KV prefix cache stays warm.
-            if (answer_thinking && !interleaved_thinking) || native_request.tools().is_empty() {
-                final_round::ask_for_answer_without_tools(&mut native_request, last_round);
-            } else {
-                final_round::ask_for_answer(&mut native_request, last_round);
-            }
-        }
-        native_request.thinking =
-            ThinkingMode::for_round(answer_thinking, interleaved_thinking, &native_request);
-        if turn_cancel.is_cancelled() {
-            return Err(cancellation_error());
-        }
-        info!(
-            iteration = iteration,
-            "Starting LLM generation (tool iteration {})", iteration
-        );
-
-        // A call written into the text instead of made is never shown: the
-        // last round cuts it, and a round that may call runs it.
-        let written_calls = match tools_ref.filter(|tools| !tools.is_empty()) {
-            None => WrittenCalls::Shown,
-            Some(_) if answer_only.is_some() => WrittenCalls::Cut,
-            Some(tools) => WrittenCalls::Run(tools),
-        };
-        let llm_iteration_start = Instant::now();
-        // Past the deadline the answering round alone runs on, bounded by
-        // Stop and its output limit.
-        let deadline = (last_round != Some(LastRound::OutOfTime)).then_some(&clock);
-        let sent = chars_in_flight(native_request.input())
-            + if native_request.tools().is_empty() {
-                0
-            } else {
-                tool_schema_chars
-            };
-        let mut round = match generation::generate(
-            llm.as_ref(),
-            &mut native_request,
-            &emitter,
-            recorder,
-            &turn_cancel,
-            deadline,
-            generation::thinking_label(iteration),
-            written_calls,
-        )
-        .await
-        {
-            Ok(round) => round,
-            Err(error) => {
-                forced = Some(limits::recover(
-                    error,
-                    last_round,
-                    &mut native_request,
-                    planned_len,
-                    sent,
-                    &mut window,
-                    &mut calls,
-                    &clock,
-                    &turn_cancel,
-                )?);
-                continue;
-            }
-        };
-        // The provider's count of what was sent: the next round's window is
-        // judged at this turn's own rate.
-        if let Ok(tokens @ 1..) = usize::try_from(round.response.input_tokens) {
-            window.measured(sent, tokens);
-            calls.set_window_chars(window.chars());
-        }
-        if let Some(last_round) =
-            answer_only.filter(|_| final_round::has_forbidden_calls(&round.response))
-        {
-            // Forbidding calls does not stop a model emitting native tool_calls
-            // (even alongside brief preamble text) or writing them as text.
-            // Discard any streamed preamble and retry once without tools so the
-            // turn never silently persists a tool-call preamble as a final answer.
-            warn!(
-                iteration,
-                "Model answered the last round with tool calls; asking again without tools"
-            );
-            emitter.discard_round_partial();
-            round
-                .step
-                .done(Some("tool calls instead of an answer".into()));
-            recorder.note(
-                TurnStepKind::Retry,
-                "Asking again for the answer",
-                None,
-                Some("the model called tools in the last round".into()),
-            );
-            final_round::insist_on_answer(&mut native_request, last_round);
-            let sent = chars_in_flight(native_request.input());
-            round = match generation::generate(
-                llm.as_ref(),
-                &mut native_request,
-                &emitter,
-                recorder,
-                &turn_cancel,
-                deadline,
-                "Writing the answer",
-                WrittenCalls::Cut,
-            )
-            .await
-            {
-                Ok(round) => round,
-                Err(error) => {
-                    forced = Some(limits::recover(
-                        error,
-                        Some(last_round),
-                        &mut native_request,
-                        planned_len,
-                        sent,
-                        &mut window,
-                        &mut calls,
-                        &clock,
-                        &turn_cancel,
-                    )?);
-                    continue;
-                }
-            };
-        }
-        let generation::Generation {
-            mut response,
-            step: generate_step,
-        } = round;
-        if response.text.trim().is_empty() && response.tool_calls.is_empty() {
-            if asked_again_for_nothing {
-                return Err(if response.finish_reason == "refusal" {
-                    AppError::ModelRejected(
-                        "The model's safety filter stopped this answer twice. That can be a \
-                         mistake, so rewording the question or choosing another model may help."
-                            .into(),
-                    )
-                } else {
-                    AppError::InvalidState("Model returned no answer or tool calls".into())
-                });
-            }
-            asked_again_for_nothing = true;
-            tracing::warn!(
-                finish_reason = %response.finish_reason,
-                "The model returned nothing; asking again"
-            );
-            generate_step.failed(Some("The model returned nothing".into()));
-            recorder.note(
-                TurnStepKind::Retry,
-                "Asking again for the answer",
-                None,
-                Some("the model returned nothing".into()),
-            );
-            continue;
-        }
-        tracing::info!(input_tokens = response.input_tokens, output_tokens = response.output_tokens, finish_reason = %response.finish_reason, "Native LLM completion");
-        // The round that produces the answer reports the turn's usage.
-        let input_tokens = Some(response.input_tokens);
-        let output_tokens = Some(response.output_tokens);
-        // The model's turn goes back in the provider's own shape — its
-        // tool calls, and any signed or opaque reasoning, included — so
-        // the results below answer calls the provider recognises.
-        legacy::says(&mut native_request)
-            .input
-            .append(&mut response.replay);
-        let tool_calls = response
-            .tool_calls
-            .into_iter()
-            .filter_map(|call| match call {
-                CompletionInput::ToolCall {
-                    id,
-                    name,
-                    arguments,
-                } => Some(RequestedCall {
-                    id,
-                    name,
-                    arguments,
-                }),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let response_text = response.text;
-        let dropped_calls = last_round.is_some() && !tool_calls.is_empty();
-        let tool_calls = if dropped_calls {
-            // Forbidden to call, a model can still call. It is not run: this
-            // round's text is the answer.
-            warn!(
-                ignored_calls = tool_calls.len(),
-                "Model called tools in the last round; keeping its text as the answer"
-            );
-            Vec::new()
-        } else {
-            tool_calls
-        };
-        // A call written as text is cut out of the answer, and the answer
-        // says why it stops there rather than ending mid-thought for no
-        // visible reason.
-        let mut response_text = match answer_only.and_then(|last_round| {
-            final_round::written_call_start(&response_text).map(|start| (start, last_round))
-        }) {
-            Some((start, last_round)) => {
-                warn!(
-                    conversation_id = conv_id,
-                    "Model wrote tool calls as text in the last round; cutting them from the answer"
-                );
-                let kept = response_text[..start].trim_end();
-                let note = last_round.note();
-                emitter.content(note)?;
-                if kept.is_empty() {
-                    note.trim_start().to_string()
-                } else {
-                    format!("{kept}{note}")
-                }
-            }
-            None => response_text,
-        };
-        // A last round that still emitted forbidden tool calls (whether with
-        // empty text or a brief preamble like "Let me inspect the parser.")
-        // must never silently persist as a finished answer: append the stop
-        // note so the user knows it stopped early and can say "continue".
-        if let Some(last_round) = last_round.filter(|_| dropped_calls) {
-            let note = last_round.note();
-            if response_text.trim().is_empty() {
-                let trimmed = note.trim_start();
-                emitter.content(trimmed)?;
-                response_text = trimmed.to_string();
-            } else if !response_text.ends_with(note) {
-                emitter.content(note)?;
-                response_text.push_str(note);
-            }
-        }
-        timings.llm_stream_ms = timings
-            .llm_stream_ms
-            .saturating_add(elapsed_ms(llm_iteration_start));
-        generate_step.done(Some(round_result_line(&response_text, tool_calls.len())));
-        if tool_calls.is_empty() {
-            if response_text.trim().is_empty() {
-                return Err(AppError::InvalidState("Model returned no answer".into()));
-            }
-            if let Some(stop) = last_round {
-                let stop_label = match stop {
-                    LastRound::OutOfRounds => "out_of_rounds",
-                    LastRound::WindowFull => "window_full",
-                    LastRound::OutOfTime => "out_of_time",
-                    LastRound::RepeatedCalls => "repeated_calls",
-                };
-                calls.set_stop_reason(stop_label);
-            }
-            tracing::info!(
-                conversation_id = conv_id,
-                response_len = response_text.len(),
-                iterations = timings.iterations,
-                llm_stream_ms = timings.llm_stream_ms,
-                tool_execution_ms = timings.tool_execution_ms,
-                tool_call_count = timings.tool_call_count,
-                tool_success_count = timings.tool_success_count,
-                tool_failure_count = timings.tool_failure_count,
-                condensed,
-                total_ms = elapsed_ms(tool_loop_start),
-                "chat_with_conversation: tool loop complete"
-            );
-            timings.total_ms = elapsed_ms(tool_loop_start);
-            return Ok(ToolLoopOutcome {
-                response: with_pictures(names, request_id, &response_text),
-                timings,
-                input_tokens,
-                output_tokens,
-                work_summary: calls.take_work_summary(),
-            });
-        }
-
-        emitter.discard_round_partial();
-        // Where this round's results start, for pairing each call with its
-        // exact appended ToolResult fingerprint so paginated reads stay progress.
-        let round_input = legacy::says(&mut native_request).input;
-        let results_from = round_input.len();
-        match calls
-            .run_round(
-                &tool_calls,
-                round_input,
-                &mut timings,
-                sources,
-                retrieval_trace,
-            )
-            .await
-        {
-            Err(error) => {
-                if !limits::ran_out(&clock, &turn_cancel) {
-                    return Err(error);
-                }
-                warn!(%error, "The turn ran out of time running its tools; answering from what they found");
-                final_round::answer_open_calls(
-                    round_input,
-                    tool_calls.iter().map(|call| call.id.as_str()),
-                    final_round::OUT_OF_TIME_RESULT,
-                );
-                forced = Some(LastRound::OutOfTime);
-            }
-            Ok(observations) if forced.is_none() => {
-                let action = stagnation.record_round(
-                    &observations,
-                    round_input.get(results_from..).unwrap_or_default(),
-                );
-                match action {
-                    LoopAction::Continue => {}
-                    LoopAction::Steer(notice) => {
-                        warn!(
-                            conversation_id = conv_id,
-                            tool = %notice.tool,
-                            "Tool loop stagnation warning; injecting mid-loop steering hint"
-                        );
-                        final_round::say_last(round_input, &notice.message);
-                    }
-                    LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences }) => {
-                        warn!(
-                            conversation_id = conv_id,
-                            tool = %tool,
-                            occurrences,
-                            "Model repeated a tool call that keeps bringing back the same result; moving to the answering round"
-                        );
-                        forced = Some(LastRound::RepeatedCalls);
-                    }
-                }
-            }
-            Ok(_) => {}
-        }
-        names.save().await?;
-        if let Some(journal) = journal {
-            journal
-                .round(&ResearchRound {
-                    completed: iteration + 1,
-                    transcript: native_request
-                        .input()
-                        .get(planned_len..)
-                        .map(<[CompletionInput]>::to_vec)
-                        .unwrap_or_default(),
-                    queries: calls.queries.clone(),
-                    fetched: calls.fetched.clone(),
-                    sources: sources.clone(),
-                    retrieval_trace: retrieval_trace.clone(),
-                    pages_read: calls.fetch_memory.clone(),
-                    steps: recorder.steps(),
-                    timings: timings.clone(),
-                    elapsed_ms: recorder.elapsed_ms(),
-                })
-                .await?;
-        }
-        iteration += 1;
+    let loop_result = run::LoopRun {
+        native_request,
+        calls,
+        window,
+        timings,
+        forced: None,
+        stagnation: stagnation::StagnationGuard::default(),
+        observation_masker: ObservationMasker::default(),
+        condensed: 0,
+        successful_condenses: 0,
+        iteration: first_round,
+        asked_again_for_nothing: false,
+        planned_len,
+        max_tool_rounds,
+        tool_schema_chars,
+        answer_thinking,
+        tools: tools_ref,
+        llm,
+        recorder,
+        names,
+        conv_id,
+        request_id,
+        journal,
+        started: tool_loop_start,
+        emitter: &emitter,
+        clock: &clock,
+        cancel: &turn_cancel,
+        sources,
+        retrieval_trace,
     }
-
-    warn!(
-        conversation_id = conv_id,
-        iterations = max_tool_rounds,
-        llm_stream_ms = timings.llm_stream_ms,
-        tool_execution_ms = timings.tool_execution_ms,
-        tool_call_count = timings.tool_call_count,
-        tool_success_count = timings.tool_success_count,
-        tool_failure_count = timings.tool_failure_count,
-        total_ms = elapsed_ms(tool_loop_start),
-        "Tool calling loop exhausted iterations"
-    );
-    Err(AppError::Other(
-        "Tool calling loop exceeded maximum iterations without producing a final response".into(),
-    ))
-    }
+    .run()
     .await;
 
     match loop_result {
@@ -848,6 +368,11 @@ pub(super) fn tool_schema_text(
     lattice_core::application::ports::llm_port::tool_specs(tools).to_string()
 }
 
+/// The conversation a round's request carries, to add to or trim.
+fn request_input(request: &mut CompletionRequest) -> &mut Vec<CompletionInput> {
+    legacy::says(request).input
+}
+
 fn elapsed_ms(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
@@ -893,12 +418,12 @@ fn round_result_line(response_text: &str, tool_calls: usize) -> String {
 fn with_pictures(names: &TurnNames, request_id: &str, text: &str) -> String {
     let markers = Markers::new().of::<Picture>(Place::OwnLine);
     names
-        .with(|scope| reply::split(scope, markers, text))
+        .with(|scope| model_reply::split(scope, markers, text))
         .into_iter()
         .map(|piece| match piece {
             Piece::Text(text) => text,
             Piece::Reference(reference) => picture_line(&reference, request_id)
-                .unwrap_or_else(|| reply::written(&[Piece::Reference(reference)])),
+                .unwrap_or_else(|| model_reply::written(&[Piece::Reference(reference)])),
         })
         .collect()
 }
