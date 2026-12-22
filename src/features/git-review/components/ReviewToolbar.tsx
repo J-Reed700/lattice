@@ -210,7 +210,7 @@ export function ReviewToolbar({
     settle();
   };
 
-  const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
+  const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle @max-3xl:hidden" />;
 
   const rowOne = (
     <div className="flex min-h-10 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1">

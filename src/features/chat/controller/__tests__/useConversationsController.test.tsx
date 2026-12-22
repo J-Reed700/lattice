@@ -93,6 +93,19 @@ describe('useConversationsController optimistic cleanup', () => {
     expect(result.current.conversationsUnavailable).toBe(false);
   });
 
+  it('shows why a list could not load, until it loads or another is asked for', async () => {
+    api.listConversationsExplorer.mockRejectedValue(new Error('database is locked'));
+    const { result } = renderHook(() => useConversationsStore(selectAll), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.error).toBe('database is locked'));
+    await act(async () => { await result.current.loadConversations(); });
+    await waitFor(() => expect(result.current.error).toBe('database is locked'));
+
+    api.listConversationsExplorer.mockResolvedValue({ ok: true, data: { conversations: [conversation] } });
+    act(() => result.current.setSelectedSpace('space-2'));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    expect(result.current.error).toBeNull();
+  });
+
   it('retains captured web text when loading citation metadata', async () => {
     const webSnapshot = {
       url: 'https://example.com/growing',

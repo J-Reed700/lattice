@@ -45,7 +45,7 @@ export function CourseSyllabus({
 
   return (
     <section
-      className={compact ? 'relative min-w-0' : 'mt-3 overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm'}
+      className={compact ? 'min-w-0' : 'mt-3 overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm'}
       aria-label="Course syllabus"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -77,7 +77,7 @@ export function CourseSyllabus({
       <div
         id="course-syllabus-content"
         hidden={!open}
-        className={compact ? 'surface-pop absolute right-0 top-full z-30 mt-1.5 max-h-[75vh] w-[min(920px,calc(100vw-3rem))] overflow-y-auto rounded-xl bg-surface-overlay p-5 shadow-lg' : 'border-t border-border-subtle p-4 sm:p-5'}
+        className={compact ? 'surface-pop @container absolute right-0 top-full z-30 mt-1.5 max-h-[75vh] w-full max-w-[920px] overflow-y-auto rounded-xl bg-surface-overlay p-5 shadow-lg' : '@container border-t border-border-subtle p-4 sm:p-5'}
       >
         <p className="mb-5 max-w-3xl text-sm leading-6 text-text-secondary">
           {program.summary.status === 'draft'
@@ -89,7 +89,7 @@ export function CourseSyllabus({
             {evidence.unavailableCount} saved outline {evidence.unavailableCount === 1 ? 'citation is' : 'citations are'} hidden because the visible plan changed or the exact saved passage is unavailable.
           </p>
         ) : null}
-        <ol className="grid gap-4 lg:grid-cols-2">
+        <ol className="grid gap-4 @2xl:grid-cols-2">
           {program.modules.map((module, index) => {
             const done = module.lessons.filter((lesson) => lesson.completed).length;
             const summaryCitation = findOutlineCitation(evidence, 'module_summary', module.id, module.summary);

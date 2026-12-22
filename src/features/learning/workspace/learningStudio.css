@@ -495,6 +495,8 @@
 
 /* Where the learner is. It reads as a breadcrumb of the page, so it has no rule and its pickers have no box. */
 .studio-context-strip {
+  /* The syllabus opens under the whole strip, so it is never wider than the page. */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -508,7 +510,8 @@
   flex-wrap: wrap;
   gap: 2px 4px;
   min-width: 0;
-  flex: 1 1 0%;
+  /* Under this both pickers are cut to a few letters, so what is beside them takes the next line instead. */
+  flex: 1 1 280px;
   /* The first picker's text, not its hidden box, lines up with the page. */
   margin-left: -8px;
 }
@@ -519,6 +522,8 @@
   gap: 4px 6px;
   flex-shrink: 0;
   max-width: 100%;
+  /* On a line of its own too, it stays at the right edge. */
+  margin-left: auto;
 }
 .studio-course-pickers {
   display: flex;
@@ -725,6 +730,7 @@
   .studio-section-tools { opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
   .studio-lesson-section:is(:hover, :focus-within) .studio-section-tools,
   .studio-section-tools:has([role='group']) { opacity: 1; }
+  .studio-lesson-section:is(:hover, :focus-within) .studio-section-tools:disabled { opacity: 0.45; }
 }
 .studio-lesson-section h4 {
   margin-top: 6px;

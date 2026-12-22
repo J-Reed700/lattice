@@ -26,6 +26,10 @@ describe('parseApiError', () => {
 });
 
 describe('describeFailure', () => {
+  it('has something to say for an error with no message', () => {
+    expect(parseApiError(new Error())).toMatchObject({ message: 'Unknown error', details: null });
+  });
+
   it('never shows a stack trace to the user', () => {
     const details = parseApiError(new Error('boom'));
     expect(describeFailure({ ok: false, error: details.message, details })).toBe('boom');

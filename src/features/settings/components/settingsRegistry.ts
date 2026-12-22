@@ -500,11 +500,11 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     keywords: ['whisper', 'mic', 'microphone', 'dictation', 'transcription', 'stt', 'voice conversation', 'listen'],
   },
 
-  // Search & Indexing — Retrieval
+  // Search & Indexing — Retrieval, under Search and ranking
   {
     id: 'search.reranker',
     tabId: 'search',
-    section: 'Retrieval',
+    section: 'Search and ranking',
     label: 'Reranker',
     description: 'Re-scores search results for better relevance.',
     keywords: ['reranker', 'rerank', 'cross-encoder', 'qwen3-reranker', 'ranking'],
@@ -512,7 +512,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.correctiveRetry',
     tabId: 'search',
-    section: 'Retrieval',
+    section: 'Search and ranking',
     label: 'Corrective retry',
     description: 'Search again automatically when initial matches are weak.',
     keywords: ['corrective retry', 'sufficiency', 'retrieval'],
@@ -521,7 +521,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.vectorStorage',
     tabId: 'search',
-    section: 'Retrieval',
+    section: 'Search and ranking',
     label: 'Vector storage & quantization',
     description: 'Choose full or compressed search index storage.',
     keywords: ['vector', 'compression', 'truncation', 'quantization', 'dims', 'i8', 'f16', 'f32'],
@@ -530,7 +530,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.summaries',
     tabId: 'search',
-    section: 'Retrieval',
+    section: 'Search and ranking',
     label: 'Document summaries',
     description: 'Summarize documents for whole-doc questions.',
     keywords: ['document summaries', 'summary index', 'utility model'],
@@ -539,7 +539,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.thresholds',
     tabId: 'search',
-    section: 'Retrieval',
+    section: 'Search and ranking',
     label: 'Maximum results, similarity threshold & hybrid alpha',
     description: 'Adjust result count, match strictness, and keyword-vs-meaning balance.',
     keywords: ['max results', 'similarity', 'threshold', 'hybrid', 'alpha', 'keyword', 'vector'],
@@ -650,7 +650,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'review.codeHosts',
     tabId: 'code-hosts',
-    section: 'Code hosts',
+    section: 'Hosts',
     label: 'Code hosts (optional)',
     description: 'Optional GitHub and GitLab connections, keychain tokens, and write-back permissions for pull and merge requests.',
     keywords: ['code hosts', 'forge', 'github', 'gitlab', 'pull request', 'merge request', 'pr', 'mr', 'token', 'keychain', 'review'],

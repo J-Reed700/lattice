@@ -560,11 +560,8 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   };
 
   return (<>
-    {isLoading && conversations.length === 0 ? (
-      <div className="flex h-32 items-center justify-center text-text-muted">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    ) : conversations.length === 0 && isUnavailable ? (
+    {/* Above the open chat, which is still shown when the list it belongs to is not. */}
+    {isUnavailable && (
       <div className="px-4 py-6">
         <p className="text-sm text-text-secondary">
           {isJournalScope ? "Your entries couldn't be listed." : "Your conversations couldn't be listed."}
@@ -572,6 +569,11 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void loadConversations()}>
           Try again
         </Button>
+      </div>
+    )}
+    {isUnavailable && conversations.length === 0 ? null : isLoading && conversations.length === 0 ? (
+      <div className="flex h-32 items-center justify-center text-text-muted">
+        <Loader2 className="h-5 w-5 animate-spin" />
       </div>
     ) : conversations.length === 0 ? (
       <p className="px-4 py-6 text-sm text-text-secondary">

@@ -27,7 +27,7 @@ export interface ApplySuggestionProps {
 export function ApplySuggestion({ root, reviewId, discussion, comment, children }: ApplySuggestionProps) {
   const { apply, working } = useApplySuggestion({ root, reviewId, discussion, comment });
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <Button
         type="button"
         size="sm"

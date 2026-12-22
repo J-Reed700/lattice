@@ -92,12 +92,14 @@ export function ModelSetupModal({
     : status?.total_estimated_size_bytes ?? 0;
 
   // The choice of model is what the dialog opens for, so focus belongs on it.
-  // It arrives after the dialog does; until then the dialog itself holds focus.
+  // It arrives after the dialog does; until then the dialog itself holds focus. Coming back from the key form, whose
+  // button is gone, nothing does.
   const contentRef = useRef<HTMLDivElement>(null);
   const chosenRef = useRef<HTMLInputElement>(null);
   const showsModels = open && !useKey && !loading && selected !== null;
   useEffect(() => {
-    if (showsModels && document.activeElement === contentRef.current) chosenRef.current?.focus();
+    const holder = document.activeElement;
+    if (showsModels && (holder === contentRef.current || holder === document.body)) chosenRef.current?.focus();
   }, [showsModels]);
 
   const handleSkip = () => {

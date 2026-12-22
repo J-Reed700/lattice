@@ -130,7 +130,9 @@ function isLateProgress(existing: DownloadStatus | undefined, status: string): b
  * Each running file's part of a batch's speed, by session id. The event gives
  * only what the model transfers in all; the list, re-read every few seconds,
  * gives each file's own. So the total is shared in the proportion last known,
- * and evenly before any is, which keeps the files adding up to the model.
+ * and evenly before any is, which keeps the files adding up to the model. A
+ * file that has only just started has no speed yet, which is not a speed of 0:
+ * it counts as the others' average until the list has measured it.
  */
 function speedsWithinBatch(
   snapshot: TauriEvents.Downloads.Batch,
@@ -138,13 +140,18 @@ function speedsWithinBatch(
 ): Map<string, number> {
   const running = snapshot.files.filter((file) => file.status === 'downloading');
   const lastKnown = running.map((file) => {
-    const row = current.get(`${snapshot.id}:${file.filename}`);
-    return row?.state === 'Downloading' ? Math.max(0, row.bytes_per_second) : 0;
+    const row = current.get(`${snapshot.id}:${file.filename}`) ?? findByBackendId(current, file.id)?.[1];
+    if (row?.state !== 'Downloading') return null;
+    if (row.bytes_per_second > 0) return row.bytes_per_second;
+    return file.bytesDownloaded > row.bytes_downloaded ? null : 0;
   });
-  const known = lastKnown.reduce((sum, speed) => sum + speed, 0);
+  const known = lastKnown.filter((speed): speed is number => speed !== null);
+  const average = known.length > 0 ? known.reduce((sum, speed) => sum + speed, 0) / known.length : 0;
+  const parts = lastKnown.map((speed) => speed ?? average);
+  const total = parts.reduce((sum, part) => sum + part, 0);
   return new Map(running.map((file, index) => [
     file.id,
-    snapshot.aggregateBytesPerSecond * (known > 0 ? lastKnown[index] / known : 1 / running.length),
+    snapshot.aggregateBytesPerSecond * (total > 0 ? parts[index] / total : 1 / running.length),
   ]));
 }
 
@@ -191,11 +198,12 @@ export function applyDownloadSnapshot(
       id: file.id,
       filename: file.filename,
       bytesDownloaded: file.bytesDownloaded,
-      totalBytes: file.totalBytes,
+      // A batch says 0 for a size the server did not give; everywhere else that is null.
+      totalBytes: file.totalBytes > 0 ? file.totalBytes : null,
       bytesPerSecond,
       percentage: file.totalBytes > 0
         ? (file.bytesDownloaded / file.totalBytes) * 100
-        : 0,
+        : null,
       etaSeconds: bytesPerSecond > 0 && file.totalBytes > file.bytesDownloaded
         ? (file.totalBytes - file.bytesDownloaded) / bytesPerSecond
         : null,

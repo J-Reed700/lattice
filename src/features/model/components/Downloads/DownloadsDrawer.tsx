@@ -51,16 +51,17 @@ function useStoreKeyLookup(
 function OverallProgress({ entries }: { entries: readonly DownloadEntry[] }) {
   const progress = progressOf(entries);
   const percentage = progress.percentage === null ? null : Math.floor(progress.percentage);
+  const running = entries.some((entry) => entry.state === 'Downloading');
 
   return (
     <div className="border-b border-border-subtle bg-surface px-4 pb-3.5 pt-3">
       <div className="mb-2 flex items-baseline justify-between gap-3">
-        <p className="text-ui font-medium text-text-primary">{entries.length} downloads in progress</p>
+        <p className="text-ui font-medium text-text-primary">{entries.length} downloads {running ? 'in progress' : 'queued'}</p>
         {percentage !== null && <p className="text-ui font-medium tabular-nums text-text-primary">{percentage}%</p>}
       </div>
-      <DownloadProgressBar percentage={progress.percentage} state="Downloading" label="Progress of all downloads" />
+      <DownloadProgressBar percentage={progress.percentage} state={running ? 'Downloading' : 'Pending'} label="Progress of all downloads" />
       <RowMeta
-        parts={formatTransfer(progress.bytesPerSecond, progress.etaSeconds)}
+        parts={running ? formatTransfer(progress.bytesPerSecond, progress.etaSeconds) : []}
         amount={formatProgressBytes(progress.bytesDownloaded, progress.totalBytes)}
       />
     </div>

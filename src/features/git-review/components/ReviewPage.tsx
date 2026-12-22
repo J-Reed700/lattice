@@ -65,7 +65,7 @@ import type { ReferenceRequest } from '../model/reference';
 import './review.css';
 import './zoom.css';
 
-/** The columns keep at least this much of the row, whatever the chat is dragged to. */
+/** With no file list beside them, the columns keep at least this much of the row, whatever the chat is dragged to. */
 const STRIP_MIN_PX = 480;
 /** The file list's own width, as `FileRail` draws it. */
 const FILE_RAIL_PX = 232;
@@ -269,12 +269,19 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const rowWidth = useElementWidth(row);
   // A small window has room for the diff and one column beside it. The chat, the later one opened, holds the file list
   // back; asking for the list closes the chat. The reader's own choice is kept, so a wider window shows both again.
-  const crowded = Boolean(rowWidth) && chatOpen && !wideChat && rowWidth < FILE_RAIL_PX + MIN_CHAT_PX + STRIP_READABLE_PX;
+  const crowded = Boolean(rowWidth) && chatOpen && rowWidth < FILE_RAIL_PX + MIN_CHAT_PX + STRIP_READABLE_PX;
   const fileListShown = fileRailOpen && !crowded;
+  // An expanded chat covers the columns, and the list with them.
+  const fileListInView = fileListShown && !wideChat;
   const toggleFileList = useCallback(() => {
+    if (fileListInView) {
+      toggleFileRail();
+      return;
+    }
+    setChatExpanded(false);
     if (crowded) setChatOpen(false);
-    if (!crowded || !fileRailOpen) toggleFileRail();
-  }, [crowded, fileRailOpen, setChatOpen, toggleFileRail]);
+    if (!fileRailOpen) toggleFileRail();
+  }, [crowded, fileListInView, fileRailOpen, setChatOpen, toggleFileRail]);
 
   // Opening a review opens its repository's folder index, so the chat can search the code by meaning.
   const index = useExplorerIndexCommands();
@@ -505,7 +512,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   }
 
   // The chat yields to the columns in a narrow window, and is dragged no wider than the row leaves them.
-  const chatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - STRIP_MIN_PX)) : MAX_CHAT_PX;
+  const columnsMin = fileListShown ? FILE_RAIL_PX + STRIP_READABLE_PX : STRIP_MIN_PX;
+  const chatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - columnsMin)) : MAX_CHAT_PX;
   const chatPx = Math.min(chatWidth, chatMax);
   const chatColumn = chatOpen && (
     <>
@@ -569,7 +577,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           refreshing={refreshing}
           onRefresh={refreshNow}
           onDeleted={leaveReview}
-          fileListShown={fileListShown}
+          fileListShown={fileListInView}
           onToggleFileList={toggleFileList}
           chatOpen={chatOpen}
           onToggleChat={toggleChat}

@@ -179,8 +179,11 @@ export function LocalModelConfigModal({
             <div>
               <div className="mb-1.5 text-xs font-medium text-text-secondary">Model file</div>
               <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3.5 py-2.5">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
-                  {model.model_name}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-text-primary">{model.model_name}</span>
+                  {model.model_id !== model.model_name && (
+                    <span className="mt-0.5 block wrap-anywhere font-mono text-xs text-text-muted">{model.model_id}</span>
+                  )}
                 </span>
                 <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xxs text-text-secondary">
                   {quantTag}

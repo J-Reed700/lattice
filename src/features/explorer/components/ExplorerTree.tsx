@@ -80,8 +80,6 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // A click leaves the ring off; the first key press after it says where the keyboard is.
-    setHasFocus(true);
     if (rows.length === 0) return;
     const index = focusedIndex < 0 ? 0 : focusedIndex;
     const row = rows[index];
@@ -107,6 +105,8 @@ export function ExplorerTree({ root }: ExplorerTreeProps) {
       default:
         return;
     }
+    // A click leaves the ring off; the first key the tree answers after it says where the keyboard is.
+    setHasFocus(true);
     event.preventDefault();
   };
 

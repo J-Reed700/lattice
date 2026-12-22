@@ -54,7 +54,11 @@ vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => chat.index,
 }));
-vi.mock('../ReviewChat', () => ({ ReviewChat: () => <div>chat column</div> }));
+vi.mock('../ReviewChat', () => ({
+  ReviewChat: ({ onToggleExpand }: { onToggleExpand?: () => void }) => (
+    <div>chat column<button type="button" onClick={onToggleExpand}>Expand chat</button></div>
+  ),
+}));
 vi.mock('../../hooks/useReviewThread', () => ({ useReviewThread: () => chat.threads }));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: { sendMessage: () => void }) => unknown) => select({ sendMessage: vi.fn() }),
@@ -423,6 +427,18 @@ describe('the file list', () => {
     await user.click(toggle);
     expect(screen.queryByRole('navigation', { name: 'Files in this review' })).not.toBeInTheDocument();
     expect(useReviewViewStore.getState().fileRailOpen).toBe(false);
+  });
+
+  it('comes back from behind an expanded chat, without being switched off', async () => {
+    useReviewViewStore.setState({ chatOpen: true });
+    const { user } = renderPage();
+    const toggle = await screen.findByRole('button', { name: 'File list' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    expect(toggle).not.toHaveAttribute('aria-pressed', 'true');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(useReviewViewStore.getState()).toMatchObject({ fileRailOpen: true, chatOpen: true });
   });
 
   it('lists only the files the backend returned, as it returned them', async () => {

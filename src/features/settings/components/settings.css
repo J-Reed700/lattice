@@ -49,7 +49,7 @@
 
 /* The card's own edge closes the last row, whether the row sits in it directly or in a group. */
 .settings-workspace .settings-section-body > .border-b:last-child,
-.settings-workspace .settings-section-body > :last-child > .settings-row:last-child {
+.settings-workspace .settings-section-body > :last-child > .border-b:last-child {
   border-bottom: 0;
 }
 

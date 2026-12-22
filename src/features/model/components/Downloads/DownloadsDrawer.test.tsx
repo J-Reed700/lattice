@@ -249,6 +249,28 @@ describe('DownloadsDrawer', () => {
     expect(screen.getByText('15s left')).toBeInTheDocument();
   });
 
+  it('calls downloads that all wait queued, not in progress', () => {
+    useDownloadStore.setState({ isDrawerOpen: true });
+    renderDownloads([
+      ['a', row('a', 'Pending', { bytes_per_second: 0 })],
+      ['b', row('b', 'Pending', { bytes_per_second: 0 })],
+    ]);
+    expect(screen.getByText('2 downloads queued')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for data')).not.toBeInTheDocument();
+  });
+
+  it('still reaches a model’s other files when acting on one files them under new keys', async () => {
+    const user = userEvent.setup();
+    useDownloadStore.setState({ isDrawerOpen: true });
+    const file = (id: string) => row(id, 'Paused', { model_id: 'bird', model_name: 'Bird calls' });
+    const client = renderDownloads([['a', file('a')], ['b', file('b')]]);
+    actions.resumeDownload.mockImplementationOnce(async () => {
+      client.setQueryData(DOWNLOADS_QUERY_KEY, new Map([['bird:a', { ...file('a'), state: 'Downloading' }], ['bird:b', file('b')]]));
+    });
+    await user.click(screen.getByRole('button', { name: 'Resume Bird calls' }));
+    await waitFor(() => expect(actions.resumeDownload.mock.calls).toEqual([['a'], ['bird:b']]));
+  });
+
   it('acts on all of a model’s files the action applies to, queued ones first', async () => {
     const user = userEvent.setup();
     useDownloadStore.setState({ isDrawerOpen: true });

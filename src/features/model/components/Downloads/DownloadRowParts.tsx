@@ -75,7 +75,7 @@ export function RowActions({ verbs, name, busy, onAction }: RowActionsProps) {
 /** The line under a row's name: what it is doing on the left, how much of it there is on the right. */
 export function RowMeta({ parts, amount }: { parts: readonly ReactNode[]; amount?: string | null }) {
   return (
-    <div className="mt-1 flex items-baseline justify-between gap-3 text-xs tabular-nums text-text-tertiary">
+    <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs tabular-nums text-text-tertiary">
       <span className="flex min-w-0 items-baseline">
         {parts.map((part, index) => (
           <span key={index} className={cn('whitespace-nowrap', index > 0 && "before:mx-1.5 before:content-['·']")}>
@@ -84,7 +84,7 @@ export function RowMeta({ parts, amount }: { parts: readonly ReactNode[]; amount
           </span>
         ))}
       </span>
-      {amount && <span className="shrink-0 whitespace-nowrap">{amount}</span>}
+      {amount && <span className="ml-auto shrink-0 whitespace-nowrap">{amount}</span>}
     </div>
   );
 }

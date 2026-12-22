@@ -157,8 +157,8 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
     () => conversations.filter((conversation) => !isBoundChat(conversation)),
     [conversations],
   );
-  // A list still loading, or one that failed with nothing to show, has no count yet.
-  const countKnown = visibleConversations.length > 0 || (!isLoadingConversations && !isListUnavailable);
+  // A list still loading, or one that failed, has no count yet: the open chat is shown either way, and is not the list.
+  const countKnown = !isListUnavailable && (visibleConversations.length > 0 || !isLoadingConversations);
   const activeOverflowOption = overflowFilterOptions.find((option) => option.id === filterMode) ?? null;
   const hasActivePrimaryFilter = primaryFilterOptions.some((option) => option.id === filterMode);
 

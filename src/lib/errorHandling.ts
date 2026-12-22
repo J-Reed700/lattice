@@ -160,7 +160,7 @@ export function parseApiError(error: unknown): ApiError {
   if (error instanceof Error) {
     return {
       code: ErrorCode.UNKNOWN,
-      message: error.message,
+      message: error.message || 'Unknown error',
       details: null,
     };
   }

@@ -21,6 +21,7 @@ function readDismissed(): string | null {
 
 export function UtilityModelNotice() {
   const [dismissedMessage, setDismissedMessage] = useState<string | null>(readDismissed);
+  const [dismissedFailure, setDismissedFailure] = useState<unknown>(null);
   const { downloadedModels, isLoading, error } = useDownloadedModels();
   const settings = useSettingsQuery();
   const llm = settings.data?.llm;
@@ -29,11 +30,11 @@ export function UtilityModelNotice() {
 
   if (isLoading || settings.isPending || llm?.utilityModel) return null;
   let message: string;
-  // A failed check is worth hearing about again the next time it fails.
-  let rememberDismissal = true;
-  if (error || settings.error || readiness.error) {
+  // A failed check is worth hearing about again the next time it fails, so its dismissal is neither saved nor put in
+  // place of the saved one.
+  const failure = error || settings.error || readiness.error;
+  if (failure) {
     message = 'Helper model availability could not be checked.';
-    rememberDismissal = false;
   } else if (!utility) {
     message = 'Using basic document search. Add a helper model for smarter search.';
   } else if (utility.backend === 'ollama' || readiness.data === true) {
@@ -44,11 +45,14 @@ export function UtilityModelNotice() {
     message = `${utility.model_name} is missing or incomplete. Using basic document search.`;
   }
 
-  if (dismissedMessage === message) return null;
+  if (failure ? dismissedFailure === failure : dismissedMessage === message) return null;
 
   const dismiss = () => {
+    if (failure) {
+      setDismissedFailure(failure);
+      return;
+    }
     setDismissedMessage(message);
-    if (!rememberDismissal) return;
     try {
       localStorage.setItem(DISMISSED_KEY, message);
     } catch {

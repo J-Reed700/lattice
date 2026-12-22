@@ -111,7 +111,7 @@ export function DiscussionWidget({
       onFocusCapture={onFocusDiscussion}
       onPointerDownCapture={onFocusDiscussion}
     >
-      <header className="flex min-w-0 items-center gap-2 text-xs">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <button
           type="button"
           aria-expanded={!folded}

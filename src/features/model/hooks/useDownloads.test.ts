@@ -345,4 +345,34 @@ describe('applyDownloadSnapshot for the speed of a batch', () => {
     ];
     expect(speeds(applyDownloadSnapshot(new Map([listed('a', 30), listed('b', 10)]), batch()))).toEqual([30, 10, 0]);
   });
+
+  const running = (id: string, overrides: Partial<DownloadStatus>): DownloadStatus => ({
+    ...queuedDownload(id, `${id}.bin`), model_id: 'm', state: 'Downloading', ...overrides,
+  });
+
+  it('gives a file that has just started a share, not a speed of 0', () => {
+    const rows = new Map([
+      ['m:a.bin', running('a', { bytes_per_second: 40 })],
+      ['m:b.bin', running('b', { state: 'Pending' })],
+    ]);
+    const next = applyDownloadSnapshot(rows, batch());
+    expect(speeds(next)).toEqual([20, 20, 0]);
+    // Listed before it was measured, but moving since.
+    next.set('m:b.bin', running('b', { bytes_per_second: 0, bytes_downloaded: 5 }));
+    expect(speeds(applyDownloadSnapshot(next, batch()))).toEqual([20, 20, 0]);
+  });
+
+  it('leaves a file that has stopped moving at 0', () => {
+    const rows = new Map([
+      ['m:a.bin', running('a', { bytes_per_second: 40 })],
+      ['m:b.bin', running('b', { bytes_per_second: 0, bytes_downloaded: 10 })],
+    ]);
+    expect(speeds(applyDownloadSnapshot(rows, batch()))).toEqual([40, 0, 0]);
+  });
+
+  it('reads a size of 0 as one the server did not give', () => {
+    const unsized = batch();
+    unsized.files[0] = { ...unsized.files[0], totalBytes: 0, status: 'completed' };
+    expect(applyDownloadSnapshot(new Map(), unsized).get('m:a.bin')).toMatchObject({ bytes_downloaded: 40, total_bytes: null, percentage: null });
+  });
 });

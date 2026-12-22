@@ -126,6 +126,13 @@ describe('ConversationList', () => {
     expect(loadConversations).toHaveBeenCalledOnce();
   });
 
+  it('says the list failed even while the open chat is shown without it', () => {
+    h.store = store({ conversationsUnavailable: true, conversations: [makeConversation('open', 'The open chat')] });
+    renderList();
+    expect(screen.getByText("Your conversations couldn't be listed.")).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Conversations' })).toBeInTheDocument();
+  });
+
   it('says when there are no conversations, or no journal entries', () => {
     const { unmount } = renderList();
     expect(screen.getByText('No conversations yet.')).toBeInTheDocument();

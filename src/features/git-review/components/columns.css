@@ -283,6 +283,8 @@
   --code-meta: #665b00;
   --code-comment: #5f5a56;
   --code-punctuation: #4e5c6f;
+  --code-inserted: hsl(152 62% 24%);
+  --code-invalid: #ab2016;
   height: 100%;
   min-height: 0;
 }
@@ -304,6 +306,9 @@
   --code-meta: #d6c86a;
   --code-comment: #b2aeaa;
   --code-punctuation: #a5b4c3;
+  --code-inserted: hsl(var(--success-fg));
+  --code-deleted: hsl(0 78% 77%);
+  --code-invalid: #ff918b;
 }
 
 .review-diff .cm-editor {

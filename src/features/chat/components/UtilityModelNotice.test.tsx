@@ -109,6 +109,24 @@ describe('UtilityModelNotice', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('missing or incomplete');
   });
 
+  it('keeps a notice dismissed through a failed check that was dismissed too', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = () => <QueryClientProvider client={client}><MemoryRouter><UtilityModelNotice /></MemoryRouter></QueryClientProvider>;
+    const dismiss = () => fireEvent.click(screen.getByRole('button', { name: 'Dismiss utility model notice' }));
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
+    const { rerender } = render(view());
+    dismiss();
+
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: 'Offline' });
+    rerender(view());
+    dismiss();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: null });
+    rerender(view());
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('reports a failed check again even after it was dismissed', () => {
     mocks.models.mockReturnValue({ downloadedModels: [], isLoading: false, error: 'Offline' });
     show();

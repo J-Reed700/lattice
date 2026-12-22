@@ -19,7 +19,7 @@ type RoleHolder =
   | { kind: 'none'; text: string };
 
 function useRoleHolder(): (role: RoleId) => RoleHolder {
-  const { models, llmSettings, activeModels, isLoading } = useModelRoles();
+  const { models, llmSettings, activeModels, activeModelsFailed, isLoading } = useModelRoles();
 
   const holderOf = (ref: ModelRef | null | undefined, unset: string): RoleHolder => {
     if (!ref) return { kind: 'none', text: unset };
@@ -30,11 +30,15 @@ function useRoleHolder(): (role: RoleId) => RoleHolder {
   };
 
   return (role) => {
-    if (isLoading || !llmSettings || !activeModels) return { kind: 'loading' };
+    if (isLoading || !llmSettings) return { kind: 'loading' };
+    // Only these two depend on what the backend resolved.
+    const unresolved: RoleHolder = activeModelsFailed ? { kind: 'none', text: "Couldn't check" } : { kind: 'loading' };
     switch (role) {
       case 'chat':
+        if (!activeModels) return unresolved;
         return holderOf(activeModels.chat[0], 'Not set');
       case 'utility':
+        if (!activeModels) return unresolved;
         // Utility work runs on the chat model while it has none of its own.
         return holderOf(activeModels.utility[0], activeModels.chat.length > 0 ? 'Same as Chat' : 'Not set');
       case 'embedding': {

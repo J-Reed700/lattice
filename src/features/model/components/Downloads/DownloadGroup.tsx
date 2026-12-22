@@ -43,14 +43,15 @@ export function DownloadGroup({ group, actions, storeKeyFor }: DownloadGroupProp
   // While the rest still runs, the model is not called failed; the file that did is still counted here.
   const failed = state === 'Failed' ? 0 : files.filter((file) => file.state === 'Failed').length;
 
-  /** Each file in turn, re-checked first: acting on one can move the others on. */
+  /** Each file in turn, re-checked first: acting on one can move the others on, or file them under another key. */
   const run = async (verb: DownloadVerb) => {
     const act = actionFor(verb, actions);
     const errors: unknown[] = [];
     setBusy(true);
-    for (const key of targetsOf(verb, files).map(storeKeyFor)) {
-      const now = queryClient.getQueryData<Map<string, DownloadStatus>>(DOWNLOADS_QUERY_KEY)?.get(key);
-      if (!now || !canApply(verb, now.state)) continue;
+    for (const file of targetsOf(verb, files)) {
+      const rows = [...(queryClient.getQueryData<Map<string, DownloadStatus>>(DOWNLOADS_QUERY_KEY) ?? [])];
+      const [key, now] = rows.find(([rowKey]) => rowKey === storeKeyFor(file)) ?? rows.find(([, row]) => row.id === file.id) ?? [];
+      if (key === undefined || !now || !canApply(verb, now.state)) continue;
       try {
         await act(key);
       } catch (error) {
@@ -58,7 +59,7 @@ export function DownloadGroup({ group, actions, storeKeyFor }: DownloadGroupProp
       }
     }
     setBusy(false);
-    if (errors.length > 0) showErrorToast(`Could not ${verb} download`, errors[0]);
+    if (errors.length > 0) showErrorToast(`Could not ${verb} ${errors.length === 1 ? 'download' : `${errors.length} files`}`, errors[0]);
   };
 
   const onAction = (verb: DownloadVerb) => {
@@ -122,9 +123,9 @@ export function DownloadGroup({ group, actions, storeKeyFor }: DownloadGroupProp
       <ConfirmDialog
         isOpen={confirmingCancel}
         title={`Cancel ${name}?`}
-        message="Files still downloading are stopped and what they have so far is discarded. Finished files stay."
+        message="Unfinished files are stopped and what they have so far is discarded. Finished files stay."
         confirmLabel="Cancel download"
-        cancelLabel="Keep downloading"
+        cancelLabel="Keep download"
         variant="danger"
         onConfirm={() => {
           setConfirmingCancel(false);
