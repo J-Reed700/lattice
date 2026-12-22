@@ -1272,7 +1272,7 @@ test('unifies self-hosted servers in Connections while keeping OpenAI-compatible
   await expect(page.getByLabel('Server URL')).toHaveValue('http://localhost:11434');
   await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'OpenAI-compatible' }).click();
   await expect(page.getByLabel('Server URL')).toHaveValue('https://llama.example.com');
-  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText('test-model.gguf');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('test-model.gguf');
   await page.screenshot({ path: '/tmp/lattice-llamacpp-settings.png' });
 });
 
