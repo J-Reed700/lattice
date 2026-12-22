@@ -452,10 +452,6 @@ impl Document {
         self.status = DocumentStatus::Pending;
         self.modified_at = Utc::now();
 
-        // Clear old chunks and tags
-        self.chunks.clear();
-        self.tags.clear();
-
         let new_chunks = chunking_strategy.chunk(&content, &self.id)?;
         self.chunks = new_chunks;
 

@@ -548,3 +548,32 @@ async fn reindex_refuses_when_estimated_footprint_exceeds_available_memory() {
     assert!(vector_search.removed.lock().unwrap().is_empty());
     assert!(vector_search.added.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn reindexing_keeps_the_tags_the_user_gave_a_document() {
+    let repo = Arc::new(MockDocumentRepo::new());
+    let (aggregate, _temp_dir) = create_test_aggregate();
+    let doc_id = aggregate.id().to_string();
+    let (pool, db) = pool_with(Some(&aggregate)).await;
+    sqlx::query("INSERT INTO tags (id, name) VALUES ('t', 'keep me')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO document_tags (document_id, tag_id) VALUES (?, 't')")
+        .bind(&doc_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    repo.set_document(aggregate);
+    let use_case = ReindexDocumentUseCase::new(
+        Arc::new(MockFileStorage::updated()),
+        Arc::new(MockEmbedder),
+        repo,
+        db,
+        Arc::new(MockVectorSearch::default()),
+    );
+
+    use_case.execute(doc_id).await.unwrap();
+
+    assert_eq!(count(&pool, "document_tags").await, 1);
+}

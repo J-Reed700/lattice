@@ -1,6 +1,6 @@
 //! Saving, renaming and deleting documents.
 
-use super::parts::{save_chunks, save_tags};
+use super::parts::save_chunks;
 use crate::infrastructure::persistence::mappers::DocumentModel;
 use crate::infrastructure::storage::file_intents::{record_releases_sql, run_id, FileStore};
 use lattice_core::domain::entities::Document as DocumentEntity;
@@ -11,7 +11,9 @@ use std::time::Instant;
 use tracing::{info, instrument};
 
 pub async fn save(tx: &mut WriteTx, entity: &DocumentEntity) -> Result<()> {
-    // Persist the full aggregate (document + chunks + tags).
+    // Persist the document with its chunks. Its tags are written only where the
+    // user changes them: a save that carried them would undo a change made
+    // since the document was read.
     // Saving only the document row causes FK failures when embeddings are saved
     // against chunk IDs that were never persisted.
     save_aggregate(tx, entity).await
@@ -140,14 +142,12 @@ pub async fn save_aggregate(tx: &mut WriteTx, aggregate: &DocumentEntity) -> Res
         .execute(&mut **tx)
         .await?;
     save_chunks(tx, doc_id, aggregate.chunks()).await?;
-    save_tags(tx, doc_id, aggregate.tags()).await?;
 
     let elapsed = start.elapsed();
     info!(
         duration_ms = elapsed.as_millis(),
         total_operation_time = elapsed.as_secs_f64(),
         chunk_count = aggregate.chunks().len(),
-        tag_count = aggregate.tags().len(),
         "Document aggregate saved successfully"
     );
 
