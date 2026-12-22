@@ -89,7 +89,8 @@ pub struct RetrievalTraceDto {
 
     /// Web pages carried into the answer, counted apart from `files`, which means
     /// vault documents only.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero", default)]
+    #[specta(optional)]
     pub web_pages: usize,
     /// "vault" | "linked"
     pub scope: String,

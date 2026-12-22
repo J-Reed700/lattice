@@ -48,12 +48,12 @@ struct HarnessLine {
 }
 
 fn harness_lines<'a>(stdout: &'a str, nonce: &'a str) -> impl Iterator<Item = &'a str> {
-    stdout.lines().filter_map(move |line| {
-        if nonce.is_empty() {
-            None
-        } else {
-            line.strip_prefix(nonce)
-        }
+    stdout.lines().flat_map(move |line| {
+        let len = nonce.len();
+        let non_empty = !nonce.is_empty();
+        line.match_indices(nonce)
+            .filter(move |_| non_empty)
+            .filter_map(move |(index, _)| line.get(index + len..))
     })
 }
 
@@ -131,9 +131,16 @@ impl CaseHarness for PythonHarness {
     }
 
     fn program_output(&self, stdout: &str, nonce: &str) -> String {
-        stdout
-            .split_inclusive('\n')
-            .filter(|line| nonce.is_empty() || !line.starts_with(nonce))
-            .collect()
+        if nonce.is_empty() {
+            return stdout.to_owned();
+        }
+        let mut output = String::with_capacity(stdout.len());
+        for line in stdout.split_inclusive('\n') {
+            match line.split_once(nonce) {
+                Some((prefix, _)) => output.push_str(prefix),
+                None => output.push_str(line),
+            }
+        }
+        output
     }
 }

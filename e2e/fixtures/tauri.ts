@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import type { CommandResults } from '../../src/lib/bindings';
+import type { CommandArgs, CommandResults } from '../../src/lib/bindings';
 import type { CommandName } from '../../src/shared/ipc/routes.generated';
 
 /**
@@ -10,9 +10,15 @@ import type { CommandName } from '../../src/shared/ipc/routes.generated';
  * routing. Fixtures answer commands with `mockCommands` (handlers that run in
  * the page) or `serveCommands` (handlers that run in Node, so their state
  * survives a reload). Handlers are keyed by the generated command names and
- * return the generated DTOs, so `tsc -p tsconfig.e2e.json` fails when a
- * fixture names a command or a field the backend no longer has.
+ * checked against the generated argument and result DTOs, so
+ * `tsc -p tsconfig.e2e.json` fails when a fixture names a command or a field
+ * the backend no longer has.
  */
+
+/** What a command accepts from the renderer (empty args arrive as `{}`). */
+export type CommandArg<C extends CommandName> = [Exclude<CommandArgs[C], void>] extends [never]
+  ? void
+  : Exclude<CommandArgs[C], void>;
 
 /** What a command resolves with in the renderer. */
 export type CommandResult<C extends CommandName> = CommandResults[C];
@@ -38,11 +44,11 @@ type NativeCommand = keyof NativeResults;
 
 export type MockArgs = Record<string, unknown>;
 type Reply<T> = Fixture<T> | (null extends T ? undefined | void : never);
-type Handler<T, Context extends unknown[]> = (args: MockArgs, ...context: Context) => Reply<T> | Promise<Reply<T>>;
+type Handler<Args, T, Context extends unknown[]> = (args: Args, ...context: Context) => Reply<T> | Promise<Reply<T>>;
 type Handlers<Context extends unknown[]> = {
-  [C in CommandName]?: Handler<CommandResult<C>, Context>;
+  [C in CommandName]?: Handler<CommandArg<C>, CommandResult<C>, Context>;
 } & {
-  [N in NativeCommand]?: Handler<NativeResults[N], Context>;
+  [N in NativeCommand]?: Handler<MockArgs, NativeResults[N], Context>;
 };
 
 /** Handlers that run in the page, with the bridge to the renderer. */
@@ -177,7 +183,7 @@ export async function installTauriMock(page: Page) {
         }
         const key = plugin === 'dialog' || plugin === 'app' ? `${plugin}|${name}` : name;
         ipc.calls.push({ command: key, args });
-        const handler = (ipc.handlers as Record<string, ((args: MockArgs, ipc: MockIpc) => unknown) | undefined>)[key];
+        const handler = (ipc.handlers as unknown as Record<string, ((args: MockArgs, ipc: MockIpc) => unknown) | undefined>)[key];
         if (handler) {
           // Tauri rejects with the serialized error, never an Error object.
           try {
@@ -242,6 +248,9 @@ export async function installTauriMock(page: Page) {
       recommended_model_id: null,
       recommended_model_name: null,
       estimated_size_bytes: null,
+      embedding_model: null,
+      chat_model: null,
+      total_estimated_size_bytes: null,
     }),
     // Default fallback handlers for the unified corpus plugin; both `mockCommands`
     // and `serveCommands` take precedence over these defaults.
@@ -335,7 +344,7 @@ export async function serveCommands<H extends ServedHandlers>(page: Page, define
     served = state;
     await page.exposeFunction('__latticeServeCommand', async (command: string, args: MockArgs = {}) => {
       state.calls.push({ command, args });
-      const handler = (state.handlers as Record<string, ((args: MockArgs) => unknown) | undefined>)[command];
+      const handler = (state.handlers as unknown as Record<string, ((args: MockArgs) => unknown) | undefined>)[command];
       if (!handler) {
         state.unsupported.push(command);
         throw new Error(`No e2e fixture serves ${command}`);

@@ -6,6 +6,13 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PASSAGE_REFERENCES_QUERY_KEY } from '@/features/reading/hooks/usePassageReferencesQuery';
+import {
+  fromConversationWebSource,
+  fromDocumentMetadata,
+  fromFilePath,
+  fromLearningEvidencePassage,
+  fromLearningSourceVersion,
+} from '@/features/reading/model/sourceAdapter';
 import { toast } from '@/stores/toastStore';
 import type { SourceWithMetadata } from '@/types/conversation';
 
@@ -103,5 +110,102 @@ describe('usePassageCapture', () => {
     expect(onClose).toHaveBeenCalled();
     expect(location()).toBe('/chat?new=1&documentId=doc%201');
     expect(locationState()).toEqual({ quote: 'Why did trade decline?' });
+  });
+
+  it('omits documentId for synthetic sources (web, course, raw file path, learning passage) and keeps it for vault docs', () => {
+    const courseVersion = {
+      id: 'ver-2',
+      versionNumber: 1,
+      title: 'Lesson reading',
+      publisher: null,
+      resolvedUrl: null,
+      excerpt: '',
+      contentSha256: 'abc',
+      wordCount: 3,
+      truncated: false,
+      extractionVersion: '1',
+      acquiredAt: 0,
+      snapshotHash: null,
+    };
+    const syntheticCases = [
+      fromConversationWebSource({ url: 'https://example.org/essay', title: 'Essay' }).source,
+      fromFilePath('/tmp/loose-note.md').source,
+      fromLearningEvidencePassage({
+        sourceVersionId: 'ver-1',
+        startByte: 0,
+        endByte: 10,
+        text: 'Evidence',
+        title: 'Chapter 1',
+        url: null,
+        retrievalKind: 'lexical',
+        trust: null,
+      }).source,
+      fromLearningSourceVersion({
+        sourceId: 'src-1',
+        fullText: 'Saved course text',
+        version: courseVersion,
+      }).source,
+    ];
+
+    for (const syntheticSource of syntheticCases) {
+      const { result, location, locationState, unmount } = setup({ source: syntheticSource });
+      act(() => result.current.handleAskAbout('Explain this'));
+      expect(location()).toBe('/chat?new=1');
+      expect(locationState()).toEqual({ quote: 'Explain this' });
+      unmount();
+    }
+
+    const vaultDoc = fromDocumentMetadata({
+      id: 'vault-doc-42',
+      fileName: 'Saved Article',
+      filePath: '/vault/web/article.md',
+      fileType: 'web',
+      category: 'web',
+      web: true,
+      indexedAt: '2026-01-01T00:00:00Z',
+      modifiedAt: '2026-01-01T00:00:00Z',
+    } as never).source;
+    const { result, location } = setup({ source: vaultDoc });
+    act(() => result.current.handleAskAbout('Summarize'));
+    expect(location()).toBe('/chat?new=1&documentId=vault-doc-42');
+  });
+
+  it('saves a reference under the documentId when filePath is empty, and keeps a long chunkId whole', async () => {
+    const courseSource = fromLearningSourceVersion({
+      sourceId: 'src-1',
+      fullText: 'Saved course text',
+      version: {
+        id: 'ver-2',
+        versionNumber: 1,
+        title: 'Lesson reading',
+        publisher: null,
+        resolvedUrl: null,
+        excerpt: '',
+        contentSha256: 'abc',
+        wordCount: 3,
+        truncated: false,
+        extractionVersion: '1',
+        acquiredAt: 0,
+        snapshotHash: null,
+      },
+    }).source;
+    const { result, unmount } = setup({ source: courseSource });
+    await act(() => result.current.handleReference('Important concept'));
+    expect(api.createPassageReference).toHaveBeenCalledWith(expect.objectContaining({
+      documentId: 'course:ver-2',
+      filePath: 'course:ver-2',
+      fileName: 'Lesson reading',
+    }));
+    unmount();
+
+    const longUrl = `https://example.org/${'a'.repeat(220)}`;
+    const webSource = fromConversationWebSource({ url: longUrl, title: 'Long page' }).source;
+    const webSetup = setup({ source: webSource });
+    await act(() => webSetup.result.current.handleReference('Web quote'));
+    expect(api.createPassageReference).toHaveBeenLastCalledWith(expect.objectContaining({
+      documentId: `web:${longUrl}`,
+      chunkId: webSource.chunkId,
+      filePath: longUrl,
+    }));
   });
 });

@@ -178,8 +178,8 @@ pub async fn insert_memory_note_tx(
     sqlx::query(
         "INSERT INTO conversation_messages \
             (id, conversation_id, role, content, tokens, status, sequence, \
-             content_digest, metadata) \
-         VALUES (?, ?, 'user', ?, ?, 'completed', ?, ?, '{\"memoryNote\":true}')",
+             content_digest, created_at, metadata) \
+         VALUES (?, ?, 'user', ?, ?, 'completed', ?, ?, ?, '{\"memoryNote\":true}')",
     )
     .bind(&message_id)
     .bind(conv_id)
@@ -187,6 +187,7 @@ pub async fn insert_memory_note_tx(
     .bind(tokens)
     .bind(sequence)
     .bind(&digest)
+    .bind(now)
     .execute(&mut **tx)
     .await
     .map_err(db_err("Failed to insert memoryNote message"))?;

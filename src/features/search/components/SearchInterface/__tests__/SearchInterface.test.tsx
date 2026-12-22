@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   searchHybrid: vi.fn(),
   searchDocuments: vi.fn(),
   getSettings: vi.fn(),
-  openDocument: vi.fn(),
+  openFileById: vi.fn(),
   openFile: vi.fn(),
 }));
 
@@ -20,14 +20,14 @@ vi.mock('@/lib/api', () => ({
     searchHybrid: h.searchHybrid,
     searchDocuments: h.searchDocuments,
     getSettings: h.getSettings,
-    openDocument: h.openDocument,
+    openFileById: h.openFileById,
     openFile: h.openFile,
   },
   default: {
     searchHybrid: h.searchHybrid,
     searchDocuments: h.searchDocuments,
     getSettings: h.getSettings,
-    openDocument: h.openDocument,
+    openFileById: h.openFileById,
     openFile: h.openFile,
   },
 }));

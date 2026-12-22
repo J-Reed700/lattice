@@ -416,6 +416,30 @@ describe('when the change request has new commits', () => {
     expect(screen.getByRole('button', { name: 'Submit review' })).toBeDisabled();
   });
 
+  it('clears the CONCURRENT_MODIFICATION lock and re-enables Submit after Refresh succeeds', async () => {
+    const syncNow = vi.fn().mockResolvedValue(undefined);
+    const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue({
+      ok: false,
+      error: 'New commits since this round · Refresh, then submit',
+      details: { code: ErrorCode.CONCURRENT_MODIFICATION, message: 'Concurrent modification: the change request', details: null },
+    });
+    const gitReviewRefresh = vi.fn().mockResolvedValue(
+      ok({ review: reviewFixture({ id: 'r1' }), moved: 0, outdated: 0, fileGone: 0 }),
+    );
+    const { user } = open({
+      sync: syncFixture({ headMoved: false, syncNow }),
+      api: { gitReviewSubmitForgeReview, gitReviewRefresh },
+    });
+    await screen.findByText('3 comments will be published');
+    await user.click(screen.getByRole('button', { name: 'Submit review' }));
+    expect(await screen.findByRole('button', { name: 'Submit review' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit review' })).toBeEnabled());
+    expect(screen.queryByText('New commits since this round')).not.toBeInTheDocument();
+    expect(syncNow).toHaveBeenCalledTimes(1);
+  });
+
   it('does not ask for a refresh for another conflict, such as drafts of someone else’s on the host', async () => {
     const message = 'There are drafts on this merge request that Lattice did not make. Publish or discard them on GitLab first.';
     const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue({

@@ -14,6 +14,7 @@ use lattice_core::domain::git_review::forge_position::{DiffPosition, LinePoint, 
 use lattice_core::domain::git_review::{ChangeRequestRef, CommitId, ForgeKind, RepoPath, Side};
 use lattice_core::shared::error::Result;
 use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::wire::{
@@ -56,7 +57,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
             pageInfo { hasNextPage endCursor }
             nodes {
               state
-              databaseId
+              fullDatabaseId
               url
               body
               createdAt
@@ -81,7 +82,7 @@ query($id: ID!, $after: String) {
         pageInfo { hasNextPage endCursor }
         nodes {
           state
-          databaseId
+          fullDatabaseId
           url
           body
           createdAt
@@ -99,12 +100,48 @@ pub(super) const ROOT_COMMENT_QUERY: &str = "
 query($id: ID!) {
   node(id: $id) {
     ... on PullRequestReviewThread {
-      comments(first: 1) { nodes { databaseId } }
+      comments(first: 1) { nodes { fullDatabaseId } }
     }
   }
 }";
 
+/// A comment's 64-bit REST id, as the queries here ask for it.
+const FULL_ID: &str = "fullDatabaseId";
+/// The 32-bit id it replaces, which is all that GitHub Enterprise Server
+/// before 3.16 has.
+const LEGACY_ID: &str = "databaseId";
+
+/// Which id field the server has, learned from its first answer so that a
+/// read of many pages is refused once at most.
+enum CommentIds {
+    Full,
+    Legacy,
+}
+
 impl GithubForge {
+    /// Runs `query`, which asks for [`FULL_ID`], falling back to [`LEGACY_ID`]
+    /// on a server without it. Also returns the answer's size in bytes.
+    async fn query_comments<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+        ids: &mut CommentIds,
+    ) -> Result<(T, u64)> {
+        if matches!(ids, CommentIds::Full) {
+            if let Some(answer) = self
+                .client
+                .graphql_query_unless_missing(query, FULL_ID, variables)
+                .await?
+            {
+                return Ok(answer);
+            }
+            *ids = CommentIds::Legacy;
+        }
+        self.client
+            .graphql_query_counted(&query.replace(FULL_ID, LEGACY_ID), variables)
+            .await
+    }
+
     pub(super) async fn read_threads(
         &self,
         cr: &ChangeRequestRef,
@@ -134,6 +171,7 @@ impl GithubForge {
         let mut threads = Vec::new();
         let mut truncated = false;
         let mut cursor: Option<String> = None;
+        let mut ids = CommentIds::Full;
         let mut seen_thread_cursors: HashSet<String> = HashSet::new();
         let mut read_bytes = 0u64;
         loop {
@@ -144,8 +182,7 @@ impl GithubForge {
                 "after": cursor,
             });
             let (data, size): (ThreadsData, u64) = self
-                .client
-                .graphql_query_counted(THREADS_QUERY, &variables)
+                .query_comments(THREADS_QUERY, &variables, &mut ids)
                 .await?;
             read_bytes = read_bytes.saturating_add(size);
             let pull = data
@@ -158,6 +195,7 @@ impl GithubForge {
                 if node.comments.page_info.has_next_page {
                     self.fetch_remaining_thread_comments(
                         &mut node,
+                        &mut ids,
                         &mut read_bytes,
                         &mut truncated,
                     )
@@ -197,6 +235,7 @@ impl GithubForge {
     async fn fetch_remaining_thread_comments(
         &self,
         node: &mut GqlThread,
+        ids: &mut CommentIds,
         read_bytes: &mut u64,
         truncated: &mut bool,
     ) -> Result<()> {
@@ -221,8 +260,7 @@ impl GithubForge {
                 "after": after,
             });
             let (data, size): (ThreadCommentsData, u64) = self
-                .client
-                .graphql_query_counted(THREAD_COMMENTS_QUERY, &variables)
+                .query_comments(THREAD_COMMENTS_QUERY, &variables, ids)
                 .await?;
             *read_bytes = read_bytes.saturating_add(size);
             let Some(more) = data.node.and_then(|n| n.comments) else {
@@ -332,14 +370,13 @@ impl GithubForge {
     /// The REST id of a thread's first comment, which replies are posted to.
     pub(super) async fn root_comment_id(&self, thread: &ForgeThreadId) -> Result<u64> {
         let variables = json!({ "id": thread.as_str() });
-        let data: wire::RootCommentData = self
-            .client
-            .graphql_query(ROOT_COMMENT_QUERY, &variables)
+        let (data, _): (wire::RootCommentData, u64) = self
+            .query_comments(ROOT_COMMENT_QUERY, &variables, &mut CommentIds::Full)
             .await?;
         data.node
             .and_then(|node| node.comments)
             .and_then(|comments| comments.nodes.into_iter().flatten().next())
-            .and_then(|comment| comment.database_id)
+            .and_then(|comment| comment.comment_id())
             .ok_or_else(|| self.client.status_error(StatusCode::NOT_FOUND, None, false))
     }
 
@@ -491,9 +528,10 @@ fn point(side: Option<&str>, line: u32) -> LinePoint {
 
 fn comment_from(comment: GqlComment) -> Option<ForgeComment> {
     // The comment may be one Lattice sent, with its hidden marker.
-    let (body, suggestion) = split_suggestion(&strip_markers(&comment.body.unwrap_or_default()));
+    let (body, suggestion) =
+        split_suggestion(&strip_markers(comment.body.as_deref().unwrap_or_default()));
     Some(ForgeComment {
-        id: comment.database_id?.to_string(),
+        id: comment.comment_id()?.to_string(),
         author: comment
             .author
             .map_or_else(crate::common::ghost, ForgeUser::from),

@@ -138,7 +138,6 @@ export function ReferenceInbox() {
       }
       const params = new URLSearchParams({
         noteId: reference.noteId,
-        snapshotId: reference.snapshotId,
       });
       if (reference.journalId) {
         params.set('journalSpaceId', reference.journalId);

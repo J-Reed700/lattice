@@ -7,7 +7,9 @@ import { queryClient } from './queryClient';
 
 export type StudyTab = 'study' | 'starting_point' | 'lessons' | 'sources' | 'quizzes' | 'plan' | 'portability' | 'workbench' | 'practical' | 'notebook' | 'recall' | 'canvas' | 'tutor' | 'drills';
 export type StudyScreen = 'import' | 'export-all';
-export type StudyDestination = { programId?: string; tab?: StudyTab; lessonId?: string; moduleId?: string; formId?: string; deckId?: string; flashcards?: boolean; tangentId?: string; screen?: StudyScreen;
+export type StudyRecallView = 'lesson' | 'evolution' | 'brain-dump';
+export type StudyAttemptMode = 'practice' | 'feynman';
+export type StudyDestination = { programId?: string; tab?: StudyTab; lessonId?: string; moduleId?: string; formId?: string; deckId?: string; flashcards?: boolean; tangentId?: string; screen?: StudyScreen; recallView?: StudyRecallView; attemptMode?: StudyAttemptMode;
   /** Open the lesson's claim review screen (`?review=claims`). */
   review?: 'claims' };
 // `withdrawsOn` names the result `outcome` tag that means the request did
@@ -55,6 +57,12 @@ const descriptions: Record<string, TaskDescription> = {
   attach_learning_lesson_source: model('Checking the lesson against your source', 'lessons', 'Save the source to the course', 'Check every open statement of the lesson against it'),
   generate_study_deck: { ...model('Creating your flashcard deck', 'recall', 'Read the selected documents', 'Generate cited questions and answers', 'Save your deck'), tab: undefined },
   generate_conversation_study_deck: { ...model('Creating flashcards from your conversation', 'recall', 'Read the verified claims and citations', 'Create and save a deck from those claims'), tab: undefined },
+  create_interview_study_deck: {
+    title: 'Creating your interview recall deck',
+    tab: undefined,
+    detail: 'Waiting for the app to save the interview questions and answer guides as a recall deck.',
+    involves: ['Read the interview questions and answer guides', 'Create and save a recall deck for spaced practice'],
+  },
 };
 
 // These operations already expose real progress and controls in Studio. A job
@@ -153,7 +161,8 @@ export function beginStudyActivity(domain: string, command: string, args?: Activ
   const activity: StudyActivity = {
     ...description, id: crypto.randomUUID(), command,
     destination: {
-      programId, tab: description.tab,
+      programId: domain === 'study' ? undefined : programId,
+      tab: description.tab,
       lessonId: requestLessonId,
       moduleId: requestModuleId,
       formId: requestFormId,
@@ -179,7 +188,8 @@ export function beginStudyActivity(domain: string, command: string, args?: Activ
         withdraw(activity.id);
         return;
       }
-      const deckId = domain === 'study' && command.startsWith('generate_') && result && typeof result === 'object' && 'id' in result && typeof result.id === 'string' ? result.id : undefined;
+      const createsDeck = domain === 'study' && (command.startsWith('generate_') || command === 'create_interview_study_deck');
+      const deckId = createsDeck && result && typeof result === 'object' && 'id' in result && typeof result.id === 'string' ? result.id : undefined;
       publish({ ...activity, status: error === undefined ? 'completed' : 'failed', error, finishedAt: Date.now(), destination: deckId ? { ...activity.destination, deckId } : activity.destination });
     },
   };

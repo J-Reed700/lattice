@@ -7,12 +7,15 @@ import type { LearningModuleDto, LearningProgramDto } from '@/lib/bindings';
 import { flushPendingSaves } from '@/lib/pendingSaves';
 import type { StudyDestination, StudyTab } from '@/lib/studyActivity';
 
+const isDraftTab = (next: WorkspaceTab) => next === 'lessons' || next === 'sources' || next === 'portability';
+
 /**
  * Where the learner is in a course workspace: the tab, the module and lesson,
  * and what is open inside the tabs. A move first lets the pending saves finish,
  * and does not happen if one fails.
  */
 export function useWorkspaceNavigation(program: LearningProgramDto, destination: StudyDestination | undefined) {
+  const activeProgram = program.summary.status === 'active';
   const [moduleId, setModuleId] = useState(() => program.modules.find((m) => m.lessons.some((l) => l.id === program.summary.currentLessonId))?.id ?? program.modules[0]?.id ?? '');
   const [lessonId, setLessonId] = useState(program.summary.currentLessonId ?? program.modules[0]?.lessons[0]?.id ?? '');
   const [tab, setTab] = useState<WorkspaceTab>('lessons');
@@ -26,11 +29,20 @@ export function useWorkspaceNavigation(program: LearningProgramDto, destination:
   const practiceView = usePracticeView({ kind: 'home' });
 
   const open = useCallback((next: StudyTab) => {
+    const resolved: WorkspaceTab = next === 'study' ? 'lessons' : next === 'practical' || next === 'drills' ? 'workbench' : next;
+    if (!activeProgram && !isDraftTab(resolved)) {
+      setTab('lessons');
+      return;
+    }
     if (next === 'canvas') setCanvasOpened(true);
     if (next === 'practical') practiceView.openActivity();
-    if (next === 'drills') practiceView.openDrill();
-    setTab(next === 'study' ? 'lessons' : next === 'practical' || next === 'drills' ? 'workbench' : next);
-  }, [practiceView]);
+    if (next === 'drills') practiceView.resumeDrill();
+    setTab(resolved);
+  }, [activeProgram, practiceView]);
+
+  useEffect(() => {
+    if (!activeProgram && !isDraftTab(tab)) setTab('lessons');
+  }, [activeProgram, tab]);
 
   const openedDestination = useRef<StudyDestination | undefined>(undefined);
   useEffect(() => {
@@ -43,8 +55,10 @@ export function useWorkspaceNavigation(program: LearningProgramDto, destination:
     }
     if (destination.formId) setQuizFormId(destination.formId);
     if (destination.tab === 'quizzes' && !destination.formId) setQuizModuleFocus(destination.lessonId ? null : destination.moduleId ?? null);
+    if (activeProgram && destination.recallView) setRecallView(destination.recallView);
+    if (activeProgram && destination.attemptMode) practiceView.openAttempt(destination.attemptMode);
     open(destination.tab);
-  }, [destination, program.modules, open]);
+  }, [activeProgram, destination, program.modules, open, practiceView]);
 
   /** Runs `move` once the pending saves have finished; false when it did not run. */
   const afterSaving = async (move: () => void) => {

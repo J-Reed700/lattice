@@ -306,6 +306,71 @@ async fn bounded_reader_drains_but_retains_only_the_limit() -> anyhow::Result<()
     Ok(())
 }
 
+#[test]
+fn version_format_uses_client_fallback_only_for_podman_on_linux() {
+    assert_eq!(
+        LearningContainerEngine::Docker.version_format_for(false),
+        "{{.Server.Version}}"
+    );
+    assert_eq!(
+        LearningContainerEngine::Docker.version_format_for(true),
+        "{{.Server.Version}}"
+    );
+    assert_eq!(
+        LearningContainerEngine::Podman.version_format_for(false),
+        "{{.Server.Version}}"
+    );
+    assert_eq!(
+        LearningContainerEngine::Podman.version_format_for(true),
+        "{{if .Server}}{{.Server.Version}}{{else}}{{.Client.Version}}{{end}}"
+    );
+}
+
+#[test]
+fn validate_lab_files_rejects_case_insensitive_collisions_and_wrong_case_read_only_paths() {
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let limits = LearningLabLimits::default();
+
+    // Case-colliding learner/protected filenames must be rejected on every OS.
+    let colliding = vec![
+        LearningLabFile {
+            path: "CHECKS.PY".into(),
+            content: "print('hijack')".into(),
+        },
+        LearningLabFile {
+            path: "checks.py".into(),
+            content: "print('real')".into(),
+        },
+    ];
+    assert!(validate_lab_files(&run_id, &colliding, &["checks.py".into()], &limits).is_err());
+
+    let colliding_dirs = vec![
+        LearningLabFile {
+            path: "src/Solution.py".into(),
+            content: "x = 1".into(),
+        },
+        LearningLabFile {
+            path: "SRC/solution.py".into(),
+            content: "x = 2".into(),
+        },
+    ];
+    assert!(validate_lab_files(&run_id, &colliding_dirs, &[], &limits).is_err());
+
+    // Exact-case matching is still enforced for read_only_paths membership.
+    let valid_files = vec![
+        LearningLabFile {
+            path: "solution.py".into(),
+            content: "x = 1".into(),
+        },
+        LearningLabFile {
+            path: "checks.py".into(),
+            content: "assert True".into(),
+        },
+    ];
+    assert!(validate_lab_files(&run_id, &valid_files, &["CHECKS.PY".into()], &limits).is_err());
+    assert!(validate_lab_files(&run_id, &valid_files, &["checks.py".into()], &limits).is_ok());
+}
+
 #[tokio::test]
 #[ignore = "requires an explicitly selected, already-local POSIX container image"]
 async fn opt_in_container_smoke_proves_runtime_containment_and_read_only_checks(

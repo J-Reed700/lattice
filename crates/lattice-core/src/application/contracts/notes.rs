@@ -39,7 +39,7 @@ pub struct SnapshotMessageDto {
 
 #[cfg(test)]
 mod snapshot_contract_tests {
-    use super::SnapshotMessageDto;
+    use super::{SnapshotMessageDto, WorkspaceNoteDto};
 
     #[test]
     fn preserves_citation_metadata_and_reads_older_snapshots() {
@@ -53,6 +53,29 @@ mod snapshot_contract_tests {
             serde_json::Value::String(r#"{"sources":[{"documentId":"document-1"}]}"#.into());
         let snapshot: SnapshotMessageDto = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(snapshot).unwrap(), value);
+    }
+
+    #[test]
+    fn workspace_note_always_serializes_empty_sources_and_citations() {
+        let note = WorkspaceNoteDto {
+            revision: 1,
+            id: "note-1".into(),
+            title: "Note".into(),
+            journal_id: None,
+            content: String::new(),
+            linked_document_ids: Vec::new(),
+            linked_conversation_ids: Vec::new(),
+            highlights: Vec::new(),
+            sticky_notes: Vec::new(),
+            conversation_snapshots: Vec::new(),
+            sources: Vec::new(),
+            citations: Vec::new(),
+            created_at: "2026-09-15T00:00:00Z".into(),
+            updated_at: "2026-09-15T00:00:00Z".into(),
+        };
+        let json = serde_json::to_value(&note).unwrap();
+        assert_eq!(json.get("sources"), Some(&serde_json::json!([])));
+        assert_eq!(json.get("citations"), Some(&serde_json::json!([])));
     }
 }
 
@@ -90,10 +113,10 @@ pub struct WorkspaceNoteDto {
     pub sticky_notes: Vec<StickyItemDto>,
     pub conversation_snapshots: Vec<ConversationSnapshotDto>,
     /// Source metadata backing inline citations in this note.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub sources: Vec<SourceDto>,
     /// Relation and excerpt anchors for each entry in `sources`, in order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub citations: Vec<WorkspaceNoteCitationDto>,
     pub created_at: String,
     pub updated_at: String,

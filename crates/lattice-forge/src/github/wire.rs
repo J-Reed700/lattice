@@ -378,6 +378,60 @@ pub(super) struct GqlComments {
     pub nodes: Vec<Option<GqlComment>>,
 }
 
+/// GitHub GraphQL's `BigInt` (`fullDatabaseId`) is serialized as a JSON string,
+/// while legacy `Int` (`databaseId`) is a JSON number; accept either (or `null`).
+fn bigint_field<'de, D>(deserializer: D) -> std::result::Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BigIntVisitor;
+
+    impl serde::de::Visitor<'_> for BigIntVisitor {
+        type Value = Option<u64>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a 64-bit unsigned integer, numeric string, or null")
+        }
+
+        fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> std::result::Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_i64<E>(self, value: i64) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            u64::try_from(value)
+                .map(Some)
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(value), &self))
+        }
+
+        fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            trimmed
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+        }
+    }
+
+    deserializer.deserialize_any(BigIntVisitor)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadCommentsData {
@@ -397,7 +451,9 @@ pub(super) struct GqlComment {
     /// `SUBMITTED`.
     #[serde(default)]
     pub state: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bigint_field")]
+    pub full_database_id: Option<u64>,
+    #[serde(default, deserialize_with = "bigint_field")]
     pub database_id: Option<u64>,
     #[serde(default, deserialize_with = "web_address_field")]
     pub url: Option<String>,
@@ -413,6 +469,12 @@ pub(super) struct GqlComment {
     pub commit: Option<GqlCommit>,
     #[serde(default)]
     pub original_commit: Option<GqlCommit>,
+}
+
+impl GqlComment {
+    pub(super) fn comment_id(&self) -> Option<u64> {
+        self.full_database_id.or(self.database_id)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -463,7 +525,16 @@ pub(super) struct RootComments {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RootComment {
+    #[serde(default, deserialize_with = "bigint_field")]
+    pub full_database_id: Option<u64>,
+    #[serde(default, deserialize_with = "bigint_field")]
     pub database_id: Option<u64>,
+}
+
+impl RootComment {
+    pub(super) fn comment_id(&self) -> Option<u64> {
+        self.full_database_id.or(self.database_id)
+    }
 }
 
 #[derive(Debug, Deserialize)]

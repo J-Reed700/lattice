@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { JOURNALS_QUERY_KEY, WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
 import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
 import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import type {
@@ -42,7 +43,18 @@ function useMemoryMutation<TRequest>(mutation: (request: TRequest) => Promise<{ 
 
 export function useEnsureLearningLessonNote() {
   const api = useApi();
-  return useMemoryMutation<EnsureLearningLessonNoteRequestDto>(api.ensureLearningLessonNote);
+  const client = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: async (request: EnsureLearningLessonNoteRequestDto) => unwrap(await api.ensureLearningLessonNote(request)),
+    onSuccess: async (memory) => {
+      client.setQueryData(learningMemoryKey(memory.programId), memory);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: WORKSPACE_NOTES_QUERY_KEY }),
+        client.invalidateQueries({ queryKey: JOURNALS_QUERY_KEY }),
+      ]);
+    },
+  });
 }
 export function useSaveLearningCardDraft() {
   const api = useApi();

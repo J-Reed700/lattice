@@ -87,7 +87,7 @@ describe('CommandPalette actions', () => {
     renderPalette();
     await open();
     choose(label);
-    expect(location()).toBe('/ingest');
+    expect(location()).toBe(`/ingest?tab=${tab}`);
     expect(localStorage.getItem('ingestHub.lastTab')).toBe(tab);
   });
 
@@ -96,7 +96,7 @@ describe('CommandPalette actions', () => {
     renderPalette();
     await open();
     choose('Import');
-    expect(location()).toBe('/ingest');
+    expect(location()).toBe('/ingest?tab=files');
   });
 
   it('adds each chosen file and reports how many failed', async () => {

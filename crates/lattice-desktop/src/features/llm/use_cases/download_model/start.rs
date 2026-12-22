@@ -143,7 +143,7 @@ impl DownloadModelUseCase {
                     model_name: Some(meta.name.clone()),
                     model_id: Some(model_id.to_string()),
                     model_file_name: Some(file.filename.clone()),
-                    expected_bytes: None,
+                    expected_bytes: file.expected_size,
                 }],
             });
         }

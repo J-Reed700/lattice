@@ -104,3 +104,72 @@ async fn the_reference_answers_an_input_without_an_expectation() {
     assert_eq!(result.status, CaseStatus::Ran);
     assert_eq!(result.actual.as_deref(), Some("30"));
 }
+
+#[tokio::test]
+async fn a_timed_out_literal_check_reports_timeout_instead_of_json_parse_error() {
+    use crate::drills::runner::RunOutcome;
+    use async_trait::async_trait;
+    use lattice_core::domain::learning::drills::DrillFile;
+
+    struct TimedOutRunner;
+
+    #[async_trait]
+    impl CodeRunner for TimedOutRunner {
+        fn name(&self) -> &str {
+            "timed-out"
+        }
+        fn entrypoint(&self) -> &str {
+            "checks.py"
+        }
+        fn contract(&self) -> &str {
+            "timed-out"
+        }
+        fn running(&self, _path: &str) -> String {
+            String::new()
+        }
+        async fn run(
+            &self,
+            _files: &[DrillFile],
+            _test: &str,
+            _cancel: CancellationToken,
+        ) -> Result<RunOutcome> {
+            Ok(RunOutcome::TimedOut {
+                output: String::new(),
+            })
+        }
+        async fn run_capturing(
+            &self,
+            _files: &[LearningLabFile],
+            _read_only_paths: &[String],
+            _cancel: CancellationToken,
+        ) -> Result<(RunOutcome, String)> {
+            Ok((
+                RunOutcome::TimedOut {
+                    output: String::new(),
+                },
+                String::new(),
+            ))
+        }
+    }
+
+    let err = check_example(
+        &TimedOutRunner,
+        &PythonHarness::new(),
+        &sample_problem(),
+        &strings(&["1", "2"]),
+        "3",
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    match err {
+        AppError::InvalidState(message) => {
+            assert!(
+                message.contains("time limit"),
+                "expected timeout reason from says_nothing(), got: {message}"
+            );
+            assert!(!message.contains("did not answer"), "{message}");
+        }
+        other => panic!("expected InvalidState timeout error, got {other:?}"),
+    }
+}

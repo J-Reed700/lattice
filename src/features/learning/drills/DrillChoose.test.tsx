@@ -1,9 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@/tests/interactionDom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CourseDrillsDto, DrillLessonDto } from '@/lib/bindings';
+import { learningPracticeProfileKey } from '@/features/learning/api/learningQueryKeys';
+import type { CourseDrillsDto, DrillLessonDto, LearningPracticeProfileDto } from '@/lib/bindings';
 
 import { DrillChoose } from './DrillChoose';
 import { DEFAULT_OPTIONS, type DrillOptions } from './drillOptions';
@@ -14,6 +16,21 @@ const api = vi.hoisted(() => ({
   practiceLanguage: vi.fn(),
 }));
 vi.mock('@/features/learning/drills/api', () => ({ drillsApi: api }));
+
+const profileApi = vi.hoisted(() => ({
+  getProfile: vi.fn(),
+}));
+vi.mock('@/features/learning/practice/home/practiceHomeApi', () => ({ practiceHomeApi: profileApi }));
+
+const profile = (language: string | null): LearningPracticeProfileDto => ({
+  programId: 'course-1',
+  details: '',
+  language,
+  interviewAt: null,
+  company: null,
+  role: null,
+  revision: 0,
+});
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: () => Promise.resolve(() => undefined),
@@ -45,24 +62,29 @@ function view(patch: Partial<CourseDrillsDto> = {}): CourseDrillsDto {
 }
 
 function show(options: Partial<DrillOptions> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onChange = vi.fn();
   const onStart = vi.fn();
   render(
-    <DrillChoose
-      programId="course-1"
-      options={{ ...DEFAULT_OPTIONS, ...options }}
-      onChange={onChange}
-      onStart={onStart}
-      onOpenAttempt={vi.fn()}
-    />,
+    <QueryClientProvider client={client}>
+      <DrillChoose
+        programId="course-1"
+        options={{ ...DEFAULT_OPTIONS, ...options }}
+        onChange={onChange}
+        onStart={onStart}
+        onOpenAttempt={vi.fn()}
+      />
+    </QueryClientProvider>,
   );
-  return { onChange, onStart, user: userEvent.setup() };
+  return { client, onChange, onStart, user: userEvent.setup() };
 }
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
+  profileApi.getProfile.mockReset();
   api.codeReviewLanguages.mockResolvedValue(['python', 'csharp', 'sql']);
   api.practiceLanguage.mockResolvedValue(null);
+  profileApi.getProfile.mockResolvedValue(profile(null));
   api.courseDrills.mockImplementation((_programId: string, language: string | null) =>
     Promise.resolve(view({ language: language ?? 'python' })),
   );
@@ -116,17 +138,17 @@ describe('DrillChoose computed choices', () => {
 
 describe('DrillChoose language default from the practice profile', () => {
   it('asks the profile and then lists the course’s drills in its language', async () => {
-    api.practiceLanguage.mockResolvedValue('csharp');
+    profileApi.getProfile.mockResolvedValue(profile('csharp'));
     show();
 
     expect(await screen.findByRole('combobox', { name: 'Language' })).toBeInTheDocument();
     await waitFor(() => expect(api.courseDrills).toHaveBeenCalledWith('course-1', 'csharp'));
-    expect(api.practiceLanguage).toHaveBeenCalledWith('course-1');
+    expect(profileApi.getProfile).toHaveBeenCalledWith('course-1');
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('C#'));
   });
 
   it('starts in the profile’s language when none was picked', async () => {
-    api.practiceLanguage.mockResolvedValue('sql');
+    profileApi.getProfile.mockResolvedValue(profile('sql'));
     const { onStart, user } = show();
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start drill' })).toBeEnabled());
@@ -135,7 +157,7 @@ describe('DrillChoose language default from the practice profile', () => {
   });
 
   it('prefers the language the learner picked to the profile’s', async () => {
-    api.practiceLanguage.mockResolvedValue('csharp');
+    profileApi.getProfile.mockResolvedValue(profile('csharp'));
     show({ language: 'sql' });
 
     await waitFor(() => expect(api.courseDrills).toHaveBeenCalledWith('course-1', 'sql'));
@@ -143,7 +165,7 @@ describe('DrillChoose language default from the practice profile', () => {
   });
 
   it('falls back to the course’s own language when the profile names none', async () => {
-    api.practiceLanguage.mockResolvedValue(null);
+    profileApi.getProfile.mockResolvedValue(profile(null));
     show();
 
     await waitFor(() => expect(api.courseDrills).toHaveBeenCalledWith('course-1', null));
@@ -151,7 +173,7 @@ describe('DrillChoose language default from the practice profile', () => {
   });
 
   it('falls back when the profile cannot be read', async () => {
-    api.practiceLanguage.mockRejectedValue(new Error('no profile'));
+    profileApi.getProfile.mockRejectedValue(new Error('no profile'));
     show();
 
     await waitFor(() => expect(api.courseDrills).toHaveBeenCalledWith('course-1', null));
@@ -159,11 +181,23 @@ describe('DrillChoose language default from the practice profile', () => {
   });
 
   it('falls back when the profile names a language drills are not written in', async () => {
-    api.practiceLanguage.mockResolvedValue('klingon');
+    profileApi.getProfile.mockResolvedValue(profile('klingon'));
     show();
 
     await waitFor(() => expect(api.courseDrills).toHaveBeenCalledWith('course-1', null));
     expect(api.courseDrills).not.toHaveBeenCalledWith('course-1', 'klingon');
+  });
+
+  it('reacts when the practice profile cache updates without remounting', async () => {
+    profileApi.getProfile.mockResolvedValue(profile(null));
+    const { client } = show();
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('Python'));
+    act(() => {
+      client.setQueryData(learningPracticeProfileKey('course-1'), profile('sql'));
+    });
+    await waitFor(() => expect(api.courseDrills).toHaveBeenLastCalledWith('course-1', 'sql'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('SQL'));
   });
 });
 

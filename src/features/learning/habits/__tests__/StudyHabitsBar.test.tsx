@@ -188,16 +188,10 @@ describe('StudyHabitsBar and its focus timer', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows the single-tasking reminder only while the focus guard is on', async () => {
-    const user = await openTimer();
-    const reminder = /Single-tasking active: one tab, no notifications/;
-    expect(screen.queryByText(reminder)).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Focus guard' }));
-    expect(screen.getByText(reminder)).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Focus guard' }));
-    expect(screen.queryByText(reminder)).not.toBeInTheDocument();
+  it('does not render a non-functional focus guard toggle in the timer popover', async () => {
+    await openTimer();
+    expect(screen.queryByRole('button', { name: 'Focus guard' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Single-tasking active/)).not.toBeInTheDocument();
   });
 });
 
@@ -265,6 +259,34 @@ describe('RetentionFrameworksModal and Core Retention Strategies', () => {
       expect(handleOpenChange).toHaveBeenCalledWith(false);
       unmount();
     }
+  });
+
+  it('disables course-scoped actions when no active course exists while keeping interleaving enabled', async () => {
+    const user = userEvent.setup();
+    const handleSelect = vi.fn();
+    const handleOpenChange = vi.fn();
+    render(
+      <RetentionFrameworksModal
+        open
+        onOpenChange={handleOpenChange}
+        onSelectFramework={handleSelect}
+        hasActiveCourse={false}
+      />,
+    );
+
+    for (const framework of RETENTION_FRAMEWORKS) {
+      const button = screen.getByRole('button', { name: framework.actionLabel });
+      if (framework.id === 'interleaving') {
+        expect(button).toBeEnabled();
+      } else {
+        expect(button).toBeDisabled();
+      }
+    }
+    expect(screen.getAllByText('Start a course to open this tool.')).toHaveLength(5);
+
+    await user.click(screen.getByRole('button', { name: 'Open mixed review' }));
+    expect(handleSelect).toHaveBeenCalledWith('interleaving');
+    expect(handleOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

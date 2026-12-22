@@ -109,6 +109,13 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
     let conflict_id = stale.conflicts[0].id;
 
     let pulled = repo.pull_changes(9, reader, 0, 100).await.unwrap();
+    assert_eq!(
+        pulled.changes.len(),
+        1,
+        "conflicting rejected ops must not be returned as committed changes"
+    );
+    assert_eq!(pulled.changes[0].path, "herons.md");
+    assert_eq!(pulled.changes[0].applied_version, Some(1));
     assert_eq!(pulled.conflicts.len(), 1);
     assert!(matches!(
         pulled.conflicts[0].status,

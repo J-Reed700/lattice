@@ -204,6 +204,8 @@ export function PlanPanel({ programId, onStartingPoint }: { programId: string; o
   const protectedLessonIds = useMemo(() => new Set(plan?.protectedLessonIds), [plan?.protectedLessonIds]);
   const allLessons = useMemo(() => current?.modules.flatMap((module) => module.lessons.map((lesson) => ({ module, lesson }))) ?? [], [current]);
   const draftActions = (next: LearningCurriculumOperation[]) => setOperations(next);
+  // A preview replaces the draft with the accepted revision plus these
+  // operations, so they stay queued until the draft is accepted or discarded.
   const previewRequest = () => preview.mutate({ operationId: newId(), programId, expectedRevision, reason, operations });
   const queueLessonOperation = (kind: 'skip_lesson' | 'challenge_prerequisite', id: string) => draftActions([...operations, { kind, lesson_id: id }]);
   const openEdit = (kind: 'replace' | 'move', id: string) => {
@@ -227,8 +229,20 @@ export function PlanPanel({ programId, onStartingPoint }: { programId: string; o
     }
     closeEditor();
   };
-  const onAccept = () => { if (!draft) return; accept.mutate({ operationId: newId(), programId, revisionId: draft.id, expectedRevision }); };
-  const onDiscard = () => { if (!draft) return; discard.mutate({ operationId: newId(), programId, revisionId: draft.id, expectedRevision }); };
+  const onAccept = () => {
+    if (!draft) return;
+    accept.mutate(
+      { operationId: newId(), programId, revisionId: draft.id, expectedRevision },
+      { onSuccess: () => setOperations([]) },
+    );
+  };
+  const onDiscard = () => {
+    if (!draft) return;
+    discard.mutate(
+      { operationId: newId(), programId, revisionId: draft.id, expectedRevision },
+      { onSuccess: () => setOperations([]) },
+    );
+  };
 
   if (planQuery.isLoading) return <div role="status" className="rounded-xl border border-border-subtle bg-surface p-8 text-sm text-text-muted">Loading curriculum plan…</div>;
   if (planQuery.isError || !plan) return <section className="rounded-xl border border-danger/25 bg-surface p-6"><h3 className="font-sans text-lg font-semibold tracking-tight text-text-primary">Plan unavailable</h3><p role="alert" className="mt-2 text-sm text-text-secondary">{message(planQuery.error)}</p><Button type="button" variant="outline" size="sm" onClick={() => void planQuery.refetch()} className="mt-4">Retry</Button></section>;

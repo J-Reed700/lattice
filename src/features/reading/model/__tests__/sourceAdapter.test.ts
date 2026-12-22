@@ -25,6 +25,14 @@ import type { DocumentMetadata, SearchResult } from '@/types';
 import type { SourceWithMetadata } from '@/types/conversation';
 
 describe('sourceAdapter canonical mappings', () => {
+  it('never takes an ID made up for the reader for a vault document', () => {
+    for (const id of ['web:https://example.com/a', 'course:version-1', 'source:passage-1']) {
+      expect(fromRecentDocument({ id, documentId: id, documentName: 'Saved', documentPath: '/a.md' } as RecentDocument).source.vaultDocumentId).toBeNull();
+      expect(fromSearchResult({ id: 'chunk-1', documentId: id, title: 'Saved', content: 'text' } as SearchResult).source.vaultDocumentId).toBeNull();
+      expect(fromStudySource({ citationId: 1, documentId: id, fileName: 'Saved', excerpt: 'text' } as StudySourceDto).source.vaultDocumentId).toBeNull();
+    }
+  });
+
   describe('fromFilePath', () => {
     it('maps local document path', () => {
       const target = fromFilePath('/path/to/research.pdf');

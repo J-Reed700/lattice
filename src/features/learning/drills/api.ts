@@ -1,16 +1,13 @@
 import type * as Wire from '@/lib/bindings';
 import { studyActivityCall } from '@/lib/studyActivity';
 import type { CommandArgList, CommandName } from '@/shared/ipc/transport';
+import { unwrapApiResult } from '@/types/api/result';
 
 async function invokeCommand<C extends CommandName>(
   command: C,
   ...args: CommandArgList<C>
 ): Promise<Wire.CommandResults[C]> {
-  const result = await studyActivityCall('learning', command, ...args);
-  if (!result.ok) {
-    throw new Error(result.error);
-  }
-  return result.data;
+  return unwrapApiResult(await studyActivityCall('learning', command, ...args));
 }
 
 /** The review drills' commands. Each throws the backend's message when it fails. */

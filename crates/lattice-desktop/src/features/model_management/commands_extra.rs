@@ -93,8 +93,8 @@ pub struct DownloadedModelResponse {
     /// The catalog's vision projector for this model, when it has one.
     #[serde(default)]
     pub vision: Option<DownloadedVisionDto>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[specta(optional)]
     pub metadata: Option<serde_json::Value>,
 }
 

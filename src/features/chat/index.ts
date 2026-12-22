@@ -38,6 +38,7 @@ export type { BoundChatColumnProps, BoundChatThreads } from '@/features/chat/com
 export { useBoundThread } from '@/features/chat/hooks/useBoundThread';
 export type { BoundThreads, UseBoundThreadOptions } from '@/features/chat/hooks/useBoundThread';
 export { useRenameConversation } from '@/features/chat/hooks/useRenameConversation';
+export { useRequestedTangentHost } from '@/features/chat/hooks/useRequestedTangentHost';
 export {
   isReviewHostingRoot,
   revealInReview,

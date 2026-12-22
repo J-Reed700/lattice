@@ -5,6 +5,7 @@ use crate::interfaces::di::Container;
 use lattice_core::domain::entities::Document;
 use lattice_core::domain::ports::article_archive::ArticleArchive;
 use lattice_core::shared::error::{AppError, Result, ResultExt};
+use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::persistence::Page;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -124,8 +125,10 @@ pub async fn get_document_impl(
 pub async fn get_document(
     container: State<'_, Container>,
     document_id: String,
-) -> Result<DocumentMetadataDto> {
-    get_document_impl(&container, document_id).await
+) -> std::result::Result<DocumentMetadataDto, ApiError> {
+    get_document_impl(&container, document_id)
+        .await
+        .map_err(ApiError::from)
 }
 
 #[cfg(test)]

@@ -34,7 +34,6 @@ interface TimerState {
   /** Seconds of focus since the learner last took a break. */
   studiedSeconds: number;
   breakSuggestionDismissed: boolean;
-  focusGuard: boolean;
 }
 
 interface TimerActions {
@@ -44,7 +43,6 @@ interface TimerActions {
   reset: () => void;
   takeBreak: () => void;
   dismissBreakSuggestion: () => void;
-  toggleFocusGuard: () => void;
 }
 
 const initialState: TimerState = {
@@ -53,7 +51,6 @@ const initialState: TimerState = {
   endsAt: null,
   studiedSeconds: 0,
   breakSuggestionDismissed: false,
-  focusGuard: false,
 };
 
 /** The state once the clock has run to `now`: seconds left, seconds studied, and whether the timer ran out. */
@@ -114,7 +111,6 @@ export const useFocusTimer = create<TimerState & TimerActions>((set) => ({
       breakSuggestionDismissed: false,
     }),
   dismissBreakSuggestion: () => set({ breakSuggestionDismissed: true }),
-  toggleFocusGuard: () => set((state) => ({ focusGuard: !state.focusGuard })),
 }));
 
 // The clock ticks only while the timer runs.

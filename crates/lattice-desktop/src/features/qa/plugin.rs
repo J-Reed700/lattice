@@ -20,9 +20,5 @@ pub async fn check_llm_health(
 ) -> Result<super::dto::LLMHealthStatusDto, ApiError> {
     commands::check_llm_health(container)
         .await
-        .map_err(|e| ApiError {
-            code: lattice_core::shared::ipc::ErrorCode::InternalError,
-            message: e.to_string(),
-            details: None,
-        })
+        .map_err(ApiError::from)
 }

@@ -50,7 +50,7 @@ export function useNewSpaceForm(editor: ReturnType<typeof useSpaceEditor>) {
       });
       setSelectedSpace(null);
       await loadConversations({ spaceId: null });
-      navigate(`/journals?journalSpaceId=${encodeURIComponent(result.id)}&panel=entries`);
+      navigate(`/journals?journalSpaceId=${encodeURIComponent(result.id)}`);
       reset();
       toast.success('Journal created', { message: name });
     } catch (error) {

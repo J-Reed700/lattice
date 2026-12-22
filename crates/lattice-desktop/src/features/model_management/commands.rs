@@ -27,6 +27,7 @@ use lattice_core::domain::{
     ModelCatalogService, ModelCategory, ModelSource, SearchFilters, SystemCapabilities,
 };
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::path_safety::{repo_id_parts, single_file_name};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -70,7 +71,7 @@ impl SystemCapabilitiesResponse {
 #[specta::specta]
 pub async fn detect_system_capabilities(
     container: State<'_, Container>,
-) -> Result<SystemCapabilitiesResponse> {
+) -> std::result::Result<SystemCapabilitiesResponse, ApiError> {
     let system_info_port = container.system_info();
 
     let system_info = system_info_port.get_system_info().await?;
@@ -97,7 +98,7 @@ pub async fn detect_system_capabilities(
 pub async fn get_compatible_models(
     container: State<'_, Container>,
     category: String,
-) -> Result<Vec<ModelRecommendationDto>> {
+) -> std::result::Result<Vec<ModelRecommendationDto>, ApiError> {
     let category = parse_model_category(&category)?;
 
     let listing = if category == ModelCategory::Embedding {
@@ -125,7 +126,7 @@ pub async fn get_compatible_models(
 #[specta::specta]
 pub async fn recommend_chat_models(
     container: State<'_, Container>,
-) -> Result<Vec<RecommendationDto>> {
+) -> std::result::Result<Vec<RecommendationDto>, ApiError> {
     let settings = container.get_settings_use_case().execute().await?;
     let probe = container.machine_profile_probe();
     Ok(super::recommend::recommend_chat_models(
@@ -141,7 +142,7 @@ pub async fn recommend_chat_models(
 #[specta::specta]
 pub async fn get_all_recommended_models(
     container: State<'_, Container>,
-) -> Result<Vec<ModelRecommendationDto>> {
+) -> std::result::Result<Vec<ModelRecommendationDto>, ApiError> {
     let models = catalog_listing(
         vec![
             fetch_hf_models(container.inner(), "gguf", 200).await?,
@@ -166,7 +167,7 @@ pub async fn get_all_recommended_models(
 pub async fn read_model_fits(
     container: State<'_, Container>,
     files: Vec<ModelFileRefDto>,
-) -> Result<Vec<Option<FitVerdictDto>>> {
+) -> std::result::Result<Vec<Option<FitVerdictDto>>, ApiError> {
     use futures::stream::{self, StreamExt};
 
     let profile = container.machine_profile_probe().profile().await;
@@ -579,7 +580,7 @@ fn default_limit() -> usize {
 pub async fn search_model_catalog(
     container: State<'_, Container>,
     request: SearchModelCatalogRequest,
-) -> Result<Vec<ModelSearchResultDto>> {
+) -> std::result::Result<Vec<ModelSearchResultDto>, ApiError> {
     let category = if let Some(cat_str) = request.category {
         Some(parse_model_category(&cat_str)?)
     } else {
@@ -655,11 +656,12 @@ pub async fn search_model_catalog(
 pub async fn get_model_variants(
     container: State<'_, Container>,
     repo_id: String,
-) -> Result<Vec<crate::interfaces::dto::ModelMetadataDto>> {
+) -> std::result::Result<Vec<crate::interfaces::dto::ModelMetadataDto>, ApiError> {
     if !is_plain_repo(&repo_id) {
         return Err(AppError::InvalidInput(
             "Expected a Hugging Face repository such as publisher/model".into(),
-        ));
+        )
+        .into());
     }
     let context = FitContext::new(container.inner()).await?;
     let mut variants = Vec::new();
@@ -688,7 +690,9 @@ pub async fn get_model_variants(
 /// Clears the catalog cache to force fresh API calls on next search.
 #[tauri::command]
 #[specta::specta]
-pub async fn refresh_model_catalog(container: State<'_, Container>) -> Result<()> {
+pub async fn refresh_model_catalog(
+    container: State<'_, Container>,
+) -> std::result::Result<(), ApiError> {
     let model_catalog_cache = container.model_catalog_cache();
     let deleted = model_catalog_cache.clear_all().await?;
     tracing::info!(
@@ -703,7 +707,9 @@ pub async fn refresh_model_catalog(container: State<'_, Container>) -> Result<()
 /// Removes all cached catalog entries, forcing fresh API calls.
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_model_catalog_cache(container: State<'_, Container>) -> Result<u64> {
+pub async fn clear_model_catalog_cache(
+    container: State<'_, Container>,
+) -> std::result::Result<u64, ApiError> {
     let model_catalog_cache = container.model_catalog_cache();
     let deleted = model_catalog_cache.clear_all().await?;
     tracing::info!(
@@ -718,7 +724,9 @@ pub async fn clear_model_catalog_cache(container: State<'_, Container>) -> Resul
 /// Returns metrics about cache usage and effectiveness.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_model_catalog_stats(container: State<'_, Container>) -> Result<ModelCatalogStats> {
+pub async fn get_model_catalog_stats(
+    container: State<'_, Container>,
+) -> std::result::Result<ModelCatalogStats, ApiError> {
     let model_catalog_cache = container.model_catalog_cache();
     let stats = model_catalog_cache.get_stats().await?;
     tracing::info!(

@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { deferred } from '@/tests/deferred';
 
@@ -176,13 +178,37 @@ describe('ModelsTab (Catalog) and folders', () => {
       );
     });
 
-    it('does not save folders before settings load', async () => {
+    it('does not save folders or toast success before settings load', async () => {
       h.llm.llmSettings = null;
       vi.mocked(open).mockResolvedValueOnce('/Volumes/New/models');
       render(<ModelsTab />);
       fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
-      await waitFor(() => expect(h.toast.success).not.toHaveBeenCalled());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add folder' })).toBeEnabled());
       expect(h.llm.saveLlmUpdates).not.toHaveBeenCalled();
+      expect(h.toast.success).not.toHaveBeenCalled();
+    });
+
+    it('does not toast success when saveLlmUpdates rejects and invalidates downloaded models on success', async () => {
+      const client = new QueryClient();
+      const invalidate = vi.spyOn(client, 'invalidateQueries');
+      h.llm.saveLlmUpdates.mockResolvedValueOnce(false);
+      vi.mocked(open).mockResolvedValueOnce('/Volumes/Bad/models');
+      render(
+        <QueryClientProvider client={client}>
+          <ModelsTab />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+      await waitFor(() => expect(h.llm.saveLlmUpdates).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add folder' })).toBeEnabled());
+      expect(h.toast.success).not.toHaveBeenCalled();
+      expect(invalidate).not.toHaveBeenCalled();
+
+      h.llm.saveLlmUpdates.mockResolvedValueOnce(true);
+      vi.mocked(open).mockResolvedValueOnce('/Volumes/Good/models');
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+      await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('External model folder added'));
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: DOWNLOADED_MODELS_QUERY_KEY });
     });
   });
 });

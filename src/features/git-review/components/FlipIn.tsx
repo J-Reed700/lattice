@@ -18,6 +18,27 @@ export interface FlipInProps {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
+ * Turns an Explorer-root-relative path into a repository-root-relative path
+ * when Explorer was opened on a subdirectory of the repository.
+ */
+export function repoRelativePath(canonicalRoot: string, explorerRoot: string, path: string): string {
+  const normCanonical = canonicalRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normExplorer = explorerRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  const cleanPath = path.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normCanonical || !normExplorer || normExplorer === normCanonical) {
+    return cleanPath;
+  }
+  const canonicalPrefix = `${normCanonical}/`;
+  const windowsCaseInsensitive = /^[a-zA-Z]:\//.test(normCanonical);
+  const matches = windowsCaseInsensitive
+    ? normExplorer.toLowerCase().startsWith(canonicalPrefix.toLowerCase())
+    : normExplorer.startsWith(canonicalPrefix);
+  if (!matches) return cleanPath;
+  const subdir = normExplorer.slice(canonicalPrefix.length);
+  return subdir ? `${subdir}/${cleanPath}` : cleanPath;
+}
+
+/**
  * The other half of Explorer's switch to the Reviewer (design §12.12): the
  * repository's changes, with the file Explorer was showing in focus. It opens
  * the repository's review of its uncommitted changes if it has one, and makes
@@ -42,16 +63,17 @@ export function FlipIn({ root, path, line }: FlipInProps) {
     }
     if (canonical === null || reviews.data === undefined) return;
     started.current = true;
+    const targetPath = repoRelativePath(canonical, root, path);
     const open = reviews.data.find((review) => review.state === 'open' && review.comparison.mode === 'uncommitted');
     if (open) {
-      navigate(reviewAtPath(open.id, path, line), { replace: true });
+      navigate(reviewAtPath(open.id, targetPath, line), { replace: true });
       return;
     }
     void (async () => {
       try {
         const review = await create({ root: canonical, comparison: { mode: 'uncommitted', untracked: true } });
         if (review.filesChanged > 0) {
-          navigate(reviewAtPath(review.id, path, line), { replace: true });
+          navigate(reviewAtPath(review.id, targetPath, line), { replace: true });
           return;
         }
         // Nothing to look at: no empty review is kept for it.

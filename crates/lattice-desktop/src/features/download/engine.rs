@@ -22,10 +22,17 @@ const MIN_VALID_MODEL_SIZE: u64 = 10 * 1024; // 10 KB
 /// server that accepts a HEAD and never answers must not hold a start call.
 const SIZE_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Redirects followed before giving up. A host answers with one or two, so a
+/// chain this long is a loop; `reqwest` ends its own at the same count.
+const MAX_REDIRECTS: usize = 10;
+
 /// HTTP status codes that are typically transient and safe to retry.
 const RETRYABLE_HTTP_STATUSES: [u16; 8] = [408, 409, 425, 429, 500, 502, 503, 504];
 
-fn resolve_redirect_location(request_url: &str, location: &str) -> Result<String, DownloadError> {
+pub(super) fn resolve_redirect_location(
+    request_url: &str,
+    location: &str,
+) -> Result<String, DownloadError> {
     let base =
         Url::parse(request_url).map_err(|error| DownloadError::InvalidUrl(error.to_string()))?;
     base.join(location)
@@ -33,31 +40,83 @@ fn resolve_redirect_location(request_url: &str, location: &str) -> Result<String
         .map_err(|error| DownloadError::InvalidResponse(format!("Invalid redirect URL: {error}")))
 }
 
-fn is_trusted_model_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host == "huggingface.co"
-        || host.ends_with(".huggingface.co")
-        || host == "hf.co"
-        || host.ends_with(".hf.co")
+fn has_query_auth(url: &Url) -> bool {
+    url.query_pairs().any(|(key, _)| {
+        let key = key.to_ascii_lowercase();
+        key.starts_with("x-amz-")
+            || key.starts_with("x-goog-")
+            || matches!(
+                key.as_str(),
+                "signature" | "sig" | "token" | "access_token" | "auth" | "expires"
+            )
+    })
 }
 
-fn may_forward_authorization(source: &str, target: &str) -> bool {
-    let (Ok(source), Ok(target)) = (Url::parse(source), Url::parse(target)) else {
+fn is_exact_hf_hub_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "huggingface.co" || host == "hf.co"
+}
+
+pub(super) fn may_forward_authorization(source: &str, target: &str) -> bool {
+    let (Ok(source_url), Ok(target_url)) = (Url::parse(source), Url::parse(target)) else {
         return false;
     };
-    if source.origin() == target.origin() {
+    if source_url != target_url && has_query_auth(&target_url) {
+        return false;
+    }
+    if source_url.origin() == target_url.origin() {
         return true;
     }
-    if source.scheme() != "https" || target.scheme() != "https" {
+    if source_url.scheme() != "https" || target_url.scheme() != "https" {
         return false;
     }
 
-    match (source.host_str(), target.host_str()) {
+    match (source_url.host_str(), target_url.host_str()) {
         (Some(source_host), Some(target_host)) => {
-            is_trusted_model_host(source_host) && is_trusted_model_host(target_host)
+            is_exact_hf_hub_host(source_host)
+                && is_exact_hf_hub_host(target_host)
+                && source_url.port_or_known_default() == target_url.port_or_known_default()
         }
         _ => false,
     }
+}
+
+/// Parses an RFC 9110 §14.4 `Content-Range: bytes <start>-<end>/<total|*>` header.
+pub(super) fn parse_content_range(headers: &header::HeaderMap) -> Option<(u64, u64, Option<u64>)> {
+    let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?.trim();
+    let (unit, rest) = value.split_once(char::is_whitespace)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (span, total_str) = rest.trim_start().split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    if start > end {
+        return None;
+    }
+    let total_str = total_str.trim();
+    let total = if total_str == "*" {
+        None
+    } else {
+        let total = total_str.parse::<u64>().ok()?;
+        if end >= total {
+            return None;
+        }
+        Some(total)
+    };
+    Some((start, end, total))
+}
+
+/// The file's size from the `Content-Range: bytes */<total>` header a 416 answer
+/// carries (RFC 9110 §15.5.17).
+fn parse_unsatisfied_range_total(headers: &header::HeaderMap) -> Option<u64> {
+    let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?.trim();
+    let (unit, rest) = value.split_once(char::is_whitespace)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    rest.trim().strip_prefix("*/")?.trim().parse().ok()
 }
 
 pub type ProgressCallback = Arc<dyn Fn(u64, f64) + Send + Sync>;
@@ -99,6 +158,7 @@ pub struct DownloadResult {
 
 pub struct HttpDownloadEngine {
     client: Client,
+    no_redirect_client: Client,
     chunk_size: usize,
     progress_interval: Duration,
 }
@@ -115,8 +175,21 @@ impl HttpDownloadEngine {
             DownloadError::NetworkError(format!("Failed to create HTTP client: {}", WithCauses(&e)))
         })?;
 
+        let no_redirect_client = reqwest_client_builder()
+            .connect_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| {
+                DownloadError::NetworkError(format!(
+                    "Failed to create HTTP client: {}",
+                    WithCauses(&e)
+                ))
+            })?;
+
         Ok(Self {
             client,
+            no_redirect_client,
             chunk_size: 8192, // 8KB chunks
             // Avoid high-frequency DB/event churn during very large downloads.
             progress_interval: Duration::from_millis(500),
@@ -185,10 +258,28 @@ impl HttpDownloadEngine {
         }
     }
 
-    fn resolved_resume_offset(resume_from: Option<u64>, status: StatusCode) -> u64 {
-        match resume_from {
-            Some(offset) if status == StatusCode::PARTIAL_CONTENT => offset,
-            _ => 0,
+    fn resolved_resume_offset(
+        resume_from: Option<u64>,
+        status: StatusCode,
+        content_range_start: Option<u64>,
+    ) -> Result<u64, DownloadError> {
+        match (resume_from, status) {
+            (Some(offset), StatusCode::PARTIAL_CONTENT) => match content_range_start {
+                Some(start) if start == offset => Ok(offset),
+                Some(start) => Err(DownloadError::InvalidResponse(format!(
+                    "Server returned Content-Range starting at byte {start}, expected {offset}"
+                ))),
+                None => Err(DownloadError::InvalidResponse(format!(
+                    "Server returned 206 Partial Content without a valid Content-Range header (expected byte {offset})"
+                ))),
+            },
+            (None, StatusCode::PARTIAL_CONTENT) => match content_range_start {
+                Some(0) | None => Ok(0),
+                Some(start) => Err(DownloadError::InvalidResponse(format!(
+                    "Server returned unexpected 206 Partial Content starting at byte {start}"
+                ))),
+            },
+            _ => Ok(0),
         }
     }
 }
@@ -221,8 +312,10 @@ fn is_content_length_valid(content_length: Option<u64>) -> bool {
 #[async_trait]
 impl DownloadEngine for HttpDownloadEngine {
     async fn download(&self, options: DownloadOptions) -> Result<DownloadResult, DownloadError> {
+        let mut resume_from = options.resume_from;
+
         // Every byte is already on disk: hash it, with no request at all.
-        if let (Some(total), Some(offset)) = (options.known_total, options.resume_from) {
+        if let (Some(total), Some(offset)) = (options.known_total, resume_from) {
             if total > 0 && offset == total {
                 return self
                     .complete_from_local_file(
@@ -233,23 +326,43 @@ impl DownloadEngine for HttpDownloadEngine {
                     )
                     .await;
             }
+            if total > 0 && offset > total {
+                warn!(
+                    url = %options.url,
+                    offset = offset,
+                    total = total,
+                    "Partial file exceeds expected size; restarting download from byte 0"
+                );
+                let _ = tokio::fs::remove_file(&options.destination).await;
+                resume_from = None;
+            }
         }
 
         let (head_total_bytes, final_url) = self
             .get_file_size(&options.url, options.auth_token.as_deref())
             .await?;
         let expected_total_bytes = options.known_total.or(head_total_bytes);
-        let auth_token = options.auth_token.as_ref().filter(|_| {
-            let allowed = may_forward_authorization(&options.url, &final_url);
-            if !allowed {
+
+        if let (Some(total), Some(offset)) = (expected_total_bytes, resume_from) {
+            if total > 0 && offset > total {
                 warn!(
-                    source_url = %options.url,
-                    target_url = %final_url,
-                    "Refusing to forward download authorization to an untrusted redirect target"
+                    url = %options.url,
+                    offset = offset,
+                    total = total,
+                    "Partial file exceeds remote size; restarting download from byte 0"
                 );
+                let _ = tokio::fs::remove_file(&options.destination).await;
+                resume_from = None;
             }
-            allowed
-        });
+        }
+
+        if options.auth_token.is_some() && !may_forward_authorization(&options.url, &final_url) {
+            warn!(
+                source_url = %options.url,
+                target_url = %final_url,
+                "Refusing to forward download authorization to a redirect target"
+            );
+        }
 
         debug!(
             original_url = %options.url,
@@ -259,18 +372,19 @@ impl DownloadEngine for HttpDownloadEngine {
         );
 
         if let Some(total_bytes) = expected_total_bytes {
-            let remaining_bytes = total_bytes.saturating_sub(options.resume_from.unwrap_or(0));
+            let remaining_bytes = total_bytes.saturating_sub(resume_from.unwrap_or(0));
             if remaining_bytes > 0 {
                 Self::check_disk_space(&options.destination, remaining_bytes)?;
             }
         }
 
-        self.download_with_retry(
+        self.download_with_retry_from_source(
+            &options.url,
             &final_url,
             &options.destination,
-            options.resume_from,
+            resume_from,
             options.progress_callback,
-            auth_token,
+            options.auth_token.as_deref(),
             expected_total_bytes,
         )
         .await
@@ -281,19 +395,9 @@ impl DownloadEngine for HttpDownloadEngine {
         url: &str,
         auth_token: Option<&str>,
     ) -> Result<(Option<u64>, String), DownloadError> {
-        const MAX_REDIRECTS: usize = 10;
         debug!(url = %url, "Getting file size via HEAD request");
 
-        let no_redirect_client = reqwest_client_builder()
-            .connect_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| {
-                DownloadError::NetworkError(format!(
-                    "Failed to create HTTP client: {}",
-                    WithCauses(&e)
-                ))
-            })?;
+        let no_redirect_client = &self.no_redirect_client;
 
         // Follow redirects manually so Authorization is preserved across trusted
         // HuggingFace host hops (e.g. hf.co -> huggingface.co) even when
@@ -537,7 +641,11 @@ impl DownloadEngine for HttpDownloadEngine {
                         })
                 })
                 .or_else(|| {
-                    // Last fallback: Content-Length header
+                    // On 206 Partial Content, Content-Length is the 1-byte slice length
+                    // (RFC 9110 §14.4), not the total file size; only fall back on 200 OK.
+                    if range_status != StatusCode::OK {
+                        return None;
+                    }
                     range_response
                         .headers()
                         .get(header::CONTENT_LENGTH)

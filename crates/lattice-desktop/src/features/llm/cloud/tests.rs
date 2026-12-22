@@ -1443,3 +1443,223 @@ fn non_thinking_sampling_applies_only_to_non_thinking_cloud_models() {
     assert!(google_on.get("temperature").is_none(), "{google_on}");
     assert!(google_on.get("top_p").is_none(), "{google_on}");
 }
+
+/// The request a model gets with thinking on and this effort asked for.
+fn claude_body(model: &str, effort: &str) -> serde_json::Value {
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Anthropic,
+        model: model.into(),
+        max_tokens: 16_000,
+        context_window: 200_000,
+        ..Default::default()
+    };
+    CloudLlm::new(&settings, "test".into(), Some(settings.max_tokens))
+        .unwrap()
+        .uncut_body(
+            &legacy::completion(legacy::Completion {
+                thinking: ThinkingMode::On,
+                include_reasoning: true,
+                reasoning_effort: Some(effort.into()),
+                ..Default::default()
+            }),
+            false,
+        )
+        .unwrap()
+}
+
+#[test]
+fn claude_models_from_before_thinking_are_asked_for_neither_it_nor_effort() {
+    for model in [
+        "claude-3-haiku-20240307",
+        "claude-3-opus-20240229",
+        "claude-3-5-sonnet-20241022",
+    ] {
+        let body = claude_body(model, "high");
+        assert!(body.get("thinking").is_none(), "{model}: {body}");
+        assert!(body.get("output_config").is_none(), "{model}: {body}");
+    }
+}
+
+#[test]
+fn claude_effort_is_lowered_to_what_the_model_takes() {
+    for (model, asked, sent) in [
+        ("claude-opus-4-5-20251101", "max", "high"),
+        ("claude-opus-4-5-20251101", "xhigh", "high"),
+        ("claude-opus-4-6", "xhigh", "high"),
+        ("claude-opus-4-6", "max", "max"),
+        ("claude-opus-4-7", "xhigh", "xhigh"),
+    ] {
+        let body = claude_body(model, asked);
+        assert_eq!(
+            body["output_config"]["effort"], sent,
+            "{model} asked for {asked}: {body}"
+        );
+    }
+}
+
+#[test]
+fn anthropic_claude_4_5_uses_a_thinking_budget_and_sends_effort_only_to_opus() {
+    use crate::features::llm::fitting::PromptMeasure;
+
+    for model in [
+        "claude-sonnet-4-5-20250929",
+        "claude-haiku-4-5-20251001",
+        "claude-opus-4-5-20251101",
+        "claude-3-7-sonnet-20250219",
+    ] {
+        let settings = LLMSettingsDto {
+            provider: LLMProvider::Anthropic,
+            model: model.into(),
+            max_tokens: 16_000,
+            context_window: 200_000,
+            ..Default::default()
+        };
+        let llm = CloudLlm::new(&settings, "test".into(), Some(settings.max_tokens)).unwrap();
+        let body = llm
+            .uncut_body(
+                &legacy::completion(legacy::Completion {
+                    thinking: ThinkingMode::On,
+                    include_reasoning: true,
+                    reasoning_effort: Some("medium".into()),
+                    ..Default::default()
+                }),
+                false,
+            )
+            .unwrap();
+        assert_eq!(body["thinking"]["type"], "enabled", "{model}: {body}");
+        assert!(body["thinking"].get("display").is_none(), "{model}: {body}");
+        if model.starts_with("claude-opus-4-5") {
+            assert_eq!(body["output_config"]["effort"], "medium", "{model}: {body}");
+        } else {
+            assert!(body.get("output_config").is_none(), "{model}: {body}");
+        }
+        let budget = body["thinking"]["budget_tokens"].as_u64().unwrap();
+        let max_tokens = body["max_tokens"].as_u64().unwrap();
+        assert!(
+            budget >= 1024 && budget < max_tokens,
+            "{model}: budget={budget}, max_tokens={max_tokens}"
+        );
+
+        // When room leaves `max_tokens <= 1024`, omit `thinking` so Anthropic does not 400.
+        let tight_req = legacy::completion(legacy::Completion {
+            thinking: ThinkingMode::On,
+            ..Default::default()
+        });
+        let prompt = PromptMeasure {
+            tokens: 198_976,
+            counted_exactly: false,
+        };
+        let tight = llm
+            .body(&Fitted::with_room(&llm, &tight_req, prompt, 1024), false)
+            .unwrap();
+        assert!(tight.get("thinking").is_none(), "{model}: {tight}");
+    }
+
+    // Claude 4.6+ retains adaptive thinking, display summaries, and output_config.effort.
+    for model in ["claude-opus-4-6", "claude-sonnet-4-6"] {
+        let settings = LLMSettingsDto {
+            provider: LLMProvider::Anthropic,
+            model: model.into(),
+            max_tokens: 64_000,
+            context_window: 200_000,
+            ..Default::default()
+        };
+        let llm = CloudLlm::new(&settings, "test".into(), Some(settings.max_tokens)).unwrap();
+        let body = llm
+            .uncut_body(
+                &legacy::completion(legacy::Completion {
+                    thinking: ThinkingMode::On,
+                    include_reasoning: true,
+                    reasoning_effort: Some("high".into()),
+                    ..Default::default()
+                }),
+                false,
+            )
+            .unwrap();
+        assert_eq!(body["thinking"]["type"], "adaptive", "{model}: {body}");
+        assert_eq!(body["thinking"]["display"], "summarized", "{model}: {body}");
+        assert_eq!(body["output_config"]["effort"], "high", "{model}: {body}");
+    }
+}
+
+#[test]
+fn anthropic_and_google_coalesce_non_native_tool_calls_with_preceding_assistant_text() {
+    let input = vec![
+        CompletionInput::Message {
+            role: "user".into(),
+            content: "Find both.".into(),
+        },
+        CompletionInput::Message {
+            role: "assistant".into(),
+            content: "Checking both sources.".into(),
+        },
+        CompletionInput::ToolCall {
+            id: "c1".into(),
+            name: "search".into(),
+            arguments: json!({"q": "a"}),
+        },
+        CompletionInput::ToolCall {
+            id: "c2".into(),
+            name: "fetch".into(),
+            arguments: json!({"id": 2}),
+        },
+        CompletionInput::ToolResult {
+            id: "c1".into(),
+            output: "r1".into(),
+        },
+        CompletionInput::ToolResult {
+            id: "c2".into(),
+            output: "r2".into(),
+        },
+    ];
+    let request = legacy::completion(legacy::Completion {
+        input,
+        ..Default::default()
+    });
+
+    let anthropic_settings = LLMSettingsDto {
+        provider: LLMProvider::Anthropic,
+        model: "claude-sonnet-4-6".into(),
+        ..Default::default()
+    };
+    let anthropic = CloudLlm::new(
+        &anthropic_settings,
+        "test".into(),
+        Some(anthropic_settings.max_tokens),
+    )
+    .unwrap();
+    let anthropic_body = anthropic.uncut_body(&request, false).unwrap();
+    let msgs = anthropic_body["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 3, "{anthropic_body}");
+    assert_eq!(msgs[1]["role"], "assistant");
+    assert_eq!(
+        msgs[1]["content"],
+        json!([
+            {"type": "text", "text": "Checking both sources."},
+            {"type": "tool_use", "id": "c1", "name": "search", "input": {"q": "a"}},
+            {"type": "tool_use", "id": "c2", "name": "fetch", "input": {"id": 2}}
+        ])
+    );
+    assert_eq!(msgs[2]["role"], "user");
+    assert_eq!(msgs[2]["content"].as_array().unwrap().len(), 2);
+
+    let google_settings = LLMSettingsDto {
+        provider: LLMProvider::Google,
+        model: "gemini-2.5-flash".into(),
+        ..Default::default()
+    };
+    let google = CloudLlm::new(
+        &google_settings,
+        "test".into(),
+        Some(google_settings.max_tokens),
+    )
+    .unwrap();
+    let google_body = google.uncut_body(&request, false).unwrap();
+    let gmsgs = google_body["messages"].as_array().unwrap();
+    assert_eq!(gmsgs.len(), 4, "{google_body}");
+    assert_eq!(gmsgs[1]["role"], "assistant");
+    assert_eq!(gmsgs[1]["content"], "Checking both sources.");
+    assert_eq!(gmsgs[1]["tool_calls"].as_array().unwrap().len(), 2);
+    assert_eq!(gmsgs[1]["tool_calls"][0]["id"], "c1");
+    assert_eq!(gmsgs[1]["tool_calls"][1]["id"], "c2");
+}

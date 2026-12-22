@@ -19,6 +19,10 @@ export interface OpenAtFileOptions {
   refresh: () => void;
   /** The files the columns show. */
   files: readonly Wire.FileChangeDto[];
+  /** Number of changed files hidden by the active filter, if any. */
+  hiddenCount?: number;
+  /** Clears the active filter so hidden changed files become visible. */
+  onClearFilter?: () => void;
   strip: RefObject<ColumnStripHandle | null>;
 }
 
@@ -31,7 +35,17 @@ export interface OpenAtFileOptions {
  * parameters are used up once the file is shown, so a reload does not move the
  * reader again.
  */
-export function useOpenAtFile({ ready, readsDisk, stale, refreshing, refresh, files, strip }: OpenAtFileOptions): void {
+export function useOpenAtFile({
+  ready,
+  readsDisk,
+  stale,
+  refreshing,
+  refresh,
+  files,
+  hiddenCount = 0,
+  onClearFilter,
+  strip,
+}: OpenAtFileOptions): void {
   const [params, setParams] = useSearchParams();
   const path = params.get('path');
   const asked = Number.parseInt(params.get('line') ?? '', 10);
@@ -54,6 +68,11 @@ export function useOpenAtFile({ ready, readsDisk, stale, refreshing, refresh, fi
       const side = file.status === 'deleted' ? 'base' : 'head';
       if (line === null) strip.current?.scrollToPath(path, false);
       else strip.current?.revealLines(path, side, line, 1);
+    } else if (hiddenCount > 0) {
+      toast.info(`${path} is not in the filtered changes`, {
+        message: `${hiddenCount} changed ${hiddenCount === 1 ? 'file is' : 'files are'} hidden by the active filter.`,
+        ...(onClearFilter ? { action: { label: 'Clear filter', onClick: onClearFilter } } : {}),
+      });
     } else {
       toast.info(`${path} has no changes in this review`);
     }
@@ -66,5 +85,5 @@ export function useOpenAtFile({ ready, readsDisk, stale, refreshing, refresh, fi
       },
       { replace: true },
     );
-  }, [files, line, path, readsDisk, ready, refresh, refreshing, setParams, stale, strip]);
+  }, [files, hiddenCount, line, onClearFilter, path, readsDisk, ready, refresh, refreshing, setParams, stale, strip]);
 }

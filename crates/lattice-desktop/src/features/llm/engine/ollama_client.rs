@@ -272,7 +272,7 @@ impl OllamaClient {
         if request.has_images() && self.vision.is_none() {
             return Err(not_set_up_to_see(&self.model_name));
         }
-        let mut messages = Vec::with_capacity(request.input().len());
+        let mut messages: Vec<OllamaChatMessage> = Vec::with_capacity(request.input().len());
         // Ollama names the tool a result answers rather than the call's id,
         // so each id is resolved to the name of the call it answers.
         let mut call_names = HashMap::new();
@@ -329,19 +329,27 @@ impl OllamaClient {
                     arguments,
                 } => {
                     call_names.insert(id.clone(), name.clone());
+                    let call = OllamaToolCall {
+                        call_type: "function".into(),
+                        function: OllamaToolCallFunction {
+                            name: name.clone(),
+                            arguments: arguments.clone(),
+                            index: None,
+                        },
+                    };
+                    if let Some(last) = messages
+                        .last_mut()
+                        .filter(|message| message.role == "assistant")
+                    {
+                        last.tool_calls.get_or_insert_with(Vec::new).push(call);
+                        continue;
+                    }
                     OllamaChatMessage {
                         role: "assistant".into(),
                         content: String::new(),
                         thinking: None,
                         images: None,
-                        tool_calls: Some(vec![OllamaToolCall {
-                            call_type: "function".into(),
-                            function: OllamaToolCallFunction {
-                                name: name.clone(),
-                                arguments: arguments.clone(),
-                                index: None,
-                            },
-                        }]),
+                        tool_calls: Some(vec![call]),
                         tool_name: None,
                     }
                 }
@@ -816,9 +824,14 @@ impl Answer {
             self.reasoning.push_str(&thinking);
             on_reasoning(thinking)?;
         }
-        for (position, call) in chunk.message.tool_calls.into_iter().flatten().enumerate() {
+        for call in chunk.message.tool_calls.into_iter().flatten() {
             emitted_token = true;
-            let index = call.function.index.unwrap_or(position);
+            let index = call.function.index.unwrap_or_else(|| {
+                self.tool_calls
+                    .keys()
+                    .next_back()
+                    .map_or(0, |k| k.saturating_add(1))
+            });
             if !self.tool_calls.contains_key(&index) {
                 self.budget.check_tool_calls(self.tool_calls.len() + 1)?;
             }
@@ -982,3 +995,6 @@ impl ModelBackend for OllamaClient {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod contract_tests;

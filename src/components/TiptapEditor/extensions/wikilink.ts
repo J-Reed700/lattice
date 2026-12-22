@@ -29,12 +29,14 @@ export const Wikilink = Mark.create<WikilinkOptions>({
   },
 
   renderHTML({ HTMLAttributes }) {
+    const clickable = Boolean(this.options.onWikilinkClick);
     return [
       'span',
       mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, {
         'data-wikilink': '',
-        class:
-          'text-[hsl(var(--accent))] cursor-pointer hover:underline font-medium',
+        class: clickable
+          ? 'text-[hsl(var(--accent))] cursor-pointer hover:underline font-medium'
+          : 'font-medium',
       }),
       0,
     ];
@@ -42,13 +44,14 @@ export const Wikilink = Mark.create<WikilinkOptions>({
 
   addProseMirrorPlugins() {
     const onClick = this.options.onWikilinkClick;
+    if (!onClick) return [];
     return [
       new Plugin({
         key: new PluginKey('wikilinkClick'),
         props: {
           handleClick(_view, _pos, event) {
             const target = event.target;
-            if (!(target instanceof HTMLElement) || !onClick) return false;
+            if (!(target instanceof HTMLElement)) return false;
             // The mark renders `data-wikilink`; the decoration path (plain
             // `[[text]]` that has not been converted yet) renders
             // `data-wikilink-decoration` and carries the name as its value.
@@ -73,7 +76,9 @@ export const Wikilink = Mark.create<WikilinkOptions>({
           decorations(state) {
             const decorations: Decoration[] = [];
             state.doc.descendants((node, pos) => {
+              if (node.type.spec.code) return false;
               if (!node.isText || !node.text) return;
+              if (node.marks.some((mark) => mark.type.spec.code)) return;
               const regex = /\[\[([^\]]+)\]\]/g;
               let match: RegExpExecArray | null;
               while ((match = regex.exec(node.text)) !== null) {

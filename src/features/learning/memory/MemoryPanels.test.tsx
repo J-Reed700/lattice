@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { JOURNALS_QUERY_KEY, WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
 import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import { NotebookPanel, RecallPanel } from '@/features/learning/memory/MemoryPanels';
 import { useNotebookDrafts } from '@/features/learning/memory/notebookDrafts';
@@ -96,10 +97,14 @@ describe('Learning Studio notebook and recall', () => {
 
   it('creates the linked Journal page lazily and autosaves notebook edits', async () => {
     const user = userEvent.setup();
-    mount(<NotebookHarness />);
+    const { client } = mount(<NotebookHarness />);
+    client.setQueryData(JOURNALS_QUERY_KEY, []);
+    client.setQueryData([...WORKSPACE_NOTES_QUERY_KEY, 'list', null], []);
     await user.type(await screen.findByLabelText('Your notes'), 'A note worth keeping.');
     await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledWith(expect.objectContaining({ id: note.id, content: 'A note worth keeping.' })), { timeout: 3000 });
     expect(api.ensureLearningLessonNote).toHaveBeenCalledWith({ programId: program.summary.id, lessonId: lesson.id });
+    expect(client.getQueryState(JOURNALS_QUERY_KEY)?.isInvalidated).toBe(true);
+    expect(client.getQueryState([...WORKSPACE_NOTES_QUERY_KEY, 'list', null])?.isInvalidated).toBe(true);
     expect(screen.getByText('Saved to Journal')).toBeVisible();
   });
 

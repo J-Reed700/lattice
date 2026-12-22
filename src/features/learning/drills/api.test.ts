@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ErrorCode } from '@/types/api/errorCodes';
+import { ApiRequestError } from '@/types/api/result';
+
 import { drillsApi } from './api';
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -82,11 +85,24 @@ describe('drillsApi', () => {
     ]);
   });
 
-  it('throws what the backend said when a command fails', async () => {
-    ipc.invoke.mockRejectedValueOnce({ code: 'INVALID_INPUT', message: 'klingon is not a language drills are written in.' });
-    await expect(
-      drillsApi.startCourseDrill('course-1', null, { kind: 'code', language: 'klingon' }, 'practice', 80, 4),
-    ).rejects.toThrow('klingon is not a language drills are written in.');
+  it('throws an ApiRequestError preserving code and details when a command fails', async () => {
+    ipc.invoke.mockRejectedValueOnce({
+      code: 'INVALID_INPUT',
+      message: 'klingon is not a language drills are written in.',
+      details: 'unsupported language id',
+    });
+    let caught: unknown;
+    try {
+      await drillsApi.startCourseDrill('course-1', null, { kind: 'code', language: 'klingon' }, 'practice', 80, 4);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiRequestError);
+    expect(caught).toMatchObject({
+      message: 'klingon is not a language drills are written in.',
+      code: ErrorCode.INVALID_INPUT,
+      details: 'unsupported language id',
+    });
     ipc.invoke.mockRejectedValueOnce('This review is not there.');
     await expect(drillsApi.codeReviewResult('gone')).rejects.toThrow('This review is not there.');
   });

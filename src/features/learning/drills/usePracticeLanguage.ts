@@ -1,22 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
-import { drillsApi } from './api';
+import { practiceProfileQuery } from '@/features/learning/practice/home/practiceProfileQuery';
 
 /** The language of a course's practice profile, once it has been asked for; none when it names none or cannot be read. */
 export function usePracticeLanguage(programId: string): { settled: boolean; language: string | null } {
-  const [found, setFound] = useState<{ programId: string; language: string | null } | null>(null);
+  const query = useQuery(practiceProfileQuery(programId));
 
-  useEffect(() => {
-    let current = true;
-    const settle = (language: string | null) => {
-      if (current) setFound({ programId, language });
-    };
-    drillsApi.practiceLanguage(programId).then(settle, () => settle(null));
-    return () => {
-      current = false;
-    };
-  }, [programId]);
-
-  if (found?.programId !== programId) return { settled: false, language: null };
-  return { settled: true, language: found.language };
+  if (!programId) return { settled: true, language: null };
+  if (query.isPending) return { settled: false, language: null };
+  return { settled: true, language: query.isError ? null : (query.data?.language ?? null) };
 }

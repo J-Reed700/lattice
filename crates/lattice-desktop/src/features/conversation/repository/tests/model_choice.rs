@@ -294,6 +294,10 @@ async fn the_model_choice_migration_keeps_every_chat_and_drops_the_dead_model_co
             tool_preferences_json: None,
             is_archived: None,
             sort_order: None,
+            clear_description: false,
+            clear_icon: false,
+            clear_accent_color: false,
+            clear_space_prompt: false,
         })
         .await
         .unwrap();

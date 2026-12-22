@@ -163,14 +163,16 @@ describe('TangentConversation', () => {
       expect(h.scope!.lastMessageSources).toBe(lastMessageSources);
     });
 
-    it('writes a draft handed to the composer into this tangent’s own draft', async () => {
+    it('hands a draft to the scoped composer for focus and clears only the signal on null', async () => {
       renderTangent();
       await ready();
       expect(h.scope!.composerDraft).toBeNull();
       act(() => h.scope!.setComposerDraft('Edited question'));
+      expect(h.scope!.composerDraft).toBe('Edited question');
       expect(draft()).toBe('Edited question');
       act(() => h.scope!.setComposerDraft(null));
-      expect(draft()).toBe('');
+      expect(h.scope!.composerDraft).toBeNull();
+      expect(draft()).toBe('Edited question');
     });
 
     it('regenerates through the controller, and puts the last question back when that fails', async () => {

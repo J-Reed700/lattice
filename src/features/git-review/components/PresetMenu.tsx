@@ -178,7 +178,7 @@ export function PresetMenuDialogs({ root, repositoryName, filter, dialog, onClos
           description="Bring it back from the Presets menu in this review or any other."
           initialName=""
           takenNames={presets.map((preset) => preset.name)}
-          repositoryName={repositoryName}
+          repositoryName={root !== null ? repositoryName : undefined}
           submitLabel="Save"
           onCancel={onClose}
           onSubmit={(name, repositoryOnly) =>

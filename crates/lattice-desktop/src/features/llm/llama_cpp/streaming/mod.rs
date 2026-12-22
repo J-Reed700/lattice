@@ -25,12 +25,15 @@ pub(crate) struct Decoder {
     server_failure: Option<ServerFailure>,
     /// Whether the stream was aborted after detecting a degenerate repetition loop.
     repetition_loop: bool,
+    line_cut_short: bool,
     finish_reason: Option<String>,
     allow_tool_calls: bool,
     content: String,
     content_loop_checked_at: usize,
     content_filter: ContentFilter,
-    reasoning: BTreeMap<&'static str, String>,
+    /// All the reasoning, whichever key each piece came under: a server that
+    /// changes key mid-stream is still writing one train of thought.
+    reasoning: String,
     reasoning_loop_checked_at: usize,
     /// Reasoning received since the caller last drained it. The aggregate
     /// above becomes the response's displayable reasoning (it is not
@@ -53,12 +56,13 @@ impl Default for Decoder {
             generated: false,
             server_failure: None,
             repetition_loop: false,
+            line_cut_short: false,
             finish_reason: None,
             allow_tool_calls: false,
             content: String::new(),
             content_loop_checked_at: 0,
             content_filter: ContentFilter::default(),
-            reasoning: BTreeMap::new(),
+            reasoning: String::new(),
             reasoning_loop_checked_at: 0,
             reasoning_delta: String::new(),
             tool_calls: BTreeMap::new(),
@@ -95,6 +99,11 @@ impl Decoder {
     /// Whether [`Self::push`] aborted the stream due to a confirmed repetition loop.
     pub fn repetition_loop(&self) -> bool {
         self.repetition_loop
+    }
+    /// Whether the last line [`Self::flush_trailing`] read was cut before its
+    /// end, as opposed to a whole line that says something wrong.
+    pub fn line_cut_short(&self) -> bool {
+        self.line_cut_short
     }
     pub fn take_reasoning_delta(&mut self) -> String {
         std::mem::take(&mut self.reasoning_delta)
@@ -217,23 +226,28 @@ impl Decoder {
                 .flatten();
         }
         // Keep the reasoning for display; the replayed turn drops it.
+        // OpenAI-compatible proxies may mirror both `reasoning_content` and
+        // `reasoning` in one delta; take only the first non-empty key.
         for key in REASONING_KEYS {
             if let Some(value) = choice
                 .get("delta")
                 .and_then(|d| d.get(key))
                 .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
             {
-                if !value.is_empty() {
-                    emitted_token = true;
-                    self.generated = true;
-                }
+                emitted_token = true;
+                self.generated = true;
                 self.reasoning_delta.push_str(value);
-                let entry = self.reasoning.entry(key).or_default();
-                entry.push_str(value);
-                if check_loop(entry, &mut self.reasoning_loop_checked_at, "reasoning") {
+                self.reasoning.push_str(value);
+                if check_loop(
+                    &self.reasoning,
+                    &mut self.reasoning_loop_checked_at,
+                    "reasoning",
+                ) {
                     self.repetition_loop = true;
                     return Err(repetition_loop_error());
                 }
+                break;
             }
         }
         if let Some(calls) = choice
@@ -314,6 +328,18 @@ impl Decoder {
         Ok(())
     }
 
+    /// Flushes an unterminated trailing SSE line left in the buffer when the
+    /// server closes the stream without a final newline.
+    pub fn flush_trailing(&mut self) -> Result<Vec<String>> {
+        let mut text = Vec::new();
+        if !self.done && self.budget.has_buffered() {
+            let line = self.budget.take_remainder()?;
+            self.line_cut_short = is_cut_short(&line);
+            self.push_line(&line, &mut text)?;
+        }
+        Ok(text)
+    }
+
     pub fn finish(&self) -> Result<()> {
         if self.finish_reason.is_some() {
             Ok(())
@@ -324,9 +350,7 @@ impl Decoder {
         }
     }
     pub fn into_response(mut self) -> Result<CompletionResponse> {
-        if !self.done && self.budget.has_buffered() {
-            let _ = self.push(b"\n")?;
-        }
+        let _ = self.flush_trailing()?;
         self.finish()?;
         let timings = self.timings;
         let content = if self.content_filter.closed_unmatched_think() {
@@ -338,8 +362,11 @@ impl Decoder {
             ("role".into(), json!("assistant")),
             ("content".into(), json!(content)),
         ]);
-        for (key, value) in self.reasoning {
-            message.insert(key.into(), json!(value));
+        if let Some(key) = REASONING_KEYS
+            .first()
+            .filter(|_| !self.reasoning.is_empty())
+        {
+            message.insert((*key).into(), json!(self.reasoning));
         }
         let has_tools = !self.tool_calls.is_empty();
         if has_tools {
@@ -364,6 +391,17 @@ impl Decoder {
         response.timing = timings.map(|timings| timings.served());
         Ok(response)
     }
+}
+
+/// Whether an unterminated line stops partway: its text or its JSON is not whole.
+fn is_cut_short(line: &[u8]) -> bool {
+    let Ok(line) = std::str::from_utf8(line) else {
+        return true;
+    };
+    line.trim().strip_prefix("data:").is_some_and(|data| {
+        let data = data.trim();
+        data != "[DONE]" && serde_json::from_str::<serde::de::IgnoredAny>(data).is_err()
+    })
 }
 
 fn check_loop(text: &str, checked_at: &mut usize, channel: &str) -> bool {

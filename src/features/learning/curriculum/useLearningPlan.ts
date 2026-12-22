@@ -7,6 +7,7 @@ import {
   LEARNING_PROGRAMS_KEY,
   LEARNING_QUIZ_FORM_ROOT,
   learningClaimReviewPrefix,
+  learningCoursePlanKey,
   learningPlanKey,
   learningProgramKey,
   learningQuizFormKey,
@@ -82,6 +83,7 @@ function usePlanMutation<TRequest>(mutation: (request: TRequest) => ReturnType<t
         await Promise.all([
           client.invalidateQueries({ queryKey: learningProgramKey(plan.programId) }),
           client.invalidateQueries({ queryKey: LEARNING_PROGRAMS_KEY }),
+          client.invalidateQueries({ queryKey: learningCoursePlanKey(plan.programId) }),
         ]);
       }
     },

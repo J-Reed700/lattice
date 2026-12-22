@@ -156,7 +156,7 @@ impl DownloadedModelRepository {
     ///
     /// # Business Logic
     ///
-    /// - Uses DELETE ... WHERE is_active_for_chat = 0 AND is_active_for_embedding = 0
+    /// - Deletes only a row that is not active for chat, embedding or utility work
     /// - Returns the deleted row via RETURNING clause
     /// - If no row deleted, queries again to distinguish "not found" vs "active"
     pub async fn delete_if_not_active(&self, id: &str) -> Result<Option<DownloadedModel>> {
@@ -172,6 +172,7 @@ impl DownloadedModelRepository {
             WHERE id = ?1
               AND is_active_for_chat = 0
               AND is_active_for_embedding = 0
+              AND is_active_for_utility = 0
             RETURNING
               id,
               model_name,

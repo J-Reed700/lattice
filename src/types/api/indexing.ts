@@ -14,9 +14,10 @@ export interface IndexingSnapshot {
   totalFiles: number;
   processed: number;
   failed: number;
-  currentFile?: string;
+  currentFile?: string | null;
   status: IndexStatus;
   percentage: number;
+  estimatedRemainingMs?: number | null;
   /** True while a run is paused. Drives Pause vs Resume. */
   paused: boolean;
   /** Newest first, capped at 50, cleared when a new run starts. */

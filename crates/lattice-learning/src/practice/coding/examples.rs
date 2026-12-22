@@ -1,7 +1,7 @@
 //! A learner's example before any code: run on the reference to say whether the problem agrees, and on each
 //! misreading to say which mistakes it would catch. Nothing here runs the learner's code.
 
-use crate::drills::runner::{CodeRunner, RunOutcome};
+use crate::drills::runner::CodeRunner;
 use crate::lab_runtime::LearningLabFile;
 use crate::practice::coding::harness::{run_cases, CaseHarness};
 use crate::practice::coding::problem::{
@@ -97,12 +97,8 @@ async fn literal_problems(
         },
     ];
     let (outcome, stdout) = runner.run_capturing(&files, &[entrypoint], cancel).await?;
-    if let RunOutcome::Cancelled | RunOutcome::Unavailable { .. } = outcome {
-        return Err(AppError::InvalidState(
-            outcome
-                .says_nothing()
-                .unwrap_or_else(|| "The run did not finish.".to_owned()),
-        ));
+    if let Some(why) = outcome.says_nothing() {
+        return Err(AppError::InvalidState(why));
     }
     let problems: Vec<Option<String>> = serde_json::from_str(stdout.trim()).map_err(|error| {
         AppError::InvalidState(format!("The literal check did not answer: {error}"))

@@ -183,3 +183,135 @@ async fn test_connection_rejects_oversized_non_streamed_completion_response() {
     assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
     assert!(error.to_string().contains("output budget"), "{error}");
 }
+
+#[tokio::test]
+async fn read_stream_flushes_unterminated_final_line_before_finish_and_timings() {
+    use std::sync::Mutex;
+
+    // Final SSE frame intentionally has NO trailing newline; it carries text,
+    // reasoning, finish_reason, and timings.
+    let first = b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n".to_vec();
+    let final_unterminated = b"data: {\"choices\":[{\"delta\":{\"content\":\"world\",\"reasoning_content\":\"checked\"},\"finish_reason\":\"stop\"}],\"timings\":{\"prompt_n\":12,\"prompt_ms\":250.0,\"predicted_n\":4,\"predicted_ms\":100.0}}".to_vec();
+
+    let stream = futures::stream::iter([
+        Ok::<_, std::io::Error>(first),
+        Ok::<_, std::io::Error>(final_unterminated),
+    ]);
+    let text = Mutex::new(String::new());
+    let reasoning = Mutex::new(String::new());
+    let mut emitted = false;
+    let on_text = |chunk: String| {
+        text.lock().unwrap().push_str(&chunk);
+        Ok(())
+    };
+    let on_reasoning = |chunk: String| {
+        reasoning.lock().unwrap().push_str(&chunk);
+        Ok(())
+    };
+
+    let Ok((response, timings)) = retry::read_stream(
+        stream,
+        ResponseBudget::default(),
+        retry::Patience {
+            first_frame: Some(Duration::from_secs(5)),
+            stall: Duration::from_secs(5),
+        },
+        |e| AppError::Network(e.to_string()),
+        &on_text,
+        Some(&on_reasoning),
+        &mut emitted,
+    )
+    .await
+    else {
+        panic!("unterminated final SSE line must flush before finish() and timings()");
+    };
+
+    assert!(emitted);
+    assert_eq!(*text.lock().unwrap(), "Hello world");
+    assert_eq!(*reasoning.lock().unwrap(), "checked");
+    assert_eq!(response.text, "Hello world");
+    assert_eq!(response.reasoning.as_deref(), Some("checked"));
+    assert_eq!(response.finish_reason, "stop");
+    let timings = timings.expect("timings from flushed final line must be preserved");
+    assert_eq!(timings.evaluated_prompt_tokens, 12);
+    assert_eq!(timings.generated_tokens, 4);
+}
+
+#[tokio::test]
+async fn a_stream_cut_inside_its_last_line_is_retried_not_refused_as_malformed() {
+    let stream = futures::stream::iter([
+        Ok::<_, std::io::Error>(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n".to_vec(),
+        ),
+        Ok(b"data: {\"choices\":[{\"delta\":{\"con".to_vec()),
+    ]);
+    let result = retry::read_stream(
+        stream,
+        ResponseBudget::default(),
+        retry::Patience {
+            first_frame: Some(Duration::from_secs(5)),
+            stall: Duration::from_secs(5),
+        },
+        |e| AppError::Network(e.to_string()),
+        &|_: String| Ok(()),
+        None,
+        &mut false,
+    )
+    .await;
+    assert!(matches!(result, Err(retry::Failure::Retry(_, None))));
+}
+
+/// Only a line cut short is worth another try: a whole one the decoder refuses
+/// would be refused again.
+#[tokio::test]
+async fn a_whole_last_line_that_is_refused_is_not_retried() {
+    let stream = futures::stream::iter([Ok::<_, std::io::Error>(
+        b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}".to_vec(),
+    )]);
+    let result = retry::read_stream(
+        stream,
+        ResponseBudget::default(),
+        retry::Patience {
+            first_frame: Some(Duration::from_secs(5)),
+            stall: Duration::from_secs(5),
+        },
+        |e| AppError::Network(e.to_string()),
+        &|_: String| Ok(()),
+        None,
+        &mut false,
+    )
+    .await;
+    assert!(matches!(result, Err(retry::Failure::Permanent(_))));
+}
+
+#[test]
+fn dual_field_reasoning_proxy_does_not_duplicate_reasoning_delta() {
+    let mut decoder = streaming::Decoder::for_completion();
+    let frame = json!({
+        "choices": [{
+            "delta": {
+                "reasoning_content": "Step 1.",
+                "reasoning": "Step 1."
+            }
+        }]
+    });
+    decoder
+        .push(format!("data: {frame}\n\n").as_bytes())
+        .unwrap();
+    assert_eq!(decoder.take_reasoning_delta(), "Step 1.");
+
+    // When `reasoning_content` is empty, fallback `reasoning` is still read.
+    let fallback = json!({
+        "choices": [{
+            "delta": {
+                "reasoning_content": "",
+                "reasoning": " Step 2."
+            },
+            "finish_reason": "stop"
+        }]
+    });
+    decoder
+        .push(format!("data: {fallback}\n\n").as_bytes())
+        .unwrap();
+    assert_eq!(decoder.take_reasoning_delta(), " Step 2.");
+}

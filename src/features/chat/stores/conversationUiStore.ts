@@ -8,7 +8,13 @@ export interface ConversationUiState {
   filterMode: ConversationFilterMode;
   searchQuery: string;
   activeConversationId: string | null;
-  requestedTangent: { parentId: string; tangentId: string } | null;
+  /**
+   * A tangent to open once its parent thread is on screen. `handedOff` marks
+   * one whose surface is being navigated to: that surface may still be opening
+   * its folder or review, so it waits for the thread instead of looking for
+   * another owner.
+   */
+  requestedTangent: { parentId: string; tangentId: string; handedOff?: true } | null;
   inFlightGenerations: Map<string, string>;
   optimisticMessages: Map<string, OptimisticMessage>;
   /**

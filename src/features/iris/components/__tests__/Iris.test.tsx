@@ -351,13 +351,13 @@ describe('Iris as the one place for what is running', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('opens a folder in the Explorer', async () => {
+  it('opens a folder in the Explorer without mutating explorerStore before navigation', async () => {
     withWork([entry({ title: 'Indexing notes', target: { type: 'folder', root: '/notes', name: 'notes' } })]);
     show();
     const { user, card } = await openCard();
     await user.click(within(card).getByRole('button', { name: /Indexing notes/ }));
-    expect(useExplorerStore.getState().root).toEqual({ root: '/notes', name: 'notes' });
-    expect(screen.getByTestId('where')).toHaveTextContent('/explorer');
+    expect(useExplorerStore.getState().root).toBeNull();
+    expect(screen.getByTestId('where')).toHaveTextContent('/explorer?root=%2Fnotes');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

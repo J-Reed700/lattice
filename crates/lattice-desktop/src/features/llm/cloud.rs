@@ -182,18 +182,20 @@ impl CloudLlm {
             // Avoid echoing provider bodies which can contain submitted user text.
             if status == reqwest::StatusCode::BAD_REQUEST {
                 let error = status_error(self.protocol, status, &Value::Null);
-                let reply = response.json::<Value>().await.unwrap_or(Value::Null);
+                let raw_reply = response.json::<Value>().await.unwrap_or(Value::Null);
+                let reply = unwrap_error_reply(&raw_reply);
                 let kind = reply
                     .pointer("/error/type")
-                    .or_else(|| reply.pointer("/error/code"))
                     .and_then(Value::as_str)
+                    .or_else(|| reply.pointer("/error/code").and_then(Value::as_str))
+                    .or_else(|| reply.pointer("/error/status").and_then(Value::as_str))
                     .unwrap_or_default();
                 let reason = reply
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let refusal = self.protocol.format_refusal(body, reason);
-                if self.protocol.out_of_credit(status, &reply) {
+                if self.protocol.out_of_credit(status, reply) {
                     return Err(credit_balance_error(self.protocol.shown_name()));
                 }
                 if let Some(refusal) = refusal {
@@ -440,6 +442,16 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
 }
 
+/// Google's OpenAI-compatible and streaming endpoints can wrap an error object
+/// in a single-element JSON array (`[{"error": {...}}]`).
+fn unwrap_error_reply(reply: &Value) -> &Value {
+    reply
+        .as_array()
+        .and_then(|items| items.first())
+        .filter(|first| first.is_object())
+        .unwrap_or(reply)
+}
+
 fn set_field(value: &mut Value, key: &str, field_value: Value) -> Result<()> {
     value
         .as_object_mut()
@@ -482,7 +494,6 @@ async fn classify_refusal(
 /// A provider's refusal, typed by what waiting can change: a rejected key or
 /// an unknown model is a setting to fix, a rate limit or server error is an
 /// outage, and any other refusal would be refused again.
-#[cfg_attr(not(test), allow(dead_code))]
 fn status_error(api: &dyn ProviderApi, status: reqwest::StatusCode, reply: &Value) -> AppError {
     classify_status(api, status, reply).1
 }
@@ -492,6 +503,7 @@ fn classify_status(
     status: reqwest::StatusCode,
     reply: &Value,
 ) -> (Verdict, AppError) {
+    let reply = unwrap_error_reply(reply);
     let (shown, name) = (api.shown_name(), api.name());
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS && api.out_of_credit(status, reply) {
         return (

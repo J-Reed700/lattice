@@ -1,4 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render as renderInDom, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@/tests/interactionDom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +23,9 @@ const api = vi.hoisted(() => ({
   regradeCodeReview: vi.fn(),
 }));
 vi.mock('@/features/learning/drills/api', () => ({ drillsApi: api }));
+
+const profileApi = vi.hoisted(() => ({ getProfile: vi.fn() }));
+vi.mock('@/features/learning/practice/home/practiceHomeApi', () => ({ practiceHomeApi: profileApi }));
 
 const events = vi.hoisted(() => ({ handlers: new Set<(event: { payload: unknown }) => void>() }));
 vi.mock('@tauri-apps/api/event', () => ({
@@ -192,6 +198,15 @@ const serve = (overrides: Partial<CourseDrillsDto>) => {
   served = overrides;
 };
 
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rendered = renderInDom(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return {
+    ...rendered,
+    rerender: (next: ReactElement) => rendered.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>),
+  };
+}
+
 function show() {
   const rendered = render(<CourseDrillsPanel programId="course-1" />);
   return { ...rendered, user: userEvent.setup() };
@@ -244,6 +259,8 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.codeReviewLanguages.mockResolvedValue(['python', 'csharp', 'sql']);
   api.practiceLanguage.mockResolvedValue(null);
+  profileApi.getProfile.mockReset();
+  profileApi.getProfile.mockResolvedValue({ programId: 'course-1', details: '', language: null, interviewAt: null, company: null, role: null, revision: 0 });
   served = {};
   api.courseDrills.mockImplementation((_programId: string, language: string | null) =>
     Promise.resolve(courseDrills({ language: language ?? 'python', ...served })));
@@ -1474,6 +1491,29 @@ describe('opening a given attempt', () => {
     show();
     expect(await screen.findByRole('button', { name: 'Start drill' })).toBeVisible();
     expect(api.codeReviewResult).not.toHaveBeenCalled();
+  });
+
+  it('stays on drill setup after Back to drill setup, reopens the same attempt on a new openNonce, and resets to setup on null with a new openNonce', async () => {
+    const user = userEvent.setup();
+    api.codeReviewResult.mockResolvedValue(graded({ attemptId: 'attempt-1' }));
+    const view = render(<CourseDrillsPanel programId="course-1" attemptId="attempt-1" openNonce={1} />);
+    expect(await screen.findByText('Revealed attempt-1')).toBeVisible();
+    expect(api.codeReviewResult).toHaveBeenCalledTimes(1);
+
+    // Clicking "Back to drill setup" must stay on DrillChoose and never re-call restore while openNonce is unchanged.
+    await user.click(screen.getByRole('button', { name: 'Back to drill setup' }));
+    expect(await screen.findByRole('button', { name: 'Start drill' })).toBeVisible();
+    expect(api.codeReviewResult).toHaveBeenCalledTimes(1);
+
+    // Re-opening the same attemptId with a higher openNonce restores it again.
+    view.rerender(<CourseDrillsPanel programId="course-1" attemptId="attempt-1" openNonce={2} />);
+    expect(await screen.findByText('Revealed attempt-1')).toBeVisible();
+    expect(api.codeReviewResult).toHaveBeenCalledTimes(2);
+
+    // Opening with attemptId={null} and a higher openNonce resets back to drill setup.
+    view.rerender(<CourseDrillsPanel programId="course-1" attemptId={null} openNonce={3} />);
+    expect(await screen.findByRole('button', { name: 'Start drill' })).toBeVisible();
+    expect(api.codeReviewResult).toHaveBeenCalledTimes(2);
   });
 });
 

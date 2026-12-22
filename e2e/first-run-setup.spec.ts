@@ -28,6 +28,9 @@ async function installFirstRun(page: Page) {
   await mockCommands(page, () => ({
     check_first_run_status: () => JSON.stringify({
       needs_setup: true,
+      recommended_model_id: 'bge-small',
+      recommended_model_name: 'BGE Small',
+      estimated_size_bytes: 134_217_728,
       embedding_model: { model_id: 'bge-small', display_name: 'BGE Small', estimated_size_bytes: 134_217_728 },
       chat_model: { model_id: 'model-1', display_name: 'Model 1', estimated_size_bytes: 2_684_354_560 },
       total_estimated_size_bytes: 2_818_572_288,
