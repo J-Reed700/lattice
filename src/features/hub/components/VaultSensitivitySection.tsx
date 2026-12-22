@@ -4,6 +4,7 @@ import { Lock } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
+  Button,
   Select,
   SelectContent,
   SelectItem,
@@ -50,6 +51,22 @@ export function VaultSensitivitySection() {
 
   return (
     <div className="space-y-6">
+      {/* One alert for both sections: the default level and the spaces come from the same read. */}
+      {vaultsQuery.error && (
+        <div role="alert" className="text-xs text-danger-fg">
+          Could not load spaces and the default level: {vaultsQuery.error.message}
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-2"
+            disabled={vaultsQuery.isFetching}
+            onClick={() => void vaultsQuery.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       <SettingsSection
         title="Default vault sensitivity"
         description="Applies to unfiled documents that do not belong to any Space. If a document belongs to multiple Spaces, the highest sensitivity always wins."
@@ -86,11 +103,7 @@ export function VaultSensitivitySection() {
         <div className="py-4">
           {vaultsQuery.isPending ? (
             <p className="text-xs text-text-muted">Loading spaces…</p>
-          ) : vaultsQuery.error ? (
-            <p role="alert" className="text-xs text-danger-fg">
-              Could not load spaces: {vaultsQuery.error.message}
-            </p>
-          ) : (overview?.vaults.length ?? 0) === 0 ? (
+          ) : !overview ? null : overview.vaults.length === 0 ? (
             <p className="text-xs text-text-muted">No spaces found.</p>
           ) : (
             <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
@@ -104,11 +117,16 @@ export function VaultSensitivitySection() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
-                  {overview?.vaults.map((vault) => (
+                  {overview.vaults.map((vault) => (
                     <tr key={vault.spaceId}>
                       <td className="px-3.5 py-2.5 font-medium text-text-primary">
                         <div className="flex items-center gap-2">
                           <span>{vault.name}</span>
+                          {vault.isArchived && (
+                            <span className="rounded bg-[hsl(var(--text-primary)/0.06)] px-1.5 py-0.5 text-xxs font-medium text-text-muted">
+                              Archived
+                            </span>
+                          )}
                           {vault.sensitivity === 'restricted' && (
                             <Lock
                               className="h-3.5 w-3.5 text-[hsl(var(--danger-fg))]"

@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 
-const DEFAULT_PULL_SYNC_STATUS = {
+// Built per call, so no test can change what another one sees.
+const defaultPullSyncStatus = () => ({
   state: 'idle' as const,
   hubUrl: null,
   docsComplete: false,
@@ -12,9 +13,9 @@ const DEFAULT_PULL_SYNC_STATUS = {
   memoriesDeduped: 0,
   lastError: null,
   completedAt: null,
-};
+});
 
-const DEFAULT_HOST_STATUS = {
+const defaultHostStatus = () => ({
   state: 'stopped' as const,
   boundAddr: null,
   startedAt: null,
@@ -25,15 +26,15 @@ const DEFAULT_HOST_STATUS = {
   allowHosts: [] as string[],
   allowOrigins: [] as string[],
   defaultVaultSensitivity: 'personal' as const,
-};
+});
 
-const DEFAULT_SPOKE_STATUS = {
+const defaultSpokeStatus = () => ({
   role: 'hub' as const,
   hubUrl: null,
   hasCredential: false,
   memoryForwarding: 'off' as const,
-  pullSync: DEFAULT_PULL_SYNC_STATUS,
-};
+  pullSync: defaultPullSyncStatus(),
+});
 
 /**
  * Default mock handlers for Memory Control Plane (`memory_*`) and Memory Hub
@@ -103,21 +104,21 @@ export function createHubMemoryAPIMock() {
     }),
     hubSetDefaultVaultSensitivity: vi.fn().mockResolvedValue({ ok: true, data: null }),
     hubSetUplinkSpace: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    hubGetHostStatus: vi.fn().mockResolvedValue({ ok: true, data: { ...DEFAULT_HOST_STATUS } }),
-    hubSaveHostConfig: vi.fn().mockResolvedValue({ ok: true, data: { ...DEFAULT_HOST_STATUS } }),
+    hubGetHostStatus: vi.fn().mockResolvedValue({ ok: true, data: defaultHostStatus() }),
+    hubSaveHostConfig: vi.fn().mockResolvedValue({ ok: true, data: defaultHostStatus() }),
     hubStartHost: vi.fn().mockResolvedValue({
       ok: true,
       data: {
-        ...DEFAULT_HOST_STATUS,
+        ...defaultHostStatus(),
         state: 'running',
         boundAddr: '127.0.0.1:7420',
         startedAt: '2026-12-20T00:00:00Z',
         enabled: true,
       },
     }),
-    hubStopHost: vi.fn().mockResolvedValue({ ok: true, data: { ...DEFAULT_HOST_STATUS } }),
-    hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: { ...DEFAULT_SPOKE_STATUS } }),
-    hubSaveSpokeConfig: vi.fn().mockResolvedValue({ ok: true, data: { ...DEFAULT_SPOKE_STATUS } }),
+    hubStopHost: vi.fn().mockResolvedValue({ ok: true, data: defaultHostStatus() }),
+    hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: defaultSpokeStatus() }),
+    hubSaveSpokeConfig: vi.fn().mockResolvedValue({ ok: true, data: defaultSpokeStatus() }),
     hubTestHubConnection: vi.fn().mockResolvedValue({
       ok: true,
       data: {

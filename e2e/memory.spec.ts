@@ -15,6 +15,12 @@ test('a memory is saved, checked, corrected, forgotten and restored, and survive
   await page.getByRole('button', { name: 'Remember', exact: true }).click();
   const composer = page.getByRole('dialog', { name: 'Remember something new' });
   await composer.getByLabel('Statement').fill('Prefers metric units');
+  const calendar = page.getByRole('dialog', { name: 'Date picker calendar' });
+  await composer.getByRole('button', { name: 'Valid until' }).click();
+  await expect(calendar).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(calendar).toBeHidden();
+  await expect(composer.getByLabel('Statement')).toHaveValue('Prefers metric units');
   await composer.getByRole('button', { name: 'Remember', exact: true }).click();
   await expect(composer).toBeHidden();
   expect(argsOf(backend, 'memory_create').at(-1)).toMatchObject({
@@ -96,6 +102,7 @@ test('a long list draws only what is on screen, and a bulk action reaches only w
   await page.getByLabel('Search memories').fill('number 2');
   await expect(page.getByText('1 selected')).toBeVisible();
   await page.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(page.getByText('Forgot 1 memory').first()).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Select memory Fact number 2', exact: true })).toHaveCount(0);
   expect(argsOf(backend, 'memory_bulk_command')).toMatchObject([{ request: { action: 'forget', memoryIds: ['mem_long_2'] } }]);
 });
@@ -111,9 +118,16 @@ test('in a narrow window the details cover the list instead of squeezing it, and
   await expect(details(page).getByText('Can recall')).toBeVisible();
   expect(await width()).toBe(alone);
 
+  const opener = rows(page).getByRole('button', { name: /Prefers metric units/ });
   await details(page).getByRole('button', { name: 'Close details' }).click();
   await expect(details(page)).toBeHidden();
-  await rows(page).getByRole('button', { name: /Prefers metric units/ }).click();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(details(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(details(page)).toBeHidden();
+  await expect(opener).toBeFocused();
+  await opener.click();
   await expect(details(page)).toBeVisible();
   await views(page).getByRole('button', { name: /Personal/ }).click();
   await expect(details(page)).toBeHidden();

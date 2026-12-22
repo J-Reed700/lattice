@@ -9,7 +9,9 @@ import {
   formatMemoryKind,
   formatMemoryOrigin,
   formatShortDate,
+  isPrivateScope,
 } from '@/features/memory/model/formatters';
+import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
 import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
 import type { MemoryCatalogItemDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
@@ -30,6 +32,8 @@ interface MemoryListProps {
   onOpen: (id: string) => void;
   onToggleChecked: (id: string) => void;
   onQuickAction: (item: MemoryCatalogItemDto, action: 'verify' | 'restore') => void;
+  /** Set while a change to a memory is running. */
+  actionsDisabled: boolean;
 }
 
 /** The memories of one view. Only the rows near the viewport are in the page. */
@@ -44,6 +48,7 @@ export function MemoryList({
   onOpen,
   onToggleChecked,
   onQuickAction,
+  actionsDisabled,
 }: MemoryListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -95,6 +100,7 @@ export function MemoryList({
                   onOpen={onOpen}
                   onToggleChecked={onToggleChecked}
                   onQuickAction={onQuickAction}
+                  actionsDisabled={actionsDisabled}
                 />
               </li>
             );
@@ -126,6 +132,7 @@ interface MemoryRowProps {
   onOpen: (id: string) => void;
   onToggleChecked: (id: string) => void;
   onQuickAction: (item: MemoryCatalogItemDto, action: 'verify' | 'restore') => void;
+  actionsDisabled: boolean;
 }
 
 function MemoryRow({
@@ -135,6 +142,7 @@ function MemoryRow({
   onOpen,
   onToggleChecked,
   onQuickAction,
+  actionsDisabled,
 }: MemoryRowProps) {
   const isActive = item.state === 'active' && !item.forgotten;
   return (
@@ -161,6 +169,8 @@ function MemoryRow({
         <button
           type="button"
           onClick={() => onOpen(item.id)}
+          // How the details panel finds this row again to hand focus back.
+          data-memory-open={item.id}
           className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="flex flex-wrap items-center gap-1.5 text-xxs text-text-muted">
@@ -168,9 +178,10 @@ function MemoryRow({
               {formatMemoryKind(item.kind)}
             </span>
             <span>{formatMemoryAudience(item)}</span>
-            {item.spaceSensitivity === 'restricted' && (
+            {item.spaceSensitivity === 'restricted' && !isPrivateScope(item.scope) && (
               <SensitivityBadge sensitivity="restricted" compact />
             )}
+            <MemoryStatusBadges item={item} />
             <span>· {formatMemoryOrigin(item.origin)}</span>
             <span className="tabular-nums">· {formatShortDate(item.learnedAt)}</span>
             {item.verifiedAt && <span className="text-[hsl(var(--success-fg))]">· Checked</span>}
@@ -188,6 +199,7 @@ function MemoryRow({
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs"
+              disabled={actionsDisabled}
               onClick={() => onQuickAction(item, 'verify')}
             >
               <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
@@ -200,6 +212,7 @@ function MemoryRow({
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs"
+              disabled={actionsDisabled}
               onClick={() => onQuickAction(item, 'restore')}
             >
               <RotateCcw className="mr-1 h-3.5 w-3.5" />

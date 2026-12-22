@@ -70,7 +70,11 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
             if let Some(hub_host) =
                 app_handle.try_state::<crate::features::hub::runtime_host::HubHostController>()
             {
-                let _ = tokio::time::timeout(Duration::from_secs(2), hub_host.stop()).await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    hub_host.stop(crate::features::hub::runtime_host::EXIT_DRAIN),
+                )
+                .await;
             }
             if let Some(tasks) = app_handle
                 .try_state::<std::sync::Arc<lattice_core::shared::runtime::background::BackgroundTasks>>()

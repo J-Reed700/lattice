@@ -19,13 +19,22 @@ import {
   SelectValue,
 } from '@/components/ui';
 import { useHubMemoryAccessQuery } from '@/features/hub/api/queries';
-import { useMemoryDetailQuery, useMemoryMutations } from '@/features/memory/api/queries';
+import {
+  useIsMemoryCommandRunning,
+  useMemoryDetailQuery,
+  useMemoryMutations,
+} from '@/features/memory/api/queries';
+import { useCoveringPanel } from '@/features/memory/hooks/useCoveringPanel';
 import {
   formatBlockReason,
+  formatClientAccess,
   formatMemoryKind,
   formatMemoryOrigin,
+  formatRevisionStatus,
   formatShortDate,
+  isPrivateScope,
 } from '@/features/memory/model/formatters';
+import { MemoryStatusBadges } from '@/features/memory/shared/MemoryStatusBadges';
 import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
 import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
@@ -33,6 +42,8 @@ import { toast } from '@/stores/toastStore';
 interface MemoryInspectorDrawerProps {
   memoryId: string | null;
   spaces: MemorySpaceCountDto[];
+  /** False until the spaces list has arrived, so no space is called archived early. */
+  spacesLoaded: boolean;
   onClose: () => void;
   onEdit: (item: MemoryCatalogItemDto) => void;
   onOpenConversation: (conversationId: string) => void;
@@ -41,6 +52,7 @@ interface MemoryInspectorDrawerProps {
 export function MemoryInspectorDrawer({
   memoryId,
   spaces,
+  spacesLoaded,
   onClose,
   onEdit,
   onOpenConversation,
@@ -48,6 +60,8 @@ export function MemoryInspectorDrawer({
   const detailQuery = useMemoryDetailQuery(memoryId);
   const accessQuery = useHubMemoryAccessQuery(memoryId);
   const { applyCommand } = useMemoryMutations();
+  const isBusy = useIsMemoryCommandRunning();
+  const { panelRef, close } = useCoveringPanel(memoryId, onClose);
 
   if (!memoryId) return null;
 
@@ -81,9 +95,11 @@ export function MemoryInspectorDrawer({
 
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-label="Memory details"
       // Beside the list there is no room for both below `lg`, so it covers it.
-      className="flex w-[340px] shrink-0 flex-col border-l border-border-subtle bg-surface/60 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:max-w-full max-lg:bg-surface max-lg:shadow-lg"
+      className="flex w-[340px] shrink-0 flex-col border-l border-border-subtle bg-surface/60 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:max-w-full max-lg:bg-surface max-lg:shadow-lg"
     >
       <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
         <span className="text-xs font-semibold uppercase tracking-wider text-text-tertiary">
@@ -91,7 +107,7 @@ export function MemoryInspectorDrawer({
         </span>
         <button
           type="button"
-          onClick={onClose}
+          onClick={close}
           aria-label="Close details"
           className="rounded-md p-1 text-text-muted hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary"
         >
@@ -121,7 +137,10 @@ export function MemoryInspectorDrawer({
                 <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs text-text-tertiary">
                   {formatMemoryOrigin(item.origin)}
                 </span>
-                <SensitivityBadge sensitivity={item.spaceSensitivity} />
+                {!isPrivateScope(item.scope) && (
+                  <SensitivityBadge sensitivity={item.spaceSensitivity} />
+                )}
+                <MemoryStatusBadges item={item} />
               </div>
 
               <p className="mt-2.5 text-sm font-medium leading-relaxed text-text-primary">
@@ -146,7 +165,7 @@ export function MemoryInspectorDrawer({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={applyCommand.isPending}
+                      disabled={isBusy}
                       onClick={() => void runAction('verify', undefined, 'Marked as checked')}
                     >
                       <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
@@ -156,7 +175,7 @@ export function MemoryInspectorDrawer({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={applyCommand.isPending}
+                    disabled={isBusy}
                     onClick={() => onEdit(item)}
                   >
                     <Edit3 className="mr-1.5 h-3.5 w-3.5" />
@@ -166,7 +185,7 @@ export function MemoryInspectorDrawer({
                     size="sm"
                     variant="ghost"
                     className="text-text-tertiary hover:text-danger-fg"
-                    disabled={applyCommand.isPending}
+                    disabled={isBusy}
                     onClick={() => void runAction('forget', undefined, 'Memory forgotten')}
                   >
                     <Trash2 className="mr-1.5 h-3.5 w-3.5" />
@@ -179,7 +198,7 @@ export function MemoryInspectorDrawer({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={applyCommand.isPending}
+                  disabled={isBusy}
                   onClick={() => void runAction('restore', undefined, 'Memory restored')}
                 >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
@@ -207,7 +226,7 @@ export function MemoryInspectorDrawer({
                 </span>
                 <Select
                   value={item.scope === 'space' ? `space:${item.spaceId ?? ''}` : item.scope}
-                  disabled={applyCommand.isPending}
+                  disabled={isBusy}
                   onValueChange={(value) => {
                     if (value === 'personal') {
                       void runAction('scope', { scope: 'personal' }, 'Moved to Personal scope');
@@ -248,7 +267,8 @@ export function MemoryInspectorDrawer({
                     )}
                     {item.scope === 'space' && !spaces.some((sp) => sp.spaceId === item.spaceId) && (
                       <SelectItem value={`space:${item.spaceId ?? ''}`} disabled>
-                        Space: {item.spaceName ?? 'Unknown'} (archived)
+                        Space: {item.spaceName ?? 'Unknown'}
+                        {spacesLoaded && ' (archived)'}
                       </SelectItem>
                     )}
                     {spaces.map((sp) => (
@@ -313,26 +333,29 @@ export function MemoryInspectorDrawer({
                 </p>
               ) : (
                 <ul className="mt-2 space-y-1.5">
-                  {accessQuery.data?.map((client) => (
-                    <li
-                      key={client.clientId}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="min-w-0 truncate font-medium text-text-primary">
-                        {client.clientName}
-                      </span>
-                      {client.canRead ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-xxs font-medium text-[hsl(var(--success-fg))]">
-                          <Check className="h-3 w-3" />
-                          Can recall
+                  {accessQuery.data?.map((client) => {
+                    const access = formatClientAccess(client);
+                    return (
+                      <li
+                        key={client.clientId}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="min-w-0 truncate font-medium text-text-primary">
+                          {client.clientName}
                         </span>
-                      ) : (
-                        <span className="shrink-0 text-xxs text-text-muted">
-                          {formatBlockReason(client.blockReason)}
-                        </span>
-                      )}
-                    </li>
-                  ))}
+                        {access ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xxs font-medium text-[hsl(var(--success-fg))]">
+                            <Check className="h-3 w-3" />
+                            {access}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-xxs text-text-muted">
+                            {formatBlockReason(client.blockReason)}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -347,10 +370,10 @@ export function MemoryInspectorDrawer({
                   </h4>
                 </div>
                 <ol className="mt-2 space-y-2 border-l border-border-subtle pl-3">
-                  {revisions.map((rev, idx) => (
+                  {revisions.map((rev) => (
                     <li key={rev.id} className="text-xs">
                       <p className="text-xxs text-text-muted tabular-nums">
-                        {formatShortDate(rev.learnedAt)} · {idx === 0 ? 'Current' : rev.state}
+                        {formatShortDate(rev.learnedAt)} · {formatRevisionStatus(rev, item)}
                       </p>
                       <p className="mt-0.5 text-text-secondary">{rev.label}</p>
                     </li>

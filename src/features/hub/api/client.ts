@@ -80,11 +80,13 @@ export const hubApi = {
   ): Promise<ApiResult<Wire.HubSensitivityImpactDto>> =>
     apiCall('hub_preview_sensitivity_change', { spaceId, nextSensitivity }),
 
+  /** Refused, with nothing changed, if a client not named here would gain access. */
   setSpaceSensitivity: (
     spaceId: string,
     sensitivity: string,
+    confirmedGainingClientIds: string[],
   ): Promise<ApiResult<Wire.HubSensitivityImpactDto>> =>
-    apiCall('hub_set_space_sensitivity', { spaceId, sensitivity }),
+    apiCall('hub_set_space_sensitivity', { spaceId, sensitivity, confirmedGainingClientIds }),
 
   setDefaultVaultSensitivity: (sensitivity: string): Promise<ApiResult<null>> =>
     apiCall('hub_set_default_vault_sensitivity', { sensitivity }),
@@ -136,11 +138,11 @@ export const hubApi = {
   ): Promise<ApiResult<Wire.HubAuditPageDto>> =>
     apiCall('hub_list_audit_entries', { query: query ?? null }),
 
+  /** Asks where to save, then writes the matching entries. `null` means the user cancelled. */
   exportAuditJsonl: (
-    outputPath: string,
     query?: Wire.HubAuditQueryDto | null,
-  ): Promise<ApiResult<number>> =>
-    apiCall('hub_export_audit_jsonl', { query: query ?? null, outputPath }),
+  ): Promise<ApiResult<number | null>> =>
+    apiCall('hub_export_audit_jsonl', { query: query ?? null }),
 
   getDocumentProvenance: (
     documentId: string,

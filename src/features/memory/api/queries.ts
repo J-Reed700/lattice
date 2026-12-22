@@ -1,5 +1,6 @@
 import {
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -21,6 +22,7 @@ export const memoryKeys = {
     ['memory', 'catalog', filter] as const,
   counts: () => ['memory', 'counts'] as const,
   detail: (memoryId: string | null) => ['memory', 'detail', memoryId] as const,
+  command: () => ['memory', 'command'] as const,
 };
 
 /**
@@ -103,6 +105,11 @@ export function useMemoryDetailQuery(memoryId: string | null) {
   });
 }
 
+/** True while any change to a memory is running, whichever part of the page started it. */
+export function useIsMemoryCommandRunning(): boolean {
+  return useIsMutating({ mutationKey: memoryKeys.command() }) > 0;
+}
+
 export function useMemoryMutations() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -123,6 +130,7 @@ export function useMemoryMutations() {
   // Refreshed after a failure too: the memory may have changed elsewhere, and a
   // long bulk action may have saved part of its work.
   const applyCommand = useMutation({
+    mutationKey: memoryKeys.command(),
     mutationFn: async (request: MemoryCommandRequestDto) => {
       const fn = api.memoryApplyCommand;
       if (typeof fn !== 'function') throw new Error('Memory update unavailable');
@@ -136,6 +144,7 @@ export function useMemoryMutations() {
   });
 
   const bulkCommand = useMutation({
+    mutationKey: memoryKeys.command(),
     mutationFn: async (request: MemoryBulkCommandRequestDto) => {
       const fn = api.memoryBulkCommand;
       if (typeof fn !== 'function') throw new Error('Bulk memory update unavailable');

@@ -1,9 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useId, useRef, useState } from 'react';
 
-import { format } from 'date-fns';
+import { differenceInCalendarDays, format } from 'date-fns';
 import { Calendar, X } from 'lucide-react';
 import { DayPicker } from 'react-day-picker';
 import 'react-day-picker/dist/style.css';
+
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 /**
  * DatePicker
@@ -17,7 +19,7 @@ import 'react-day-picker/dist/style.css';
  * - Clear button for resetting selection
  * - Today button for quick selection
  * - Min/max date constraints
- * - Click outside to close
+ * - Click outside to close; Escape closes the calendar only, not a dialog around it
  *
  * States: closed, open, selected, disabled
  * Accessibility: WCAG AA, keyboard navigation, ARIA labeling
@@ -32,6 +34,8 @@ export interface DatePickerProps {
   maxDate?: Date;
   className?: string;
   dateFormat?: string;
+  /** Names the trigger when there is more than one date to choose. */
+  ariaLabel?: string;
 }
 
 export function DatePicker({
@@ -43,41 +47,20 @@ export function DatePicker({
   maxDate,
   className = '',
   dateFormat = 'MMM dd, yyyy',
+  ariaLabel,
 }: DatePickerProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const valueId = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
 
-  // Close popover when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && event.target instanceof Node && !containerRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
-      };
-    }
-  }, [isOpen]);
-
-  // Close on Escape key
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      return () => {
-        document.removeEventListener('keydown', handleEscape);
-      };
-    }
-  }, [isOpen]);
+  // Start on the day the arrow keys move from, not on the month arrows. This
+  // runs once a surrounding dialog has let go of focus.
+  const focusDay = (event: Event) => {
+    const day = contentRef.current?.querySelector<HTMLElement>('[role="grid"] button[tabindex="0"]');
+    if (!day) return;
+    event.preventDefault();
+    day.focus();
+  };
 
   const handleSelect = (date: Date | undefined) => {
     onSelect(date);
@@ -94,87 +77,85 @@ export function DatePicker({
     setIsOpen(false);
   };
 
+  const todayIsAllowed =
+    !(minDate && differenceInCalendarDays(new Date(), minDate) < 0) &&
+    !(maxDate && differenceInCalendarDays(new Date(), maxDate) > 0);
+
   const displayValue = selected ? format(selected, dateFormat) : placeholder;
+  // With nothing chosen, do not open on a month that is wholly before the range.
+  const openOn = selected ?? (minDate && minDate > new Date() ? minDate : undefined);
 
   return (
-    <div className={`relative inline-block ${className}`} ref={containerRef}>
-      {/* Input trigger */}
-      <div className="relative flex w-full items-center">
-        <button
-          type="button"
-          onClick={() => !disabled && setIsOpen(!isOpen)}
-          disabled={disabled}
-          className={`
-            inline-flex
-            items-center
-            justify-between
-            w-full
-            h-8
-            px-2.5
-            ${selected && !disabled ? 'pr-7' : ''}
-            text-ui
-            bg-surface
-            border
-            border-border-default
-            rounded-lg
-            shadow-control
-            hover:bg-surface-raised
-            focus:outline-hidden
-            focus-visible:ring-2
-            focus-visible:ring-ring
-            focus-visible:ring-offset-2
-            focus-visible:ring-offset-bg
-            disabled:opacity-50
-            disabled:cursor-not-allowed
-            transition-colors
-            duration-fast
-          `}
-          aria-haspopup="dialog"
-          aria-expanded={isOpen}
-          aria-label="Choose date"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Calendar className="h-4 w-4 shrink-0 text-text-secondary" strokeWidth={1.75} />
-            <span className={`truncate ${selected ? 'text-text-primary' : 'text-text-secondary'}`}>
-              {displayValue}
-            </span>
-          </span>
-        </button>
-        {selected && !disabled && (
-          <button
-            type="button"
-            onClick={handleClear}
-            className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Clear date"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </button>
-        )}
-      </div>
+    <div className={`relative inline-block ${className}`}>
+      <Popover open={isOpen && !disabled} onOpenChange={setIsOpen}>
+        {/* Input trigger */}
+        <div className="relative flex w-full items-center">
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              disabled={disabled}
+              className={`
+                inline-flex
+                items-center
+                justify-between
+                w-full
+                h-8
+                px-2.5
+                ${selected && !disabled ? 'pr-7' : ''}
+                text-ui
+                bg-surface
+                border
+                border-border-default
+                rounded-lg
+                shadow-control
+                hover:bg-surface-raised
+                focus:outline-hidden
+                focus-visible:ring-2
+                focus-visible:ring-ring
+                focus-visible:ring-offset-2
+                focus-visible:ring-offset-bg
+                disabled:opacity-50
+                disabled:cursor-not-allowed
+                transition-colors
+                duration-fast
+              `}
+              aria-label={ariaLabel ?? 'Choose date'}
+              aria-describedby={valueId}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Calendar className="h-4 w-4 shrink-0 text-text-secondary" strokeWidth={1.75} />
+                <span id={valueId} className={`truncate ${selected ? 'text-text-primary' : 'text-text-secondary'}`}>
+                  {displayValue}
+                </span>
+              </span>
+            </button>
+          </PopoverTrigger>
+          {selected && !disabled && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label="Clear date"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
 
-      {/* Calendar popover */}
-      {isOpen && (
-        <div
-          className="
-            absolute
-            z-50
-            mt-2
-            bg-surface-overlay
-            border
-            border-border-subtle
-            rounded-xl
-            shadow-lg
-            p-3
-            animate-in
-            fade-in-0
-            zoom-in-95
-          "
-          role="dialog"
+        {/* Calendar popover */}
+        <PopoverContent
+          ref={contentRef}
+          onOpenAutoFocus={focusDay}
+          align="start"
+          sideOffset={8}
+          collisionPadding={8}
+          className="max-h-(--radix-popover-content-available-height) w-auto overflow-y-auto border border-border-subtle p-3"
           aria-label="Date picker calendar"
         >
           <DayPicker
             mode="single"
             selected={selected}
+            defaultMonth={openOn}
             onSelect={handleSelect}
             disabled={[
               minDate ? { before: minDate } : false,
@@ -209,7 +190,10 @@ export function DatePicker({
             <button
               type="button"
               onClick={handleToday}
+              disabled={!todayIsAllowed}
               className="
+                disabled:opacity-50
+                disabled:pointer-events-none
                 px-3
                 py-1.5
                 text-xs
@@ -249,8 +233,8 @@ export function DatePicker({
               Close
             </button>
           </div>
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

@@ -35,6 +35,17 @@ pub struct UplinkJobPayload {
 #[async_trait]
 pub trait SpokeTokenProvider: Send + Sync {
     async fn resolve(&self, credential_ref: Option<&str>) -> Result<Zeroizing<String>>;
+
+    /// Whether a token set outside the app is used whatever `credential_ref` names.
+    fn overrides_saved(&self) -> bool {
+        false
+    }
+}
+
+fn token_from_env() -> Option<Zeroizing<String>> {
+    let raw = Zeroizing::new(std::env::var("LATTICE_HUB_TOKEN").ok()?);
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| Zeroizing::new(trimmed.to_owned()))
 }
 
 /// Default token resolver: checks `LATTICE_HUB_TOKEN`, then `credential_ref`
@@ -44,11 +55,8 @@ pub struct EnvOrFileTokenProvider;
 #[async_trait]
 impl SpokeTokenProvider for EnvOrFileTokenProvider {
     async fn resolve(&self, credential_ref: Option<&str>) -> Result<Zeroizing<String>> {
-        if let Ok(token) = std::env::var("LATTICE_HUB_TOKEN") {
-            let trimmed = token.trim().to_owned();
-            if !trimmed.is_empty() {
-                return Ok(Zeroizing::new(trimmed));
-            }
+        if let Some(token) = token_from_env() {
+            return Ok(token);
         }
         if let Some(reference) = credential_ref {
             let trimmed = reference.trim();
@@ -60,6 +68,10 @@ impl SpokeTokenProvider for EnvOrFileTokenProvider {
             "No hub bearer token configured (set LATTICE_HUB_TOKEN or an owner-only token file)"
                 .into(),
         ))
+    }
+
+    fn overrides_saved(&self) -> bool {
+        token_from_env().is_some()
     }
 }
 

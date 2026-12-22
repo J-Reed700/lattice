@@ -17,9 +17,10 @@ use std::collections::{HashMap, HashSet};
 
 /// Stream batch size when scanning for non-ASCII Unicode text matches.
 const UNICODE_SCAN_BATCH_SIZE: usize = 250;
-/// Whether a memory was pulled from a Hub.
-const IS_PULLED_SQL: &str =
-    "EXISTS(SELECT 1 FROM hub_pulled_memories pm WHERE pm.local_memory_id = i.id)";
+/// Whether a memory was pulled from a Hub. The same table also links memories
+/// learned here to the copies a Hub accepted of them, which are not pulled.
+const IS_PULLED_SQL: &str = "EXISTS(SELECT 1 FROM hub_pulled_memories pm \
+     WHERE pm.local_memory_id = i.id AND pm.origin = 'hub')";
 /// Anchor conversations of the memories typed on the Memory page.
 const IS_MANUAL_SQL: &str = r"i.conversation_id LIKE 'manual\_memory:%' ESCAPE '\'";
 /// Anchor conversations of the memories accepted from Hub clients.
@@ -259,7 +260,7 @@ pub async fn get_summary_counts(db: &Database) -> Result<MemorySummaryCountsReco
             COALESCE(SUM(is_current AND valid_until IS NOT NULL \
                 AND julianday(valid_until) <= julianday('now', ?)), 0) AS expiring_cnt, \
             COALESCE(SUM(NOT is_current), 0) AS archived_cnt \
-         FROM (SELECT ({MEMORY_CURRENT_FILTER_SQL}) AS is_current, \
+         FROM (SELECT COALESCE(({MEMORY_CURRENT_FILTER_SQL}), 0) AS is_current, \
                       {MEMORY_EFFECTIVE_SCOPE_SQL} AS scope, a.verified_at, a.valid_until \
                FROM conversation_memory_items i \
                JOIN conversations c ON c.id = i.conversation_id \
@@ -384,7 +385,8 @@ async fn load_revision_chain_on(
             superseded_by: row.get("superseded_by"),
         });
         current = sqlx::query_scalar(
-            "SELECT id FROM conversation_memory_items WHERE superseded_by = ? LIMIT 1",
+            "SELECT id FROM conversation_memory_items WHERE superseded_by = ? \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
         )
         .bind(&id)
         .fetch_optional(&mut *conn)

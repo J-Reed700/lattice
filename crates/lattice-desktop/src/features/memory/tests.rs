@@ -455,14 +455,14 @@ async fn restore_returns_a_memory_to_the_audience_it_had() {
 
     let personal = create(&db, "Drinks oat milk", "personal", None).await;
     let space = create(&db, "Reviews on Fridays", "space", Some("sp_work")).await;
-    let private = create(&db, "Private note", "personal", None).await;
-    set_scope(&db, &private, "conversation", None).await;
+    insert_chat_memory(&pool, "private", "chat", "preference").await;
+    set_scope(&db, "private", "conversation", None).await;
     insert_chat_memory(&pool, "inherited", "chat", "preference").await;
 
     for (id, expected) in [
         (personal.as_str(), shared_with("personal", None)),
         (space.as_str(), shared_with("space", Some("sp_work"))),
-        (private.as_str(), shared_with("conversation", None)),
+        ("private", shared_with("conversation", None)),
         ("inherited", shared_with("space", Some("sp_work"))),
     ] {
         assert_eq!(audience(&db, id).await, expected);
@@ -505,17 +505,32 @@ async fn restore_never_widens_who_can_read_a_memory() {
     insert_space(&pool, "sp_work", "Work", "personal").await;
 
     // Un-shared from a space, then forgotten: the space must not get it back.
-    let unshared = create(&db, "Salary band", "space", Some("sp_work")).await;
-    set_scope(&db, &unshared, "conversation", None).await;
-    apply(&db, "forget", &unshared).await.unwrap();
-    apply(&db, "restore", &unshared).await.unwrap();
+    insert_chat(&pool, "chat", "space_general").await;
+    insert_chat_memory(&pool, "unshared", "chat", "preference").await;
+    set_scope(&db, "unshared", "space", Some("sp_work")).await;
+    set_scope(&db, "unshared", "conversation", None).await;
+    apply(&db, "forget", "unshared").await.unwrap();
+    apply(&db, "restore", "unshared").await.unwrap();
     assert_eq!(
-        audience(&db, &unshared).await,
+        audience(&db, "unshared").await,
+        shared_with("conversation", None)
+    );
+
+    // Its chat moved to another space while it was forgotten.
+    insert_chat(&pool, "moving", "sp_work").await;
+    insert_chat_memory(&pool, "followed", "moving", "preference").await;
+    apply(&db, "forget", "followed").await.unwrap();
+    sqlx::query("UPDATE conversations SET space_id = 'space_general' WHERE id = 'moving'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    apply(&db, "restore", "followed").await.unwrap();
+    assert_eq!(
+        audience(&db, "followed").await,
         shared_with("conversation", None)
     );
 
     // The space it was shared with is gone.
-    insert_chat(&pool, "chat", "space_general").await;
     insert_space(&pool, "sp_gone", "Gone", "personal").await;
     insert_chat_memory(&pool, "orphan", "chat", "preference").await;
     set_scope(&db, "orphan", "space", Some("sp_gone")).await;
@@ -551,6 +566,92 @@ async fn restore_never_widens_who_can_read_a_memory() {
         apply(&db, "restore", &unknown).await,
         Err(AppError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn restoring_one_memory_keeps_the_text_of_another_forgotten_one_suppressed() {
+    let (db, pool) = setup().await;
+    let first = create(&db, "Allergic to nuts", "personal", None).await;
+    let second = create(&db, "Avoids nuts", "personal", None).await;
+    // Both rest on the same words of the same message.
+    sqlx::query("DELETE FROM conversation_memory_evidence WHERE item_id = ?")
+        .bind(&second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_evidence \
+            (item_id, ordinal, message_id, sequence, role, start_byte, end_byte, \
+             content_digest, purpose) \
+         SELECT ?, ordinal, message_id, sequence, role, start_byte, end_byte, \
+                content_digest, purpose \
+         FROM conversation_memory_evidence WHERE item_id = ?",
+    )
+    .bind(&second)
+    .bind(&first)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let suppressed = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM conversation_memory_suppressions")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    apply(&db, "forget", &first).await.unwrap();
+    apply(&db, "forget", &second).await.unwrap();
+    apply(&db, "restore", &first).await.unwrap();
+    assert_eq!(suppressed().await, 1, "the second one must stay forgotten");
+    apply(&db, "restore", &second).await.unwrap();
+    assert_eq!(suppressed().await, 0);
+}
+
+#[tokio::test]
+async fn a_memory_that_came_from_no_chat_cannot_be_kept_to_one() {
+    let (db, pool) = setup().await;
+    insert_chat(&pool, "chat", "space_general").await;
+    insert_chat_memory(&pool, "learned", "chat", "preference").await;
+    let typed = create(&db, "Prefers tea", "personal", None).await;
+
+    let mut request = command("scope", &typed);
+    request.scope = Some("conversation".into());
+    let refused = commands::memory_apply_command_impl(&db, &NoopHubSpokeTrigger, request).await;
+    assert!(matches!(refused, Err(AppError::PermissionDenied(_))));
+
+    let result = commands::memory_bulk_command_impl(
+        &db,
+        &NoopHubSpokeTrigger,
+        MemoryBulkCommandRequestDto {
+            action: "scope".into(),
+            memory_ids: vec![typed.clone(), "learned".into(), " ".into()],
+            scope: Some("conversation".into()),
+            space_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.updated_count, 1);
+    assert_eq!(result.skipped_ids, vec![typed.clone()]);
+    assert_eq!(audience(&db, &typed).await, shared_with("personal", None));
+}
+
+#[tokio::test]
+async fn a_memory_a_hub_accepted_from_here_is_not_labelled_as_pulled() {
+    let (db, pool) = setup().await;
+    let pulled = create(&db, "From the Hub", "personal", None).await;
+    let forwarded = create(&db, "Sent to the Hub", "personal", None).await;
+    mark_pulled(&pool, &pulled, false).await;
+    mark_pulled(&pool, &forwarded, false).await;
+    sqlx::query(
+        "UPDATE hub_pulled_memories SET origin = 'spoke_forwarded' WHERE local_memory_id = ?",
+    )
+    .bind(&forwarded)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(item(&db, &pulled).await.origin, "hub_pulled");
+    assert_eq!(item(&db, &forwarded).await.origin, "manual");
 }
 
 #[tokio::test]

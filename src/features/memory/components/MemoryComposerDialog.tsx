@@ -1,6 +1,4 @@
-import { useState } from 'react';
-
-import { format } from 'date-fns';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   Button,
@@ -18,7 +16,6 @@ import {
 import { DatePicker } from '@/components/ui/DatePicker';
 import { useMemoryMutations } from '@/features/memory/api/queries';
 import {
-  dayToTimestamp,
   normalizeSensitivity,
   SENSITIVITY_META,
   WRITABLE_MEMORY_KINDS,
@@ -26,16 +23,13 @@ import {
 import { SensitivityBadge } from '@/features/memory/shared/SensitivityBadge';
 import type { MemoryCatalogItemDto, MemorySpaceCountDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
-
-function parseLocalDate(iso: string): Date | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return undefined;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-}
-
-function formatDateInput(date: Date | undefined): string {
-  return date ? format(date, 'yyyy-MM-dd') : '';
-}
+import {
+  dateToDay,
+  dayToDate,
+  localDayOf,
+  validFromInstant,
+  validUntilInstant,
+} from '@/utils/validityDates';
 
 interface MemoryComposerFormProps {
   onClose: () => void;
@@ -78,20 +72,30 @@ function MemoryComposerForm({
   const [kind, setKind] = useState('user_fact');
   const [scope, setScope] = useState<'personal' | 'space'>(defaultSpaceId ? 'space' : 'personal');
   const [chosenSpaceId, setChosenSpaceId] = useState(defaultSpaceId);
-  const [validFrom, setValidFrom] = useState(editingItem?.validFrom?.slice(0, 10) ?? '');
-  const [validUntil, setValidUntil] = useState(editingItem?.validUntil?.slice(0, 10) ?? '');
+  const [validFrom, setValidFrom] = useState(() => localDayOf(editingItem?.validFrom));
+  const [validUntil, setValidUntil] = useState(() => localDayOf(editingItem?.validUntil));
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const spaceId = chosenSpaceId ?? spaces[0]?.spaceId ?? '';
   const selectedSpace = spaces.find((s) => s.spaceId === spaceId);
   const isPending = create.isPending || applyCommand.isPending;
+  // `yyyy-MM-dd` days sort as text. The calendar stops this being picked for the
+  // end date, but the start date can still be moved past it.
+  const endsBeforeStart = validFrom !== '' && validUntil !== '' && validUntil < validFrom;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || isPending) return;
+    if (!trimmed || isPending || endsBeforeStart) return;
     const dates = {
-      validFrom: dayToTimestamp(validFrom, editingItem?.validFrom),
-      validUntil: dayToTimestamp(validUntil, editingItem?.validUntil),
+      validFrom: validFromInstant(validFrom, editingItem?.validFrom),
+      validUntil: validUntilInstant(validUntil, editingItem?.validUntil),
     };
 
     try {
@@ -112,6 +116,8 @@ function MemoryComposerForm({
             ...dates,
           });
       toast.success(editingItem ? 'Memory corrected' : 'Memory saved');
+      // Closed while saving: whatever is open now is not this form's to close.
+      if (!mounted.current) return;
       onSaved?.(saved.itemId);
       onClose();
     } catch (error) {
@@ -205,8 +211,9 @@ function MemoryComposerForm({
             Valid from <span className="font-normal text-text-muted">(optional)</span>
           </span>
           <DatePicker
-            selected={parseLocalDate(validFrom)}
-            onSelect={(d) => setValidFrom(formatDateInput(d))}
+            ariaLabel="Valid from"
+            selected={dayToDate(validFrom)}
+            onSelect={(d) => setValidFrom(dateToDay(d))}
             placeholder="Start date"
             className="w-full"
           />
@@ -216,13 +223,22 @@ function MemoryComposerForm({
             Valid until <span className="font-normal text-text-muted">(optional)</span>
           </span>
           <DatePicker
-            selected={parseLocalDate(validUntil)}
-            onSelect={(d) => setValidUntil(formatDateInput(d))}
+            ariaLabel="Valid until"
+            selected={dayToDate(validUntil)}
+            onSelect={(d) => setValidUntil(dateToDay(d))}
+            minDate={dayToDate(validFrom) ?? new Date()}
             placeholder="End date"
             className="w-full"
           />
+          <p className="mt-1 text-xxs text-text-muted">Used through the end of that day.</p>
         </div>
       </div>
+
+      {endsBeforeStart && (
+        <p role="alert" className="text-xs text-danger-fg">
+          “Valid until” is before “Valid from”.
+        </p>
+      )}
 
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
@@ -231,7 +247,12 @@ function MemoryComposerForm({
         <Button
           type="submit"
           size="sm"
-          disabled={!text.trim() || (!editingItem && scope === 'space' && !spaceId) || isPending}
+          disabled={
+            !text.trim() ||
+            (!editingItem && scope === 'space' && !spaceId) ||
+            endsBeforeStart ||
+            isPending
+          }
         >
           {editingItem ? 'Save correction' : 'Remember'}
         </Button>

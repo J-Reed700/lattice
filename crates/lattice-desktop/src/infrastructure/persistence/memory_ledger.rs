@@ -586,13 +586,7 @@ pub async fn forget_memory_tx(
 
     ensure_attrs_row_tx(tx, item_id).await?;
     if meta.forgotten == 0 {
-        memory_ledger_restore::record_forgotten_scope_tx(
-            tx,
-            item_id,
-            meta.scope_kind.as_deref(),
-            meta.scope_key.as_deref(),
-        )
-        .await?;
+        memory_ledger_restore::record_forgotten_scope_tx(tx, item_id, &meta).await?;
     }
 
     let updated = sqlx::query(
@@ -645,7 +639,8 @@ pub async fn forget_memory_tx(
 }
 
 /// Restores a previously forgotten/resolved memory item back to active state,
-/// removes its assertion spans from `conversation_memory_suppressions`,
+/// removes its assertion spans from `conversation_memory_suppressions` unless
+/// another forgotten item rests on the same text and must not be learned again,
 /// updates scope/validity (optionally preserving any existing non-null
 /// `verified_at`), appends a new `memoryNote` if `new_statement` changed,
 /// bumps `memory_revision`, and records the event.
@@ -671,8 +666,19 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
              SELECT message_id, start_byte, end_byte, content_digest \
              FROM conversation_memory_evidence \
              WHERE item_id = ? AND purpose = 'assertion' \
+         ) \
+         AND NOT EXISTS ( \
+             SELECT 1 FROM conversation_memory_evidence other \
+             JOIN conversation_memory_attributes a ON a.item_id = other.item_id \
+             WHERE other.message_id = conversation_memory_suppressions.message_id \
+               AND other.content_digest = conversation_memory_suppressions.content_digest \
+               AND other.start_byte = conversation_memory_suppressions.start_byte \
+               AND other.end_byte = conversation_memory_suppressions.end_byte \
+               AND other.purpose = 'assertion' \
+               AND other.item_id != ? AND a.forgotten = 1 \
          )",
     )
+    .bind(params.item_id)
     .bind(params.item_id)
     .execute(&mut **tx)
     .await
@@ -878,6 +884,14 @@ pub async fn set_scope_tx(
     event_operation_id: Option<&str>,
 ) -> Result<()> {
     let meta = load_scope_meta_tx(tx, item_id).await?;
+    if meta.is_system_ledger && scope_kind == Some("conversation") {
+        // No chat could use it, and the user would find it nowhere but here.
+        return Err(AppError::PermissionDenied(
+            "This memory doesn't come from a chat, so it can't be kept to one. Choose Personal \
+             or a space."
+                .into(),
+        ));
+    }
     if meta.forgotten == 0 {
         let old = meta.scope_for(meta.scope_kind.as_deref(), meta.scope_key.as_deref());
         let new = meta.scope_for(scope_kind, scope_key);

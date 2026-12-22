@@ -1031,9 +1031,9 @@ async hubPreviewSensitivityChange(spaceId: string, nextSensitivity: string) : Pr
     else return { status: "error", error: e  as any };
 }
 },
-async hubSetSpaceSensitivity(spaceId: string, sensitivity: string) : Promise<Result<HubSensitivityImpactDto, ApiError>> {
+async hubSetSpaceSensitivity(spaceId: string, sensitivity: string, confirmedGainingClientIds: string[]) : Promise<Result<HubSensitivityImpactDto, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_set_space_sensitivity", { spaceId, sensitivity }) };
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_set_space_sensitivity", { spaceId, sensitivity, confirmedGainingClientIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1135,9 +1135,13 @@ async hubListAuditEntries(query: HubAuditQueryDto | null) : Promise<Result<HubAu
     else return { status: "error", error: e  as any };
 }
 },
-async hubExportAuditJsonl(query: HubAuditQueryDto | null, outputPath: string) : Promise<Result<number, ApiError>> {
+/**
+ * Exports the matching entries to a file the user picks here, so the webview
+ * never names a path. Returns how many, or nothing when the user cancels.
+ */
+async hubExportAuditJsonl(query: HubAuditQueryDto | null) : Promise<Result<number | null, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_export_audit_jsonl", { query, outputPath }) };
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_export_audit_jsonl", { query }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -9482,7 +9486,19 @@ export type HubClientDto = { id: string; name: string; createdAt: string; revoke
 /**
  * Per-client visibility of one memory item (`Policy::evaluate_memory_visibility`).
  */
-export type HubClientMemoryVisibilityDto = { clientId: string; clientName: string; canRead: boolean; blockReason: string | null }
+export type HubClientMemoryVisibilityDto = { clientId: string; clientName: string;
+/**
+ * The client can recall the memory over MCP.
+ */
+canRead: boolean;
+/**
+ * The client can copy the memory through the sync feed.
+ */
+canSync: boolean;
+/**
+ * Set only when both are false.
+ */
+blockReason: string | null }
 export type HubClientRefDto = { id: string; name: string }
 /**
  * One-time client creation / token rotation response. Plaintext `token` is
@@ -9495,7 +9511,8 @@ export type HubConnectionTestResultDto = { reachable: boolean; authenticated: bo
  */
 export type HubCreateClientRequestDto = { name: string;
 /**
- * Optional preset (`"owner"`, `"builder"`, `"spoke"`). Ignored when `grant` is provided.
+ * Optional preset (`"owner"`, `"builder"`, `"spoke"`, `"spoke-sync"`). Ignored
+ * when `grant` is provided.
  */
 preset: string | null; grant: HubGrantDto | null }
 export type HubDocumentProvenanceDto = { documentId: string; instanceId: string; clientId: string | null; clientName: string | null; trust: string; observedAt: string }
@@ -9517,7 +9534,7 @@ readCeiling: string | null; includePersonalMemory: boolean;
  */
 writeVaultsMode: string; writeVaultIds: string[];
 /**
- * Subset of `["search", "read", "recall", "propose", "revise", "import"]`.
+ * Subset of `["search", "read", "recall", "propose", "revise", "import", "sync"]`.
  */
 capabilities: string[]; autoAcceptPoolMemory: boolean }
 /**
@@ -9604,7 +9621,11 @@ export type HubVaultAccessVerdictDto = { vaultId: string; name: string; sensitiv
 /**
  * Space/vault row for Vaults & Sensitivity management.
  */
-export type HubVaultDto = { spaceId: string; name: string; icon: string | null; accentColor: string | null; sensitivity: string; documentCount: number; memoryCount: number; autoPushEnabled: boolean }
+export type HubVaultDto = { spaceId: string; name: string; icon: string | null; accentColor: string | null; sensitivity: string; documentCount: number; memoryCount: number; autoPushEnabled: boolean;
+/**
+ * Archived in the app. Clients are still served it.
+ */
+isArchived: boolean }
 export type HubVaultsOverviewDto = { defaultVaultSensitivity: string; vaults: HubVaultDto[] }
 export type HumanVerdictDto = { at: number; note: string | null; boundSources: SourceRefDto[] }
 export type HybridSearchArgs = { query: string; limit: number; search_mode: string }
@@ -15549,7 +15570,7 @@ export type CommandArgs = {
 	hub_accept_owner_proposals: void;
 	hub_accept_proposal: { proposalId: string };
 	hub_create_client: { request: HubCreateClientRequestDto };
-	hub_export_audit_jsonl: { query?: HubAuditQueryDto | null; outputPath: string };
+	hub_export_audit_jsonl: void | { query?: HubAuditQueryDto | null };
 	hub_get_document_provenance: { documentId: string };
 	hub_get_host_status: void;
 	hub_get_spoke_status: void;
@@ -15568,7 +15589,7 @@ export type CommandArgs = {
 	hub_save_host_config: { request: HubSaveHostConfigRequestDto };
 	hub_save_spoke_config: { request: HubSaveSpokeConfigRequestDto };
 	hub_set_default_vault_sensitivity: { sensitivity: string };
-	hub_set_space_sensitivity: { spaceId: string; sensitivity: string };
+	hub_set_space_sensitivity: { spaceId: string; sensitivity: string; confirmedGainingClientIds: string[] };
 	hub_set_uplink_space: { spaceId: string; enabled: boolean };
 	hub_start_host: void;
 	hub_start_pull_sync: { disconnect: boolean };
@@ -16146,7 +16167,7 @@ export type CommandResults = {
 	hub_accept_owner_proposals: HubBulkAcceptProposalsDto;
 	hub_accept_proposal: HubProposalDecisionDto;
 	hub_create_client: HubClientTokenResultDto;
-	hub_export_audit_jsonl: number;
+	hub_export_audit_jsonl: number | null;
 	hub_get_document_provenance: HubDocumentProvenanceDto | null;
 	hub_get_host_status: HubHostStatusDto;
 	hub_get_spoke_status: HubSpokeStatusDto;

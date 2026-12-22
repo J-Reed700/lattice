@@ -19,7 +19,6 @@ import { IconButton, Popover, PopoverContent, PopoverTrigger } from '@/component
 import { SidebarHeader, SidebarSearch } from '@/components/ui/SidebarHeader';
 import { ConversationList } from '@/features/chat/components/sidebar/ConversationList';
 import { SidebarReferences } from '@/features/chat/components/sidebar/SidebarReferences';
-import { SPACES_MODAL_LAYER_CLASSES } from '@/features/chat/components/sidebar/sidebarUtils';
 import { SpacesPanel } from '@/features/chat/components/sidebar/SpacesPanel';
 import { useConversationSynthesis } from '@/features/chat/components/sidebar/useConversationSynthesis';
 import { useJournalSelection } from '@/features/chat/components/sidebar/useJournalSelection';
@@ -165,8 +164,7 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
   return (
     <div
       ref={sidebarRef}
-      className={`relative flex h-full w-[280px] max-w-full shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-surface-sunken/70 ${isSpacesOpen ? SPACES_MODAL_LAYER_CLASSES.root : ''
-        }`}
+      className="relative flex h-full w-[280px] max-w-full shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-surface-sunken/70"
     >
       <SidebarHeader
         title={isJournalScope && selectedJournal ? selectedJournal.name : 'Chat'}

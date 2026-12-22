@@ -20,6 +20,7 @@ import {
   useHubSpokeStatusQuery,
 } from '@/features/hub/api/queries';
 import {
+  useIsMemoryCommandRunning,
   useMemoryCatalogInfiniteQuery,
   useMemoryMutations,
   useMemorySummaryCountsQuery,
@@ -39,6 +40,18 @@ import { MemorySidebar, type MemorySidebarView } from './MemorySidebar';
 
 const plural = (count: number) => `${count} memor${count === 1 ? 'y' : 'ies'}`;
 
+const CHANGED_ELSEWHERE = 'Something else changed or removed it first.';
+
+/** How each bulk action reports what it did, and why it may have left some out. */
+const BULK_WORDING = {
+  verify: { done: 'Checked', skippedBecause: CHANGED_ELSEWHERE },
+  forget: { done: 'Forgot', skippedBecause: CHANGED_ELSEWHERE },
+  restore: {
+    done: 'Restored',
+    skippedBecause: 'A memory replaced by a correction or removed on the Hub can’t be restored.',
+  },
+};
+
 export function MemoryWorkspace() {
   const navigate = useAppNavigate();
   const [view, setView] = useState<MemorySidebarView>({ kind: 'active' });
@@ -56,6 +69,7 @@ export function MemoryWorkspace() {
   const hostStatusQuery = useHubHostStatusQuery();
   const spokeStatusQuery = useHubSpokeStatusQuery();
   const { applyCommand, bulkCommand } = useMemoryMutations();
+  const isBusy = useIsMemoryCommandRunning();
 
   const catalogFilter = useMemo<Omit<MemoryCatalogRequestDto, 'cursor'>>(() => {
     const lifecycle =
@@ -140,16 +154,13 @@ export function MemoryWorkspace() {
       });
       setCheckedIds(new Set());
       const skipped = res.skippedIds.length;
-      const skippedNote = `${plural(skipped)} could not be changed. ${
-        action === 'restore'
-          ? 'A memory removed on the Hub stays removed.'
-          : 'Something else changed or removed it first.'
-      }`;
+      const { done, skippedBecause } = BULK_WORDING[action];
+      const skippedNote = `${plural(skipped)} could not be changed. ${skippedBecause}`;
       if (res.updatedCount === 0) {
         toast.error('No memories were changed', { message: skippedNote });
       } else {
         toast.success(
-          `Updated ${plural(res.updatedCount)}`,
+          `${done} ${plural(res.updatedCount)}`,
           skipped > 0 ? { message: skippedNote } : undefined,
         );
       }
@@ -193,6 +204,7 @@ export function MemoryWorkspace() {
         pendingProposals={pendingProposals}
         hostStatus={hostStatusQuery.data}
         spokeStatus={spokeStatusQuery.data}
+        hubStatusFailed={hostStatusQuery.isError || spokeStatusQuery.isError}
         onOpenHubSettings={() => navigate('/settings?tab=memory-hub')}
       />
 
@@ -353,6 +365,7 @@ export function MemoryWorkspace() {
             onOpen={setSelectedId}
             onToggleChecked={toggleChecked}
             onQuickAction={(item, action) => void handleQuickAction(item, action)}
+            actionsDisabled={isBusy}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
@@ -405,7 +418,7 @@ export function MemoryWorkspace() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={bulkCommand.isPending}
+                  disabled={isBusy}
                   onClick={() => void handleBulk('verify')}
                 >
                   <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
@@ -416,7 +429,7 @@ export function MemoryWorkspace() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={bulkCommand.isPending}
+                  disabled={isBusy}
                   onClick={() => void handleBulk('restore')}
                 >
                   <RotateCcw className="mr-1 h-3.5 w-3.5" />
@@ -427,7 +440,7 @@ export function MemoryWorkspace() {
                   size="sm"
                   variant="ghost"
                   className="text-danger-fg"
-                  disabled={bulkCommand.isPending}
+                  disabled={isBusy}
                   onClick={() => void handleBulk('forget')}
                 >
                   <Trash2 className="mr-1 h-3.5 w-3.5" />
@@ -450,6 +463,7 @@ export function MemoryWorkspace() {
       <MemoryInspectorDrawer
         memoryId={selectedId}
         spaces={spaces}
+        spacesLoaded={countsQuery.data !== undefined}
         onClose={() => setSelectedId(null)}
         onEdit={(item) => {
           setEditingItem(item);

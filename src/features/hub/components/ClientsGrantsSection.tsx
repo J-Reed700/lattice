@@ -35,7 +35,12 @@ import {
   useHubControlMutations,
   useHubVaultsQuery,
 } from '@/features/hub/api/queries';
-import { formatBlockReason, formatShortDate } from '@/features/memory/model/formatters';
+import {
+  formatBlockReason,
+  formatShortDate,
+  normalizeSensitivity,
+  SENSITIVITY_META,
+} from '@/features/memory/model/formatters';
 import type { HubClientDto, HubClientTokenResultDto, HubGrantDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
@@ -49,9 +54,12 @@ const ALL_CAPABILITIES = [
   { id: 'propose', label: 'Propose', hint: 'Submit new memory proposals' },
   { id: 'revise', label: 'Revise', hint: 'Propose corrections/forgets/checks' },
   { id: 'import', label: 'Import', hint: 'Upload & adopt documents (spokes)' },
+  { id: 'sync', label: 'Sync', hint: 'Copy documents & memories to another Lattice' },
 ] as const;
 
-const PRESET_GRANTS: Record<'owner' | 'builder' | 'spoke', HubGrantDto> = {
+const capabilityLabel = (id: string) => ALL_CAPABILITIES.find((cap) => cap.id === id)?.label ?? id;
+
+const PRESET_GRANTS: Record<'owner' | 'builder' | 'spoke' | 'spokeSync', HubGrantDto> = {
   owner: {
     readVaultsMode: 'all',
     readVaultIds: [],
@@ -82,7 +90,50 @@ const PRESET_GRANTS: Record<'owner' | 'builder' | 'spoke', HubGrantDto> = {
     capabilities: ['import', 'propose'],
     autoAcceptPoolMemory: false,
   },
+  // The `spoke-sync` preset of the `lattice-hub` command line.
+  spokeSync: {
+    readVaultsMode: 'all',
+    readVaultIds: [],
+    readCeiling: 'sensitive',
+    includePersonalMemory: true,
+    writeVaultsMode: 'all',
+    writeVaultIds: [],
+    capabilities: ['import', 'propose', 'sync'],
+    autoAcceptPoolMemory: false,
+  },
 };
+
+function AccessRow({
+  name,
+  canRead,
+  canWrite = false,
+  blockedBecause,
+}: {
+  name: string;
+  canRead: boolean;
+  canWrite?: boolean;
+  blockedBecause: string;
+}) {
+  return (
+    <li className="flex items-center justify-between gap-2">
+      <span className="truncate font-medium text-text-primary">{name}</span>
+      <span className="flex shrink-0 items-center gap-2 text-xxs">
+        {canRead ? (
+          <span className="inline-flex items-center gap-0.5 text-[hsl(var(--success-fg))]">
+            <Check className="h-3 w-3" /> Read
+          </span>
+        ) : (
+          <span className="text-text-muted">No read ({blockedBecause})</span>
+        )}
+        {canWrite && (
+          <span className="inline-flex items-center gap-0.5 text-accent">
+            <Check className="h-3 w-3" /> Write
+          </span>
+        )}
+      </span>
+    </li>
+  );
+}
 
 export function ClientsGrantsSection() {
   const clientsQuery = useHubClientsQuery();
@@ -104,6 +155,9 @@ export function ClientsGrantsSection() {
   const activeClients = useMemo(() => clients.filter((c) => !c.revokedAt), [clients]);
   const revokedClients = useMemo(() => clients.filter((c) => Boolean(c.revokedAt)), [clients]);
   const vaults = vaultsQuery.data?.vaults ?? [];
+  const archivedIds = new Set(vaults.filter((v) => v.isArchived).map((v) => v.spaceId));
+  const vaultName = (id: string, name: string) =>
+    archivedIds.has(id) ? `${name} (archived)` : name;
 
   const openCreate = () => {
     setEditingClient(null);
@@ -226,12 +280,13 @@ export function ClientsGrantsSection() {
                       <span className="text-sm font-semibold text-text-primary">{client.name}</span>
                       <span className="rounded bg-accent/12 px-1.5 py-0.5 text-xxs font-medium text-accent">
                         {client.grant.readCeiling
-                          ? `Reads ≤ ${client.grant.readCeiling}`
+                          ? `Reads ≤ ${SENSITIVITY_META[normalizeSensitivity(client.grant.readCeiling)].label}`
                           : 'Write-only'}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-text-muted">
-                      Capabilities: {client.grant.capabilities.join(', ') || 'none'} · Created{' '}
+                      Capabilities: {client.grant.capabilities.map(capabilityLabel).join(', ') || 'none'} ·
+                      Created{' '}
                       {formatShortDate(client.createdAt)}
                       {client.lastSeenAt ? ` · Last seen ${formatShortDate(client.lastSeenAt)}` : ''}
                     </p>
@@ -315,12 +370,13 @@ export function ClientsGrantsSection() {
                   <span className="mb-1.5 block text-xs font-medium text-text-secondary">
                     Start from preset
                   </span>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {(
                       [
                         { id: 'owner', label: 'Owner (Claude Code)', sub: 'Reads ≤ Sensitive · Propose & Revise' },
                         { id: 'builder', label: 'Builder / IDE', sub: 'Reads ≤ Personal · Propose' },
                         { id: 'spoke', label: 'Lattice Spoke', sub: 'Write-only · Import & Propose' },
+                        { id: 'spokeSync', label: 'Spoke with sync', sub: 'Reads ≤ Sensitive · Import, Propose & Sync' },
                       ] as const
                     ).map((p) => (
                       <button
@@ -423,6 +479,21 @@ export function ClientsGrantsSection() {
             </div>
 
             {/* Vault Selectors */}
+            {vaultsQuery.error && (
+              <div role="alert" className="text-xs text-danger-fg">
+                Could not load spaces: {vaultsQuery.error.message}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-2"
+                  disabled={vaultsQuery.isFetching}
+                  onClick={() => void vaultsQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border border-border-subtle p-2.5">
                 <div className="mb-2 flex items-center justify-between">
@@ -450,7 +521,7 @@ export function ClientsGrantsSection() {
                           onChange={() => toggleVaultSelection('readVaultIds', v.spaceId)}
                           className="accent-accent"
                         />
-                        <span className="truncate">{v.name}</span>
+                        <span className="truncate">{vaultName(v.spaceId, v.name)}</span>
                       </label>
                     ))}
                   </div>
@@ -483,7 +554,7 @@ export function ClientsGrantsSection() {
                           onChange={() => toggleVaultSelection('writeVaultIds', v.spaceId)}
                           className="accent-accent"
                         />
-                        <span className="truncate">{v.name}</span>
+                        <span className="truncate">{vaultName(v.spaceId, v.name)}</span>
                       </label>
                     ))}
                   </div>
@@ -504,26 +575,26 @@ export function ClientsGrantsSection() {
               ) : (
                 <ul className="space-y-1 text-xs">
                   {previewQuery.data?.vaults.map((v) => (
-                    <li key={v.vaultId} className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-text-primary">{v.name}</span>
-                      <span className="flex shrink-0 items-center gap-2 text-xxs">
-                        {v.canRead ? (
-                          <span className="inline-flex items-center gap-0.5 text-[hsl(var(--success-fg))]">
-                            <Check className="h-3 w-3" /> Read
-                          </span>
-                        ) : (
-                          <span className="text-text-muted">
-                            No read ({formatBlockReason(v.readBlockReason)})
-                          </span>
-                        )}
-                        {v.canWrite && (
-                          <span className="inline-flex items-center gap-0.5 text-accent">
-                            <Check className="h-3 w-3" /> Write
-                          </span>
-                        )}
-                      </span>
-                    </li>
+                    <AccessRow
+                      key={v.vaultId}
+                      name={vaultName(v.vaultId, v.name)}
+                      canRead={v.canRead}
+                      canWrite={v.canWrite}
+                      blockedBecause={formatBlockReason(v.readBlockReason)}
+                    />
                   ))}
+                  {previewQuery.data && (
+                    <AccessRow
+                      name="Unfiled documents"
+                      canRead={previewQuery.data.unfiledCanRead}
+                      blockedBecause={
+                        // Unfiled documents are not a vault, so the vault wording would mislead.
+                        previewQuery.data.unfiledBlockReason === 'restricted'
+                          ? 'Set to Restricted'
+                          : formatBlockReason(previewQuery.data.unfiledBlockReason)
+                      }
+                    />
+                  )}
                 </ul>
               )}
             </div>

@@ -6,13 +6,28 @@
 //! via a dedicated lifecycle lock while keeping `status()` non-blocking.
 
 use crate::features::hub::HubHandle;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::IntoResponse;
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+/// How long requests already in progress may finish after the user stops the
+/// server. Bounded because a client that stops reading would otherwise keep the
+/// server, and the button that stops it, waiting for as long as it stays connected.
+pub const UI_DRAIN: Duration = Duration::from_secs(5);
+
+/// The same when Lattice quits. Shorter than the two seconds `bootstrap::shutdown`
+/// allows the Hub, so the audit records are still saved.
+pub const EXIT_DRAIN: Duration = Duration::from_secs(1);
 
 /// Snapshot of the in-app Memory Hub HTTP host runtime state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +46,24 @@ struct RunningServer {
     bound_addr: String,
     started_at: String,
     server_task: JoinHandle<()>,
+    /// Ends the requests still in progress when the drain runs out.
+    cut_off: CancellationToken,
     handle: HubHandle,
+}
+
+impl RunningServer {
+    async fn stop(mut self, drain: Duration) {
+        self.handle.shutdown_token.cancel();
+        if tokio::time::timeout(drain, &mut self.server_task)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Memory Hub requests were still open; ending them");
+            self.cut_off.cancel();
+            self.server_task.abort();
+        }
+        self.handle.shutdown().await;
+    }
 }
 
 #[derive(Default)]
@@ -59,63 +91,88 @@ impl HubHostController {
     /// Returns the current runtime state snapshot without blocking active HTTP traffic.
     /// If the listener task exited unexpectedly, cleans up its `HubHandle` cleanly.
     pub async fn status(&self) -> HubHostRuntimeState {
-        let finished_srv = {
-            let mut guard = self.inner.lock().await;
-            match &*guard {
-                InnerState::Running(srv) if !srv.server_task.is_finished() => {
-                    return HubHostRuntimeState::Running {
-                        bound_addr: srv.bound_addr.clone(),
-                        started_at: srv.started_at.clone(),
-                    };
-                }
-                InnerState::Running(_) => {
-                    match std::mem::replace(&mut *guard, InnerState::Stopped) {
-                        InnerState::Running(srv) => Some(srv),
-                        _ => None,
-                    }
-                }
-                InnerState::Stopped => return HubHostRuntimeState::Stopped,
-                InnerState::Failed(msg) => {
-                    return HubHostRuntimeState::Failed {
-                        message: msg.clone(),
-                    };
-                }
+        match &*self.inner.lock().await {
+            InnerState::Running(srv) if !srv.server_task.is_finished() => {
+                return HubHostRuntimeState::Running {
+                    bound_addr: srv.bound_addr.clone(),
+                    started_at: srv.started_at.clone(),
+                };
             }
-        };
-        if let Some(srv) = finished_srv {
-            let _ = srv.server_task.await;
-            srv.handle.shutdown().await;
+            InnerState::Running(_) => {}
+            InnerState::Stopped => return HubHostRuntimeState::Stopped,
+            InnerState::Failed(message) => {
+                return HubHostRuntimeState::Failed {
+                    message: message.clone(),
+                };
+            }
+        }
+        // A `start` or `stop` under way cleans up the exited server itself.
+        if let Ok(_op_guard) = self.lifecycle_op.try_lock() {
+            let exited = matches!(
+                &*self.inner.lock().await,
+                InnerState::Running(srv) if srv.server_task.is_finished()
+            );
+            if exited {
+                self.stop_locked(Duration::ZERO).await;
+            }
         }
         HubHostRuntimeState::Stopped
     }
 
-    /// Starts serving `handle.router` on `bind_addr`. Serialized against concurrent
-    /// `start()`/`stop()` calls; stops any previously running listener cleanly first.
+    /// Starts serving `handle.router` on `bind_addr`, replacing any running server.
+    /// Serialized against concurrent `start()`/`stop()` calls. A running server on
+    /// another port keeps running when the new address cannot be used.
     pub async fn start(
         &self,
         bind_addr: SocketAddr,
         handle: HubHandle,
     ) -> Result<HubHostRuntimeState> {
         let _op_guard = self.lifecycle_op.lock().await;
-        self.stop_locked().await;
+        let running_port = match &*self.inner.lock().await {
+            InnerState::Running(srv) if !srv.server_task.is_finished() => srv
+                .bound_addr
+                .parse::<SocketAddr>()
+                .ok()
+                .map(|addr| addr.port()),
+            _ => None,
+        };
+        // Two servers cannot share a port, so the running one has to give it up first.
+        let keeps_running = running_port.is_some_and(|port| port != bind_addr.port());
+        if !keeps_running {
+            self.stop_locked(UI_DRAIN).await;
+        }
 
         let listener = match TcpListener::bind(bind_addr).await {
             Ok(l) => l,
             Err(err) => {
                 let msg = format!("Could not bind Memory Hub to {bind_addr}: {err}");
                 handle.shutdown().await;
-                let mut guard = self.inner.lock().await;
-                *guard = InnerState::Failed(msg.clone());
+                if !keeps_running {
+                    *self.inner.lock().await = InnerState::Failed(msg.clone());
+                }
                 return Err(AppError::InvalidInput(msg));
             }
         };
+        self.stop_locked(UI_DRAIN).await;
         let actual_addr = listener
             .local_addr()
             .map(|a| a.to_string())
             .unwrap_or_else(|_| bind_addr.to_string());
         let started_at = Utc::now().to_rfc3339();
 
-        let router = handle.router.clone();
+        let cut_off = CancellationToken::new();
+        let request_cut_off = cut_off.clone();
+        let router = handle.router.clone().layer(middleware::from_fn(
+            move |request: Request, next: Next| {
+                let cut_off = request_cut_off.clone();
+                async move {
+                    tokio::select! {
+                        response = next.run(request) => response,
+                        () = cut_off.cancelled() => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                    }
+                }
+            },
+        ));
         let serve_shutdown = handle.shutdown_token.clone();
         // raw-spawn: managed in-app HTTP listener joined cleanly in HubHostController::stop()
         let server_task = tokio::spawn(async move {
@@ -131,6 +188,7 @@ impl HubHostController {
             bound_addr: actual_addr.clone(),
             started_at: started_at.clone(),
             server_task,
+            cut_off,
             handle,
         };
         let mut guard = self.inner.lock().await;
@@ -141,22 +199,20 @@ impl HubHostController {
         })
     }
 
-    /// Gracefully stops the in-app listener, stops the staging sweep, and flushes
-    /// all queued audit records to SQLite.
-    pub async fn stop(&self) -> HubHostRuntimeState {
+    /// Stops the in-app listener, giving requests in progress `drain` to finish,
+    /// stops the staging sweep, and flushes all queued audit records to SQLite.
+    pub async fn stop(&self, drain: Duration) -> HubHostRuntimeState {
         let _op_guard = self.lifecycle_op.lock().await;
-        self.stop_locked().await
+        self.stop_locked(drain).await
     }
 
-    async fn stop_locked(&self) -> HubHostRuntimeState {
+    async fn stop_locked(&self, drain: Duration) -> HubHostRuntimeState {
         let taken = {
             let mut guard = self.inner.lock().await;
             std::mem::replace(&mut *guard, InnerState::Stopped)
         };
         if let InnerState::Running(srv) = taken {
-            srv.handle.shutdown_token.cancel();
-            let _ = srv.server_task.await;
-            srv.handle.shutdown().await;
+            srv.stop(drain).await;
         }
         HubHostRuntimeState::Stopped
     }

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 
-import { format } from 'date-fns';
 import { ChevronRight } from 'lucide-react';
 
 import {
@@ -15,6 +14,13 @@ import {
 import { DatePicker } from '@/components/ui/DatePicker';
 import { useConversationKnowledgeQuery, useManageKnowledgeMutation } from '@/features/chat/hooks/useConversationKnowledge';
 import type { KnowledgeItemDto, KnowledgeRequestDto } from '@/lib/bindings';
+import {
+  dateToDay,
+  dayToDate,
+  localDayOf,
+  validFromInstant,
+  validUntilInstant,
+} from '@/utils/validityDates';
 
 const requestFor = (conversationId: string, action: string): KnowledgeRequestDto => ({
   conversationId, action, itemId: null, text: null, scope: null, kind: null,
@@ -31,18 +37,6 @@ const MEMORY_TYPES = [
   { value: 'decision', label: 'Decision' },
   { value: 'open_question', label: 'Open question' },
 ] as const;
-
-function parseLocalDate(isoDate: string): Date | undefined {
-  if (!isoDate) return undefined;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!match) return undefined;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-}
-
-function formatLocalDate(date: Date | undefined): string {
-  if (!date) return '';
-  return format(date, 'yyyy-MM-dd');
-}
 
 function ScopeSelectItems({ pool, onChoose }: { pool: string; onChoose?: (value: string) => void }) {
   return (
@@ -74,10 +68,9 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
   });
   const act = (item: KnowledgeItemDto, action: string, extras: Partial<KnowledgeRequestDto> = {}) =>
     mutation.mutate({ ...requestFor(conversationId, action), itemId: item.id, ...extras });
-  const date = (value: string) => value ? `${value}T00:00:00Z` : null;
   const beginEdit = (item: KnowledgeItemDto) => {
     setEditing(item); setText(item.label); setScope(sharing(item));
-    setFrom(item.validFrom?.slice(0, 10) ?? ''); setUntil(item.validUntil?.slice(0, 10) ?? '');
+    setFrom(localDayOf(item.validFrom)); setUntil(localDayOf(item.validUntil));
   };
 
   return (
@@ -99,8 +92,8 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
             text,
             scope,
             kind,
-            validFrom: date(from),
-            validUntil: date(until),
+            validFrom: validFromInstant(from, editing?.validFrom),
+            validUntil: validUntilInstant(until, editing?.validUntil),
           });
         }}
       >
@@ -153,8 +146,8 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-from">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid from</span>
             <DatePicker
-              selected={parseLocalDate(from)}
-              onSelect={(selected) => setFrom(formatLocalDate(selected))}
+              selected={dayToDate(from)}
+              onSelect={(selected) => setFrom(dateToDay(selected))}
               placeholder="Start date"
               className="w-full"
             />
@@ -162,8 +155,8 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-until">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid until</span>
             <DatePicker
-              selected={parseLocalDate(until)}
-              onSelect={(selected) => setUntil(formatLocalDate(selected))}
+              selected={dayToDate(until)}
+              onSelect={(selected) => setUntil(dateToDay(selected))}
               placeholder="End date"
               className="w-full"
             />
@@ -211,10 +204,10 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
               )}
               <p className="mt-1 text-text-muted">{item.availabilityReason} · {item.conversationTitle}</p>
               <p className="mt-1 text-text-muted tabular-nums">
-                Learned {item.learnedAt.slice(0, 10)}
-                {item.validFrom ? ` · From ${item.validFrom.slice(0, 10)}` : ''}
-                {item.validUntil ? ` · Until ${item.validUntil.slice(0, 10)}` : ''}
-                {item.verifiedAt ? ` · Checked ${item.verifiedAt.slice(0, 10)}` : ' · Not manually verified'}
+                Learned {localDayOf(item.learnedAt)}
+                {item.validFrom ? ` · From ${localDayOf(item.validFrom)}` : ''}
+                {item.validUntil ? ` · Until ${localDayOf(item.validUntil)}` : ''}
+                {item.verifiedAt ? ` · Checked ${localDayOf(item.verifiedAt)}` : ' · Not manually verified'}
               </p>
 
               <details className="group mt-2.5 rounded-lg border border-border-subtle bg-surface-sunken/50 px-2.5 py-2">

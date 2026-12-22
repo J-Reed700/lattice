@@ -8,140 +8,118 @@ use crate::features::hub::dto::{
     HubStagingStatusDto,
 };
 use crate::features::hub::repository::control_store::{
-    self, AuditCursor, AuditQueryFilter, DEFAULT_AUDIT_PAGE_SIZE, MAX_AUDIT_PAGE_SIZE,
+    self, AuditCursor, AuditQueryFilter, HubAuditEntryRow, DEFAULT_AUDIT_PAGE_SIZE,
+    MAX_AUDIT_PAGE_SIZE,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::AuditOutcomeClass;
-use std::io::Write;
 use std::path::Path;
 use std::str::FromStr;
+use tokio::io::AsyncWriteExt;
+
+fn audit_filter(
+    query: HubAuditQueryDto,
+    cursor: Option<AuditCursor>,
+    page_size: u32,
+) -> Result<AuditQueryFilter> {
+    let outcome_class = match query.outcome_class.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            AuditOutcomeClass::from_str(raw).map_err(AppError::InvalidInput)?
+        }
+        _ => AuditOutcomeClass::All,
+    };
+    Ok(AuditQueryFilter {
+        client_id: query.client_id,
+        operation: query.operation,
+        outcome_class,
+        cursor,
+        page_size,
+    })
+}
+
+fn audit_entry_dto(entry: HubAuditEntryRow) -> HubAuditEntryDto {
+    HubAuditEntryDto {
+        id: entry.id,
+        at: entry.at,
+        client_id: entry.client_id,
+        client_name: entry.client_name,
+        operation: entry.operation,
+        outcome: entry.outcome,
+        result_count: entry.result_count,
+        latency_ms: entry.latency_ms,
+    }
+}
 
 pub async fn hub_list_audit_entries_impl(
     db: &Database,
     query: Option<HubAuditQueryDto>,
 ) -> Result<HubAuditPageDto> {
-    let q = query.unwrap_or_default();
-    let outcome_class = match q.outcome_class.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => {
-            AuditOutcomeClass::from_str(raw).map_err(AppError::InvalidInput)?
-        }
-        _ => AuditOutcomeClass::All,
-    };
-    let cursor = match q.cursor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let query = query.unwrap_or_default();
+    let cursor = match query
+        .cursor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(raw) => Some(AuditCursor::decode(raw).map_err(map_hub_err)?),
         None => None,
     };
-    let page_size = q
+    let page_size = query
         .page_size
         .unwrap_or(DEFAULT_AUDIT_PAGE_SIZE)
         .clamp(1, MAX_AUDIT_PAGE_SIZE);
-
-    let page = control_store::list_audit_entries(
-        db,
-        &AuditQueryFilter {
-            client_id: q.client_id,
-            operation: q.operation,
-            outcome_class,
-            cursor,
-            page_size,
-        },
-    )
-    .await
-    .map_err(map_hub_err)?;
+    let page = control_store::list_audit_entries(db, &audit_filter(query, cursor, page_size)?)
+        .await
+        .map_err(map_hub_err)?;
 
     Ok(HubAuditPageDto {
-        entries: page
-            .entries
-            .into_iter()
-            .map(|e| HubAuditEntryDto {
-                id: e.id,
-                at: e.at,
-                client_id: e.client_id,
-                client_name: e.client_name,
-                operation: e.operation,
-                outcome: e.outcome,
-                result_count: e.result_count,
-                latency_ms: e.latency_ms,
-            })
-            .collect(),
+        entries: page.entries.into_iter().map(audit_entry_dto).collect(),
         next_cursor: page.next_cursor,
     })
 }
 
-/// Streams matching audit entries in bounded batches (`MAX_AUDIT_PAGE_SIZE`)
-/// directly to a JSONL file without buffering the entire audit table in RAM.
+/// Writes every audit entry that matches `query` to `target` as JSON Lines, one
+/// page (`MAX_AUDIT_PAGE_SIZE`) in memory at a time, and returns how many.
+///
+/// The entries are gathered in a temporary file first, so an export that fails
+/// while reading leaves the file the user chose to replace as it was.
 pub async fn hub_export_audit_jsonl_impl(
     db: &Database,
     query: Option<HubAuditQueryDto>,
-    output_path: String,
+    target: &Path,
 ) -> Result<u64> {
-    let trimmed = output_path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("Export path is required".into()));
-    }
-    let path = Path::new(trimmed);
-    let q = query.unwrap_or_default();
-    let outcome_class = match q.outcome_class.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => {
-            AuditOutcomeClass::from_str(raw).map_err(AppError::InvalidInput)?
-        }
-        _ => AuditOutcomeClass::All,
+    let failed = |error: std::io::Error| {
+        AppError::InternalError(format!("Couldn't export the audit log: {error}"))
     };
-
-    let file = std::fs::File::create(path).map_err(|e| {
-        AppError::InternalError(format!("Failed to create audit export file {trimmed}: {e}"))
-    })?;
-    let mut writer = std::io::BufWriter::new(file);
-    let mut cursor: Option<AuditCursor> = None;
+    let mut filter = audit_filter(query.unwrap_or_default(), None, MAX_AUDIT_PAGE_SIZE)?;
+    let gathered = tempfile::NamedTempFile::new().map_err(failed)?;
+    let mut file = tokio::fs::File::from_std(gathered.reopen().map_err(failed)?);
     let mut exported: u64 = 0;
 
     loop {
-        let page = control_store::list_audit_entries(
-            db,
-            &AuditQueryFilter {
-                client_id: q.client_id.clone(),
-                operation: q.operation.clone(),
-                outcome_class,
-                cursor: cursor.clone(),
-                page_size: MAX_AUDIT_PAGE_SIZE,
-            },
-        )
-        .await
-        .map_err(map_hub_err)?;
-
+        let page = control_store::list_audit_entries(db, &filter)
+            .await
+            .map_err(map_hub_err)?;
+        let mut lines = Vec::new();
         for entry in page.entries {
-            let dto = HubAuditEntryDto {
-                id: entry.id,
-                at: entry.at,
-                client_id: entry.client_id,
-                client_name: entry.client_name,
-                operation: entry.operation,
-                outcome: entry.outcome,
-                result_count: entry.result_count,
-                latency_ms: entry.latency_ms,
-            };
-            serde_json::to_writer(&mut writer, &dto).map_err(|e| {
-                AppError::InternalError(format!("Failed to serialize audit entry: {e}"))
+            serde_json::to_writer(&mut lines, &audit_entry_dto(entry)).map_err(|error| {
+                AppError::InternalError(format!("Couldn't export an audit entry: {error}"))
             })?;
-            writer.write_all(b"\n").map_err(|e| {
-                AppError::InternalError(format!("Failed to write audit newline: {e}"))
-            })?;
+            lines.push(b'\n');
             exported = exported.saturating_add(1);
         }
-
+        file.write_all(&lines).await.map_err(failed)?;
         match page.next_cursor {
-            Some(next) => {
-                cursor = Some(AuditCursor::decode(&next).map_err(map_hub_err)?);
-                tokio::task::yield_now().await;
-            }
+            Some(next) => filter.cursor = Some(AuditCursor::decode(&next).map_err(map_hub_err)?),
             None => break,
         }
     }
 
-    writer.flush().map_err(|e| {
-        AppError::InternalError(format!("Failed to flush audit export file {trimmed}: {e}"))
-    })?;
+    file.flush().await.map_err(failed)?;
+    tokio::fs::copy(gathered.path(), target)
+        .await
+        .map_err(failed)?;
     Ok(exported)
 }
 

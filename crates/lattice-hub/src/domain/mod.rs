@@ -29,8 +29,9 @@ pub use ingest::{
     MAX_FILENAME_BYTES,
 };
 pub use preview::{
-    AccessBlockReason, AuditOutcomeClass, ClientMemoryVisibility, ClientRef,
-    MemoryVisibilityTarget, SensitivityChangeImpact, VaultAccessVerdict, VaultMeta,
+    AccessBlockReason, AuditOutcomeClass, ClientMemoryVisibility, ClientRef, CoFiledSpaces,
+    MemoryExposure, MemoryVisibilityTarget, SensitivityChangeImpact, SpaceReach,
+    VaultAccessVerdict, VaultMeta,
 };
 pub use proposal::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, ParseProposalStateError, Proposal,

@@ -213,7 +213,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::hub::plugin::hub_uplink_document,
             lattice::features::hub::plugin::hub_start_pull_sync,
             lattice::features::hub::plugin::hub_list_audit_entries,
-            lattice::features::hub::plugin::hub_export_audit_jsonl,
+            lattice::features::hub::plugin::hub_export_audit_jsonl::<tauri::Wry>,
             lattice::features::hub::plugin::hub_get_document_provenance,
             lattice::features::hub::plugin::hub_get_staging_status,
             lattice::features::hub::plugin::hub_sweep_staged_blobs,

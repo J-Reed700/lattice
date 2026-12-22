@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
+import { invalidateAllMemoryQueries } from '@/features/memory/api/queries';
 import type { HubProposalDecisionDto, HubProposalPageDto } from '@/lib/bindings';
 
 export type HubProposalAction = 'accept' | 'reject';
@@ -108,18 +109,10 @@ export function useHubProposalDecisions() {
       setPendingById((prev) => ({ ...prev, [proposalId]: action }));
 
       try {
-        if (action === 'accept') {
-          await acceptHubProposal(proposalId, api);
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: hubProposalKeys.all }),
-            queryClient.invalidateQueries({ queryKey: ['memory'] }),
-            queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
-            queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
-          ]);
-        } else {
-          await rejectHubProposal(proposalId, api);
-          await queryClient.invalidateQueries({ queryKey: hubProposalKeys.all });
-        }
+        const decide = action === 'accept' ? acceptHubProposal : rejectHubProposal;
+        await decide(proposalId, api);
+        // Covers the proposal queue too.
+        await invalidateAllMemoryQueries(queryClient);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setErrorById((prev) => ({ ...prev, [proposalId]: message }));

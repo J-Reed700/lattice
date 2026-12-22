@@ -6,6 +6,8 @@
  * stays calm and uncluttered.
  */
 
+import { useState } from 'react';
+
 import { PageHeader, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 
 import { AuditActivitySection } from './AuditActivitySection';
@@ -14,6 +16,8 @@ import { ConnectionModeSection } from './ConnectionModeSection';
 import { VaultSensitivitySection } from './VaultSensitivitySection';
 
 export function MemoryHubTab() {
+  const [tab, setTab] = useState('connection');
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -21,7 +25,7 @@ export function MemoryHubTab() {
         description="Manage how external MCP agents and Lattice spokes connect to your vaults, memories, and documents."
       />
 
-      <Tabs defaultValue="connection" className="space-y-5">
+      <Tabs value={tab} onValueChange={setTab} className="space-y-5">
         <TabsList>
           <TabsTrigger value="connection">Connection &amp; Mode</TabsTrigger>
           <TabsTrigger value="vaults">Vaults &amp; Sensitivity</TabsTrigger>
@@ -29,7 +33,8 @@ export function MemoryHubTab() {
           <TabsTrigger value="activity">Activity &amp; Storage</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="connection">
+        {/* Stays mounted so unsaved network and spoke fields survive a look at another tab. */}
+        <TabsContent value="connection" forceMount hidden={tab !== 'connection'}>
           <ConnectionModeSection />
         </TabsContent>
 

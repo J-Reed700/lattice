@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { invalidateAllMemoryQueries } from '@/features/memory/api/queries';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { KnowledgeRequestDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -37,8 +38,7 @@ export function useManageKnowledgeMutation(onSaved: (request: KnowledgeRequestDt
     mutationFn: (arg0: Parameters<typeof manageKnowledge>[0]) => manageKnowledge(arg0, api),
     onSuccess: async (_data, request) => {
       onSaved(request);
-      await queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] });
-      await queryClient.invalidateQueries({ queryKey: ['conversationMemory'] });
+      await invalidateAllMemoryQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: conversationKeys.all });
     },
   });

@@ -588,12 +588,14 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
     });
 
     let (spoke_db, _spoke_pool) = db().await;
+    let temp = tempfile::tempdir().unwrap();
+    let token_file = crate::features::hub::spoke_token::write_new(temp.path(), &token).unwrap();
     spoke_store::save_spoke_settings(
         &spoke_db,
         &spoke_store::SpokeSettings {
             role: spoke_store::SpokeRole::Spoke,
             hub_url: Some(format!("http://{addr}")),
-            credential_ref: None,
+            credential_ref: Some(token_file.display().to_string()),
             memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
             allow_insecure_http: false,
         },
@@ -601,7 +603,6 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
     .await
     .unwrap();
 
-    let temp = tempfile::tempdir().unwrap();
     let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
         as Arc<dyn ContentAddressedStoragePort>;
     let jobs = JobRuntime::with_poll_interval(spoke_db.clone(), Duration::from_millis(50));
@@ -616,23 +617,45 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
         .await
         .unwrap();
 
-    let payload = serde_json::to_value(PullSyncJobPayload {
-        hub_url: None,
-        disconnect: true,
-    })
-    .unwrap();
-    let rec = jobs
-        .submit(&NewJob {
-            kind: reg.kind,
-            subject_id: Some("pull-sync".into()),
-            operation_id: "hub.pull_sync:test".into(),
-            payload_hash: sha256_hex(payload.to_string().as_bytes()),
-            requested: payload,
-            progress_total: 1,
-            message: "Pulling hub data".into(),
+    let submit = |operation: &'static str, hub_url: Option<String>| {
+        let payload = serde_json::to_value(PullSyncJobPayload {
+            hub_url,
+            disconnect: true,
         })
-        .await
         .unwrap();
+        let (jobs, kind) = (Arc::clone(&jobs), reg.kind.clone());
+        async move {
+            jobs.submit(&NewJob {
+                kind,
+                subject_id: Some("pull-sync".into()),
+                operation_id: operation.into(),
+                payload_hash: sha256_hex(payload.to_string().as_bytes()),
+                requested: payload,
+                progress_total: 1,
+                message: "Pulling hub data".into(),
+            })
+            .await
+            .unwrap()
+        }
+    };
+
+    // Queued for a Hub that is no longer the saved one: this Hub's token stays
+    // home, and this connection is not the one the user asked to end.
+    let stale = submit("stale", Some("http://127.0.0.1:1".into())).await;
+    let mut refused = false;
+    for _ in 0..100 {
+        if jobs.store().get(&stale.id).await.unwrap().status == JobStatus::Failed {
+            refused = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(refused, "a sync queued for another Hub must fail");
+    let settings = spoke_store::load_spoke_settings(&spoke_db).await.unwrap();
+    assert_eq!(settings.role, spoke_store::SpokeRole::Spoke);
+    assert!(token_file.exists());
+
+    let rec = submit("current", Some(format!("http://{addr}/"))).await;
 
     let mut finished = false;
     for _ in 0..100 {
@@ -654,6 +677,11 @@ async fn durable_pull_sync_job_runs_on_job_runtime_and_disconnects() {
     assert_eq!(
         settings.memory_forwarding,
         spoke_store::MemoryForwarding::Off
+    );
+    assert_eq!(settings.credential_ref, None);
+    assert!(
+        !token_file.exists(),
+        "a disconnected Hub's token is removed"
     );
 
     jobs.close();

@@ -25,12 +25,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ArrowUpRight, X } from 'lucide-react';
-import { useInRouterContext, useNavigate } from 'react-router';
+import { useInRouterContext } from 'react-router';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { HubProposalQueueSection } from '@/features/chat/components/HubProposalQueueSection';
 import { KnowledgePanel } from '@/features/chat/components/KnowledgePanel';
 import { useConversationMemoryQuery } from '@/features/chat/hooks/useConversationMemoryQuery';
+import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type {
   ConversationMemoryDetailsDto,
   ConversationMemoryItemDto,
@@ -51,13 +52,13 @@ function OpenMemoryWorkspaceLink({ onClose }: { onClose: () => void }) {
 }
 
 function OpenMemoryWorkspaceLinkInner({ onClose }: { onClose: () => void }) {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   return (
     <button
       type="button"
       onClick={() => {
         onClose();
-        void navigate('/memory');
+        navigate('/memory');
       }}
       className="pressable inline-flex items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.05)] hover:text-text-primary"
     >

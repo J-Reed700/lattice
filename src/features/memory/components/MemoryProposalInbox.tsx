@@ -41,15 +41,23 @@ export function MemoryProposalInbox() {
     return <p className="py-8 text-center text-xs text-text-muted">Loading pending proposals…</p>;
   }
 
-  if (query.error) {
-    return (
-      <p role="alert" className="py-6 text-center text-xs text-danger-fg">
-        {query.error.message}
-      </p>
-    );
-  }
+  // A failed refresh or next page keeps what already loaded on screen.
+  const retry = () =>
+    void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
+  const loadError = query.error && (
+    <div
+      role="alert"
+      className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-center"
+    >
+      <p className="text-xs text-danger-fg">Could not load proposals: {query.error.message}</p>
+      <Button size="sm" variant="outline" className="mt-2" disabled={query.isFetching} onClick={retry}>
+        Retry
+      </Button>
+    </div>
+  );
 
   if (proposals.length === 0) {
+    if (loadError) return loadError;
     return (
       <EmptyState
         icon={<Inbox strokeWidth={1.75} aria-hidden="true" />}
@@ -61,6 +69,8 @@ export function MemoryProposalInbox() {
 
   return (
     <div className="space-y-3">
+      {!query.isFetchNextPageError && loadError}
+
       {ownerSafeCount > 1 && (
         <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface-sunken/50 px-3.5 py-2.5">
           <p className="text-xs text-text-secondary">
@@ -90,6 +100,12 @@ export function MemoryProposalInbox() {
             p.reviseAction === 'correct' &&
             p.targetMemoryStatement &&
             p.statement;
+          const scopeLabel =
+            p.scope === 'personal'
+              ? 'Personal'
+              : p.scope === 'space'
+                ? p.vaultName ?? p.vaultId ?? 'Space'
+                : null;
 
           return (
             <li
@@ -109,9 +125,11 @@ export function MemoryProposalInbox() {
                       {formatMemoryKind(p.kind)}
                     </span>
                   )}
-                  <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs text-text-tertiary">
-                    {p.scope === 'personal' ? 'Personal' : p.vaultName ?? p.vaultId ?? 'Space'}
-                  </span>
+                  {scopeLabel && (
+                    <span className="rounded bg-[hsl(var(--text-primary)/0.05)] px-1.5 py-0.5 text-xxs text-text-tertiary">
+                      {scopeLabel}
+                    </span>
+                  )}
                   {isUntrusted && (
                     <span className="inline-flex items-center gap-1 rounded border border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] px-1.5 py-0.5 text-xxs font-medium text-[hsl(var(--warning-fg))]">
                       <ShieldAlert className="h-3 w-3" />
@@ -175,7 +193,9 @@ export function MemoryProposalInbox() {
         })}
       </ul>
 
-      {query.hasNextPage && (
+      {query.isFetchNextPageError && loadError}
+
+      {query.hasNextPage && !query.isFetchNextPageError && (
         <div className="pt-2 text-center">
           <Button
             size="sm"

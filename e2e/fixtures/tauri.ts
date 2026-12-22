@@ -293,6 +293,7 @@ export async function installTauriMock(page: Page) {
     hub_list_audit_entries: () => ({ entries: [], nextCursor: null }),
     hub_get_staging_status: () => ({ blobCount: 0, totalBytes: 0, oldestUploadedAt: null }),
     hub_preview_memory_access: () => [],
+    hub_get_document_provenance: () => null,
     memory_list_catalog: () => ({ items: [], nextCursor: null }),
     memory_get_summary_counts: () => ({
       active: 0,

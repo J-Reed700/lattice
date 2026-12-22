@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,6 +62,38 @@ describe('saved knowledge controls', () => {
     expect(screen.queryByRole('button',{name:'Mark checked'})).not.toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Forget saved item'})).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Correct'})).toBeInTheDocument();
+  });
+  it('stores validity days as the reader’s own, through the end of the last one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 9, 20, 15, 30));
+    try {
+      setup();
+      fireEvent.change(screen.getByLabelText('Memory text'), { target: { value: 'Parking permit' } });
+      for (const field of ['knowledge-valid-from', 'knowledge-valid-until']) {
+        fireEvent.click(within(screen.getByTestId(field)).getByRole('button', { name: 'Choose date' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Remember' }));
+      await waitFor(() => expect(manageKnowledge).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'remember',
+        validFrom: new Date(2026, 9, 20).toISOString(),
+        validUntil: new Date(2026, 9, 20, 23, 59, 59, 999).toISOString(),
+      })));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('refreshes every memory view after a change', async () => {
+    manageKnowledge.mockResolvedValue({ok:true,data:{items:[fact],hasMore:false,pool:'space',lastAnswerMemoryIds:[]}});
+    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    render(<QueryClientProvider client={queryClient}><KnowledgePanel conversationId="one" /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Forget saved item' }));
+    await waitFor(() => {
+      for (const queryKey of [['memory'], ['conversationKnowledge'], ['conversationMemory'], ['hub', 'vaults'], ['hub', 'memoryAccess']]) {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey });
+      }
+    });
   });
   it('retains the correction draft when saving fails',async()=>{
     const user=setup([fact]);await screen.findByText('Budget is $120',{selector:'p'});

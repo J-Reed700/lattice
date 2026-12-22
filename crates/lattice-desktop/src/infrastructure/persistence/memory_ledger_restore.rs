@@ -5,27 +5,32 @@
 //! tombstones are no substitute: an item keeps one for every space it was ever
 //! un-shared from, and picking one of those would share it there again.
 
+use super::memory_ledger_tombstones::{load_scope_meta_tx, MemoryScopeMeta};
 use super::{db_err, reactivate_memory_tx, ReactivateParams};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::Row;
 
 /// `forgotten_scope_kind` value for an item that had no scope of its own and
-/// followed its chat. SQL `NULL` in that column means the scope is unknown.
+/// followed its chat; the key is then the space the chat shared it with, if any.
+/// SQL `NULL` in the kind means the scope is unknown.
 const INHERITED: &str = "inherited";
 
 /// Keeps the scope an item had just before it is forgotten.
 pub(super) async fn record_forgotten_scope_tx(
     tx: &mut WriteTx,
     item_id: &str,
-    scope_kind: Option<&str>,
-    scope_key: Option<&str>,
+    meta: &MemoryScopeMeta,
 ) -> Result<()> {
+    let (scope_kind, scope_key) = match meta.scope_kind.as_deref() {
+        Some(kind) => (kind, meta.scope_key.as_deref()),
+        None => (INHERITED, meta.inherited_space()),
+    };
     sqlx::query(
         "UPDATE conversation_memory_attributes \
          SET forgotten_scope_kind = ?, forgotten_scope_key = ? WHERE item_id = ?",
     )
-    .bind(scope_kind.unwrap_or(INHERITED))
+    .bind(scope_kind)
     .bind(scope_key)
     .bind(item_id)
     .execute(&mut **tx)
@@ -36,9 +41,10 @@ pub(super) async fn record_forgotten_scope_tx(
 
 /// Brings a forgotten memory back with the scope, dates and verification it had.
 ///
-/// An item forgotten before its scope was recorded, or whose space or course has
-/// since been deleted, comes back private to its own conversation: the user can
-/// share it again, but a restore never widens who can read it.
+/// An item forgotten before its scope was recorded, whose space or course has
+/// since been deleted, or whose chat has since moved to another space, comes back
+/// private to its own conversation: the user can share it again, but a restore
+/// never widens who can read it.
 ///
 /// Fails with `NotFound` when the item is not forgotten or was replaced by a
 /// correction, and with `PermissionDenied` when the Hub it was pulled from has
@@ -87,8 +93,13 @@ pub async fn restore_memory_tx(
     let previous_kind: Option<String> = row.get("forgotten_scope_kind");
     let previous_key: Option<String> = row.get("forgotten_scope_key");
     let scope_exists = row.get::<i64, _>("scope_exists") != 0;
+    let meta = load_scope_meta_tx(tx, item_id).await?;
+    let still_inherits_its_audience = meta
+        .inherited_space()
+        .is_none_or(|space| previous_key.as_deref() == Some(space));
     let (scope_kind, scope_key) = match previous_kind.as_deref() {
-        Some(INHERITED) => (None, None),
+        Some(INHERITED) if still_inherits_its_audience => (None, None),
+        Some(INHERITED) => (Some("conversation"), None),
         Some(kind) if scope_exists => (Some(kind), previous_key.as_deref()),
         _ => (Some("conversation"), None),
     };

@@ -186,6 +186,12 @@ pub struct SpokeHttpClient {
     upload_idle_timeout: Duration,
 }
 
+/// Whether `saved` and `target` are the same Hub. A token is issued by one Hub,
+/// so one saved for `saved` must never be sent to another address.
+pub fn is_same_hub(saved: &str, target: &Url) -> bool {
+    Url::parse(saved.trim()).is_ok_and(|saved| saved.origin() == target.origin())
+}
+
 impl SpokeHttpClient {
     /// Validates `hub_url`, refusing plain `http://` to non-loopback hosts
     /// unless `allow_insecure_http` is explicitly enabled.
@@ -196,7 +202,7 @@ impl SpokeHttpClient {
                 let host = hub_url.host_str().unwrap_or_default();
                 if !allow_insecure_http && !is_loopback_host(host) {
                     return Err(SpokeError::InvalidUrl(format!(
-                        "refusing to send bearer token over insecure http:// to non-loopback host '{host}'; use https:// or pass --allow-insecure-http"
+                        "The token would cross the network unencrypted. Use https:// for '{host}'; plain http:// works only on this computer."
                     )));
                 }
             }

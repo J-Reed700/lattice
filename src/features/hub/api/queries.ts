@@ -1,6 +1,12 @@
 import { useCallback, useState } from 'react';
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import type {
@@ -8,8 +14,10 @@ import type {
   HubAuditQueryDto,
   HubCreateClientRequestDto,
   HubGrantDto,
+  HubPullSyncStatusDto,
   HubSaveHostConfigRequestDto,
   HubSaveSpokeConfigRequestDto,
+  HubSpokeStatusDto,
 } from '@/lib/bindings';
 
 export const hubKeys = {
@@ -27,6 +35,33 @@ export const hubKeys = {
     ['hub', 'documentProvenance', documentId] as const,
 };
 
+/** What a pull sync can add or change on this device. */
+const PULLED_CONTENT_KEYS = [
+  ['memory'],
+  ['hubProposals'],
+  ['hub', 'vaults'],
+  ['conversationKnowledge'],
+  ['conversationMemory'],
+  ['library-documents'],
+  ['spaces', 'documents'],
+  ['corpus'],
+  ['dashboard'],
+  ['search'],
+] as const;
+
+/** A short pass can finish between two refreshes, so a new completion time counts too. */
+function pullSyncEnded(previous: HubPullSyncStatusDto, next: HubPullSyncStatusDto): boolean {
+  const stoppedRunning = previous.state === 'running' && next.state !== 'running';
+  const completedSince = next.completedAt !== null && next.completedAt !== previous.completedAt;
+  return stoppedRunning || completedSince;
+}
+
+function refreshPulledContent(queryClient: QueryClient) {
+  for (const queryKey of PULLED_CONTENT_KEYS) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
+
 export function useHubPendingProposalCountQuery(enabled = true) {
   const api = useApi();
   return useQuery({
@@ -37,7 +72,8 @@ export function useHubPendingProposalCountQuery(enabled = true) {
       const fn = api.hubPendingProposalCount;
       if (typeof fn !== 'function') return 0;
       const res = await fn();
-      if (!res.ok) return 0;
+      // Throwing keeps the last known count on screen instead of showing none.
+      if (!res.ok) throw new Error(res.error);
       return res.data;
     },
   });
@@ -92,6 +128,7 @@ export function useHubHostStatusQuery(enabled = true) {
 
 export function useHubSpokeStatusQuery(enabled = true) {
   const api = useApi();
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: hubKeys.spoke(),
     enabled,
@@ -101,6 +138,11 @@ export function useHubSpokeStatusQuery(enabled = true) {
       if (typeof fn !== 'function') return null;
       const res = await fn();
       if (!res.ok) throw new Error(res.error);
+      // Checked here, not in a component, so every page watching the status gets it once.
+      const previous = queryClient.getQueryData<HubSpokeStatusDto | null>(hubKeys.spoke());
+      if (previous && pullSyncEnded(previous.pullSync, res.data.pullSync)) {
+        refreshPulledContent(queryClient);
+      }
       return res.data;
     },
   });
@@ -267,16 +309,26 @@ export function useHubControlMutations() {
   });
 
   const setSpaceSensitivity = useMutation({
-    mutationFn: async ({ spaceId, sensitivity }: { spaceId: string; sensitivity: string }) => {
+    mutationFn: async ({
+      spaceId,
+      sensitivity,
+      confirmedGainingClientIds,
+    }: {
+      spaceId: string;
+      sensitivity: string;
+      confirmedGainingClientIds: string[];
+    }) => {
       const fn = api.hubSetSpaceSensitivity;
       if (typeof fn !== 'function') throw new Error('Sensitivity update unavailable');
-      const res = await fn(spaceId, sensitivity);
+      const res = await fn(spaceId, sensitivity, confirmedGainingClientIds);
       if (!res.ok) throw new Error(res.error);
       return res.data;
     },
-    onSuccess: async () => {
+    // A refusal means who can read has changed, so it refreshes too.
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: hubKeys.vaults() }),
+        queryClient.invalidateQueries({ queryKey: ['hub', 'accessPreview'] }),
         queryClient.invalidateQueries({ queryKey: ['hub', 'memoryAccess'] }),
         queryClient.invalidateQueries({ queryKey: ['memory'] }),
       ]);
@@ -294,6 +346,9 @@ export function useHubControlMutations() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: hubKeys.vaults() }),
         queryClient.invalidateQueries({ queryKey: hubKeys.host() }),
+        queryClient.invalidateQueries({ queryKey: ['hub', 'accessPreview'] }),
+        queryClient.invalidateQueries({ queryKey: ['hub', 'memoryAccess'] }),
+        queryClient.invalidateQueries({ queryKey: ['memory'] }),
       ]);
     },
   });
@@ -318,7 +373,8 @@ export function useHubControlMutations() {
       if (!res.ok) throw new Error(res.error);
       return res.data;
     },
-    onSuccess: async () => {
+    // Failures refresh too: a failed restart must not keep showing "Running".
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: hubKeys.host() });
       await queryClient.invalidateQueries({ queryKey: hubKeys.vaults() });
     },
@@ -332,7 +388,7 @@ export function useHubControlMutations() {
       if (!res.ok) throw new Error(res.error);
       return res.data;
     },
-    onSuccess: async () => {
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: hubKeys.host() });
     },
   });
@@ -345,7 +401,7 @@ export function useHubControlMutations() {
       if (!res.ok) throw new Error(res.error);
       return res.data;
     },
-    onSuccess: async () => {
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: hubKeys.host() });
     },
   });
@@ -358,9 +414,9 @@ export function useHubControlMutations() {
       try {
         const res = await fn(request);
         if (!res.ok) throw new Error(res.error);
-        await queryClient.invalidateQueries({ queryKey: hubKeys.spoke() });
         return res.data;
       } finally {
+        await queryClient.invalidateQueries({ queryKey: hubKeys.spoke() });
         setIsSavingSpoke(false);
       }
     },
@@ -427,6 +483,8 @@ export function useHubControlMutations() {
         queryClient.invalidateQueries({ queryKey: ['memory'] }),
         queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
         queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
+        queryClient.invalidateQueries({ queryKey: hubKeys.vaults() }),
+        queryClient.invalidateQueries({ queryKey: ['hub', 'memoryAccess'] }),
       ]);
     },
   });

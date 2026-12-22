@@ -4,7 +4,7 @@
 use crate::features::hub::spoke_client::SpokeHttpClient;
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::persistence::{Database, WriteTx};
+use lattice_core::shared::persistence::{Database, Reading, WriteTx};
 use lattice_hub::domain::{HubError, HubResult};
 use sqlx::Row;
 use url::Url;
@@ -96,14 +96,20 @@ pub struct MemoryForwardRow {
 /// Reads the singleton spoke configuration row.
 pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
     let mut read = db.begin_read().await?;
+    let settings = load_spoke_settings_in(read.reading()).await?;
+    read.commit().await?;
+    Ok(settings)
+}
+
+/// [`load_spoke_settings`] inside a transaction the caller already holds.
+pub async fn load_spoke_settings_in(mut db: Reading<'_>) -> Result<SpokeSettings> {
     let row = sqlx::query(
         "SELECT role, hub_url, credential_ref, memory_forwarding, allow_insecure_http \
          FROM hub_spoke_settings WHERE id = 1",
     )
-    .fetch_optional(&mut *read)
+    .fetch_optional(&mut *db)
     .await
     .map_err(|err| AppError::Database(format!("Failed to load hub spoke settings: {err}")))?;
-    read.commit().await?;
 
     let Some(row) = row else {
         return Ok(SpokeSettings {
@@ -132,6 +138,14 @@ pub async fn load_spoke_settings(db: &Database) -> Result<SpokeSettings> {
 /// Updates the singleton spoke configuration row, validating `hub_url` against
 /// `allow_insecure_http` immediately so invalid URLs fail at save time.
 pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Result<()> {
+    let mut tx = db.begin_write().await?;
+    save_spoke_settings_in(&mut tx, settings).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// [`save_spoke_settings`] inside a transaction the caller commits.
+pub async fn save_spoke_settings_in(tx: &mut WriteTx, settings: &SpokeSettings) -> Result<()> {
     if let Some(raw_url) = settings
         .hub_url
         .as_deref()
@@ -145,7 +159,6 @@ pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Res
     }
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         "INSERT INTO hub_spoke_settings \
             (id, role, hub_url, credential_ref, memory_forwarding, allow_insecure_http, updated_at) \
@@ -164,10 +177,9 @@ pub async fn save_spoke_settings(db: &Database, settings: &SpokeSettings) -> Res
     .bind(settings.memory_forwarding.as_str())
     .bind(i64::from(settings.allow_insecure_http))
     .bind(&now)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|err| AppError::Database(format!("Failed to save hub spoke settings: {err}")))?;
-    tx.commit().await?;
     Ok(())
 }
 

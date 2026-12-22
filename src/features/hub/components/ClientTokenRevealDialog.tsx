@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Check, Copy, KeyRound } from 'lucide-react';
 
@@ -23,15 +23,32 @@ interface ClientTokenRevealDialogProps {
 }
 
 export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDialogProps) {
+  // Mounted per token, so the check marks and their timer go when the dialog does.
+  return result ? <TokenReveal result={result} onClose={onClose} /> : null;
+}
+
+function TokenReveal({ result, onClose }: { result: HubClientTokenResultDto; onClose: () => void }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const resetTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(resetTimer.current), []);
 
-  if (!result) return null;
-
-  const copyText = (key: string, value: string, label: string) => {
-    void navigator.clipboard.writeText(value);
+  const copyText = async (key: string, value: string, label: string) => {
+    window.clearTimeout(resetTimer.current);
+    setCopiedKey(null);
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      toast.error(`Could not copy the ${label}`, { message: 'Select the text and copy it yourself.' });
+      return;
+    }
     setCopiedKey(key);
     toast.success(`Copied ${label}`);
-    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+    resetTimer.current = window.setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const copyIcon = (key: string, className: string) => {
+    const Icon = copiedKey === key ? Check : Copy;
+    return <Icon className={className} />;
   };
 
   const claudeCodeSnippet = `claude mcp add --transport http lattice "${result.mcpEndpoint}" \\\n  --header "Authorization: Bearer ${result.token}"`;
@@ -68,8 +85,9 @@ export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDi
   );
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl">
+    // No `onOpenChange`: Esc or a stray click must not throw away a token shown only once.
+    <Dialog open>
+      <DialogContent className="max-w-xl" hideClose>
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-accent" />
           <DialogTitle>Save bearer token for {result.name}</DialogTitle>
@@ -90,13 +108,9 @@ export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDi
             <Button
               size="sm"
               variant="outline"
-              onClick={() => copyText('token', result.token, 'bearer token')}
+              onClick={() => void copyText('token', result.token, 'bearer token')}
             >
-              {copiedKey === 'token' ? (
-                <Check className="mr-1 h-3.5 w-3.5" />
-              ) : (
-                <Copy className="mr-1 h-3.5 w-3.5" />
-              )}
+              {copyIcon('token', 'mr-1 h-3.5 w-3.5')}
               Copy
             </Button>
           </div>
@@ -116,9 +130,9 @@ export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDi
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => copyText('cc', claudeCodeSnippet, 'Claude Code command')}
+                  onClick={() => void copyText('cc', claudeCodeSnippet, 'Claude Code command')}
                 >
-                  <Copy className="mr-1 h-3 w-3" />
+                  {copyIcon('cc', 'mr-1 h-3 w-3')}
                   Copy command
                 </Button>
               </div>
@@ -132,9 +146,9 @@ export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDi
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => copyText('http', desktopJsonSnippet, 'MCP JSON config')}
+                  onClick={() => void copyText('http', desktopJsonSnippet, 'MCP JSON config')}
                 >
-                  <Copy className="mr-1 h-3 w-3" />
+                  {copyIcon('http', 'mr-1 h-3 w-3')}
                   Copy JSON
                 </Button>
               </div>
@@ -148,9 +162,9 @@ export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDi
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => copyText('stdio', stdioSnippet, 'stdio bridge config')}
+                  onClick={() => void copyText('stdio', stdioSnippet, 'stdio bridge config')}
                 >
-                  <Copy className="mr-1 h-3 w-3" />
+                  {copyIcon('stdio', 'mr-1 h-3 w-3')}
                   Copy JSON
                 </Button>
               </div>

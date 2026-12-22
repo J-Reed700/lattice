@@ -14,6 +14,8 @@ pub(super) struct MemoryScopeMeta {
     pub(super) kind: String,
     pub(super) space_id: String,
     pub(super) is_plain_space_chat: bool,
+    /// Held for the Memory page or a Hub client rather than learned in a chat.
+    pub(super) is_system_ledger: bool,
 }
 
 impl MemoryScopeMeta {
@@ -30,12 +32,22 @@ impl MemoryScopeMeta {
             self.is_plain_space_chat,
         )
     }
+
+    /// The space an item with no scope of its own is shared with now: its
+    /// chat's, or `None` when it is kept to the chat.
+    pub(super) fn inherited_space(&self) -> Option<&str> {
+        match self.scope_for(None, None) {
+            Some(ShareableMemoryScope::Space(space)) => Some(space),
+            Some(ShareableMemoryScope::Personal) | None => None,
+        }
+    }
 }
 
 pub(super) async fn load_scope_meta_tx(tx: &mut WriteTx, item_id: &str) -> Result<MemoryScopeMeta> {
     let row = sqlx::query(
         "SELECT a.scope_kind, a.scope_key, COALESCE(a.forgotten, 0) AS forgotten, \
-                i.kind, c.space_id, c.explorer_root, c.program_id, c.review_id \
+                i.kind, c.space_id, c.explorer_root, c.program_id, c.review_id, \
+                c.is_system_ledger \
          FROM conversation_memory_items i \
          JOIN conversations c ON c.id = i.conversation_id \
          LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
@@ -56,6 +68,7 @@ pub(super) async fn load_scope_meta_tx(tx: &mut WriteTx, item_id: &str) -> Resul
         kind: row.get("kind"),
         space_id: row.get("space_id"),
         is_plain_space_chat: explorer_root.is_none() && program_id.is_none() && review_id.is_none(),
+        is_system_ledger: row.get("is_system_ledger"),
     })
 }
 

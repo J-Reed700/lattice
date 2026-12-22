@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useApi } from '@/contexts/ApiContext';
 import { useHubControlMutations } from '@/features/hub/api/queries';
+import { normalizeSensitivity, SENSITIVITY_META } from '@/features/memory/model/formatters';
 import type { SensitivityLevel } from '@/features/memory/model/formatters';
 import type { HubSensitivityImpactDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
@@ -23,6 +24,8 @@ interface SpaceSensitivityChange {
   confirmDialog: ReactNode;
 }
 
+const levelName = (raw: string) => SENSITIVITY_META[normalizeSensitivity(raw)].label;
+
 function reportFailure(error: unknown) {
   toast.error('Sensitivity not changed', {
     message: error instanceof Error ? error.message : String(error),
@@ -39,9 +42,17 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
   const [isChecking, setIsChecking] = useState(false);
   const [pending, setPending] = useState<PendingChange | null>(null);
 
-  const apply = async (spaceId: string, sensitivity: SensitivityLevel) => {
+  const apply = async (
+    spaceId: string,
+    sensitivity: SensitivityLevel,
+    confirmedGainingClientIds: string[],
+  ) => {
     try {
-      const { losingRead } = await setSpaceSensitivity.mutateAsync({ spaceId, sensitivity });
+      const { losingRead } = await setSpaceSensitivity.mutateAsync({
+        spaceId,
+        sensitivity,
+        confirmedGainingClientIds,
+      });
       toast.success('Sensitivity updated', {
         message:
           losingRead.length > 0
@@ -62,7 +73,7 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
         setPending({ ...space, next, impact: preview.data });
         return;
       }
-      await apply(space.spaceId, next);
+      await apply(space.spaceId, next, []);
     } catch (error) {
       reportFailure(error);
     } finally {
@@ -80,13 +91,18 @@ export function useSpaceSensitivityChange(): SpaceSensitivityChange {
         onConfirm={() => {
           if (!pending) return;
           setPending(null);
-          void apply(pending.spaceId, pending.next);
+          // Exactly the clients named in the message: anyone newer is refused.
+          void apply(
+            pending.spaceId,
+            pending.next,
+            pending.impact.gainingRead.map((c) => c.id),
+          );
         }}
         variant="warning"
         title={`Lower sensitivity of “${pending?.name ?? ''}”?`}
         message={
           pending
-            ? `Changing from ${pending.impact.currentSensitivity} to ${pending.impact.nextSensitivity} will immediately grant read access to: ${pending.impact.gainingRead.map((c) => c.name).join(', ')}.`
+            ? `Changing from ${levelName(pending.impact.currentSensitivity)} to ${levelName(pending.impact.nextSensitivity)} will immediately grant read access to: ${pending.impact.gainingRead.map((c) => c.name).join(', ')}.`
             : ''
         }
         confirmLabel="Confirm change"

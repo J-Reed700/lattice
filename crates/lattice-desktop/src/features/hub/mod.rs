@@ -24,6 +24,7 @@ pub mod search_adapter;
 pub mod source_reader;
 pub mod spoke_client;
 mod spoke_client_wire;
+pub mod spoke_token;
 pub mod spoke_trigger;
 pub mod uplink;
 mod upload_progress;

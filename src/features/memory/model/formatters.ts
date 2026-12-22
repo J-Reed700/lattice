@@ -1,4 +1,9 @@
-import type { MemoryCatalogItemDto } from '@/lib/bindings';
+import type {
+  HubClientMemoryVisibilityDto,
+  MemoryCatalogItemDto,
+  MemoryRevisionDto,
+} from '@/lib/bindings';
+import { localDayOf } from '@/utils/validityDates';
 
 /**
  * Pure presentation helpers for Memory Workspace & Memory Hub Control Plane.
@@ -100,13 +105,12 @@ export function formatMemoryAudience(
   }
 }
 
-/**
- * Turns a picked day into the timestamp the ledger stores. A day that was not
- * changed keeps its original time, which a synced memory may have.
- */
-export function dayToTimestamp(day: string, original?: string | null): string | null {
-  if (!day) return null;
-  return original?.slice(0, 10) === day ? original : `${day}T00:00:00Z`;
+/** What a connected app can do with a memory, or null when it can do nothing. */
+export function formatClientAccess(
+  client: Pick<HubClientMemoryVisibilityDto, 'canRead' | 'canSync'>,
+): string | null {
+  if (client.canRead) return client.canSync ? 'Can recall and sync' : 'Can recall';
+  return client.canSync ? 'Can sync' : null;
 }
 
 export function formatBlockReason(reason: string | null | undefined): string {
@@ -127,14 +131,48 @@ export function formatBlockReason(reason: string | null | undefined): string {
       return 'Personal memory disabled';
     case 'private_scope':
       return 'Private scope (never shared)';
+    case 'not_current':
+      return 'Not in use right now';
     default:
       return 'Blocked by policy';
   }
 }
 
+/** The local calendar day of a stored instant. */
 export function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  return iso.slice(0, 10);
+  return localDayOf(iso);
+}
+
+/** Scopes that are never shared with another app or device. */
+export function isPrivateScope(scope: string): boolean {
+  return scope === 'conversation' || scope === 'folder' || scope === 'course';
+}
+
+/**
+ * Why a memory might not be in use although it is listed: its dates, or a
+ * correction that replaced it.
+ */
+export function memoryStatusLabels(
+  item: Pick<MemoryCatalogItemDto, 'validFrom' | 'validUntil' | 'supersededBy'>,
+  now: number = Date.now(),
+): Array<'Replaced' | 'Scheduled' | 'Expired'> {
+  const labels: Array<'Replaced' | 'Scheduled' | 'Expired'> = [];
+  if (item.supersededBy) labels.push('Replaced');
+  if (item.validFrom && Date.parse(item.validFrom) > now) labels.push('Scheduled');
+  if (item.validUntil && Date.parse(item.validUntil) <= now) labels.push('Expired');
+  return labels;
+}
+
+/** Where one wording of a memory stands, in the history of `opened`. */
+export function formatRevisionStatus(
+  revision: Pick<MemoryRevisionDto, 'id' | 'state' | 'supersededBy'>,
+  opened: Pick<MemoryCatalogItemDto, 'id' | 'forgotten'>,
+): string {
+  if (revision.supersededBy || revision.state === 'superseded') return 'Replaced';
+  if (revision.state === 'resolved') return 'Resolved';
+  // The newest wording. Only the opened memory says whether it was forgotten.
+  if (revision.id !== opened.id) return 'Latest';
+  return opened.forgotten ? 'Forgotten' : 'Current';
 }
 
 export function formatByteSize(bytes: number): string {

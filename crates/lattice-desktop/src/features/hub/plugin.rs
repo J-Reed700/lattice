@@ -13,12 +13,15 @@ use crate::features::hub::dto::{
     HubVaultsOverviewDto,
 };
 use crate::features::hub::runtime_host::HubHostController;
+use crate::features::hub::uplink::EnvOrFileTokenProvider;
 use crate::interfaces::di::Container;
+use lattice_core::shared::error::AppError;
 use lattice_core::shared::ipc::ApiError;
 use tauri::{
     plugin::{Builder, TauriPlugin},
-    Manager, Runtime, State,
+    AppHandle, Manager, Runtime, State,
 };
+use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 #[specta::specta]
@@ -181,11 +184,17 @@ pub async fn hub_preview_sensitivity_change(
 pub async fn hub_set_space_sensitivity(
     space_id: String,
     sensitivity: String,
+    confirmed_gaining_client_ids: Vec<String>,
     container: State<'_, Container>,
 ) -> Result<HubSensitivityImpactDto, ApiError> {
-    commands::vaults::hub_set_space_sensitivity_impl(container.database(), space_id, sensitivity)
-        .await
-        .map_err(ApiError::from)
+    commands::vaults::hub_set_space_sensitivity_impl(
+        container.database(),
+        space_id,
+        sensitivity,
+        confirmed_gaining_client_ids,
+    )
+    .await
+    .map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -283,7 +292,7 @@ pub async fn hub_stop_host(
 pub async fn hub_get_spoke_status(
     container: State<'_, Container>,
 ) -> Result<HubSpokeStatusDto, ApiError> {
-    commands::host_spoke::hub_get_spoke_status_impl(container.database())
+    commands::host_spoke::hub_get_spoke_status_impl(container.database(), &EnvOrFileTokenProvider)
         .await
         .map_err(ApiError::from)
 }
@@ -297,6 +306,7 @@ pub async fn hub_save_spoke_config(
     commands::host_spoke::hub_save_spoke_config_impl(
         container.database(),
         container.core.data_dir(),
+        &EnvOrFileTokenProvider,
         request,
     )
     .await
@@ -310,9 +320,14 @@ pub async fn hub_test_hub_connection(
     token: Option<String>,
     container: State<'_, Container>,
 ) -> Result<HubConnectionTestResultDto, ApiError> {
-    commands::host_spoke::hub_test_hub_connection_impl(container.database(), hub_url, token)
-        .await
-        .map_err(ApiError::from)
+    commands::host_spoke::hub_test_hub_connection_impl(
+        container.database(),
+        &EnvOrFileTokenProvider,
+        hub_url,
+        token,
+    )
+    .await
+    .map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -358,15 +373,34 @@ pub async fn hub_list_audit_entries(
         .map_err(ApiError::from)
 }
 
+/// Exports the matching entries to a file the user picks here, so the webview
+/// never names a path. Returns how many, or nothing when the user cancels.
 #[tauri::command]
 #[specta::specta]
-pub async fn hub_export_audit_jsonl(
+pub async fn hub_export_audit_jsonl<R: Runtime>(
     query: Option<HubAuditQueryDto>,
-    output_path: String,
+    app: AppHandle<R>,
     container: State<'_, Container>,
-) -> Result<u64, ApiError> {
-    commands::audit::hub_export_audit_jsonl_impl(container.database(), query, output_path)
+) -> Result<Option<u64>, ApiError> {
+    let picked = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Export audit log")
+            .set_file_name("lattice-hub-audit.jsonl")
+            .add_filter("JSON Lines", &["jsonl"])
+            .blocking_save_file()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|error| {
+        AppError::InternalError(format!("The file dialog stopped unexpectedly: {error}"))
+    })?;
+    let Some(target) = picked else {
+        return Ok(None);
+    };
+    commands::audit::hub_export_audit_jsonl_impl(container.database(), query, &target)
         .await
+        .map(Some)
         .map_err(ApiError::from)
 }
 

@@ -1,12 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiProvider } from '@/contexts/ApiContext';
-import { MemoryWorkspace } from '@/features/memory/components/MemoryWorkspace';
-import type { MemoryCatalogItemDto, MemoryCatalogRequestDto } from '@/lib/bindings';
-import { createVaultAPIMock } from '@/tests/mocks/latticeApiMock';
+import type { MemoryCatalogRequestDto } from '@/lib/bindings';
+
+import { catalogOf, memory, ok, refuse, renderWorkspace, rowLabels } from './support';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock('@/stores/toastStore', () => ({ toast }));
@@ -23,61 +20,6 @@ vi.mock('@tanstack/react-virtual', () => ({
 beforeEach(() => {
   Object.values(toast).forEach((fn) => fn.mockClear());
 });
-
-const memory = (overrides: Partial<MemoryCatalogItemDto> & { id: string; label: string }): MemoryCatalogItemDto => ({
-  conversationId: 'conv_1',
-  conversationTitle: 'Planning',
-  isSystemLedger: false,
-  kind: 'user_fact',
-  state: 'active',
-  scope: 'personal',
-  spaceId: null,
-  spaceName: null,
-  spaceSensitivity: 'personal',
-  origin: 'chat_extracted',
-  learnedAt: '2026-12-20T10:00:00Z',
-  validFrom: null,
-  validUntil: null,
-  verifiedAt: null,
-  forgotten: false,
-  supersededBy: null,
-  evidence: [],
-  ...overrides,
-});
-
-const ok = <T,>(data: T) => vi.fn().mockResolvedValue({ ok: true, data });
-const refuse = (error: string) => vi.fn().mockResolvedValue({ ok: false, error });
-
-/** A catalog that answers searches by substring, one page at a time. */
-const catalogOf = (items: MemoryCatalogItemDto[], pageSize = 100) =>
-  vi.fn(async (request: MemoryCatalogRequestDto) => {
-    const found = items.filter((item) => item.label.toLowerCase().includes((request.text ?? '').toLowerCase()));
-    const start = Number(request.cursor ?? 0);
-    const end = start + pageSize;
-    return {
-      ok: true as const,
-      data: { items: found.slice(start, end), nextCursor: end < found.length ? String(end) : null },
-    };
-  });
-
-const rowLabels = () => screen.getAllByTestId('memory-catalog-row').map((row) => row.textContent);
-
-function renderWorkspace(overrides?: Partial<ReturnType<typeof createVaultAPIMock>>) {
-  const api = Object.assign(createVaultAPIMock(), overrides);
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const utils = render(
-    <QueryClientProvider client={queryClient}>
-      <ApiProvider client={api as never}>
-        <MemoryRouter initialEntries={['/memory']}>
-          <MemoryWorkspace />
-        </MemoryRouter>
-      </ApiProvider>
-    </QueryClientProvider>,
-  );
-  return { ...utils, api, queryClient };
-}
 
 describe('MemoryWorkspace', () => {
   it('lists catalog items, opens inspector with Rust Policy external access, and creates a manual memory', async () => {
@@ -149,8 +91,8 @@ describe('MemoryWorkspace', () => {
       hubPreviewMemoryAccess: vi.fn().mockResolvedValue({
         ok: true,
         data: [
-          { clientId: 'c1', clientName: 'Claude Code', canRead: true, blockReason: null },
-          { clientId: 'c2', clientName: 'Spoke', canRead: false, blockReason: 'no_read_access' },
+          { clientId: 'c1', clientName: 'Claude Code', canRead: true, canSync: false, blockReason: null },
+          { clientId: 'c2', clientName: 'Spoke', canRead: false, canSync: false, blockReason: 'no_read_access' },
         ],
       }),
     });
@@ -288,7 +230,7 @@ describe('MemoryWorkspace', () => {
     expect(await screen.findByText('1 selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Forget' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Updated 1 memory', undefined));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Forgot 1 memory', undefined));
     expect(api.memoryBulkCommand).toHaveBeenCalledWith({
       action: 'forget', memoryIds: ['tea'], scope: null, spaceId: null,
     });
@@ -323,7 +265,7 @@ describe('MemoryWorkspace', () => {
 
     await run(['First', 'Second']);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
-      'Updated 1 memory', { message: expect.stringContaining('1 memory could not be changed') },
+      'Checked 1 memory', { message: expect.stringContaining('1 memory could not be changed') },
     ));
     await run(['First']);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('No memories were changed', expect.anything()));

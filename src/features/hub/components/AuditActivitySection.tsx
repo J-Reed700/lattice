@@ -18,14 +18,50 @@ import {
   useHubControlMutations,
   useHubStagingStatusQuery,
 } from '@/features/hub/api/queries';
-import { useAuditExportDialog } from '@/features/hub/hooks/useAuditExportDialog';
 import { formatByteSize } from '@/features/memory/model/formatters';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 
+/** Every operation the Hub records, as named in both the filter and the table. */
+const OPERATION_LABELS: Record<string, string> = {
+  search: 'Search',
+  read: 'Read source',
+  recall: 'Recall memories',
+  remember: 'Propose memory',
+  revise: 'Propose change',
+  withdraw_proposal: 'Withdraw proposal',
+  import: 'Import document',
+  blob_check: 'Check upload',
+  blob_stage: 'Upload file',
+  blob_download: 'Download file',
+  list_documents: 'Sync document list',
+  list_memory_sync: 'Sync memory list',
+};
+
+const operationLabel = (operation: string) =>
+  OPERATION_LABELS[operation] ?? operation.replace(/_/g, ' ');
+
+function LoadError({
+  message,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="py-3 text-center text-xs text-danger-fg">
+      {message}
+      <Button size="sm" variant="outline" className="ml-2" disabled={retrying} onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function AuditActivitySection() {
   const api = useApi();
-  const pickExportPath = useAuditExportDialog();
   const [clientId, setClientId] = useState<string>('all');
   const [operation, setOperation] = useState<string>('all');
   const [outcomeClass, setOutcomeClass] = useState<string>('all');
@@ -50,16 +86,25 @@ export function AuditActivitySection() {
     [auditQuery.data],
   );
 
+  const auditError = auditQuery.error && (
+    <LoadError
+      message={`Could not load the audit log: ${auditQuery.error.message}`}
+      retrying={auditQuery.isFetching}
+      onRetry={() =>
+        void (auditQuery.isFetchNextPageError ? auditQuery.fetchNextPage() : auditQuery.refetch())
+      }
+    />
+  );
+
   const handleExport = async () => {
     const exportFn = api.hubExportAuditJsonl;
     if (typeof exportFn !== 'function') return;
     setExporting(true);
     try {
-      const outputPath = await pickExportPath();
-      if (!outputPath) return;
-      const res = await exportFn(outputPath, { ...filter, cursor: null });
+      const res = await exportFn({ ...filter, cursor: null });
       if (!res.ok) throw new Error(res.error);
-      toast.success(`Exported ${res.data} audit entries`);
+      if (res.data === null) return;
+      toast.success(`Exported ${res.data} audit ${res.data === 1 ? 'entry' : 'entries'}`);
     } catch (error) {
       toast.error('Could not export audit log', {
         message: error instanceof Error ? error.message : String(error),
@@ -108,14 +153,14 @@ export function AuditActivitySection() {
               </Select>
 
               <Select value={operation} onValueChange={setOperation}>
-                <SelectTrigger aria-label="Filter by operation" className="h-8 w-36 text-xs">
+                <SelectTrigger aria-label="Filter by operation" className="h-8 w-44 text-xs">
                   <SelectValue placeholder="All operations" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All operations</SelectItem>
-                  {['search', 'read', 'recall', 'remember', 'revise', 'import'].map((op) => (
+                  {Object.entries(OPERATION_LABELS).map(([op, label]) => (
                     <SelectItem key={op} value={op}>
-                      {op}
+                      {label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -153,9 +198,11 @@ export function AuditActivitySection() {
           {auditQuery.isPending ? (
             <p className="py-6 text-center text-xs text-text-muted">Loading audit log…</p>
           ) : entries.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border-subtle py-8 text-center text-xs text-text-muted">
-              No matching audit entries yet.
-            </div>
+            auditError || (
+              <div className="rounded-xl border border-dashed border-border-subtle py-8 text-center text-xs text-text-muted">
+                No matching audit entries yet.
+              </div>
+            )
           ) : (
             <>
               <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
@@ -176,14 +223,14 @@ export function AuditActivitySection() {
                       const isDenied = entry.outcome.startsWith('denied:');
                       return (
                         <tr key={entry.id}>
-                          <td className="px-3 py-2 text-text-muted">
-                            {entry.at.replace('T', ' ').slice(0, 19)}
+                          <td className="px-3 py-2 text-text-muted" title={entry.at}>
+                            {new Date(entry.at).toLocaleString()}
                           </td>
                           <td className="px-3 py-2 font-medium text-text-primary">
                             {entry.clientName ?? entry.clientId}
                           </td>
-                          <td className="px-3 py-2 font-mono text-xxs text-text-secondary">
-                            {entry.operation}
+                          <td className="px-3 py-2 text-text-secondary">
+                            {operationLabel(entry.operation)}
                           </td>
                           <td className="px-3 py-2">
                             <span
@@ -212,7 +259,9 @@ export function AuditActivitySection() {
                 </table>
               </div>
 
-              {auditQuery.hasNextPage && (
+              {auditError}
+
+              {auditQuery.hasNextPage && !auditQuery.isFetchNextPageError && (
                 <div className="pt-2 text-center">
                   <Button
                     size="sm"
@@ -233,8 +282,12 @@ export function AuditActivitySection() {
       <details className="group rounded-xl border border-border-subtle bg-surface-sunken/40 p-3.5">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-text-secondary [&::-webkit-details-marker]:hidden">
           <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-          Staged blob uploads ({stagingQuery.data?.blobCount ?? 0} files ·{' '}
-          {formatByteSize(stagingQuery.data?.totalBytes ?? 0)})
+          Staged blob uploads
+          {stagingQuery.data
+            ? ` (${stagingQuery.data.blobCount} files · ${formatByteSize(stagingQuery.data.totalBytes)})`
+            : stagingQuery.error
+              ? ' (could not check)'
+              : ''}
         </summary>
         <div className="mt-3 flex items-center justify-between gap-3 border-t border-border-subtle pt-3 text-xs text-text-muted">
           <p>

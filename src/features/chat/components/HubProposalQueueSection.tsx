@@ -9,6 +9,7 @@ import {
   type HubProposalAction,
 } from '@/features/chat/hooks/useHubProposals';
 import type { HubProposalDto } from '@/lib/bindings';
+import { localDayOf } from '@/utils/validityDates';
 
 interface HubProposalQueueSectionProps {
   isOpen: boolean;
@@ -190,8 +191,8 @@ function HubProposalCard({
     targetStatement === null &&
     proposal.targetMemoryId !== null;
   const dateRange = [
-    proposal.validFrom ? `From ${proposal.validFrom.slice(0, 10)}` : null,
-    proposal.validUntil ? `Until ${proposal.validUntil.slice(0, 10)}` : null,
+    proposal.validFrom ? `From ${localDayOf(proposal.validFrom)}` : null,
+    proposal.validUntil ? `Until ${localDayOf(proposal.validUntil)}` : null,
   ]
     .filter((part): part is string => part !== null)
     .join(' · ');

@@ -7,10 +7,12 @@ pub use super::pull_sync_memory::{
 };
 use super::spoke_store;
 use crate::features::hub::scope::{now_utc_millis, sensitivity_rank};
+use crate::features::hub::spoke_client::is_same_hub;
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_hub::domain::{HubError, HubResult, Sensitivity, Trust};
 use sqlx::Row;
 use std::str::FromStr;
+use url::Url;
 
 /// Remote vault metadata carried inside a manifest page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +239,7 @@ pub async fn begin_or_resume_sync(
                  disconnect_on_complete = 0, \
                  docs_synced = ?, docs_deduped = ?, \
                  memories_synced = ?, memories_deduped = ?, \
-                 last_error = NULL, updated_at = ? \
+                 last_error = NULL, updated_at = ?, completed_at = NULL \
              WHERE id = 1",
         )
         .bind(doc_cursor.as_deref())
@@ -731,7 +733,8 @@ pub(super) async fn resolve_unique_space_name_tx(
 /// Atomically marks pull sync completed (only when BOTH `docs_complete` and
 /// `memories_complete` are true) and, when `disconnect_on_complete` is set,
 /// transitions `hub_spoke_settings` back to `role = 'hub', memory_forwarding = 'off'`
-/// inside **one** SQLite write transaction.
+/// with no credential, inside **one** SQLite write transaction. A connection the
+/// user has since pointed at another Hub is left alone.
 pub async fn complete_sync_and_maybe_disconnect(
     db: &Database,
     disconnect_on_complete: bool,
@@ -774,10 +777,22 @@ pub async fn complete_sync_and_maybe_disconnect(
     .await
     .map_err(|err| HubError::Internal(format!("failed to mark pull sync completed: {err}")))?;
 
-    if disconnect_on_complete {
+    let synced_hub: Option<String> = row.get("hub_url");
+    let connected_hub: Option<String> =
+        sqlx::query_scalar("SELECT hub_url FROM hub_spoke_settings WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to load the saved hub: {err}")))?
+            .flatten();
+    let still_connected = match (synced_hub.as_deref().map(Url::parse), connected_hub) {
+        (Some(Ok(synced)), Some(connected)) => is_same_hub(&connected, &synced),
+        _ => true,
+    };
+    if disconnect_on_complete && still_connected {
         sqlx::query(
             "UPDATE hub_spoke_settings \
-             SET role = 'hub', memory_forwarding = 'off', updated_at = ? \
+             SET role = 'hub', memory_forwarding = 'off', credential_ref = NULL, \
+                 updated_at = ? \
              WHERE id = 1",
         )
         .bind(&now)

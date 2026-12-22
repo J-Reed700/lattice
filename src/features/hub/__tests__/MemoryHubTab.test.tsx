@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
 import { MemoryHubTab } from '@/features/hub/components/MemoryHubTab';
+import { useToastStore } from '@/stores/toastStore';
 import { createVaultAPIMock } from '@/tests/mocks/latticeApiMock';
 
 beforeAll(() => {
@@ -16,6 +17,29 @@ beforeAll(() => {
     };
   }
 });
+
+beforeEach(() => useToastStore.getState().dismissAll());
+
+const toastTitles = () => useToastStore.getState().toasts.map((t) => t.title);
+
+const auditEntry = {
+  id: 7,
+  at: '2026-12-20T18:30:00Z',
+  clientId: 'c1',
+  clientName: 'Builder',
+  operation: 'search',
+  outcome: 'ok',
+  resultCount: 5,
+  latencyMs: 14,
+};
+
+const builderClient = {
+  id: 'c1', name: 'Builder', createdAt: '2026-12-20T18:30:00Z', revokedAt: null, lastSeenAt: null,
+  grant: {
+    readVaultsMode: 'all', readVaultIds: [], readCeiling: 'personal', includePersonalMemory: true,
+    writeVaultsMode: 'all', writeVaultIds: [], capabilities: ['recall'], autoAcceptPoolMemory: false,
+  },
+};
 
 function renderHubTab(overrides?: Partial<ReturnType<typeof createVaultAPIMock>>) {
   const api = Object.assign(createVaultAPIMock(), overrides);
@@ -61,6 +85,7 @@ describe('MemoryHubTab', () => {
               documentCount: 4,
               memoryCount: 2,
               autoPushEnabled: false,
+              isArchived: false,
             },
           ],
         },
@@ -128,21 +153,7 @@ describe('MemoryHubTab', () => {
     renderHubTab({
       hubListAuditEntries: vi.fn().mockResolvedValue({
         ok: true,
-        data: {
-          entries: [
-            {
-              id: 7,
-              at: '2026-12-20T18:30:00Z',
-              clientId: 'c1',
-              clientName: 'Builder',
-              operation: 'search',
-              outcome: 'ok',
-              resultCount: 5,
-              latencyMs: 14,
-            },
-          ],
-          nextCursor: null,
-        },
+        data: { entries: [auditEntry], nextCursor: null },
       }),
     });
 
@@ -152,6 +163,8 @@ describe('MemoryHubTab', () => {
     expect(await screen.findByText('Builder')).toBeInTheDocument();
     expect(screen.getByText('14 ms')).toBeInTheDocument();
     expect(screen.getByText(/Metadata only/i)).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
+    expect(screen.getByTitle(auditEntry.at)).toHaveTextContent(new Date(auditEntry.at).toLocaleString());
   });
 
   const spokeStatus = {
@@ -252,7 +265,7 @@ describe('MemoryHubTab', () => {
     vaults: [
       {
         spaceId: 'sp_health', name: 'Health', icon: null, accentColor: null, sensitivity: 'restricted',
-        documentCount: 4, memoryCount: 2, autoPushEnabled: false,
+        documentCount: 4, memoryCount: 2, autoPushEnabled: false, isArchived: false,
       },
     ],
   };
@@ -269,11 +282,27 @@ describe('MemoryHubTab', () => {
     });
     openTab(/Vaults/);
     await choose('Sensitivity for Health', 'Personal');
-    expect(await screen.findByText(/grant read access to: Builder/)).toBeInTheDocument();
+    expect(await screen.findByText(/from Restricted to Personal .* grant read access to: Builder/))
+      .toBeInTheDocument();
     expect(api.hubSetSpaceSensitivity).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^Confirm change/ }));
     await waitFor(() =>
-      expect(api.hubSetSpaceSensitivity).toHaveBeenCalledWith('sp_health', 'personal'),
+      expect(api.hubSetSpaceSensitivity).toHaveBeenCalledWith('sp_health', 'personal', ['c1']),
+    );
+  });
+
+  it('confirms no one when a change gives no client new access', async () => {
+    const { api } = renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedVault }),
+      hubPreviewSensitivityChange: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { ...lowering, gainingRead: [] },
+      }),
+    });
+    openTab(/Vaults/);
+    await choose('Sensitivity for Health', 'Public');
+    await waitFor(() =>
+      expect(api.hubSetSpaceSensitivity).toHaveBeenCalledWith('sp_health', 'public', []),
     );
   });
 
@@ -320,16 +349,7 @@ describe('MemoryHubTab', () => {
 
   it('warns that a new token cuts the client off before replacing it', async () => {
     const { api } = renderHubTab({
-      hubListClients: vi.fn().mockResolvedValue({
-        ok: true,
-        data: [{
-          id: 'c1', name: 'Builder', createdAt: '2026-12-20T18:30:00Z', revokedAt: null, lastSeenAt: null,
-          grant: {
-            readVaultsMode: 'all', readVaultIds: [], readCeiling: 'personal', includePersonalMemory: true,
-            writeVaultsMode: 'all', writeVaultIds: [], capabilities: ['recall'], autoAcceptPoolMemory: false,
-          },
-        }],
-      }),
+      hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }),
     });
     openTab(/Clients & Grants/);
     fireEvent.click(await screen.findByRole('button', { name: 'Rotate' }));
@@ -337,5 +357,224 @@ describe('MemoryHubTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Replace token/ }));
     await waitFor(() => expect(api.hubRotateClientToken).toHaveBeenCalledWith('c1'));
     expect(await screen.findByTestId('hub-one-time-token')).toHaveTextContent('mock-rotated-token');
+  });
+
+  const revealToken = async () => {
+    renderHubTab({
+      hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }),
+    });
+    openTab(/Clients & Grants/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotate' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Replace token/ }));
+    return screen.findByTestId('hub-one-time-token');
+  };
+  const stubClipboard = (writeText: (value: string) => Promise<void>) =>
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+  it('does not say a token was copied when the clipboard refuses', async () => {
+    stubClipboard(vi.fn().mockRejectedValue(new Error('denied')));
+    await revealToken();
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+    await waitFor(() => expect(toastTitles()).toContain('Could not copy the bearer token'));
+    expect(toastTitles()).not.toContain('Copied bearer token');
+    expect(copy.querySelector('.lucide-check')).toBeNull();
+  });
+
+  it('ticks the button that copied', async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    await revealToken();
+    const command = screen.getByRole('button', { name: 'Copy command' });
+    fireEvent.click(command);
+    await waitFor(() => expect(command.querySelector('.lucide-check')).not.toBeNull());
+    expect(screen.getByRole('button', { name: 'Copy' }).querySelector('.lucide-check')).toBeNull();
+    expect(toastTitles()).toContain('Copied Claude Code command');
+  });
+
+  it('keeps the one-time token through Esc and an outside click', async () => {
+    const token = await revealToken();
+    // Radix starts listening for outside clicks a tick after the dialog opens.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.keyDown(token, { key: 'Escape' });
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByTestId('hub-one-time-token')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /saved this token/i }));
+    expect(screen.queryByTestId('hub-one-time-token')).not.toBeInTheDocument();
+  });
+
+  it('offers sync, and shows access to unfiled documents even with no spaces', async () => {
+    const { api } = renderHubTab();
+    openTab(/Clients & Grants/);
+    fireEvent.click(await screen.findByRole('button', { name: /Add client/ }));
+    expect((await screen.findByText('Unfiled documents')).closest('li')).toHaveTextContent('Read');
+    const sync = screen.getByRole('button', { name: /^Sync/ });
+    expect(sync).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: /^Spoke with sync/ }));
+    expect(sync).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create & mint token/ }));
+    await waitFor(() => expect(api.hubCreateClient).toHaveBeenCalledWith(expect.objectContaining({
+      grant: {
+        readVaultsMode: 'all', readVaultIds: [], readCeiling: 'sensitive', includePersonalMemory: true,
+        writeVaultsMode: 'all', writeVaultIds: [], capabilities: ['import', 'propose', 'sync'],
+        autoAcceptPoolMemory: false,
+      },
+    })));
+  });
+
+  it('marks archived spaces and says why unfiled documents are blocked', async () => {
+    renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { ...restrictedVault, vaults: [{ ...restrictedVault.vaults[0], isArchived: true }] },
+      }),
+      hubPreviewClientAccess: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          vaults: [{
+            vaultId: 'sp_health', name: 'Health', sensitivity: 'restricted', canRead: false, canWrite: true,
+            readBlockReason: 'restricted', writeBlockReason: null,
+          }],
+          unfiledCanRead: false,
+          unfiledBlockReason: 'above_ceiling',
+          defaultVaultSensitivity: 'sensitive',
+        },
+      }),
+    });
+    openTab(/Vaults/);
+    expect(await screen.findByText('Archived')).toBeInTheDocument();
+    openTab(/Clients & Grants/);
+    fireEvent.click(await screen.findByRole('button', { name: /Add client/ }));
+    expect(await screen.findByText('Health (archived)')).toBeInTheDocument();
+    expect(screen.getByText('Unfiled documents').closest('li'))
+      .toHaveTextContent('No read (Above read ceiling)');
+  });
+
+  it('says the spaces could not be loaded instead of offering none to pick', async () => {
+    renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({ ok: false, error: 'spaces unreadable' }),
+    });
+    openTab(/Clients & Grants/);
+    fireEvent.click(await screen.findByRole('button', { name: /Add client/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load spaces: spaces unreadable');
+  });
+
+  it('says the audit log could not be loaded, and retries on request', async () => {
+    const hubListAuditEntries = vi.fn().mockResolvedValue({ ok: false, error: 'database is locked' });
+    renderHubTab({ hubListAuditEntries });
+    openTab(/Activity & Storage/);
+    expect(await screen.findByRole('alert')).toHaveTextContent('database is locked');
+    expect(screen.queryByText('No matching audit entries yet.')).not.toBeInTheDocument();
+
+    hubListAuditEntries.mockResolvedValue({ ok: true, data: { entries: [auditEntry], nextCursor: null } });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Builder')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the loaded audit entries when older ones cannot be read', async () => {
+    const hubListAuditEntries = vi.fn().mockImplementation(async (query: { cursor: string | null }) =>
+      query.cursor === null
+        ? { ok: true, data: { entries: [auditEntry], nextCursor: 'older' } }
+        : { ok: false, error: 'database is locked' });
+    renderHubTab({ hubListAuditEntries });
+    openTab(/Activity & Storage/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load older entries' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('database is locked');
+    expect(screen.getByText('Builder')).toBeInTheDocument();
+
+    hubListAuditEntries.mockResolvedValue({
+      ok: true,
+      data: { entries: [{ ...auditEntry, id: 6, clientName: 'Older client' }], nextCursor: null },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Older client')).toBeInTheDocument();
+    expect(screen.getByText('Builder')).toBeInTheDocument();
+  });
+
+  it('says staged uploads could not be checked rather than showing none', async () => {
+    renderHubTab({
+      hubGetStagingStatus: vi.fn().mockResolvedValue({ ok: false, error: 'database is locked' }),
+    });
+    openTab(/Activity & Storage/);
+    expect(await screen.findByText(/Staged blob uploads \(could not check\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/0 files/)).not.toBeInTheDocument();
+  });
+
+  it('exports with the current filter and says nothing when the save is cancelled', async () => {
+    const hubExportAuditJsonl = vi.fn().mockResolvedValue({ ok: true, data: null });
+    renderHubTab({ hubExportAuditJsonl });
+    openTab(/Activity & Storage/);
+    const button = await screen.findByRole('button', { name: /Export JSONL/ });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(hubExportAuditJsonl).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: null, outcomeClass: 'all' }),
+    );
+    expect(toastTitles()).toEqual([]);
+  });
+
+  it('shows the server as it is after a failed restart', async () => {
+    const running = {
+      state: 'running', boundAddr: '127.0.0.1:7420', startedAt: '2026-12-20T00:00:00Z', error: null,
+      enabled: true, autoStart: false, configuredBindAddr: '127.0.0.1:7420', allowHosts: [], allowOrigins: [],
+      defaultVaultSensitivity: 'personal',
+    };
+    const hubGetHostStatus = vi.fn().mockResolvedValue({ ok: true, data: running });
+    renderHubTab({
+      hubGetHostStatus,
+      hubSaveHostConfig: vi.fn().mockImplementation(async () => {
+        hubGetHostStatus.mockResolvedValue({
+          ok: true,
+          data: { ...running, state: 'failed', boundAddr: null, error: 'address in use' },
+        });
+        return { ok: false, error: 'address in use' };
+      }),
+    });
+    const toggle = await screen.findByRole('switch', { name: /Run Memory Hub/ });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Save host settings' }));
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+  });
+
+  it('keeps unsaved connection fields through a look at another tab', async () => {
+    renderHubTab({ hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: spokeStatus }) });
+    fireEvent.change(await screen.findByLabelText('Hub URL'), {
+      target: { value: 'https://draft.example' },
+    });
+    fireEvent.change(screen.getByLabelText('Spoke bearer token'), { target: { value: 'typed-token' } });
+    openTab(/Vaults/);
+    expect(screen.getByLabelText('Hub URL')).not.toBeVisible();
+    openTab(/Connection/);
+    expect(screen.getByLabelText('Hub URL')).toHaveValue('https://draft.example');
+    expect(screen.getByLabelText('Spoke bearer token')).toHaveValue('typed-token');
+  });
+
+  it('refreshes what a sync brings in, once, when it stops running', async () => {
+    const sync = (state: string, completedAt: string | null) => ({
+      ok: true,
+      data: { ...spokeStatus, pullSync: { ...spokeStatus.pullSync, state, completedAt } },
+    });
+    const hubGetSpokeStatus = vi.fn().mockResolvedValue(sync('running', null));
+    const { queryClient } = renderHubTab({ hubGetSpokeStatus });
+    expect(await screen.findByText('Syncing…')).toBeInTheDocument();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    hubGetSpokeStatus.mockResolvedValue(sync('completed', '2026-12-21T10:00:00Z'));
+    await queryClient.refetchQueries({ queryKey: ['hub', 'spoke'] });
+    for (const queryKey of [['memory'], ['hub', 'vaults'], ['library-documents']]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey });
+    }
+
+    invalidate.mockClear();
+    await queryClient.refetchQueries({ queryKey: ['hub', 'spoke'] });
+    expect(invalidate).not.toHaveBeenCalled();
+
+    // A pass that started and finished between two refreshes.
+    hubGetSpokeStatus.mockResolvedValue(sync('completed', '2026-12-21T11:00:00Z'));
+    await queryClient.refetchQueries({ queryKey: ['hub', 'spoke'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['memory'] });
   });
 });

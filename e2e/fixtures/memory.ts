@@ -135,8 +135,9 @@ export async function installMemoryFixture(page: Page): Promise<MemoryBackend> {
 
   const decide = (args: MockArgs, decision: 'accepted' | 'rejected'): HubProposalDecisionDto => {
     const index = state.proposals.findIndex((candidate) => candidate.id === args.proposalId);
-    const [decided] = state.proposals.splice(index, 1);
+    const decided = state.proposals[index];
     if (!decided) throw new Error(`No proposal ${String(args.proposalId)}`);
+    state.proposals.splice(index, 1);
     let memoryId: string | null = null;
     if (decision === 'accepted') {
       if (decided.targetMemoryId) {
@@ -199,8 +200,8 @@ export async function installMemoryFixture(page: Page): Promise<MemoryBackend> {
       return { updatedCount: request.memoryIds.length, skippedIds: [] };
     },
     hub_preview_memory_access: () => [
-      { clientId: 'client_code', clientName: 'Claude Code', canRead: true, blockReason: null },
-      { clientId: 'client_drop', clientName: 'Drop box', canRead: false, blockReason: 'no_read_access' },
+      { clientId: 'client_code', clientName: 'Claude Code', canRead: true, canSync: false, blockReason: null },
+      { clientId: 'client_drop', clientName: 'Drop box', canRead: false, canSync: false, blockReason: 'no_read_access' },
     ],
     hub_pending_proposal_count: () => state.proposals.length,
     hub_list_proposals: () => ({ items: state.proposals, nextCursor: null, totalPending: state.proposals.length }),

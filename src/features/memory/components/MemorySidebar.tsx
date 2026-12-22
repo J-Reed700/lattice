@@ -36,6 +36,8 @@ interface MemorySidebarProps {
   pendingProposals: number;
   hostStatus: HubHostStatusDto | null | undefined;
   spokeStatus: HubSpokeStatusDto | null | undefined;
+  /** Set when a Hub status request failed, so nothing is claimed about it. */
+  hubStatusFailed: boolean;
   onOpenHubSettings: () => void;
 }
 
@@ -46,6 +48,7 @@ export function MemorySidebar({
   pendingProposals,
   hostStatus,
   spokeStatus,
+  hubStatusFailed,
   onOpenHubSettings,
 }: MemorySidebarProps) {
   const navItems: Array<{
@@ -108,10 +111,15 @@ export function MemorySidebar({
             dotClass: 'bg-[hsl(var(--success))]',
             label: `Hub · ${hostStatus.boundAddr ?? hostStatus.configuredBindAddr}`,
           }
-        : {
-            dotClass: 'bg-text-muted/50',
-            label: 'On this device only',
-          };
+        : hubStatusFailed
+          ? {
+              dotClass: 'bg-[hsl(var(--warning))]',
+              label: 'Hub status unavailable',
+            }
+          : {
+              dotClass: 'bg-text-muted/50',
+              label: 'On this device only',
+            };
 
   return (
     <aside

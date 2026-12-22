@@ -79,7 +79,7 @@ pub struct HubGrantDto {
     /// `"all"` or `"only"`
     pub write_vaults_mode: String,
     pub write_vault_ids: Vec<String>,
-    /// Subset of `["search", "read", "recall", "propose", "revise", "import"]`.
+    /// Subset of `["search", "read", "recall", "propose", "revise", "import", "sync"]`.
     pub capabilities: Vec<String>,
     pub auto_accept_pool_memory: bool,
 }
@@ -101,20 +101,32 @@ pub struct HubClientDto {
 #[serde(rename_all = "camelCase")]
 pub struct HubCreateClientRequestDto {
     pub name: String,
-    /// Optional preset (`"owner"`, `"builder"`, `"spoke"`). Ignored when `grant` is provided.
+    /// Optional preset (`"owner"`, `"builder"`, `"spoke"`, `"spoke-sync"`). Ignored
+    /// when `grant` is provided.
     pub preset: Option<String>,
     pub grant: Option<HubGrantDto>,
 }
 
 /// One-time client creation / token rotation response. Plaintext `token` is
 /// never stored and cannot be retrieved again after this call.
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HubClientTokenResultDto {
     pub client_id: String,
     pub name: String,
     pub token: String,
     pub mcp_endpoint: String,
+}
+
+impl std::fmt::Debug for HubClientTokenResultDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubClientTokenResultDto")
+            .field("client_id", &self.client_id)
+            .field("name", &self.name)
+            .field("token", &"<redacted>")
+            .field("mcp_endpoint", &self.mcp_endpoint)
+            .finish()
+    }
 }
 
 /// Per-vault read/write verdict computed by `lattice_hub::Policy::evaluate_vault_matrix`.
@@ -145,7 +157,11 @@ pub struct HubAccessMatrixPreviewDto {
 pub struct HubClientMemoryVisibilityDto {
     pub client_id: String,
     pub client_name: String,
+    /// The client can recall the memory over MCP.
     pub can_read: bool,
+    /// The client can copy the memory through the sync feed.
+    pub can_sync: bool,
+    /// Set only when both are false.
     pub block_reason: Option<String>,
 }
 
@@ -161,6 +177,8 @@ pub struct HubVaultDto {
     pub document_count: u32,
     pub memory_count: u32,
     pub auto_push_enabled: bool,
+    /// Archived in the app. Clients are still served it.
+    pub is_archived: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -244,7 +262,7 @@ pub struct HubSpokeStatusDto {
     pub pull_sync: HubPullSyncStatusDto,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HubSaveSpokeConfigRequestDto {
     /// `"hub"` or `"spoke"`.
@@ -254,6 +272,17 @@ pub struct HubSaveSpokeConfigRequestDto {
     pub token: Option<String>,
     /// `"off"` or `"propose_to_hub"`.
     pub memory_forwarding: String,
+}
+
+impl std::fmt::Debug for HubSaveSpokeConfigRequestDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubSaveSpokeConfigRequestDto")
+            .field("role", &self.role)
+            .field("hub_url", &self.hub_url)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("memory_forwarding", &self.memory_forwarding)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

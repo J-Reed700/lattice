@@ -12,6 +12,10 @@ use thiserror::Error;
 pub const DEFAULT_MEMORY_CATALOG_PAGE_SIZE: u32 = 50;
 /// Maximum page size per single IPC response (prevents oversized IPC payloads).
 pub const MAX_MEMORY_CATALOG_PAGE_SIZE: u32 = 200;
+/// Longest cursor accepted, in hex digits. A cursor holds one timestamp and one
+/// memory id, both far shorter; the bound keeps a malformed one from the webview
+/// from being decoded at whatever size it was sent.
+const MAX_CURSOR_HEX_LEN: usize = 1024;
 /// Bounded SQLite batch size for bulk mutations so large selections never hold
 /// the write lock indefinitely or exceed SQLite parameter limits.
 pub const MEMORY_BULK_TX_BATCH_SIZE: usize = 250;
@@ -187,7 +191,7 @@ impl MemoryCatalogCursor {
         let hex = raw
             .strip_prefix("m1:")
             .ok_or(MemoryCatalogError::InvalidCursor)?;
-        if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > 1024 {
+        if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > MAX_CURSOR_HEX_LEN {
             return Err(MemoryCatalogError::InvalidCursor);
         }
         let mut bytes = Vec::with_capacity(hex.len() / 2);

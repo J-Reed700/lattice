@@ -17,40 +17,9 @@ use crate::infrastructure::storage::content_addressed_storage::{
 use crate::interfaces::di::Container;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::InstanceId;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
-
-/// File storing the stable identity of this Lattice instance inside `data_dir`.
-pub const INSTANCE_ID_FILE_NAME: &str = ".lattice-instance-id";
-
-/// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
-pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String> {
-    let path = data_dir.join(INSTANCE_ID_FILE_NAME);
-    if path.exists() {
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|err| format!("failed to read instance id {}: {err}", path.display()))?;
-        return InstanceId::new(raw.trim().to_owned())
-            .map_err(|err| format!("invalid instance id in {}: {err}", path.display()));
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
-        }
-    }
-    let id = lattice_hub::generate_instance_id();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    let mut file = options
-        .open(&path)
-        .map_err(|err| format!("failed to create instance id {}: {err}", path.display()))?;
-    writeln!(file, "{}", id.as_str())
-        .and_then(|()| file.flush())
-        .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
-    Ok(id)
-}
 
 /// Registers the durable `hub.uplink`, `hub.memory_forward`, and `hub.pull_sync`
 /// job handlers on `container.jobs()` and installs [`JobRuntimeSpokeTrigger`].

@@ -90,6 +90,26 @@ pub struct HubHandle {
 }
 
 impl HubHandle {
+    /// Serves `router` around `hub`, for tests of the server's lifecycle.
+    #[cfg(test)]
+    pub fn for_tests(
+        router: Router,
+        hub: Hub,
+        staging: FsBlobStaging,
+        audit: BatchedAuditLog,
+    ) -> Self {
+        let shutdown_token = CancellationToken::new();
+        let sweep_task = staging.spawn_sweep_loop(shutdown_token.clone());
+        Self {
+            router,
+            hub,
+            staging,
+            shutdown_token,
+            sweep_task,
+            audit,
+        }
+    }
+
     /// Triggers cancellation, stops the periodic staging sweep, and drains all
     /// queued audit records to SQLite.
     pub async fn shutdown(self) {
@@ -391,6 +411,7 @@ pub async fn start_in_app_host(
 }
 
 /// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
+/// The app and the headless `lattice-hub` share it.
 pub fn load_or_create_instance_id(
     data_dir: &std::path::Path,
 ) -> std::result::Result<InstanceId, String> {
@@ -408,8 +429,7 @@ pub fn load_or_create_instance_id(
                 .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
         }
     }
-    let id = InstanceId::new(format!("inst_{}", uuid::Uuid::new_v4().simple()))
-        .map_err(|err| format!("failed to construct generated instance id: {err}"))?;
+    let id = lattice_hub::generate_instance_id();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

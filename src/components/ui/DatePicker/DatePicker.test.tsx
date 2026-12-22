@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 import { DatePicker } from './DatePicker';
 
@@ -7,6 +9,8 @@ const NOW = new Date(2026, 9, 24, 9, 30);
 const trigger = () => screen.getByRole('button', { name: /Choose date/ });
 const calendar = () => screen.queryByRole('dialog', { name: 'Date picker calendar' });
 const day = (label: RegExp) => screen.getByRole('button', { name: label });
+// The popover starts listening for outside presses a tick after it opens.
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -55,7 +59,7 @@ describe('DatePicker', () => {
     expect(calendar()).not.toBeInTheDocument();
   });
 
-  it('closes from its button, Escape, the trigger or a click outside, but not a click inside', () => {
+  it('closes from its button, Escape, the trigger or a click outside, but not a click inside', async () => {
     render(<div><DatePicker onSelect={vi.fn()} /><p>Outside</p></div>);
     fireEvent.click(trigger());
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -68,14 +72,54 @@ describe('DatePicker', () => {
     expect(calendar()).not.toBeInTheDocument();
 
     fireEvent.click(trigger());
-    fireEvent.mouseDown(calendar()!);
+    await settle();
+    fireEvent.pointerDown(calendar()!);
     expect(calendar()).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByText('Outside'));
+    fireEvent.pointerDown(screen.getByText('Outside'));
     expect(calendar()).not.toBeInTheDocument();
 
     fireEvent.click(trigger());
     fireEvent.click(trigger());
     expect(calendar()).not.toBeInTheDocument();
+  });
+
+  it('closes only the calendar on Escape inside a dialog', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Edit</DialogTitle>
+          <DatePicker onSelect={vi.fn()} />
+        </DialogContent>
+      </Dialog>,
+    );
+    fireEvent.click(trigger());
+    expect(day(/October 24th, 2026/)).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(calendar()).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('can be named, and describes itself with the day shown', () => {
+    render(<DatePicker onSelect={vi.fn()} ariaLabel="Valid from" selected={new Date(2026, 9, 21)} />);
+    const named = screen.getByRole('button', { name: 'Valid from' });
+    expect(named).toHaveAccessibleDescription('Oct 21, 2026');
+  });
+
+  it('opens on the month of the chosen day', () => {
+    render(<DatePicker onSelect={vi.fn()} selected={new Date(2027, 2, 9)} />);
+    fireEvent.click(trigger());
+    expect(day(/March 15th, 2027/)).toBeInTheDocument();
+  });
+
+  it('opens on the first allowed month, and does not offer today outside the range', () => {
+    render(<DatePicker onSelect={vi.fn()} minDate={new Date(2027, 0, 5)} />);
+    fireEvent.click(trigger());
+    expect(day(/January 5th, 2027/)).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
   });
 
   it('disables days outside the allowed range', () => {

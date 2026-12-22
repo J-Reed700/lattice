@@ -4,8 +4,9 @@
 //! desktop UI surfaces never re-implement sensitivity dominance or grant rules.
 
 use crate::domain::{Capability, ClientId, Grant, Sensitivity, VaultId, VaultSelector};
-use crate::policy::Policy;
+use crate::policy::{Action, Policy, Revise};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 /// Minimal vault metadata required for pure policy access matrix evaluation.
@@ -30,12 +31,15 @@ pub enum AccessBlockReason {
     NoReadAccess,
     /// Client has an empty `write_vaults` selector.
     NoWriteAccess,
-    /// Client lacks the required capability (`Search`/`Read`/`Recall` or `Propose`/`Import`).
+    /// Client lacks the required capability (`Search`/`Read`/`Recall`/`Sync` to read,
+    /// `Propose`/`Import`/`Revise` with `Recall` to write).
     MissingCapability,
     /// Client does not have `include_personal_memory` enabled.
     PersonalMemoryDisabled,
     /// Memory scope (`conversation`, `folder`, `course`) is never exposed over the hub.
     PrivateScope,
+    /// Memory is forgotten, replaced, outside its dates, or being rebuilt.
+    NotCurrent,
 }
 
 impl AccessBlockReason {
@@ -49,6 +53,7 @@ impl AccessBlockReason {
             Self::MissingCapability => "missing_capability",
             Self::PersonalMemoryDisabled => "personal_memory_disabled",
             Self::PrivateScope => "private_scope",
+            Self::NotCurrent => "not_current",
         }
     }
 }
@@ -65,7 +70,7 @@ pub struct VaultAccessVerdict {
     pub write_block_reason: Option<AccessBlockReason>,
 }
 
-/// Target memory descriptor for evaluating which active external clients can recall it.
+/// Audience of a memory: which clients its scope admits, whatever they may do with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryVisibilityTarget {
     Personal {
@@ -80,13 +85,44 @@ pub enum MemoryVisibilityTarget {
     },
 }
 
-/// Whether one active external client can recall a specific memory item.
+/// A memory's audience, and which read paths carry it now. The sync feed also
+/// carries expired, scheduled and replaced memories, which recall leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryExposure {
+    pub target: MemoryVisibilityTarget,
+    pub recallable: bool,
+    pub syncable: bool,
+}
+
+/// Whether one active external client can recall or sync a specific memory item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientMemoryVisibility {
     pub client_id: ClientId,
     pub client_name: String,
     pub can_read: bool,
+    pub can_sync: bool,
+    /// Set only when the client can neither recall nor sync the memory.
     pub block_reason: Option<AccessBlockReason>,
+}
+
+/// Other spaces that hold documents also filed in the space being changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoFiledSpaces {
+    pub vault_ids: BTreeSet<VaultId>,
+    /// Highest sensitivity among them: a document is as sensitive as the most
+    /// sensitive space it is filed in.
+    pub highest: Sensitivity,
+}
+
+/// What a space's sensitivity decides beyond the space itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SpaceReach {
+    /// Personal memories learned in the space. Clients allowed personal memory
+    /// read them without being granted the space.
+    pub has_personal_memories: bool,
+    /// Documents filed here and elsewhere, one entry per distinct set of other
+    /// spaces. A client granted any of those spaces can read the document.
+    pub co_filed: Vec<CoFiledSpaces>,
 }
 
 /// Compact client reference used in sensitivity-change impact reports.
@@ -128,15 +164,20 @@ impl FromStr for AuditOutcomeClass {
     }
 }
 
+/// Capabilities that return document content.
+fn reads_documents(grant: &Grant) -> bool {
+    let caps = grant.capabilities();
+    caps.contains(Capability::Search)
+        || caps.contains(Capability::Read)
+        || caps.contains(Capability::Sync)
+}
+
 fn evaluate_vault_read(
     grant: &Grant,
     vault_id: Option<&VaultId>,
     sensitivity: Sensitivity,
 ) -> Result<(), AccessBlockReason> {
-    let has_read_cap = grant.capabilities().contains(Capability::Search)
-        || grant.capabilities().contains(Capability::Read)
-        || grant.capabilities().contains(Capability::Recall);
-    if !has_read_cap {
+    if !reads_documents(grant) && !grant.capabilities().contains(Capability::Recall) {
         return Err(AccessBlockReason::MissingCapability);
     }
     let Some(ceiling) = grant.read_ceiling() else {
@@ -161,11 +202,16 @@ fn evaluate_vault_write(
     grant: &Grant,
     vault_id: Option<&VaultId>,
 ) -> Result<(), AccessBlockReason> {
-    let has_write_cap = grant.capabilities().contains(Capability::Propose)
-        || grant.capabilities().contains(Capability::Revise)
-        || grant.capabilities().contains(Capability::Import);
-    if !has_write_cap {
-        return Err(AccessBlockReason::MissingCapability);
+    let caps = grant.capabilities();
+    if !caps.contains(Capability::Propose) && !caps.contains(Capability::Import) {
+        // `Policy::permit::<Revise>` also needs `Recall` and read access, so
+        // `Revise` alone writes nothing.
+        if !Revise::REQUIRED_CAPABILITIES.difference(caps).is_empty() {
+            return Err(AccessBlockReason::MissingCapability);
+        }
+        if grant.read_ceiling().is_none() {
+            return Err(AccessBlockReason::NoReadAccess);
+        }
     }
     if grant.write_vaults().is_empty() {
         return Err(AccessBlockReason::NoWriteAccess);
@@ -214,62 +260,121 @@ impl Policy {
         evaluate_vault_read(grant, None, default_sensitivity)
     }
 
-    /// Evaluates which active clients can recall `target` over MCP `recall`.
+    /// Evaluates which active clients can recall a memory over MCP, and which
+    /// can copy it through the sync feed.
     pub fn evaluate_memory_visibility(
         &self,
-        target: &MemoryVisibilityTarget,
+        memory: &MemoryExposure,
         clients: &[(ClientId, String, Grant)],
     ) -> Vec<ClientMemoryVisibility> {
         clients
             .iter()
             .map(|(client_id, client_name, grant)| {
-                let verdict = evaluate_single_client_memory(grant, target);
+                let recall = memory_access(grant, memory, Capability::Recall);
+                let sync = memory_access(grant, memory, Capability::Sync);
+                // A missing capability says the least about this memory, so the
+                // path the client does have explains the block.
+                let block_reason = match (recall, sync) {
+                    (Err(AccessBlockReason::MissingCapability), Err(reason)) => Some(reason),
+                    (Err(reason), Err(_)) => Some(reason),
+                    _ => None,
+                };
                 ClientMemoryVisibility {
                     client_id: client_id.clone(),
                     client_name: client_name.clone(),
-                    can_read: verdict.is_ok(),
-                    block_reason: verdict.err(),
+                    can_read: recall.is_ok(),
+                    can_sync: sync.is_ok(),
+                    block_reason,
                 }
             })
             .collect()
     }
 
-    /// Computes which active clients gain or lose read access if `vault_id`
-    /// changes sensitivity from `current` to `next`.
+    /// Computes which active clients gain or lose read access to anything the
+    /// space holds if `vault_id` changes sensitivity from `current` to `next`.
     pub fn evaluate_sensitivity_change_impact(
         &self,
         vault_id: &VaultId,
         current: Sensitivity,
         next: Sensitivity,
+        reach: &SpaceReach,
         clients: &[(ClientId, String, Grant)],
     ) -> SensitivityChangeImpact {
         let mut impact = SensitivityChangeImpact::default();
         for (id, name, grant) in clients {
-            let before = evaluate_vault_read(grant, Some(vault_id), current).is_ok();
-            let after = evaluate_vault_read(grant, Some(vault_id), next).is_ok();
-            if !before && after {
-                impact.gaining_read.push(ClientRef {
-                    id: id.clone(),
-                    name: name.clone(),
-                });
-            } else if before && !after {
-                impact.losing_read.push(ClientRef {
-                    id: id.clone(),
-                    name: name.clone(),
-                });
+            let before = readable_parts(grant, vault_id, current, reach);
+            let after = readable_parts(grant, vault_id, next, reach);
+            let client = || ClientRef {
+                id: id.clone(),
+                name: name.clone(),
+            };
+            if before.iter().zip(&after).any(|(was, is)| !was && *is) {
+                impact.gaining_read.push(client());
+            }
+            if before.iter().zip(&after).any(|(was, is)| *was && !is) {
+                impact.losing_read.push(client());
             }
         }
         impact
     }
 }
 
-fn evaluate_single_client_memory(
+/// Whether `grant` reads each part of a space whose sensitivity is
+/// `sensitivity`: the space itself, its personal memories, then each group of
+/// documents it shares with other spaces.
+fn readable_parts(
     grant: &Grant,
-    target: &MemoryVisibilityTarget,
+    vault_id: &VaultId,
+    sensitivity: Sensitivity,
+    reach: &SpaceReach,
+) -> Vec<bool> {
+    let personal = MemoryVisibilityTarget::Personal {
+        source_space_sensitivity: Some(sensitivity),
+    };
+    let reads_memories = grant.capabilities().contains(Capability::Recall)
+        || grant.capabilities().contains(Capability::Sync);
+    let mut parts = vec![
+        evaluate_vault_read(grant, Some(vault_id), sensitivity).is_ok(),
+        reach.has_personal_memories && reads_memories && admits_memory(grant, &personal).is_ok(),
+    ];
+    parts.extend(reach.co_filed.iter().map(|others| {
+        let within_ceiling = grant
+            .read_ceiling()
+            .is_some_and(|ceiling| sensitivity.max(others.highest) <= ceiling.as_sensitivity());
+        let filed_in_granted_space = grant.read_vaults().contains(vault_id)
+            || others
+                .vault_ids
+                .iter()
+                .any(|id| grant.read_vaults().contains(id));
+        reads_documents(grant) && within_ceiling && filed_in_granted_space
+    }));
+    parts
+}
+
+/// Whether `grant` reaches `memory` through the read path `via` guards.
+fn memory_access(
+    grant: &Grant,
+    memory: &MemoryExposure,
+    via: Capability,
 ) -> Result<(), AccessBlockReason> {
-    if !grant.capabilities().contains(Capability::Recall) {
+    if !grant.capabilities().contains(via) {
         return Err(AccessBlockReason::MissingCapability);
     }
+    admits_memory(grant, &memory.target)?;
+    let carried = if via == Capability::Sync {
+        memory.syncable
+    } else {
+        memory.recallable
+    };
+    if carried {
+        Ok(())
+    } else {
+        Err(AccessBlockReason::NotCurrent)
+    }
+}
+
+/// Whether the grant's scope admits a memory, whatever the client may do with it.
+fn admits_memory(grant: &Grant, target: &MemoryVisibilityTarget) -> Result<(), AccessBlockReason> {
     let Some(ceiling) = grant.read_ceiling() else {
         return Err(AccessBlockReason::NoReadAccess);
     };
@@ -324,6 +429,31 @@ mod tests {
             name: name.into(),
             sensitivity,
         }
+    }
+
+    fn client(id: &str, name: &str, grant: Grant) -> (ClientId, String, Grant) {
+        (ClientId::new(id).unwrap(), name.into(), grant)
+    }
+
+    /// A memory every read path carries.
+    fn current(target: MemoryVisibilityTarget) -> MemoryExposure {
+        MemoryExposure {
+            target,
+            recallable: true,
+            syncable: true,
+        }
+    }
+
+    fn sync_spoke() -> Grant {
+        Grant::spoke_sync(
+            VaultSelector::all(),
+            GrantableSensitivity::SENSITIVE,
+            VaultSelector::all(),
+        )
+    }
+
+    fn gaining(impact: &SensitivityChangeImpact) -> Vec<&str> {
+        impact.gaining_read.iter().map(|c| c.id.as_str()).collect()
     }
 
     #[test]
@@ -402,9 +532,9 @@ mod tests {
 
         // Personal memory from a Sensitive space: owner sees it, builder blocked by AboveCeiling, narrow by PersonalMemoryDisabled
         let personal_from_sen = policy.evaluate_memory_visibility(
-            &MemoryVisibilityTarget::Personal {
+            &current(MemoryVisibilityTarget::Personal {
                 source_space_sensitivity: Some(Sensitivity::Sensitive),
-            },
+            }),
             &clients,
         );
         assert!(personal_from_sen[0].can_read);
@@ -419,9 +549,9 @@ mod tests {
 
         // Personal memory from a Restricted space: nobody sees it
         let personal_from_res = policy.evaluate_memory_visibility(
-            &MemoryVisibilityTarget::Personal {
+            &current(MemoryVisibilityTarget::Personal {
                 source_space_sensitivity: Some(Sensitivity::Restricted),
-            },
+            }),
             &clients,
         );
         assert_eq!(
@@ -431,9 +561,9 @@ mod tests {
 
         // Private conversation scope: nobody sees it
         let private = policy.evaluate_memory_visibility(
-            &MemoryVisibilityTarget::PrivateScope {
+            &current(MemoryVisibilityTarget::PrivateScope {
                 scope_kind: "conversation".into(),
-            },
+            }),
             &clients,
         );
         assert!(private
@@ -462,6 +592,7 @@ mod tests {
             &vid,
             Sensitivity::Restricted,
             Sensitivity::Personal,
+            &SpaceReach::default(),
             &clients,
         );
         assert_eq!(lowered.gaining_read.len(), 2);
@@ -471,10 +602,156 @@ mod tests {
             &vid,
             Sensitivity::Personal,
             Sensitivity::Sensitive,
+            &SpaceReach::default(),
             &clients,
         );
         assert!(raised.gaining_read.is_empty());
         assert_eq!(raised.losing_read.len(), 1);
         assert_eq!(raised.losing_read[0].name, "Builder");
+    }
+
+    #[test]
+    fn a_syncing_spoke_reads_every_space_it_can_copy() {
+        let policy = Policy::new();
+        let verdicts = policy.evaluate_vault_matrix(
+            &sync_spoke(),
+            &[
+                vault("sp_sen", "Work", Sensitivity::Sensitive),
+                vault("sp_res", "Health", Sensitivity::Restricted),
+            ],
+        );
+        assert!(verdicts[0].can_read);
+        assert_eq!(
+            verdicts[1].read_block_reason,
+            Some(AccessBlockReason::Restricted)
+        );
+
+        let impact = policy.evaluate_sensitivity_change_impact(
+            &VaultId::new("sp_res").unwrap(),
+            Sensitivity::Restricted,
+            Sensitivity::Sensitive,
+            &SpaceReach::default(),
+            &[client("c_laptop", "Laptop", sync_spoke())],
+        );
+        assert_eq!(gaining(&impact), ["c_laptop"]);
+    }
+
+    #[test]
+    fn sync_carries_memories_that_recall_leaves_out() {
+        let policy = Policy::new();
+        let clients = [
+            client("c_agent", "Agent", Grant::owner_default()),
+            client("c_laptop", "Laptop", sync_spoke()),
+            client(
+                "c_writer",
+                "Writer",
+                Grant::spoke_write_only(VaultSelector::all()),
+            ),
+        ];
+        let expired = MemoryExposure {
+            target: MemoryVisibilityTarget::Space {
+                vault_id: VaultId::new("sp_work").unwrap(),
+                sensitivity: Sensitivity::Personal,
+            },
+            recallable: false,
+            syncable: true,
+        };
+        let seen = policy.evaluate_memory_visibility(&expired, &clients);
+        assert!(!seen[0].can_read && !seen[0].can_sync);
+        assert_eq!(seen[0].block_reason, Some(AccessBlockReason::NotCurrent));
+        assert!(!seen[1].can_read && seen[1].can_sync);
+        assert_eq!(seen[1].block_reason, None);
+        assert_eq!(
+            seen[2].block_reason,
+            Some(AccessBlockReason::MissingCapability)
+        );
+
+        let forgotten = MemoryExposure {
+            syncable: false,
+            ..expired
+        };
+        let seen = policy.evaluate_memory_visibility(&forgotten, &clients);
+        assert_eq!(seen[1].block_reason, Some(AccessBlockReason::NotCurrent));
+    }
+
+    #[test]
+    fn lowering_a_space_reaches_clients_through_personal_memories_and_shared_documents() {
+        let policy = Policy::new();
+        let changed = VaultId::new("sp_health").unwrap();
+        let elsewhere = VaultId::new("sp_work").unwrap();
+        let granted_elsewhere = |include_personal, caps| {
+            Grant::new(
+                VaultSelector::only(BTreeSet::from([elsewhere.clone()])),
+                Some(GrantableSensitivity::PERSONAL),
+                include_personal,
+                VaultSelector::none(),
+                caps,
+                false,
+            )
+            .unwrap()
+        };
+        let clients = [
+            client(
+                "c_personal",
+                "Personal",
+                granted_elsewhere(true, CapabilitySet::single(Capability::Recall)),
+            ),
+            client(
+                "c_docs",
+                "Docs",
+                granted_elsewhere(false, CapabilitySet::single(Capability::Search)),
+            ),
+        ];
+        let impact = |reach: &SpaceReach| {
+            policy.evaluate_sensitivity_change_impact(
+                &changed,
+                Sensitivity::Restricted,
+                Sensitivity::Personal,
+                reach,
+                &clients,
+            )
+        };
+
+        assert!(impact(&SpaceReach::default()).gaining_read.is_empty());
+        assert_eq!(
+            gaining(&impact(&SpaceReach {
+                has_personal_memories: true,
+                co_filed: Vec::new(),
+            })),
+            ["c_personal"]
+        );
+        let co_filed = |highest| SpaceReach {
+            has_personal_memories: false,
+            co_filed: vec![CoFiledSpaces {
+                vault_ids: BTreeSet::from([elsewhere.clone()]),
+                highest,
+            }],
+        };
+        assert_eq!(gaining(&impact(&co_filed(Sensitivity::Public))), ["c_docs"]);
+        // A third space still keeps the documents out of reach.
+        assert!(impact(&co_filed(Sensitivity::Sensitive))
+            .gaining_read
+            .is_empty());
+    }
+
+    #[test]
+    fn revise_writes_only_together_with_recall_and_a_ceiling() {
+        let policy = Policy::new();
+        let can_write = |caps| {
+            let grant = Grant::new(
+                VaultSelector::all(),
+                Some(GrantableSensitivity::PERSONAL),
+                false,
+                VaultSelector::all(),
+                caps,
+                false,
+            )
+            .unwrap();
+            policy.evaluate_vault_matrix(&grant, &[vault("sp", "Space", Sensitivity::Personal)])[0]
+                .can_write
+        };
+        let revise = CapabilitySet::single(Capability::Revise);
+        assert!(!can_write(revise));
+        assert!(can_write(revise.with(Capability::Recall)));
     }
 }

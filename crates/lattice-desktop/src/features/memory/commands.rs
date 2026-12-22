@@ -208,7 +208,8 @@ pub async fn memory_bulk_command_impl(
     let ids: Vec<String> = request
         .memory_ids
         .into_iter()
-        .filter(|id| seen.insert(id.clone()))
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty() && seen.insert(id.clone()))
         .collect();
     if ids.is_empty() {
         return Err(AppError::InvalidInput("Select at least one memory".into()));

@@ -14,6 +14,7 @@ use lattice_hub::domain::{
 };
 use lattice_hub::policy::Policy;
 use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 
 pub fn grant_to_dto(grant: &Grant) -> HubGrantDto {
@@ -103,8 +104,13 @@ fn resolve_preset_grant(preset: &str) -> Result<Grant> {
         "owner" => Ok(Grant::owner_default()),
         "builder" => Ok(Grant::builder_default()),
         "spoke" => Ok(Grant::spoke_write_only(VaultSelector::all())),
+        "spoke-sync" => Ok(Grant::spoke_sync(
+            VaultSelector::all(),
+            GrantableSensitivity::SENSITIVE,
+            VaultSelector::all(),
+        )),
         other => Err(AppError::InvalidInput(format!(
-            "Unknown client preset '{other}' (expected owner, builder, or spoke)"
+            "Unknown client preset '{other}' (expected owner, builder, spoke, or spoke-sync)"
         ))),
     }
 }
@@ -144,13 +150,12 @@ pub async fn hub_create_client_impl(
     let host_settings = control_store::load_host_settings(db)
         .await
         .map_err(map_hub_err)?;
-    let mcp_endpoint = format!("http://{}/mcp", host_settings.bind_addr);
 
     Ok(HubClientTokenResultDto {
         client_id: created.id.as_str().to_owned(),
         name: created.name,
         token: created.token,
-        mcp_endpoint,
+        mcp_endpoint: mcp_endpoint(&host_settings.bind_addr),
     })
 }
 
@@ -165,20 +170,28 @@ pub async fn hub_update_client_grant_impl(
         .map_err(map_hub_err)
 }
 
+/// The address a client on this computer connects to. A server that listens on
+/// every network (`0.0.0.0`, `[::]`) is reached here through loopback.
+fn mcp_endpoint(bind_addr: &str) -> String {
+    let reachable = match bind_addr.parse::<SocketAddr>() {
+        Ok(addr) if addr.ip().is_unspecified() => {
+            let loopback: IpAddr = match addr {
+                SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            };
+            SocketAddr::new(loopback, addr.port()).to_string()
+        }
+        _ => bind_addr.to_owned(),
+    };
+    format!("http://{reachable}/mcp")
+}
+
 pub async fn hub_rotate_client_token_impl(
     db: &Database,
     client_id: String,
 ) -> Result<HubClientTokenResultDto> {
     let trimmed = client_id.trim();
-    let clients = control_store::list_clients_detailed(db)
-        .await
-        .map_err(map_hub_err)?;
-    let name = clients
-        .into_iter()
-        .find(|c| c.id == trimmed && c.revoked_at.is_none())
-        .map(|c| c.name)
-        .ok_or_else(|| AppError::NotFound("Active hub client not found".into()))?;
-    let token = control_store::rotate_client_token(db, trimmed)
+    let (name, token) = control_store::rotate_client_token(db, trimmed)
         .await
         .map_err(map_hub_err)?;
     let host_settings = control_store::load_host_settings(db)
@@ -189,7 +202,7 @@ pub async fn hub_rotate_client_token_impl(
         client_id: trimmed.to_owned(),
         name,
         token,
-        mcp_endpoint: format!("http://{}/mcp", host_settings.bind_addr),
+        mcp_endpoint: mcp_endpoint(&host_settings.bind_addr),
     })
 }
 
@@ -237,14 +250,14 @@ pub async fn hub_preview_memory_access_impl(
     db: &Database,
     memory_id: String,
 ) -> Result<Vec<HubClientMemoryVisibilityDto>> {
-    let target = control_store::load_memory_visibility_target(db, memory_id.trim())
+    let memory = control_store::load_memory_exposure(db, memory_id.trim())
         .await
         .map_err(map_hub_err)?;
     let clients = control_store::list_active_client_grants(db)
         .await
         .map_err(map_hub_err)?;
     let policy = Policy::new();
-    let visibility = policy.evaluate_memory_visibility(&target, &clients);
+    let visibility = policy.evaluate_memory_visibility(&memory, &clients);
 
     Ok(visibility
         .into_iter()
@@ -252,6 +265,7 @@ pub async fn hub_preview_memory_access_impl(
             client_id: v.client_id.as_str().to_owned(),
             client_name: v.client_name,
             can_read: v.can_read,
+            can_sync: v.can_sync,
             block_reason: v.block_reason.map(|r| r.as_str().to_owned()),
         })
         .collect())

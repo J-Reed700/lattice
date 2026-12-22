@@ -1,6 +1,6 @@
 //! SQLite persistence for the Memory Hub Control Plane:
 //! - Detailed clients, live grant updates, and atomic token rotation
-//! - Space vault listing, sensitivity updates, and memory visibility target loading
+//! - Space vault listing and what the read paths currently serve of a memory
 //! - In-app host settings (`hub_host_settings`)
 //! - Keyset-paginated metadata-only `hub_audit` queries & streamed batch reads
 //! - Document provenance lookup and staged-blob telemetry
@@ -16,10 +16,11 @@ use crate::infrastructure::persistence::memory_ledger::{
 use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
-    AuditOutcomeClass, ClientId, Grant, GrantableSensitivity, HubError, HubResult,
+    AuditOutcomeClass, ClientId, Grant, GrantableSensitivity, HubError, HubResult, MemoryExposure,
     MemoryVisibilityTarget, Sensitivity, VaultId, VaultMeta,
 };
-use sqlx::{QueryBuilder, Row, Sqlite};
+use sqlx::sqlite::SqliteRow;
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::str::FromStr;
 
 /// Default and maximum page size for `hub_audit` queries (protocol/UI budget).
@@ -45,6 +46,7 @@ pub struct HubVaultSummaryRow {
     pub icon: Option<String>,
     pub accent_color: Option<String>,
     pub sensitivity: Sensitivity,
+    pub is_archived: bool,
     pub document_count: u32,
     pub memory_count: u32,
     pub auto_push_enabled: bool,
@@ -164,6 +166,16 @@ pub async fn list_clients_detailed(db: &Database) -> HubResult<Vec<DetailedHubCl
         .begin_read()
         .await
         .map_err(|e| HubError::Internal(format!("failed to begin read tx: {e}")))?;
+    let clients = list_clients_detailed_on(&mut read).await?;
+    read.commit()
+        .await
+        .map_err(|e| HubError::Internal(format!("failed to commit read tx: {e}")))?;
+    Ok(clients)
+}
+
+async fn list_clients_detailed_on(
+    conn: &mut SqliteConnection,
+) -> HubResult<Vec<DetailedHubClient>> {
     let rows = sqlx::query(
         "SELECT c.id, c.name, c.created_at, c.revoked_at, \
                 g.read_vaults_json, g.read_ceiling, g.include_personal_memory, \
@@ -173,12 +185,9 @@ pub async fn list_clients_detailed(db: &Database) -> HubResult<Vec<DetailedHubCl
          JOIN hub_grants g ON g.client_id = c.id \
          ORDER BY (c.revoked_at IS NOT NULL) ASC, c.created_at DESC, c.id ASC",
     )
-    .fetch_all(&mut *read)
+    .fetch_all(conn)
     .await
     .map_err(|e| HubError::Internal(format!("failed to list detailed hub clients: {e}")))?;
-    read.commit()
-        .await
-        .map_err(|e| HubError::Internal(format!("failed to commit read tx: {e}")))?;
 
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -198,7 +207,17 @@ pub async fn list_clients_detailed(db: &Database) -> HubResult<Vec<DetailedHubCl
 /// Loads all active (non-revoked) clients as `(ClientId, name, Grant)` for pure
 /// `lattice_hub::Policy` evaluation.
 pub async fn list_active_client_grants(db: &Database) -> HubResult<Vec<(ClientId, String, Grant)>> {
-    let clients = list_clients_detailed(db).await?;
+    active_grants(list_clients_detailed(db).await?)
+}
+
+/// [`list_active_client_grants`] inside the caller's transaction.
+pub(super) async fn list_active_client_grants_on(
+    conn: &mut SqliteConnection,
+) -> HubResult<Vec<(ClientId, String, Grant)>> {
+    active_grants(list_clients_detailed_on(conn).await?)
+}
+
+fn active_grants(clients: Vec<DetailedHubClient>) -> HubResult<Vec<(ClientId, String, Grant)>> {
     let mut out = Vec::new();
     for client in clients {
         if client.revoked_at.is_some() {
@@ -256,31 +275,32 @@ pub async fn update_client_grant(db: &Database, client_id: &str, grant: &Grant) 
 }
 
 /// Atomically rotates an active client's bearer token, invalidating the old token
-/// immediately and returning the new one-time plaintext token.
-pub async fn rotate_client_token(db: &Database, client_id: &str) -> HubResult<String> {
+/// immediately and returning the client's name and new one-time plaintext token.
+pub async fn rotate_client_token(db: &Database, client_id: &str) -> HubResult<(String, String)> {
     let (token, digest) = grant_store::generate_bearer_token();
     let mut tx = db
         .begin_write()
         .await
         .map_err(|e| HubError::Internal(format!("failed to begin write tx: {e}")))?;
-    let res =
-        sqlx::query("UPDATE hub_clients SET token_digest = ? WHERE id = ? AND revoked_at IS NULL")
-            .bind(digest.as_bytes().as_slice())
-            .bind(client_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| HubError::Internal(format!("failed to rotate client token: {e}")))?;
+    let name: String = sqlx::query_scalar(
+        "UPDATE hub_clients SET token_digest = ? WHERE id = ? AND revoked_at IS NULL \
+         RETURNING name",
+    )
+    .bind(digest.as_bytes().as_slice())
+    .bind(client_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| HubError::Internal(format!("failed to rotate client token: {e}")))?
+    .ok_or(HubError::NotFound)?;
     tx.commit()
         .await
         .map_err(|e| HubError::Internal(format!("failed to commit write tx: {e}")))?;
-    if res.rows_affected() == 0 {
-        return Err(HubError::NotFound);
-    }
-    Ok(token)
+    Ok((name, token))
 }
 
-/// Lists all non-archived Spaces with their sensitivity, doc count, active memory
-/// count, and spoke auto-push status.
+/// Lists every Space with its sensitivity, doc count, count of memories served
+/// to clients, and spoke auto-push status. Archiving a Space hides it in the
+/// app but not from clients, so archived ones are listed too, last.
 pub async fn list_vaults(db: &Database) -> HubResult<Vec<HubVaultSummaryRow>> {
     let mut read = db
         .begin_read()
@@ -288,6 +308,7 @@ pub async fn list_vaults(db: &Database) -> HubResult<Vec<HubVaultSummaryRow>> {
         .map_err(|e| HubError::Internal(format!("failed to begin read tx: {e}")))?;
     let sql = format!(
         "SELECT cs.id, cs.name, cs.icon, cs.accent_color, cs.sensitivity, \
+                cs.is_archived, \
                 COALESCE(us.enabled, 0) AS auto_push_enabled, \
                 (SELECT COUNT(DISTINCT dsm.document_id) \
                  FROM document_space_memberships dsm \
@@ -300,12 +321,12 @@ pub async fn list_vaults(db: &Database) -> HubResult<Vec<HubVaultSummaryRow>> {
              SELECT {} AS space_id, COUNT(*) AS mem_count \
              FROM conversation_memory_items i \
              JOIN conversations c ON c.id = i.conversation_id \
+             LEFT JOIN conversation_memory_state s ON s.conversation_id = i.conversation_id \
              LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-             WHERE {MEMORY_CURRENT_FILTER_SQL} \
+             WHERE {MEMORY_CURRENT_FILTER_SQL} AND {MEMORY_STATE_READY_FILTER_SQL} \
              GROUP BY 1 \
          ) mem ON mem.space_id = cs.id \
-         WHERE cs.is_archived = 0 \
-         ORDER BY cs.sort_order ASC, cs.name ASC",
+         ORDER BY cs.is_archived ASC, cs.sort_order ASC, cs.name ASC",
         memory_shared_space_sql()
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -327,6 +348,7 @@ pub async fn list_vaults(db: &Database) -> HubResult<Vec<HubVaultSummaryRow>> {
             icon: row.get("icon"),
             accent_color: row.get("accent_color"),
             sensitivity,
+            is_archived: row.get::<i64, _>("is_archived") != 0,
             document_count: to_u32(row.get::<i64, _>("doc_count")),
             memory_count: to_u32(row.get::<i64, _>("mem_count")),
             auto_push_enabled: row.get::<i64, _>("auto_push_enabled") != 0,
@@ -350,59 +372,23 @@ pub fn vaults_to_meta(vaults: &[HubVaultSummaryRow]) -> HubResult<Vec<VaultMeta>
         .collect()
 }
 
-/// Updates a space's sensitivity (returning the previous sensitivity). The
-/// `trg_hub_scope_spaces_au_sensitivity` trigger bumps `hub_scope_state.generation`
-/// atomically in the same write transaction.
-pub async fn set_space_sensitivity(
-    db: &Database,
-    space_id: &str,
-    sensitivity: Sensitivity,
-) -> HubResult<Sensitivity> {
-    let now = Utc::now().to_rfc3339();
-    let mut tx = db
-        .begin_write()
-        .await
-        .map_err(|e| HubError::Internal(format!("failed to begin write tx: {e}")))?;
-    let current_raw: Option<String> =
-        sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
-            .bind(space_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| HubError::Internal(format!("failed to load space sensitivity: {e}")))?;
-    let Some(current_raw) = current_raw else {
-        return Err(HubError::NotFound);
-    };
-    let previous = parse_sensitivity(&current_raw)?;
-
-    sqlx::query("UPDATE conversation_spaces SET sensitivity = ?, updated_at = ? WHERE id = ?")
-        .bind(sensitivity.as_str())
-        .bind(&now)
-        .bind(space_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| HubError::Internal(format!("failed to update space sensitivity: {e}")))?;
-    tx.commit()
-        .await
-        .map_err(|e| HubError::Internal(format!("failed to commit write tx: {e}")))?;
-    Ok(previous)
-}
-
-/// Resolves the [`MemoryVisibilityTarget`] for a memory item using the exact
-/// same eligibility and fail-closed sensitivity rules as `memory_repo::recall_memories`.
-pub async fn load_memory_visibility_target(
-    db: &Database,
-    memory_id: &str,
-) -> HubResult<MemoryVisibilityTarget> {
+/// Loads a memory's audience and which read paths carry it now, using the same
+/// eligibility and fail-closed sensitivity rules as `memory_repo::recall_memories`
+/// and `memory_sync_repo::list_memory_sync_entries`.
+pub async fn load_memory_exposure(db: &Database, memory_id: &str) -> HubResult<MemoryExposure> {
     let mut read = db
         .begin_read()
         .await
         .map_err(|e| HubError::Internal(format!("failed to begin read tx: {e}")))?;
-    // The same two filters recall applies, so the preview never promises a
-    // client a memory that recall would leave out.
+    // The same filters recall and the sync feed apply, so the preview never
+    // promises a client a memory that those would leave out, or hides one that
+    // sync still carries.
     let sql = format!(
         "SELECT i.kind, \
                 COALESCE(({MEMORY_CURRENT_FILTER_SQL}) AND ({MEMORY_STATE_READY_FILTER_SQL}), 0) \
                     AS recallable, \
+                COALESCE(COALESCE(a.forgotten, 0) = 0 AND ({MEMORY_STATE_READY_FILTER_SQL}), 0) \
+                    AS syncable, \
                 a.scope_kind, a.scope_key, \
                 c.space_id AS conv_space_id, c.explorer_root, c.program_id, c.review_id, \
                 cs.id AS conv_space_exists, cs.sensitivity AS conv_sensitivity, \
@@ -427,12 +413,14 @@ pub async fn load_memory_visibility_target(
     let Some(row) = row else {
         return Err(HubError::NotFound);
     };
-    if row.get::<i64, _>("recallable") == 0 {
-        return Ok(MemoryVisibilityTarget::PrivateScope {
-            scope_kind: "inactive".to_owned(),
-        });
-    }
+    Ok(MemoryExposure {
+        recallable: row.get::<i64, _>("recallable") != 0,
+        syncable: row.get::<i64, _>("syncable") != 0,
+        target: memory_visibility_target(&row)?,
+    })
+}
 
+fn memory_visibility_target(row: &SqliteRow) -> HubResult<MemoryVisibilityTarget> {
     let kind: String = row.get("kind");
     let scope_kind: Option<String> = row.get("scope_kind");
     let scope_key: Option<String> = row.get("scope_key");
