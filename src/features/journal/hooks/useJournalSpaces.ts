@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocation, type SetURLSearchParams } from 'react-router';
 
 import { useApi } from '@/contexts/ApiContext';
 import { createJournal, updateJournal, deleteJournal, journalsQueryOptions } from '@/features/journal/api/queries';
@@ -10,8 +11,6 @@ import type { AppNavigate } from '@/hooks/useAppNavigate';
 import type VaultAPI from '@/lib/api';
 import type { ConversationJournalDto } from '@/types/api/conversation';
 import type { WorkspaceNote } from '@/types/api/dailyNotes';
-
-import type { SetURLSearchParams } from 'react-router';
 
 const LAST_JOURNAL_SPACE_KEY = 'journal.lastSpaceId';
 const DEFAULT_JOURNAL_ICON = '📓';
@@ -94,6 +93,7 @@ export function useJournalSpaces(options: {
   const api = useApi();
   const { requestedJournalSpaceId, journalSpace, activeNote, updateNote, searchParams, navigate, notify } = options;
   const queryClient = useQueryClient();
+  const { key: navigationKey } = useLocation();
   const [topLevelError, setTopLevelError] = useState<string | null>(null);
   const [journalLoadAttempt, setJournalLoadAttempt] = useState(0);
   const [isCreatingJournal, setIsCreatingJournal] = useState(false);
@@ -161,8 +161,10 @@ export function useJournalSpaces(options: {
       }
 
       // Opening Journal again removes the selection from the URL without
-      // unmounting this workspace. Resolve it on every such navigation;
-      // createJournalOnce already shares any pending first-journal creation.
+      // unmounting this workspace. Resolve it on every such navigation, told
+      // apart by its key: one that replaces a redirect not yet on screen
+      // leaves the search params as they were. createJournalOnce already
+      // shares any pending first-journal creation.
       if (active.length === 0 && fetched.length === 0) {
         // Deleting the last journal should leave the workspace empty. A
         // navigation during first-run creation may still await that operation.
@@ -205,7 +207,7 @@ export function useJournalSpaces(options: {
     return () => {
       cancelled = true;
     };
-  }, [queryClient, createJournalOnce, requestedJournalSpaceId, navigate, searchParams, journalLoadAttempt, api]);
+  }, [queryClient, createJournalOnce, requestedJournalSpaceId, navigate, searchParams, navigationKey, journalLoadAttempt, api]);
 
   const retryJournalLoad = useCallback(() => {
     initialJournalHandledRef.current = false;
