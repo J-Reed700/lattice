@@ -68,17 +68,11 @@ impl ContentExtractionAdapter {
 
     async fn extract_audio(&self, path: &Path) -> Result<ExtractedContentData> {
         let Some(port) = self.transcription.as_ref() else {
-            return Err(AppError::ContentExtraction {
-                path: path.display().to_string(),
-                reason: NEEDS_MODEL.into(),
-            });
+            return Err(AppError::ServiceNotAvailable(NEEDS_MODEL.into()));
         };
 
         if !port.is_ready().await.unwrap_or(false) {
-            return Err(AppError::ContentExtraction {
-                path: path.display().to_string(),
-                reason: NEEDS_MODEL.into(),
-            });
+            return Err(AppError::ServiceNotAvailable(NEEDS_MODEL.into()));
         }
 
         let start = Instant::now();
@@ -184,13 +178,13 @@ mod tests {
         let error = adapter.extract_content(&path).await.unwrap_err();
 
         match error {
-            AppError::ContentExtraction { reason, .. } => {
+            AppError::ServiceNotAvailable(reason) => {
                 assert!(
                     reason.starts_with("Needs a transcription model"),
                     "unexpected reason: {reason}"
                 );
             }
-            other => panic!("expected ContentExtraction, got {other:?}"),
+            other => panic!("expected ServiceNotAvailable, got {other:?}"),
         }
 
         // `is_supported` stays true: the file-type catalogue lists the
@@ -216,13 +210,13 @@ mod tests {
         let error = adapter.extract_content(&path).await.unwrap_err();
 
         match error {
-            AppError::ContentExtraction { reason, .. } => {
+            AppError::ServiceNotAvailable(reason) => {
                 assert!(
                     reason.starts_with("Needs a transcription model"),
                     "unexpected reason: {reason}"
                 );
             }
-            other => panic!("expected ContentExtraction, got {other:?}"),
+            other => panic!("expected ServiceNotAvailable, got {other:?}"),
         }
     }
 

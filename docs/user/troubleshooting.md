@@ -135,7 +135,8 @@ Start with the notice Lattice shows in the chat:
 - **A WMA recording fails.** WMA decoding is not supported yet. Convert it to
   MP3, WAV, Ogg, FLAC, AAC or M4A, then import the converted file.
 - **A web page won't import.** Some sites block automated readers or need you to sign in. Save the page as PDF or HTML and import the file instead.
-- **Adding a folder to Settings → Search & Indexing → Indexing doesn't import anything.** In this version, the **Watched folders** list in **Settings → Search & Indexing → Indexing** doesn't scan the folders or pick up new files. To import a folder, use **Add folder** in the command palette (⌘K), or add the files on the **Files** tab of **Import** (⌘I).
+- **A watched folder doesn't import its files.** In **Settings → Search & Indexing → Indexing**, check that **Auto-index new files** is on and that no exclude pattern matches the files. Importing also needs an embedding model; files wait for one and are imported within about a minute of it being ready. Files whose names start with a dot, and folders such as `node_modules`, are skipped. Files that failed are listed on the same page with the reason.
+- **An edited file still shows its old text.** A watched folder brings in new files, not later edits to them. To bring in the new version, import the file again.
 
 ---
 

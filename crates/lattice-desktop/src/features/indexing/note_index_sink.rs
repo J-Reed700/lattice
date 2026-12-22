@@ -60,13 +60,13 @@ pub trait ChunkSizePreference: Send + Sync {
 /// the sink runs the exact pipeline a user-initiated index runs, and by the
 /// recording fakes in the tests below.
 #[async_trait]
-pub trait NoteIndexPipeline: Send + Sync {
+pub trait FileIndexPipeline: Send + Sync {
     /// Run the full index pipeline for one file.
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto>;
 }
 
 #[async_trait]
-impl NoteIndexPipeline for IndexFileUseCase {
+impl FileIndexPipeline for IndexFileUseCase {
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
         self.execute(request).await
     }
@@ -103,7 +103,7 @@ pub trait VaultNoteDocumentRepo: Send + Sync {
 /// never indexed twice concurrently and no queue sits between the mirror
 /// write and the corpus.
 pub struct NoteIndexSinkAdapter {
-    index_file: Arc<dyn NoteIndexPipeline>,
+    index_file: Arc<dyn FileIndexPipeline>,
     delete_document: Arc<dyn NoteRemovalPipeline>,
     document_repo: Arc<dyn DocumentRepository>,
     note_documents: Arc<dyn VaultNoteDocumentRepo>,
@@ -116,7 +116,7 @@ pub struct NoteIndexSinkAdapter {
 impl NoteIndexSinkAdapter {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        index_file: Arc<dyn NoteIndexPipeline>,
+        index_file: Arc<dyn FileIndexPipeline>,
         delete_document: Arc<dyn NoteRemovalPipeline>,
         document_repo: Arc<dyn DocumentRepository>,
         note_documents: Arc<dyn VaultNoteDocumentRepo>,

@@ -109,9 +109,16 @@ pub async fn extract_pdf(
     let (text, page_ranges) = assemble(&pages);
 
     if is_unreadable(&text, &pages) {
-        return Err(IndexingError::ContentExtraction {
-            path: path.display().to_string(),
-            reason: unreadable_reason(&ocr_outcome),
+        let reason = unreadable_reason(&ocr_outcome);
+        return Err(match ocr_outcome {
+            // The file may well be readable once OCR can run.
+            OcrOutcome::NotConfigured | OcrOutcome::Unavailable(_) => {
+                IndexingError::ServiceNotAvailable(reason)
+            }
+            OcrOutcome::NotAsked | OcrOutcome::Attempted => IndexingError::ContentExtraction {
+                path: path.display().to_string(),
+                reason,
+            },
         });
     }
 

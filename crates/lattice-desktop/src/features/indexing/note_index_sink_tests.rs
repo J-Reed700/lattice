@@ -84,7 +84,7 @@ impl RecordingIndexUseCase {
 }
 
 #[async_trait]
-impl NoteIndexPipeline for RecordingIndexUseCase {
+impl FileIndexPipeline for RecordingIndexUseCase {
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
         let path = request.path.clone();
         *self.last_request.lock() = Some(request);
@@ -240,7 +240,7 @@ fn fixture(
     let delete = Arc::new(RecordingDeleteUseCase::new());
     let state = Arc::new(IndexingState::new());
     let sink = NoteIndexSinkAdapter::new(
-        Arc::clone(&index) as Arc<dyn NoteIndexPipeline>,
+        Arc::clone(&index) as Arc<dyn FileIndexPipeline>,
         Arc::clone(&delete) as Arc<dyn NoteRemovalPipeline>,
         Arc::new(repo),
         Arc::new(InMemoryNoteDocumentRepo::default()),
@@ -712,7 +712,7 @@ async fn retry_cleans_up_superseded_document_after_transient_delete_failure() {
     use std::sync::atomic::{AtomicBool, Ordering};
     struct SequenceIndex(parking_lot::Mutex<Vec<String>>);
     #[async_trait]
-    impl NoteIndexPipeline for SequenceIndex {
+    impl FileIndexPipeline for SequenceIndex {
         async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
             let doc_id = self.0.lock().remove(0);
             Ok(IndexFileResponseDto {

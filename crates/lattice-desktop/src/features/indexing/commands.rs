@@ -10,7 +10,7 @@ use crate::features::indexing::dto::{
 };
 use crate::features::indexing::engine::IndexingState;
 use crate::features::indexing::note_index_sink::{
-    EmbeddingReadiness, NoteIndexPipeline, NoteRemovalPipeline,
+    EmbeddingReadiness, FileIndexPipeline, NoteRemovalPipeline,
 };
 use crate::infrastructure::security::FileAccessConfig;
 use crate::interfaces::di::Container;
@@ -198,7 +198,7 @@ pub(crate) struct SingleFileIndexing<'a> {
     pub embedding: &'a dyn EmbeddingReadiness,
     /// The shared progress state the indexing UI reads.
     pub state: &'a IndexingState,
-    pub pipeline: &'a dyn NoteIndexPipeline,
+    pub pipeline: &'a dyn FileIndexPipeline,
 }
 
 /// The space a command-initiated index files its new document into.

@@ -63,8 +63,13 @@ impl IndexingState {
 
     /// Reset state for a new indexing job
     pub fn reset(&self) {
-        self.cancellation_requested.store(false, Ordering::SeqCst);
         self.failures.write().clear();
+        self.start_run();
+    }
+
+    /// Clear the last run's Pause and Stop, and keep its failures listed.
+    pub fn start_run(&self) {
+        self.cancellation_requested.store(false, Ordering::SeqCst);
         // A new run never starts paused.
         self.resume();
     }

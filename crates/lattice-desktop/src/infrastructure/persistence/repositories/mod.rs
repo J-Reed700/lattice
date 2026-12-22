@@ -21,6 +21,7 @@ pub(crate) mod models_table_type;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mocks;
 pub mod traits;
+pub mod watched_files;
 
 // Chunk removed - use lattice_core::domain::entities::chunk::Chunk (DDD)
 pub use chunk::ChunkRepository;
