@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useHomeCourses } from '@/features/dashboard/hooks/useHomeCourses';
 import { coursePercent } from '@/features/dashboard/model/homeCourses';
-import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const listLearningPrograms = vi.fn();
 const getLearningProgram = vi.fn();

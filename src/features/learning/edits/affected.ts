@@ -1,3 +1,6 @@
+import type { EditActionName } from '@/lib/bindings';
+import { registerAffected } from '@/shared/edits/affected';
+import { registerActionLabel } from '@/shared/edits/origins';
 import {
   LEARNING_MEMORY_ROOT,
   LEARNING_PRACTICE_DUE_ROOT,
@@ -11,10 +14,7 @@ import {
   learningPlanKey,
   learningProgramKey,
   learningQuizOverviewKey,
-} from '@/features/learning/api/learningQueryKeys';
-import type { EditActionName } from '@/lib/bindings';
-import { registerAffected } from '@/shared/edits/affected';
-import { registerActionLabel } from '@/shared/edits/origins';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 import type { QueryClient } from '@tanstack/react-query';
 

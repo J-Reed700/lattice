@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import '@/tests/interactionDom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningPracticeProfileKey } from '@/features/learning/api/learningQueryKeys';
 import type { CourseDrillsDto, DrillLessonDto, LearningPracticeProfileDto } from '@/lib/bindings';
+import { learningPracticeProfileKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { DrillChoose } from './DrillChoose';
 import { DEFAULT_OPTIONS, type DrillOptions } from './drillOptions';

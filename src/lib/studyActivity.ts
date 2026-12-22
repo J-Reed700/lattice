@@ -1,6 +1,6 @@
-import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import type { CommandArgs, CommandResults } from '@/lib/bindings';
 import { apiCall, type CommandArgList, type CommandName } from '@/shared/ipc/transport';
+import { learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
 import { queryClient } from './queryClient';

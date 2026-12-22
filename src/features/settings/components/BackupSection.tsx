@@ -28,8 +28,8 @@ import {
   isIndexingActive,
   useIndexingStatusQuery,
 } from '@/features/files/hooks/useIndexingStatusQuery';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { toast } from '@/stores/toastStore';
 import type { BackupInfo } from '@/types/api/backup';
 

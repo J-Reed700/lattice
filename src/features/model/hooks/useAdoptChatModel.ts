@@ -1,5 +1,5 @@
 import { useActiveModels } from '@/features/model/hooks/useActiveModels';
-import { useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
+import { useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { LLMSettings } from '@/types/api/settings';
 import type { DownloadedModel } from '@/types/downloadedModels';

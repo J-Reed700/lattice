@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useLearningPlan } from '@/features/learning/curriculum/useLearningPlan';
 import { LessonPreparationStatus, type ReviewOpener } from '@/features/learning/lessons/LessonPreparationProgress';
 import { claimItem, review } from '@/features/learning/lessons/review/claimReviewTestData';
 import type { ErrorCode, LearningGenerationJob } from '@/lib/bindings';
+import { learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import { expectPlainError, findAlertWith } from '@/tests/plainErrors';
 
 

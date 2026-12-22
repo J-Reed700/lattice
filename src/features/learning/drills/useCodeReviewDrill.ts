@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isJobFinished, useJobStatus, type JobDto } from '@/features/jobs/api';
 import type { StartedCodeReviewDto } from '@/lib/bindings';
+import { isJobFinished, useJobStatus, type JobDto } from '@/shared/jobs/jobs';
 
 import { drillsApi } from './api';
 import { DRILL_BUILD, DRILL_GRADING, shelfOf } from './drillJobs';

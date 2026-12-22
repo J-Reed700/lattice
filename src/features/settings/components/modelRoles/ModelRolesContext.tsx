@@ -21,14 +21,13 @@ import type { ReactNode } from 'react';
 
 import { useActiveModels } from '@/features/model/hooks/useActiveModels';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { ActiveModels, ModelRef } from '@/lib/bindings';
+import type { RoleId } from '@/shared/settings/roleConfig';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { LLMSettings } from '@/types/api/settings';
 import type { DownloadedModel } from '@/types/downloadedModels';
 import { modelRefForRow } from '@/utils/chatModelSelection';
-
-import type { RoleId } from './roleConfig';
 
 interface ModelRolesContextValue {
   models: DownloadedModel[];

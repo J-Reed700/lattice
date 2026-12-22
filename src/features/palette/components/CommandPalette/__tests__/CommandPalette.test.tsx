@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import { VaultAPI } from '@/lib/api';
+import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
 import { useToastStore } from '@/stores/toastStore';
 
 import { CommandPalette } from '../CommandPalette';

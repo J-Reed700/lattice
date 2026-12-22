@@ -27,7 +27,7 @@ vi.mock('./useLlmSettings', () => ({ useLlmSettings: () => h.llm }));
 vi.mock('@/features/settings/hooks/connectionProbes', () => ({
   probeSelfHostedServer: (...args: unknown[]) => h.probe(...args),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useCloudApiKeyMutation: () => ({ setCloudApiKey: h.setCloudApiKey }),
 }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));

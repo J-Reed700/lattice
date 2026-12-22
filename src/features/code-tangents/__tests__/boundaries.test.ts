@@ -3,6 +3,8 @@ import { join, relative } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { featureLine } from '@/tests/featureLayers';
+
 /**
  * A tangent on code is used by Explorer and Review and builds on Chat, never
  * the other way round. A folder boundary that only a lint rule keeps is one a
@@ -70,15 +72,18 @@ describe('the folders that tangents on code sit between', () => {
 
 describe('the lint rule that keeps them so', () => {
   const config = readFileSync(join(ROOT, 'eslint.config.js'), 'utf8');
-  const zone = (target: string, from: string) =>
-    new RegExp(`target:\\s*'\\./src/features/${target}',\\s*from:\\s*'\\./src/features/${from}'`);
 
   it('closes Chat to code tangents', () => {
-    expect(config).toMatch(zone('chat', 'code-tangents'));
+    expect(featureLine('chat')).toBeLessThan(featureLine('code-tangents'));
   });
 
   it('closes code tangents to the screens that use them', () => {
-    expect(config).toMatch(/target:\s*'\.\/src\/features\/code-tangents',\s*from:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\]/);
+    expect(featureLine('code-tangents')).toBeLessThan(featureLine('explorer'));
+    expect(featureLine('code-tangents')).toBeLessThan(featureLine('git-review'));
+  });
+
+  it('turns the order into lint rules', () => {
+    expect(config).toContain('zones: [...FEATURE_LAYER_ZONES, ...IMPORT_ZONES]');
   });
 
   it('opens Explorer and Review to the index file alone', () => {

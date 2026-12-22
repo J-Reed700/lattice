@@ -5,8 +5,8 @@ import { render as renderInDom, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { learningExerciseSessionsKey, learningPracticeDueKey } from '@/features/learning/api/learningQueryKeys';
 import type * as Wire from '@/lib/bindings';
+import { learningExerciseSessionsKey, learningPracticeDueKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { PracticeArea } from './PracticeArea';
 import { practiceHomeApi } from './practiceHomeApi';

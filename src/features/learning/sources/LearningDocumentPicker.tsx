@@ -5,9 +5,9 @@ import { BookOpen, Search, X } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { learningSpaceDocumentsKey } from '@/features/learning/api/learningQueryKeys';
 import { useSpacesQuery } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
+import { learningSpaceDocumentsKey } from '@/shared/queryKeys/learningQueryKeys';
 
 export type LearningDocumentSelection = { id: string; title: string; spaceName: string };
 

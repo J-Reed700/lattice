@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { useJobStatus, type JobDto } from '@/features/jobs/api';
-import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
 import { downloadedModelsQueryOptions } from '@/features/model/hooks/useDownloadedModels';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { CourseIndexStatusDto } from '@/lib/bindings';
+import { useJobStatus, type JobDto } from '@/shared/jobs/jobs';
+import { learningCourseIndexStatusKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult } from '@/types/api/result';
 
 import { describeIndexWait } from './courseIndexProgress';

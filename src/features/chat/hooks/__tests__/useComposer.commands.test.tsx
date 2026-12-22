@@ -30,7 +30,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: unknown) => unknown) => select(h.store),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
 vi.mock('@/features/chat/hooks/useSpaceDocuments', () => ({ useSpaceDocuments: () => h.mentionDocs }));
 vi.mock('@/features/chat/components/composer/useComposerSuggest', () => ({
   useComposerSuggest: (options: SuggestOptions) => { h.suggestOptions = options; return h.suggest; },

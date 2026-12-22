@@ -5,8 +5,8 @@ import { Link } from 'react-router';
 
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { useModelDownloadedQuery } from '@/features/model/hooks/useModelDownloadedQuery';
-import { isUtilityModel } from '@/features/settings/components/modelRoles/roleConfig';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
+import { isUtilityModel } from '@/shared/settings/roleConfig';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 
 /** The dismissed notice's words, so the same one stays dismissed and a different one still shows. */
 const DISMISSED_KEY = 'lattice.utilityModelNotice.dismissed';

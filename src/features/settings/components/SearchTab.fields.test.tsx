@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   toast: { error: vi.fn() },
   tuningProps: null as null | Record<string, any>,
 }));
-vi.mock('../hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => h.query,
   useUpdateSettingsMutation: () => ({ mutate: h.update }),
 }));

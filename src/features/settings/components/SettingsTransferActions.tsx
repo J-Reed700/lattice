@@ -16,11 +16,11 @@ import {
   DialogTitle,
 } from '@/components/ui';
 import { describeFailure } from '@/lib/errorHandling';
+import { useSettingsTransfer } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { useJsonFileDialogs } from '../hooks/useJsonFileDialogs';
-import { useSettingsTransfer } from '../hooks/useSettingsQuery';
 
 export function SettingsTransferActions() {
   const [showResetDialog, setShowResetDialog] = useState(false);

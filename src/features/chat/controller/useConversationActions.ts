@@ -5,7 +5,6 @@ import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { useCompactionStore } from '@/features/chat/stores/compactionStore';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { migrateStagedFiles, useStagedFilesStore } from '@/features/chat/stores/stagedFilesStore';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { spacesQueryOptions } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { VaultAPI } from '@/lib/api';
@@ -14,6 +13,7 @@ import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { CompactionResult } from '@/shared/conversations/conversationsStore.types';
 import { patchRenamedConversationCaches } from '@/shared/conversations/renameCaches';
 import { clearDraft, conversationDraftKey } from '@/shared/drafts/drafts';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import { ErrorCode } from '@/types/api/errorCodes';
 import type { Conversation } from '@/types/conversation';
 

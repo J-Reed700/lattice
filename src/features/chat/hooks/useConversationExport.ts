@@ -4,9 +4,9 @@ import { ClipboardCopy, NotebookPen } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useJournalsQuery } from '@/features/chat/hooks/workspaceQueries';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
 import { conversationToMarkdown } from '@/utils/conversationExport';

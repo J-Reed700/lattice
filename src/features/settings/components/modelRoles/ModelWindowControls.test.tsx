@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: state.settings }),
   useUpdateSettingsMutation: () => ({ mutateAsync: state.update }),
 }));

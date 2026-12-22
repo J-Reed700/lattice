@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 
-import { learningPracticeProfileKey } from '@/features/learning/api/learningQueryKeys';
+import { learningPracticeProfileKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { practiceHomeApi } from './practiceHomeApi';
 

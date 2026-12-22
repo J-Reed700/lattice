@@ -2,13 +2,12 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ROLES } from '@/shared/settings/roleConfig';
 import { makeAppSettings } from '@/tests/fixtures/appSettings';
 import type { LLMSettings } from '@/types/api/settings';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { RoleButton } from './RoleButton';
-import { ROLES } from './roleConfig';
-
 
 const assignRole = vi.fn();
 const context = vi.hoisted(() => ({ llmSettings: undefined as LLMSettings | undefined }));

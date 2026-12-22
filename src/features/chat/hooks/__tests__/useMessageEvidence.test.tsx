@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/features/reading/stores/readerStore', () => ({
   useReaderStore: (selector: (state: unknown) => unknown) => selector(h.reader),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
 vi.mock('@/features/reading/hooks/usePassageReferencesQuery', () => ({ usePassageReferenceIds: () => h.references }));
 
 const source = (n: number, filePath = `/library/source-${n}.pdf`) => ({

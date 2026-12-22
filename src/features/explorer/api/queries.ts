@@ -13,11 +13,11 @@ import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
 import type { FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
-import { isJobFinished, useJobs, useJobStatus, type JobDto } from '@/features/jobs/api';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { ExplorerFolderListDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { folderFileKey } from '@/shared/files/folderFileKeys';
+import { isJobFinished, useJobs, useJobStatus, type JobDto } from '@/shared/jobs/jobs';
 import type { ApiResult } from '@/types';
 import { unwrapApiResult } from '@/types/api/result';
 

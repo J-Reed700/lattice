@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningCanvasKey } from '@/features/learning/api/learningQueryKeys';
 import { unwrap } from '@/lib/api';
 import type {
   CreateLearningCanvasRequestDto,
@@ -10,9 +9,10 @@ import type {
   RestoreLearningCanvasSnapshotRequestDto,
   SaveLearningCanvasRequestDto,
 } from '@/lib/bindings';
+import { learningCanvasKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
-export { learningCanvasKey } from '@/features/learning/api/learningQueryKeys';
+export { learningCanvasKey } from '@/shared/queryKeys/learningQueryKeys';
 
 export function useLearningCanvas(programId: string) {
   const api = useApi();

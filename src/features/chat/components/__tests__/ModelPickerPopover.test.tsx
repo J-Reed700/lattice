@@ -31,7 +31,7 @@ const activeWith = (patch: Partial<ActiveModels>): ActiveModels => ({
   chat: [], chat_unset: null, utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null, ...patch,
 });
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: appSettings.current }),
 }));
 

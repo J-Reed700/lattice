@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
   store: {} as Record<string, unknown>,
   journals: [] as Array<{ id: string; name: string }>,
   forkLineage: new Map<string, { id: string; title: string; messageId: string | null }>(),
-  deck: { mutate: vi.fn(), isPending: false, variables: undefined as { conversationId: string } | undefined },
   toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   scrollToMessage: vi.fn(),
   reducedMotion: false,
@@ -25,7 +24,6 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
 }));
 vi.mock('@/features/chat/hooks/workspaceQueries', () => ({ useJournalsQuery: () => ({ journals: h.journals }) }));
 vi.mock('@/features/chat/hooks/useForkLineage', () => ({ useForkLineage: () => h.forkLineage }));
-vi.mock('@/features/learning/recall/flashcards/useFlashcards', () => ({ useGenerateConversationFlashcardDeck: () => h.deck }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
 vi.mock('@/utils/chatMessageNavigation', () => ({ scrollToMessage: h.scrollToMessage }));
 vi.mock('framer-motion', async (importOriginal) => ({
@@ -81,6 +79,7 @@ const renderList = (props: Props = {}, inside: (list: ReactNode) => ReactNode = 
     toggleConversationSelection: vi.fn(),
     synthesis: synthesis(),
     exportActions: exportActions(),
+    createFlashcards: { run: vi.fn(), runningFor: null },
     ...props,
   };
   return { ...render(inside(<ConversationList {...all} />), { wrapper: TooltipProvider }), props: all };
@@ -100,7 +99,6 @@ describe('ConversationList', () => {
     vi.clearAllMocks();
     h.journals = [];
     h.forkLineage = new Map();
-    h.deck = { mutate: vi.fn(), isPending: false, variables: undefined };
     h.reducedMotion = false;
     h.store = store();
   });
@@ -391,26 +389,20 @@ describe('ConversationList', () => {
       expect(h.store[action]).toHaveBeenCalledWith('a', !current);
     });
 
-    it('creates flashcards titled after the conversation and reports a failure', async () => {
+    it('creates flashcards from the conversation', async () => {
       h.store = store({ conversations: [makeConversation('a', 'Volcanoes')] });
-      renderList();
+      const { props } = renderList();
       const menu = await openActions('Volcanoes');
       fireEvent.click(within(menu).getByRole('button', { name: 'Create flashcards' }));
-      expect(h.deck.mutate).toHaveBeenCalledWith(
-        { conversationId: 'a', title: 'Volcanoes · Verified claims' },
-        expect.objectContaining({ onError: expect.any(Function) }),
-      );
-      const { onError } = h.deck.mutate.mock.calls[0][1];
-      onError(new Error('no verified claims'));
-      expect(h.toast.error).toHaveBeenCalledWith("Couldn't create flashcards", { message: 'no verified claims' });
+      expect(props.createFlashcards.run).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', title: 'Volcanoes' }));
     });
 
     it('disables busy actions', async () => {
-      h.deck = { mutate: vi.fn(), isPending: true, variables: { conversationId: 'a' } };
       h.store = store({ conversations: [makeConversation('a', 'Volcanoes')] });
       renderList({
         exportActions: { ...exportActions(), copyingConversationId: 'a', savingConversationId: 'a' },
         synthesis: { ...synthesis(), isSynthesizing: true, synthesizingConversationId: 'a', continuingConversationId: 'a' },
+        createFlashcards: { run: vi.fn(), runningFor: 'a' },
       });
       const menu = await openActions('Volcanoes');
       for (const name of ['Copy as Markdown', 'Save to journal', 'Create flashcards', 'Synthesize to journal', 'Continue in new chat']) {

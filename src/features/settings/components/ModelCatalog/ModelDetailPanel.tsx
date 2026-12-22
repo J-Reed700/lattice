@@ -13,7 +13,7 @@ import { ArrowLeft } from 'lucide-react';
 
 import { Button } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
-import { DOWNLOADED_MODELS_QUERY_KEY, useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
+import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { useDownloadActions } from '@/features/model/hooks/useDownloads';
 import {
   type ModelDownloadSummary,
@@ -24,9 +24,10 @@ import { useShownFits } from '@/features/model/hooks/useModelFits';
 import { fitLabel, fitUsage } from '@/features/model/utils/fitText';
 import { startModelDownload } from '@/features/settings/hooks/startModelDownload';
 import { useHuggingFaceTokenStatusQuery } from '@/features/settings/hooks/useHuggingFaceTokenQuery';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import { getErrorMessage } from '@/lib/errorUtils';
 import { cn } from '@/lib/utils';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { useToastStore } from '@/stores/toastStore';
 import type { ModelMetadata, ModelRecommendation } from '@/types/modelCatalog';
 import { handleAsyncEvent, voidAsync } from '@/utils/promiseHandlers';
@@ -38,7 +39,6 @@ import {
 } from './catalogUtils';
 import { ModelVariantPicker } from './ModelVariantPicker';
 import { hasModelVersions, modelQuantization } from './quantization';
-
 
 interface ModelDetailPanelProps {
   model: ModelRecommendation;

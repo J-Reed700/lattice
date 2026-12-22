@@ -23,6 +23,7 @@ import {
 } from '@/features/model/hooks/useLoadedModels';
 import { useModelWarmupStore } from '@/features/model/stores/modelWarmupStore';
 import type { RoleWarmupState, WarmupRole } from '@/features/model/stores/modelWarmupStore';
+import { canModelFulfillRole, isLearningModel, isUtilityModel, roleDescriptor, ROLES } from '@/shared/settings/roleConfig';
 import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 import { NO_WINDOW_FITS_WARNING, fittedLaunchWindow, modelRefForRow, tokensThatFit } from '@/utils/chatModelSelection';
@@ -34,7 +35,6 @@ import { LocalModelConfigModal } from './LocalModelConfigModal';
 import { LocalVisionControl } from './LocalVisionControl';
 import { useModelRoles } from './ModelRolesContext';
 import { ActiveRoleBadge } from './RoleButton';
-import { canModelFulfillRole, isLearningModel, isUtilityModel, roleDescriptor, ROLES } from './roleConfig';
 
 interface Props {
   model: DownloadedModel;

@@ -5,10 +5,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { learningSourcesKey } from "@/features/learning/api/learningQueryKeys";
 import { resetPracticalGenerationStore, usePracticalGenerationStore } from "@/features/learning/practice/practical/practicalGenerationStore";
 import { type ComposerRequest, PracticalWorkbenchPanel } from "@/features/learning/practice/practical/PracticalWorkbenchPanel";
 import type { LearningLessonDto, LearningProgramDto } from "@/lib/bindings";
+import { learningSourcesKey } from "@/shared/queryKeys/learningQueryKeys";
 import { deferred } from "@/tests/deferred";
 
 

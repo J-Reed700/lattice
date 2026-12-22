@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 
 import { DisplayTab } from './DisplayTab';
 
@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   commands: [] as PaletteCommand[],
 }));
 
-vi.mock('../hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => h.settings,
   useUpdateSettingsMutation: () => h.update,
 }));
@@ -21,7 +21,7 @@ vi.mock('../hooks/useUpdateCheckQuery', () => ({
   useVersionInfoQuery: () => ({ data: h.version }),
   useCheckForUpdatesMutation: () => h.check,
 }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({
   useRegisterPaletteCommands: (commands: PaletteCommand[]) => { h.commands = commands; },
 }));
 

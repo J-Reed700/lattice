@@ -7,8 +7,8 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CourseIndexNotice, describeCourseIndex, describeIndexingMeanwhile, EMBEDDING_SETTINGS } from '@/features/learning/sources/CourseIndexNotice';
-import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import type { CourseIndexStatusDto, JobDto } from '@/lib/bindings';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 
 const api = vi.hoisted(() => ({ status: vi.fn(), downloadedModels: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: { courseIndexStatus: api.status, getDownloadedModels: api.downloadedModels } }));

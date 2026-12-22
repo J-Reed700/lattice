@@ -4,8 +4,8 @@ import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 /** Bringing a web page into the library: a look before, and the import. */
 export function useWebImport() {

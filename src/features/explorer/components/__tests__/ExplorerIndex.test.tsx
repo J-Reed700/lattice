@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { explorerKeys } from '@/features/explorer/api/queries';
 import { formatEta, formatRate, tildePath } from '@/features/explorer/model/indexProgress';
 import { useExplorerStore, type FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
-import { JOB_STATUS_EVENT } from '@/features/jobs/api';
+import { JOB_STATUS_EVENT } from '@/shared/jobs/jobs';
 import { folderBuildFixture } from '@/tests/fixtures/jobs';
 
 import { describeIndexNotice, ExplorerIndexNotice } from '../ExplorerIndexNotice';

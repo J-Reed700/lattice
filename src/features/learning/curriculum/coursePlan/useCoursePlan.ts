@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningCoursePlanKey } from '@/features/learning/api/learningQueryKeys';
 import type { CoursePlanViewDto } from '@/lib/bindings';
 import { failureToError } from '@/lib/errorHandling';
+import { learningCoursePlanKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiFailure } from '@/types/api/result';
 
 const POLL_MS = 2_000;

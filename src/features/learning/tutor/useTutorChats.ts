@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useRenameConversation } from '@/features/chat';
-import { tutorChatsKey } from '@/features/learning/api/learningQueryKeys';
 import { getErrorMessage } from '@/lib/errorUtils';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import { tutorChatsKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 import type { Conversation } from '@/types/conversation';
 

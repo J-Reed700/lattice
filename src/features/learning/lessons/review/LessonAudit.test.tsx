@@ -5,10 +5,10 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningClaimReviewKey, learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { AuditLessonNow, LessonAuditLine } from '@/features/learning/lessons/review/LessonAudit';
 import { resetLessonAuditStore } from '@/features/learning/lessons/review/lessonAuditStore';
 import type { LearningLessonAuditDto, LearningLessonAuditResultDto, LearningPlanDto } from '@/lib/bindings';
+import { learningClaimReviewKey, learningPlanKey } from '@/shared/queryKeys/learningQueryKeys';
 import { deferred } from '@/tests/deferred';
 
 const api = vi.hoisted(() => ({

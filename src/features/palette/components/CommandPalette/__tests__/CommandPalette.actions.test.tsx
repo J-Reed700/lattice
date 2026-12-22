@@ -3,9 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import { VaultAPI } from '@/lib/api';
+import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { useToastStore } from '@/stores/toastStore';
 import { deferred } from '@/tests/deferred';
 import { logger } from '@/utils/logger';

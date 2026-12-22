@@ -8,9 +8,9 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApiProvider } from '@/contexts/ApiContext';
 import { fetchConversationDetail, fetchMessages } from '@/features/chat/api/conversationQueryData';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/features/learning/api/learningQueryKeys';
 import type { LearningTangentDto } from '@/lib/bindings';
 import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/shared/queryKeys/learningQueryKeys';
 import { toast } from '@/stores/toastStore';
 import { createTestApi } from '@/tests/apiClient';
 

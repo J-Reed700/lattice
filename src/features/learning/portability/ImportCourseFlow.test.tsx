@@ -5,10 +5,10 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { CONFLICT_POLICIES } from '@/features/learning/portability/conflictPolicies';
 import { ImportCourseFlow } from '@/features/learning/portability/ImportCourseFlow';
 import { resetPortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
+import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import { deferred } from '@/tests/deferred';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), preview: vi.fn(), apply: vi.fn(), cancel: vi.fn(), flush: vi.fn(), onImported: vi.fn() }));

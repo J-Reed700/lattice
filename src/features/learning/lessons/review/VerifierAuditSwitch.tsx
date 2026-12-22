@@ -5,9 +5,9 @@ import { ShieldCheck } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
-import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useProgramVerifierAudit, useSetProgramVerifierAudit } from '@/features/learning/lessons/review/useVerifierAudit';
 import type { LearningProgramDto } from '@/lib/bindings';
+import { learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const PROVIDER_NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
 export const providerName = (provider: string) => PROVIDER_NAMES[provider] ?? provider;

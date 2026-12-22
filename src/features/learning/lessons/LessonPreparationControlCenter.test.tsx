@@ -5,7 +5,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningQuizFormKey } from '@/features/learning/api/learningQueryKeys';
 import { LessonPreparationControlCenter } from '@/features/learning/lessons/LessonPreparationControlCenter';
 import { resetQuizStopStore, useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
 import { quizForm, submission } from '@/features/learning/quizzes/quizTestData';
@@ -17,6 +16,7 @@ import type {
   LearningModuleDto,
   LearningProgramDto,
 } from '@/lib/bindings';
+import { learningQuizFormKey } from '@/shared/queryKeys/learningQueryKeys';
 import { lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 const api = vi.hoisted(() => ({

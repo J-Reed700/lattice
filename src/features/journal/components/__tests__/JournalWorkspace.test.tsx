@@ -17,7 +17,7 @@ vi.mock('@/lib/api', () => ({ default: { listJournals, createJournal, deleteJour
 vi.mock('@/features/journal/hooks/useWeeklySynthesisCandidatesQuery', () => ({
   useWeeklySynthesisCandidatesQuery: () => ({ data: { total: 0 }, refetch: vi.fn() }),
 }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({ useRegisterPaletteCommands: vi.fn() }));
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({ useRegisterPaletteCommands: vi.fn() }));
 vi.mock('@/shared/conversations/conversationsStore', () => ({ useConversationsStore: () => vi.fn() }));
 vi.mock('@/features/journal/hooks/useJournalEntries', () => ({
   useJournalEntries: () => ({

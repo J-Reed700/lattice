@@ -5,7 +5,6 @@ import { ArrowRight } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { useLearningOutlineEvidence } from '@/features/learning/api/evidenceQueries';
-import { learningQuizOverviewKey } from '@/features/learning/api/learningQueryKeys';
 import { CourseCoach } from '@/features/learning/curriculum/CourseCoach';
 import { LessonTopics } from '@/features/learning/curriculum/coursePlan/PlannedTopics';
 import { TopicsReviewScreen } from '@/features/learning/curriculum/coursePlan/TopicsReviewScreen';
@@ -53,6 +52,7 @@ import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { LearningLessonDto, LearningModuleDto, LearningOutlineCitationDto, LearningProgramDto } from '@/lib/bindings';
 import type { StudyDestination } from '@/lib/studyActivity';
 import { cn } from '@/lib/utils';
+import { learningQuizOverviewKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const LazyCanvasPanel = lazy(() => import('@/features/learning/canvas/CanvasPanel'));
 

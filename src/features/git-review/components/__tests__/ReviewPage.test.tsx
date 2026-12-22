@@ -7,8 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type * as Wire from '@/lib/bindings';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { useToastStore } from '@/stores/toastStore';
 import { renderWithApi } from '@/tests/renderWithApi';
 

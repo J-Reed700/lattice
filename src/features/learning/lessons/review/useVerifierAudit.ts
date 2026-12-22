@@ -3,13 +3,13 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningClaimReviewKey, learningLessonAuditKey, learningPlanKey, learningProgramKey, learningVerifierAuditKey } from '@/features/learning/api/learningQueryKeys';
 import {
   EMPTY_LESSON_AUDIT_RUN,
   lessonAuditRunKey,
   useLessonAuditStore,
 } from '@/features/learning/lessons/review/lessonAuditStore';
 import type { LearningLessonAuditDto, LearningPlanDto, LearningVerifierAuditDto } from '@/lib/bindings';
+import { learningClaimReviewKey, learningLessonAuditKey, learningPlanKey, learningProgramKey, learningVerifierAuditKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
 function unwrap<T>(result: ApiResult<T>): T {

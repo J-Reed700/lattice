@@ -6,8 +6,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
-import { JOB_STATUS_EVENT } from '@/features/jobs/api';
 import VaultAPI from '@/lib/api';
+import { JOB_STATUS_EVENT } from '@/shared/jobs/jobs';
 import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { ImportHistory } from './ImportHistory';

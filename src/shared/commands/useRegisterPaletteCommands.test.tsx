@@ -1,8 +1,8 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+import { selectPaletteGroups, usePaletteCommandsStore, type PaletteCommand } from './paletteCommandsStore';
 import { useRegisterPaletteCommands } from './useRegisterPaletteCommands';
-import { selectPaletteGroups, usePaletteCommandsStore, type PaletteCommand } from '../stores/paletteCommandsStore';
 
 
 const labels = () => selectPaletteGroups(usePaletteCommandsStore.getState()).flatMap((group) => group.commands.map((command) => command.label));

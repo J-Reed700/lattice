@@ -2,12 +2,12 @@ import { useCallback } from 'react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { spacesQueryOptions } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { conversationKeys, type ConversationListParams } from '@/shared/conversations/conversationKeys';
 import type { ConversationsState, LoadConversationsOverrides, LoadMessageBookmarksOverrides } from '@/shared/conversations/conversationsStore.types';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { Conversation } from '@/types/conversation';
 
 import { setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';

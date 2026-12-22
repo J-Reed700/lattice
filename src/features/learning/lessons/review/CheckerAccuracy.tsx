@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { LEARNING_CHECKER_ACCURACY_KEY } from '@/features/learning/api/learningQueryKeys';
 import type { CheckerAccuracyDto, ExportedLearningCheckerExamplesDto } from '@/lib/bindings';
+import { LEARNING_CHECKER_ACCURACY_KEY } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
 function unwrap<T>(result: ApiResult<T>): T {

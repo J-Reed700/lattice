@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
 import { JOURNALS_QUERY_KEY, WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
-import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import { NotebookPanel, RecallPanel } from '@/features/learning/memory/MemoryPanels';
 import { useNotebookDrafts } from '@/features/learning/memory/notebookDrafts';
 import { resetRecallGenerationStore } from '@/features/learning/memory/recallGenerationStore';
@@ -16,6 +15,7 @@ import * as useLearningMemoryHooks from '@/features/learning/memory/useLearningM
 import type { LearningMemoryDto, LearningProgramDto, StudyCardDto, WorkspaceNoteDto } from '@/lib/bindings';
 import { useEditMode } from '@/shared/edits/editMode';
 import { useEditorStore } from '@/shared/edits/editorStore';
+import { learningMemoryKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({
   getLearningMemory: vi.fn(), ensureLearningLessonNote: vi.fn(), generateLearningCardDrafts: vi.fn(),

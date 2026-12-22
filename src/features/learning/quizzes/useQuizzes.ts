@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
-import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import { learningQuizFormKey, learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import { useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
@@ -25,6 +24,7 @@ import type {
   StartLearningQuizRequestDto,
   UpdateLearningQuizSettingsRequestDto,
 } from '@/lib/bindings';
+import { learningPlanKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap, type ApiResult } from '@/types/api/result';
 
 type Result<T> = ApiResult<T>;

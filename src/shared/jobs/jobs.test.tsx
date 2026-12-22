@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { jobFixture } from '@/tests/fixtures/jobs';
 
-import { JOB_STATUS_EVENT, onJobStatus, upsertJob, useJobs } from './api';
+import { JOB_STATUS_EVENT, onJobStatus, upsertJob, useJobs } from './jobs';
 
 const mocks = vi.hoisted(() => ({
   apiCall: vi.fn(),

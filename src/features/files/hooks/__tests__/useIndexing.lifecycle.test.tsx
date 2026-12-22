@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { JOB_STATUS_EVENT } from '@/features/jobs/api';
+import { JOB_STATUS_EVENT } from '@/shared/jobs/jobs';
 import { deferred } from '@/tests/deferred';
 import { jobFixture } from '@/tests/fixtures/jobs';
 

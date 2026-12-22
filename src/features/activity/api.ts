@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listen } from '@tauri-apps/api/event';
 
-import { onJobStatus } from '@/features/jobs/api';
 import { apiCall } from '@/shared/ipc/transport';
+import { onJobStatus } from '@/shared/jobs/jobs';
 import { unwrapApiResult } from '@/types/api/result';
 
 export type { ActivityEntryDto, ActivitySnapshotDto } from '@/lib/bindings';

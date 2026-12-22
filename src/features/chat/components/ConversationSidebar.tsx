@@ -17,7 +17,7 @@ import {
 
 import { IconButton, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
 import { SidebarHeader, SidebarSearch } from '@/components/ui/SidebarHeader';
-import { ConversationList } from '@/features/chat/components/sidebar/ConversationList';
+import { ConversationList, type CreateFlashcardsAction } from '@/features/chat/components/sidebar/ConversationList';
 import { SidebarReferences } from '@/features/chat/components/sidebar/SidebarReferences';
 import { SPACES_MODAL_LAYER_CLASSES } from '@/features/chat/components/sidebar/sidebarUtils';
 import { SpacesPanel } from '@/features/chat/components/sidebar/SpacesPanel';
@@ -37,9 +37,10 @@ import { handleAsyncEvent } from '@/utils/promiseHandlers';
 interface ConversationSidebarProps {
   /** Hide the sidebar. Owned by ChatView, which also binds ⌘\. */
   onCollapse?: () => void;
+  createFlashcards: CreateFlashcardsAction;
 }
 
-export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {}) {
+export function ConversationSidebar({ onCollapse, createFlashcards }: ConversationSidebarProps) {
   const navigate = useAppNavigate();
   const spaces = useConversationsStore((state) => state.spaces);
   const selectedSpaceId = useConversationsStore((state) => state.selectedSpaceId);
@@ -437,7 +438,7 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
 
       <div className="flex-1 overflow-y-auto scrollbar-gutter-stable">
         <SidebarReferences query={debouncedQuery} active={filterMode === 'snippets'} />
-        <ConversationList isJournalScope={isJournalScope} isSelectionMode={isSelectionMode} selectedConversationIds={selectedConversationIds} toggleConversationSelection={toggleConversationSelection} synthesis={synthesis} exportActions={exportActions} />
+        <ConversationList isJournalScope={isJournalScope} isSelectionMode={isSelectionMode} selectedConversationIds={selectedConversationIds} toggleConversationSelection={toggleConversationSelection} synthesis={synthesis} exportActions={exportActions} createFlashcards={createFlashcards} />
       </div>
 
       <div className="flex h-8 shrink-0 items-center justify-end border-t border-border-subtle px-4">

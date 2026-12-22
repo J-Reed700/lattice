@@ -3,8 +3,8 @@ import { useMemo } from 'react';
 import { provenanceLabel, sourceProvenance } from '@/features/chat/model/sourceProvenance';
 import { useCitationInteractions } from '@/features/reading/hooks/useCitationInteractions';
 import { usePassageReferenceIds } from '@/features/reading/hooks/usePassageReferencesQuery';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import type { LinesDto, RevisionTargetDto } from '@/lib/bindings';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import type { ClaimVerdict, SourceWithMetadata } from '@/types/conversation';
 
 interface MessageEvidenceOptions {

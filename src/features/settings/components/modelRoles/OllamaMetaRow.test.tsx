@@ -14,8 +14,8 @@ const h = vi.hoisted(() => ({
   roles: undefined as unknown as { models: DownloadedModel[]; isLoading: boolean; activeModels: ActiveModels | null },
 }));
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/features/settings/hooks/useSettingsQuery')>()),
+vi.mock('@/shared/settings/useSettingsQuery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shared/settings/useSettingsQuery')>()),
   useSettingsQuery: () => ({ data: h.settings }),
 }));
 vi.mock('./ModelRolesContext', () => ({ useModelRoles: () => h.roles }));

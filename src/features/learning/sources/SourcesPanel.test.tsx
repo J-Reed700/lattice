@@ -7,7 +7,6 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
-import { learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { resetSourceRecheckStore } from '@/features/learning/sources/sourceRecheckStore';
 import { SOURCE_PAGE_SIZE_KEY, SourcesPanel } from '@/features/learning/sources/SourcesPanel';
 import { useAddLearningWebSource } from '@/features/learning/sources/useLearningSources';
@@ -16,6 +15,7 @@ import { ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import type { LearningSourceVersionDto, LearningSourceWorkspaceDto } from '@/lib/bindings';
+import { learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { DocumentMetadata } from '@/types/fileBrowser';
 
 // The docked reader's body asks the conversations store which chat it sits beside; none here.

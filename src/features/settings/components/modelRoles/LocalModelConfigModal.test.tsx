@@ -11,7 +11,7 @@ import { LocalModelConfigModal } from './LocalModelConfigModal';
 const mockUpdateSettings = vi.fn().mockResolvedValue({ ok: true });
 let mockSettings = makeAppSettings();
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: mockSettings }),
   useUpdateSettingsMutation: () => ({
     mutateAsync: (...args: unknown[]) => mockUpdateSettings(...args),

@@ -5,8 +5,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningExerciseSessionsKey, learningPracticeDueKey, learningPracticeFitKey } from '@/features/learning/api/learningQueryKeys';
 import type * as Wire from '@/lib/bindings';
+import { learningExerciseSessionsKey, learningPracticeDueKey, learningPracticeFitKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { PracticeSession } from '../PracticeSession';
 import { sessionApi } from '../sessionApi';

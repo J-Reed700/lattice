@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 
 import { invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
-import { learningPracticalWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
 import type { ApiClient } from '@/lib/api';
 import { unwrap } from '@/lib/api';
 import type {
@@ -9,6 +8,7 @@ import type {
   LearningPracticalActivityKind,
   LearningPracticalWorkspaceDto,
 } from '@/lib/bindings';
+import { learningPracticalWorkspaceKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import type { QueryClient } from '@tanstack/react-query';
 

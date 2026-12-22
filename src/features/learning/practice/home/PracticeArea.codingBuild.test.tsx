@@ -30,7 +30,7 @@ vi.mock('@/shared/ipc/transport', () => ({
     return Promise.resolve({ ok: true, data: [] });
   },
 }));
-vi.mock('@/features/jobs/api', () => ({
+vi.mock('@/shared/jobs/jobs', () => ({
   useJobStatus: (subscriber: (job: Wire.JobDto) => void) => {
     mocks.subscribers.add(subscriber);
   },

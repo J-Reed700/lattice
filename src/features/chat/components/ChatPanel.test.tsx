@@ -48,7 +48,7 @@ vi.mock('@/shared/conversations/conversationsStore', async (importOriginal) => (
   ...(await importOriginal<typeof import('@/shared/conversations/conversationsStore')>()),
   useConversationsStore: (selector: (state: Record<string, unknown>) => unknown) => selector(h.store),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
 vi.mock('@/features/model/hooks/useActiveModels', () => ({ useActiveModels: () => ({ activeModels: null }) }));
 vi.mock('@/features/model/hooks/useDownloadedModels', () => ({ useDownloadedModels: () => ({ downloadedModels: h.downloadedModels }) }));
 vi.mock('@/features/model/hooks/useLoadedModels', () => ({
@@ -84,7 +84,7 @@ vi.mock('@/features/chat/hooks/useComposer', () => ({
 }));
 vi.mock('@/features/chat/hooks/useChatSwitchActions', () => ({ useChatSwitchActions: () => h.switchActions }));
 vi.mock('@/features/spaces/components/SpacePickerPopover', () => ({ useOpenSpaces: () => h.openSpaces }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({
   useRegisterPaletteCommands: (commands: unknown[]) => { h.registered = commands; },
 }));
 vi.mock('@/features/chat/components/chatPaletteCommands', () => ({

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { WaitingClaimsCheck } from '@/features/learning/api/client';
 import { invalidateLearningSourceDependents } from '@/features/learning/api/learningInvalidation';
-import { learningPortabilityKey, learningSourceSearchKey, learningSourceVersionKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   AddLearningDocumentSourceRequestDto,
   AddLearningTextSourceRequestDto,
@@ -17,6 +16,7 @@ import type {
   SearchLearningSourcesRequestDto,
   UpdateLearningSourcePolicyRequestDto,
 } from '@/lib/bindings';
+import { learningPortabilityKey, learningSourceSearchKey, learningSourceVersionKey, learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 

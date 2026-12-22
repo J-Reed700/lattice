@@ -3,11 +3,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningCoursePlanKey } from '@/features/learning/api/learningQueryKeys';
 import { entry, ok, planView, topics } from '@/features/learning/curriculum/coursePlan/coursePlanFixtures';
 import { resetTopicsChangeStore } from '@/features/learning/curriculum/coursePlan/topicsChangeStore';
 import { TopicsReviewScreen } from '@/features/learning/curriculum/coursePlan/TopicsReviewScreen';
 import type { CoursePlanEntryDto, LearningProgramDto } from '@/lib/bindings';
+import { learningCoursePlanKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), edit: vi.fn(), change: vi.fn(), undo: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: {

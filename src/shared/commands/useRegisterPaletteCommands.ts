@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { usePaletteCommandsStore, type PaletteCommand } from '../stores/paletteCommandsStore';
+import { usePaletteCommandsStore, type PaletteCommand } from './paletteCommandsStore';
 
 /**
  * Register palette verbs for as long as the calling surface is mounted.

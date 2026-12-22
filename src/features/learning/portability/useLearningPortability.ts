@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { invalidateLearningSourceDependents, invalidateRecallReaders } from '@/features/learning/api/learningInvalidation';
-import { learningPortabilityKey, learningRecallKey, learningSemanticSourcesKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { CONFLICT_KINDS } from '@/features/learning/portability/conflictPolicies';
 import type {
   CreateLearningSourceSelectorRequestDto,
@@ -17,6 +16,7 @@ import type {
   SaveLearningRecallCardRequestDto,
   SearchLearningSourcesSemanticallyRequestDto,
 } from '@/lib/bindings';
+import { learningPortabilityKey, learningRecallKey, learningSemanticSourcesKey, learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 

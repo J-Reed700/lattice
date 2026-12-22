@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
-import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import type { GenerateLearningCardDraftsRequestDto, LearningMemoryDto } from '@/lib/bindings';
+import { learningMemoryKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap, type ApiResult } from '@/types/api/result';
 
 import type { QueryClient } from '@tanstack/react-query';

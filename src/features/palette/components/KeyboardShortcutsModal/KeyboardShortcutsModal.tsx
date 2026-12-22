@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { useShortcutSheetStore, type SheetGroup } from '@/features/palette/stores/shortcutSheetStore';
+import { useShortcutSheetStore, type SheetGroup } from '@/shared/commands/shortcutSheetStore';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
