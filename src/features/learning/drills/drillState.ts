@@ -1,5 +1,5 @@
-import type { JobDto } from '@/features/jobs/api';
 import type { AttemptMode, CodeReviewDrillDto, CodeReviewResultDto } from '@/lib/bindings';
+import type { JobDto } from '@/shared/jobs/jobs';
 
 import { DEFAULT_INTERVIEW_MINUTES, type DrillOptions } from './drillOptions';
 import { moveItem, newFinding, type DraftFinding, type FindingInput } from './findings';

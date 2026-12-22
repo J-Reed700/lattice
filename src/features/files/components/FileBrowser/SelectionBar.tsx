@@ -8,10 +8,10 @@ import {
   selectSelectedDocumentIds,
   useFileBrowserStore,
 } from '@/features/files/stores/fileBrowserStore';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { type ConversationSpaceDto } from '@/types';
 
 interface SelectionBarProps {

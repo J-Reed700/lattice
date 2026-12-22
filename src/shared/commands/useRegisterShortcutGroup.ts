@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { useShortcutSheetStore, type SheetGroup } from '../stores/shortcutSheetStore';
+import { useShortcutSheetStore, type SheetGroup } from './shortcutSheetStore';
 
 /**
  * List a group on the shortcuts sheet for as long as the calling surface is

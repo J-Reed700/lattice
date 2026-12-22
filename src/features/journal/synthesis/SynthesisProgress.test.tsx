@@ -5,10 +5,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { JOB_STATUS_EVENT, type JobDto } from '@/features/jobs/api';
 import { VaultAPI } from '@/lib/api';
 import type { JournalSynthesisDto } from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
+import { JOB_STATUS_EVENT, type JobDto } from '@/shared/jobs/jobs';
 import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { synthesisKeys } from './api';

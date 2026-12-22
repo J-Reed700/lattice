@@ -2,9 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 export interface IngestWebSourceArgs {
   url: string;

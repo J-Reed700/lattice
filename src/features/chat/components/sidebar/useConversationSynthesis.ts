@@ -8,8 +8,8 @@ import {
 
 import { runSynthesis } from '@/features/journal/synthesis/runSynthesis';
 import { useActiveSynthesis } from '@/features/journal/synthesis/synthesisPanel';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
 

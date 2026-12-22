@@ -5,9 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
-
-import { REMOTE_AUTH_STATUS_QUERY_KEY } from './useRemoteAuthStatus';
-import { useSettingsTransfer } from './useSettingsQuery';
+import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
+import { useSettingsTransfer } from '@/shared/settings/useSettingsQuery';
 
 const api = { resetSettings: vi.fn(), importSettings: vi.fn() };
 

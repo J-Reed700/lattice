@@ -2,8 +2,6 @@ import { useMemo } from 'react';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useJobStatus } from '@/features/jobs/api';
-import { learningExerciseSessionsKey, learningPracticeBuildJobsKey, learningPracticeDueKey, learningPracticeFitKey } from '@/features/learning/api/learningQueryKeys';
 import { useCourseDrills } from '@/features/learning/drills/useCourseDrills';
 import {
   isCodingBuildSubject,
@@ -13,6 +11,8 @@ import {
 import { usePracticalWorkspace } from '@/features/learning/practice/practical/usePracticalWorkspace';
 import { useLearningPracticeWorkspace } from '@/features/learning/practice/useLearningPractice';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { useJobStatus } from '@/shared/jobs/jobs';
+import { learningExerciseSessionsKey, learningPracticeBuildJobsKey, learningPracticeDueKey, learningPracticeFitKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { buildHistory, pickContinue } from './historyItems';
 import { practiceHomeApi } from './practiceHomeApi';

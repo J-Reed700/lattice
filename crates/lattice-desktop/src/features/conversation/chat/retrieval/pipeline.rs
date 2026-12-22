@@ -1,16 +1,64 @@
 use super::*;
 use crate::features::conversation::chat::fetch_memory::{Delivery, FetchMemory};
-use crate::features::conversation::chat::turn_record::{
-    TurnRecorder, TurnStepKind, TurnStepLinkDto,
-};
+use crate::features::conversation::chat::turn_record::{TurnStepKind, TurnStepLinkDto};
 use crate::features::conversation::chat::web_steps::{self, result_count_line};
-use lattice_core::application::services::context_assembler::EvidenceShare;
 use std::time::Duration;
 
 use lattice_core::domain::qa::hyde::HyDEInterpretation;
 
 mod external_lookup;
+mod external_phase;
+mod gate;
+mod library;
 mod web_pages;
+
+use external_phase::{ExternalLookup, ExternalPhaseOutcome};
+
+/// What one turn's retrieval works from. None of it changes while the turn is
+/// retrieved; what is found goes into the [`RetrievalPipelineOutcome`].
+struct TurnRetrieval<'a> {
+    container: &'a dyn ChatRuntime,
+    turn: ChatTurn<'a>,
+    settings: &'a SettingsDto,
+    router_decision: &'a RouterDecisionOutcome,
+    search_flags: SearchFlags,
+    conversation_document_context: &'a [lattice_core::domain::conversation::DocumentReference],
+    attachment_digest: Option<&'a str>,
+    scope_snapshot: Option<&'a crate::features::conversation::chat::scope::ScopeSnapshot>,
+    /// The turn's stop button, resolved once from the runtime above.
+    cancellation: Arc<crate::features::conversation::chat::cancellation::TurnCancellationRegistry>,
+}
+
+impl TurnRetrieval<'_> {
+    fn plan(&self) -> RetrievalPlan {
+        RetrievalPlan::from_router(
+            &self.settings.llm.router,
+            self.router_decision,
+            self.turn.message,
+            self.search_flags,
+        )
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancellation.is_cancel_requested(self.turn.request_id)
+    }
+}
+
+/// What the library search came to, as the external-lookup gate reads it.
+#[derive(Clone, Copy)]
+struct LibraryResult {
+    attempted: bool,
+    has_results: bool,
+    low_confidence: bool,
+}
+
+impl LibraryResult {
+    const NOT_SEARCHED: Self = Self {
+        attempted: false,
+        has_results: false,
+        low_confidence: true,
+    };
+}
 
 /// Retrieval for one turn. Cancellation is checked at phase boundaries rather
 /// than by racing the phases, since a search dropped mid-await would abandon
@@ -28,22 +76,72 @@ pub(super) async fn run_retrieval_pipeline(
     scope_snapshot: Option<&crate::features::conversation::chat::scope::ScopeSnapshot>,
 ) -> RetrievalPipelineOutcome {
     let retrieval_start = Instant::now();
-    let ChatTurn {
-        conv_service,
-        conversation_id,
-        request_id,
-        message: validated_message,
-        llm,
-        highlight_terms,
-        tangent_focus,
-        recorder,
-        ..
-    } = turn;
-    let router_settings = &settings.llm.router;
-    let tool_output_settings = &settings.llm.tool_output;
-    let search_settings = &settings.search;
+    let mut outcome = unsearched_outcome(turn.message, evidence);
+    // A closed-book turn stops here, before a model is loaded or a scope is
+    // resolved. Gating each search below instead would leave the next path
+    // added to this function open by default.
+    if search_flags.closed_book {
+        return outcome;
+    }
+    let retrieval = TurnRetrieval {
+        container,
+        turn,
+        settings,
+        router_decision,
+        search_flags,
+        conversation_document_context,
+        attachment_digest,
+        scope_snapshot,
+        cancellation: container.turn_cancellation(),
+    };
 
-    let mut outcome = RetrievalPipelineOutcome {
+    let mut plan = retrieval.plan();
+    outcome.short_circuit_response = plan.short_circuit_response.take();
+    if retrieval.cancelled() {
+        return outcome;
+    }
+
+    let evidence_left = retrieval.read_followup(&mut plan, &mut outcome).await;
+    let external = retrieval.external_lookup(&plan, evidence_left);
+    let library_search = retrieval.library_search(evidence_left.remaining());
+    // The phase below is the long one — KB retrieval with its corrective
+    // retries, and wiki/web lookups over the network.
+    if retrieval.cancelled() {
+        return outcome;
+    }
+
+    let lookups = external.lookups(&plan, &outcome);
+    let (library_searched, mut external_phase) = external
+        .run_with_library(lookups, library_search, &outcome.interpretation)
+        .await;
+    let library = retrieval.take_in_library(&plan, &mut outcome, library_searched);
+
+    let gate = retrieval.external_gate(&plan, &outcome, library);
+    if retrieval.cancelled() {
+        return outcome;
+    }
+    if external_phase.is_none() && lookups.still_owes_external(&outcome, gate.allowed) {
+        external_phase = external
+            .run_unless_stopped(&outcome.interpretation, gate.reason)
+            .await;
+        if external_phase.is_none() {
+            return outcome;
+        }
+    }
+
+    retrieval.merge_external(&mut outcome, external_phase, gate.allowed);
+    outcome.sub_timings.total_ms = elapsed_ms(retrieval_start);
+    log_sub_timings(&outcome.sub_timings, lookups.kb_alongside_external);
+    outcome
+}
+
+/// The outcome before anything is searched: the message as written, and
+/// nothing found.
+fn unsearched_outcome(
+    validated_message: &str,
+    evidence: EvidenceBudget,
+) -> RetrievalPipelineOutcome {
+    RetrievalPipelineOutcome {
         short_circuit_response: None,
         interpretation: HyDEInterpretation::raw_only(
             validated_message.to_string(),
@@ -67,316 +165,35 @@ pub(super) async fn run_retrieval_pipeline(
         sufficiency: None,
         pages_read: FetchMemory::default(),
         web_queries: Vec::new(),
-    };
-    // A closed-book turn stops here, before a model is loaded or a scope is
-    // resolved. Gating each search below instead would leave the next path
-    // added to this function open by default.
-    if search_flags.closed_book {
-        return outcome;
     }
+}
 
-    let tuning = &search_settings.retrieval_tuning;
-    let turn_cancellation = container.turn_cancellation();
-    let mut retrieval_plan = RetrievalPlan::from_router(
-        router_settings,
-        router_decision,
-        validated_message,
-        search_flags,
-    );
-    let mut kb_attempted = false;
-    let mut kb_has_results = false;
-    let mut kb_low_confidence = true;
-    outcome.short_circuit_response = retrieval_plan.short_circuit_response.take();
-
-    if turn_cancellation.is_cancel_requested(request_id) {
-        return outcome;
-    }
-
-    if outcome.short_circuit_response.is_none()
-        && retrieval_plan.route_action == RouterAction::UseLastDocument
-    {
-        outcome.followup_context = build_followup_context(
-            container,
-            conv_service,
-            conversation_id,
-            conversation_document_context,
-            highlight_terms,
-            // The document under discussion, like an attachment, outranks
-            // what a search turns up but must leave room to search and cite.
-            evidence.allowance(EvidenceShare::ATTACHMENTS),
-            llm,
-            tool_output_settings.excerpt_chars as usize,
-            tangent_focus,
-        )
-        .await;
-    }
-    if outcome.short_circuit_response.is_none()
-        && retrieval_plan.route_action == RouterAction::UseLastDocument
-        && outcome.followup_context.is_none()
-        && !search_flags.skip_auto_kb
-        && router_decision.router_may_search
-    {
-        retrieval_plan.should_search_kb = true;
-    }
-    // The follow-up document is charged before the passages and pages are sized
-    // from what is left.
-    let mut evidence = evidence;
-    if let Some((document, _)) = &outcome.followup_context {
-        evidence.charge(llm.count_tokens(&document.render_for_count()));
-    }
-
-    let external = ExternalLookup {
-        container,
-        cancellation: &turn_cancellation,
-        conv_service,
-        conversation_id,
-        request_id,
-        validated_message,
-        search_flags,
-        highlight_terms,
-        excerpt_chars: tool_output_settings.excerpt_chars as usize,
-        tuning,
-        page_budget_chars: super::page_budget::page_budget_chars(&evidence),
-        wiki_planned: retrieval_plan.should_search_wiki,
-        web_planned: retrieval_plan.should_search_web,
-        attachment_digest,
-        tangent_focus,
-        recorder,
-    };
-    let kb_search = async {
-        let kb_retrieval_start = Instant::now();
-        let kb_outcome = run_kb_retrieval(
-            container,
-            turn,
-            search_flags,
-            evidence.remaining(),
-            llm.chars_per_token(),
-            search_settings.similarity_threshold,
-            tuning,
-            &turn_cancellation.turn_token(request_id),
-            scope_snapshot,
-        )
-        .await;
-        (kb_outcome, elapsed_ms(kb_retrieval_start))
-    };
-
-    // The phase below is the long one — KB retrieval with its corrective
-    // retries, and wiki/web lookups over the network.
-    if turn_cancellation.is_cancel_requested(request_id) {
-        return outcome;
-    }
-
-    let run_kb = outcome.short_circuit_response.is_none() && retrieval_plan.should_search_kb;
-    let external_planned = outcome.short_circuit_response.is_none() && external.is_planned();
-    // KB and the external phase overlap only when no KB result can close the
-    // external-lookup gate. The low-confidence clarify below needs no wiki or
-    // web search planned, so it never applies to a turn that takes this path.
-    // A web search the intent step guessed at never takes it: the vault is
-    // searched first and decides whether the web is asked at all.
-    let kb_alongside_external =
-        run_kb && external_planned && kb_can_run_alongside_external(search_flags);
-    let mut external_phase: Option<ExternalPhaseOutcome> = None;
-    let kb_result = if kb_alongside_external {
-        // The external phase interprets the turn itself instead of waiting on
-        // KB's interpretation, so it starts from the raw message. It searches on
-        // the promise of `kb_can_run_alongside_external`: no KB result can close
-        // the gate on a turn that takes this path. The merge below re-checks the
-        // gate and complains if that promise ever breaks.
-        let external_base = outcome.interpretation.clone();
-        let interpret = external_base.hyde_text.is_none();
-        let external_future = async {
-            let utility_llm = resolve_external_utility_llm(container, llm).await;
-            if turn_cancellation.is_cancel_requested(request_id) {
-                return None;
-            }
-            Some(
-                external
-                    .run(
-                        &utility_llm,
-                        &external_base,
-                        interpret,
-                        WebSearchReason::Requested,
-                    )
-                    .await,
-            )
-        };
-        let (kb_result, phase) = tokio::join!(kb_search, external_future);
-        external_phase = phase;
-        Some(kb_result)
-    } else if run_kb {
-        Some(kb_search.await)
-    } else {
-        None
-    };
-
-    if let Some((kb_outcome, kb_total_ms)) = kb_result {
-        kb_attempted = true;
-        outcome.kb_attempted = true;
-        outcome.interpretation = kb_outcome.interpretation;
-        outcome.search_response = kb_outcome.search_response;
-        outcome.sources = kb_outcome.sources;
-        outcome.kb_unavailable_reason = kb_outcome.kb_unavailable_reason;
-        outcome.sub_timings = kb_outcome.timings;
-        outcome.searched_documents = kb_outcome.searched_documents;
-        outcome.scope_is_linked = kb_outcome.scope_is_linked;
-        outcome.sufficiency = kb_outcome.sufficiency;
-        outcome.sub_timings.kb_total_ms = kb_total_ms;
-        kb_has_results = !outcome.search_response.results.is_empty();
-        kb_low_confidence = kb_outcome.low_confidence;
-
-        if router_settings.enabled
-            && search_flags.strict_sources
-            && kb_outcome.low_confidence
-            && !retrieval_plan.should_search_web
-            && !retrieval_plan.should_search_wiki
-            && outcome.short_circuit_response.is_none()
-            && router_decision.recent_doc_meta.is_some()
-        {
-            outcome.short_circuit_response = Some(build_router_clarify_response(
-                router_settings,
-                &router_decision.recent_doc_meta,
-                validated_message,
-                None,
-            ));
-            outcome.search_response = empty_search_response();
-            outcome.sources.clear();
-            info!(
-                conversation_id = conversation_id,
-                "Low-confidence retrieval triggered clarify fallback"
-            );
-        }
-    }
-
-    let should_use_external_as_fallback =
-        should_use_external_as_fallback(search_flags, &outcome.interpretation);
-    let kb_sufficient = outcome
-        .sufficiency
-        .as_ref()
-        .map(|verdict| verdict.sufficient);
-    // A web search the intent step guessed at answers to the vault's verdict as
-    // well as to its emptiness: passages too weak to answer from send the turn
-    // out, passages that answer keep it on the machine. Every other external
-    // search keeps the gate it always had.
-    let intent_fallback = search_flags
-        .web_fallback
-        .then(|| intent_web_fallback(kb_attempted, kb_has_results, kb_sufficient));
-    let allow_external_lookup = match intent_fallback {
-        Some(reason) => reason.is_some(),
-        None => should_execute_external_lookup(
-            should_use_external_as_fallback,
-            kb_attempted,
-            kb_has_results,
-            kb_low_confidence,
-        ),
-    };
-    let web_reason = intent_fallback
-        .flatten()
-        .unwrap_or(WebSearchReason::Requested);
-    if (retrieval_plan.should_search_web || retrieval_plan.should_search_wiki)
-        && !allow_external_lookup
-    {
-        info!(
-            conversation_id = conversation_id,
-            kb_attempted = kb_attempted,
-            kb_has_results = kb_has_results,
-            kb_low_confidence = kb_low_confidence,
-            kb_sufficient = ?kb_sufficient,
-            web_fallback = search_flags.web_fallback,
-            "Skipping external search because KB is sufficient for this turn"
-        );
-    } else if search_flags.web_fallback {
-        info!(
-            conversation_id = conversation_id,
-            kb_has_results = kb_has_results,
-            kb_sufficient = ?kb_sufficient,
-            reason = ?web_reason,
-            "Searching the web as the intent fallback: the vault fell short"
-        );
-    }
-
-    if turn_cancellation.is_cancel_requested(request_id) {
-        return outcome;
-    }
-
-    if external_phase.is_none()
-        && outcome.short_circuit_response.is_none()
-        && external_planned
-        && allow_external_lookup
-    {
-        let utility_llm = resolve_external_utility_llm(container, llm).await;
-        if turn_cancellation.is_cancel_requested(request_id) {
-            return outcome;
-        }
-        let interpret = outcome.interpretation.hyde_text.is_none();
-        external_phase = Some(
-            external
-                .run(&utility_llm, &outcome.interpretation, interpret, web_reason)
-                .await,
-        );
-    }
-
-    if let Some(phase) = external_phase {
-        outcome.sub_timings.external_hyde_interpretation_ms = phase.query_prep_ms;
-        // The utility model's interpretation replaces KB's unless KB produced
-        // HyDE text of its own, which is when the sequential order skipped the
-        // external interpretation. KB retrieval never does today, so both
-        // orders hand chat the external interpretation whenever it succeeded.
-        if outcome.interpretation.hyde_text.is_none() {
-            if let Some(interpretation) = phase.interpretation {
-                outcome.interpretation = interpretation;
-            }
-        }
-        // Rechecked because a concurrent phase started before KB's
-        // interpretation existed. Wiki before web whatever finished first, so
-        // the merged sources and context match the sequential order.
-        let fetched_anything = phase.wiki.is_some() || phase.web.is_some();
-        debug_assert!(
-            allow_external_lookup || !fetched_anything,
-            "a concurrent external phase fetched results the gate then closed on"
-        );
-        if !allow_external_lookup && fetched_anything {
-            warn!(
-                conversation_id = conversation_id,
-                "Discarding external results the gate closed on after they were fetched"
-            );
-        }
-        // The short-circuit answer is the whole turn: merging searches onto it
-        // would cite sources the reply never used.
-        if allow_external_lookup && outcome.short_circuit_response.is_none() {
-            if let Some(wiki) = phase.wiki {
-                attach_wiki_results(&mut outcome, wiki);
-            }
-            if let Some(web) = phase.web {
-                attach_web_results(&mut outcome, web);
-            }
-        }
-    }
-    outcome.sub_timings.total_ms = elapsed_ms(retrieval_start);
+/// The turn's retrieval timings, logged only when retrieval ran to its end.
+fn log_sub_timings(timings: &RetrievalSubTimingMetrics, kb_alongside_external: bool) {
     info!(
-        kb_total_ms = outcome.sub_timings.kb_total_ms,
-        kb_scope_load_ms = outcome.sub_timings.kb_scope_load_ms,
-        kb_hyde_interpretation_ms = outcome.sub_timings.kb_hyde_interpretation_ms,
-        kb_search_plan_ms = outcome.sub_timings.kb_search_plan_ms,
-        kb_shortlist_planning_ms = outcome.sub_timings.kb_shortlist_planning_ms,
-        kb_query_execution_ms = outcome.sub_timings.kb_query_execution_ms,
-        kb_merge_shortlist_gate_ms = outcome.sub_timings.kb_merge_shortlist_gate_ms,
-        kb_post_filters_ms = outcome.sub_timings.kb_post_filters_ms,
-        kb_rerank_ms = outcome.sub_timings.kb_rerank_ms,
-        kb_sufficiency_ms = outcome.sub_timings.kb_sufficiency_ms,
-        kb_corrective_retry_ms = outcome.sub_timings.kb_corrective_retry_ms,
-        kb_corrective_retries = outcome.sub_timings.kb_corrective_retries,
-        kb_sufficient = ?outcome.sub_timings.kb_sufficient,
-        kb_planner_skipped = outcome.sub_timings.kb_planner_skipped,
-        kb_build_sources_ms = outcome.sub_timings.kb_build_sources_ms,
-        kb_persist_references_ms = outcome.sub_timings.kb_persist_references_ms,
-        external_hyde_interpretation_ms = outcome.sub_timings.external_hyde_interpretation_ms,
-        wiki_search_ms = outcome.sub_timings.wiki_search_ms,
-        web_search_ms = outcome.sub_timings.web_search_ms,
+        kb_total_ms = timings.kb_total_ms,
+        kb_scope_load_ms = timings.kb_scope_load_ms,
+        kb_hyde_interpretation_ms = timings.kb_hyde_interpretation_ms,
+        kb_search_plan_ms = timings.kb_search_plan_ms,
+        kb_shortlist_planning_ms = timings.kb_shortlist_planning_ms,
+        kb_query_execution_ms = timings.kb_query_execution_ms,
+        kb_merge_shortlist_gate_ms = timings.kb_merge_shortlist_gate_ms,
+        kb_post_filters_ms = timings.kb_post_filters_ms,
+        kb_rerank_ms = timings.kb_rerank_ms,
+        kb_sufficiency_ms = timings.kb_sufficiency_ms,
+        kb_corrective_retry_ms = timings.kb_corrective_retry_ms,
+        kb_corrective_retries = timings.kb_corrective_retries,
+        kb_sufficient = ?timings.kb_sufficient,
+        kb_planner_skipped = timings.kb_planner_skipped,
+        kb_build_sources_ms = timings.kb_build_sources_ms,
+        kb_persist_references_ms = timings.kb_persist_references_ms,
+        external_hyde_interpretation_ms = timings.external_hyde_interpretation_ms,
+        wiki_search_ms = timings.wiki_search_ms,
+        web_search_ms = timings.web_search_ms,
         kb_alongside_external = kb_alongside_external,
-        total_ms = outcome.sub_timings.total_ms,
+        total_ms = timings.total_ms,
         "retrieval: sub timing metrics"
     );
-    outcome
 }
 
 /// Minimum prompt budget worth opening a web page for; below this floor the
@@ -433,71 +250,6 @@ fn pages_the_budget_carries(budget_chars: usize) -> usize {
         return 0;
     }
     (budget_chars / useful_page_share(budget_chars)).max(1)
-}
-
-async fn resolve_external_utility_llm(
-    container: &dyn ChatRuntime,
-    chat_llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
-) -> Arc<dyn lattice_core::application::ports::LLMPort> {
-    match (container.utility_llm_loader())().await {
-        Ok(Some(util)) => {
-            tracing::debug!("Using configured utility LLM for HyDE/query-rewrite");
-            util
-        }
-        Ok(None) => {
-            tracing::debug!(
-                "No utility LLM configured — external search rewriting may use the chat LLM \
-                 (set one in Settings → Model Catalog to speed up retrieval)"
-            );
-            Arc::clone(chat_llm)
-        }
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "Utility LLM load failed — external search rewriting may use the chat LLM"
-            );
-            Arc::clone(chat_llm)
-        }
-    }
-}
-
-struct ExternalLookup<'a> {
-    container: &'a dyn ChatRuntime,
-    /// The turn's stop button, resolved once from the runtime above.
-    cancellation: &'a crate::features::conversation::chat::cancellation::TurnCancellationRegistry,
-    conv_service: &'a Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &'a str,
-    request_id: &'a str,
-    validated_message: &'a str,
-    search_flags: SearchFlags,
-    highlight_terms: &'a [String],
-    excerpt_chars: usize,
-    tuning: &'a RetrievalTuningSettingsDto,
-    /// Characters of fetched page text this turn's prompt has room for.
-    page_budget_chars: usize,
-    wiki_planned: bool,
-    web_planned: bool,
-    /// What this turn's attached files are about, when it has any. The web
-    /// query is rewritten from the reader's words, and a message that only
-    /// points at an attachment ("reference this chat I attached") carries no
-    /// subject of its own.
-    attachment_digest: Option<&'a str>,
-    /// Highlighted passage when this turn belongs to a message tangent.
-    tangent_focus: Option<&'a TangentFocus>,
-    /// Every lookup below says what it is doing and what came of it.
-    recorder: &'a TurnRecorder,
-}
-
-/// What the wiki/web phase produced, merged into the outcome by the caller.
-struct ExternalPhaseOutcome {
-    /// The utility model's reading of the turn. `None` when it was not
-    /// requested or failed.
-    interpretation: Option<HyDEInterpretation>,
-    /// Wall-clock of query preparation, during which the interpretation and
-    /// the web-query rewrite run concurrently.
-    query_prep_ms: u64,
-    wiki: Option<ExternalSearchResult>,
-    web: Option<ExternalSearchResult>,
 }
 
 /// One external search, ready to merge into the outcome.

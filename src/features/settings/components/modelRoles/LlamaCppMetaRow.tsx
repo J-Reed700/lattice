@@ -11,11 +11,17 @@ import { useState } from 'react';
 import { Network, SlidersHorizontal } from 'lucide-react';
 
 import { IconButton } from '@/components/ui';
+import { cn } from '@/lib/utils';
+import {
+  CONNECTION_ROLES,
+  roleDescriptor,
+  type ConnectionRole,
+  type RoleId,
+} from '@/shared/settings/roleConfig';
 import {
   useSettingsQuery,
   useUpdateSettingsMutation,
-} from '@/features/settings/hooks/useSettingsQuery';
-import { cn } from '@/lib/utils';
+} from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { modelRefLabel, sameModelRef } from '@/utils/chatModelSelection';
 
@@ -23,12 +29,6 @@ import { ConnectionRolesDialog } from './ConnectionRolesDialog';
 import { LearningWindowNotice } from './LearningWindowNotice';
 import { useModelRoles } from './ModelRolesContext';
 import { ActiveRoleBadge, RoleToggle } from './RoleButton';
-import {
-  CONNECTION_ROLES,
-  roleDescriptor,
-  type ConnectionRole,
-  type RoleId,
-} from './roleConfig';
 import { ModelVisionDeclaration } from '../AITab/VisionDeclarationEditor';
 
 const NOT_CONFIGURED = 'Set a server URL and model in Connections first';

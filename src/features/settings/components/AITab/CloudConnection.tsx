@@ -4,8 +4,8 @@ import { RefreshCw } from 'lucide-react';
 
 import { Button, Input, SearchableSelect, SettingsRow, SettingsSection } from '@/components/ui';
 import { useCloudModels } from '@/features/model/hooks/useCloudModels';
-import { useCloudApiKeyMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { CloudProvider } from '@/lib/bindings';
+import { useCloudApiKeyMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { CLOUD_PROVIDER_NAMES } from '@/utils/chatModelSelection';
 import { handleAsyncEvent, voidAsync } from '@/utils/promiseHandlers';

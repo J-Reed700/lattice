@@ -6,20 +6,20 @@ import { Outlet, useLocation } from 'react-router';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 
 import { useRestoreLockoutStore } from '../features/backup/restoreLockoutStore';
-import { useDeepResearchJobs } from '../features/jobs/research';
+import { useDeepResearchJobs } from '../features/chat/hooks/useDeepResearchJobs';
 import { useJournalSyntheses } from '../features/journal/synthesis/api';
 import { useSynthesisPanel } from '../features/journal/synthesis/synthesisPanel';
 import { CommandPalette } from '../features/palette/components/CommandPalette';
-import { useRegisterPaletteCommands } from '../features/palette/hooks/useRegisterPaletteCommands';
 import { useStopSpeechOnChange } from '../features/speech/hooks/useSpeech';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import { useRegisterPaletteCommands } from '../shared/commands/useRegisterPaletteCommands';
 import { useEditMode } from '../shared/edits/editMode';
 import { EditModeBar } from '../shared/edits/EditModeBar';
 import { useEditorStore } from '../shared/edits/editorStore';
 import { NEW_ITEM_EVENT } from '../shared/newItemEvent';
 import { readClipboardText } from '../utils/clipboard';
 
-import type { PaletteCommand } from '../features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '../shared/commands/paletteCommandsStore';
 
 const ContentEditor = lazy(async () => ({
   default: (await import('../shared/edits/ContentEditor')).ContentEditor,

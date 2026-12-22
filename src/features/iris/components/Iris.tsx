@@ -6,10 +6,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useActivitySnapshot } from '@/features/activity/api';
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { toast } from '@/stores/toastStore';
 
 import { IrisOrb } from './IrisOrb';

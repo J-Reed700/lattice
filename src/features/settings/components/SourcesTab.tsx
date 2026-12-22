@@ -23,12 +23,12 @@ import type {
   SourcingSettingsDto,
 } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 
 import { SWITCH_CLASS } from './settingsStyles';
 import { keyServiceOf, REACH_LABELS, statusLine, type Tone } from './sourcesLabels';
-import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 import {
   useRefreshSourcesStatus,
   useSourceKeyMutations,

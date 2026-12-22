@@ -6,9 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat';
-import { JOB_STATUS_EVENT } from '@/features/jobs/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
+import { JOB_STATUS_EVENT } from '@/shared/jobs/jobs';
 import { useToastStore } from '@/stores/toastStore';
 import { createTestApi } from '@/tests/apiClient';
 import { deferred } from '@/tests/deferred';

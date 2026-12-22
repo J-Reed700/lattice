@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 
-import { selectPaletteGroups, usePaletteCommandsStore } from '../paletteCommandsStore';
+import { selectPaletteGroups, usePaletteCommandsStore } from './paletteCommandsStore';
 
 const noop = () => undefined;
 

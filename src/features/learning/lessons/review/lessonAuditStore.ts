@@ -1,14 +1,14 @@
 import { create } from 'zustand';
 
+import type { ApiClient } from '@/lib/api';
+import type { LearningLessonAuditResultDto } from '@/lib/bindings';
 import {
   learningClaimReviewKey,
   learningLessonAuditKey,
   learningPlanKey,
   learningProgramKey,
   learningVerifierAuditKey,
-} from '@/features/learning/api/learningQueryKeys';
-import type { ApiClient } from '@/lib/api';
-import type { LearningLessonAuditResultDto } from '@/lib/bindings';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 import type { QueryClient } from '@tanstack/react-query';
 

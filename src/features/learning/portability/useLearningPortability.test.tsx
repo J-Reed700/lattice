@@ -5,6 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
+import { useCreateLearningSourceSelector, useReviewLearningRecallCard } from '@/features/learning/portability/useLearningPortability';
+import type { CreateLearningSourceSelectorRequestDto, LearningRecallWorkspaceDto, LearningSourceSelectorDto, ReviewLearningRecallCardRequestDto } from '@/lib/bindings';
 import {
   STUDY_DECKS_KEY,
   learningMemoryKey,
@@ -13,9 +15,7 @@ import {
   learningProgramKey,
   learningRecallKey,
   learningSourcesKey,
-} from '@/features/learning/api/learningQueryKeys';
-import { useCreateLearningSourceSelector, useReviewLearningRecallCard } from '@/features/learning/portability/useLearningPortability';
-import type { CreateLearningSourceSelectorRequestDto, LearningRecallWorkspaceDto, LearningSourceSelectorDto, ReviewLearningRecallCardRequestDto } from '@/lib/bindings';
+} from '@/shared/queryKeys/learningQueryKeys';
 import { createTestApi } from '@/tests/apiClient';
 import { ok } from '@/tests/learningStudioFixtures';
 

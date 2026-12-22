@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 
 import { isMacOS } from '@/config/shortcuts';
-import { useRegisterShortcutGroup } from '@/features/palette/hooks/useRegisterShortcutGroup';
-import type { SheetGroup } from '@/features/palette/stores/shortcutSheetStore';
+import type { SheetGroup } from '@/shared/commands/shortcutSheetStore';
+import { useRegisterShortcutGroup } from '@/shared/commands/useRegisterShortcutGroup';
 
 import { boundReviewKeys, keycaps } from '../model/keymap';
 

@@ -18,6 +18,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { remote } from 'webdriverio';
+import { waitForPage } from './ready.mjs';
 import { listProcesses, sampleProcessTree, scanNativeLeaks } from './resources.mjs';
 
 const minutes = Number(process.env.SOAK_MINUTES ?? 60);
@@ -97,8 +98,7 @@ async function launch() {
       await delay(1000);
     }
   }
-  await browser.setTimeout({ script: 170_000, implicit: 0 });
-  await browser.waitUntil(async () => browser.execute(() => Boolean(window.__TAURI__?.core)), { timeout: 30_000 });
+  await waitForPage(browser, 170_000);
   assert.equal(await invoke('plugin:app|identifier'), manifest.identifier);
 }
 

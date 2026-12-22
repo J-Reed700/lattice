@@ -3,7 +3,6 @@ import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { formatSourceForReader } from '@/features/learning/sources/sourceReaderFormat';
 import {
   learningSourceVersionQuery,
@@ -12,6 +11,7 @@ import {
 import { fromLearningSourceVersion } from '@/features/reading/model/sourceAdapter';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import type { LearningSourceLibraryItemDto, LearningSourceWorkspaceDto, SupportDto } from '@/lib/bindings';
+import { learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import { toast } from '@/stores/toastStore';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 import type { SourceWithMetadata } from '@/types/conversation';

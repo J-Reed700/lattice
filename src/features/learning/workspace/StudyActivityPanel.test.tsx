@@ -2,10 +2,10 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { LEARNING_CLAIM_REVIEW_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { StudyActivityPanel } from '@/features/learning/workspace/StudyActivityPanel';
 import { queryClient } from '@/lib/queryClient';
 import { beginStudyActivity, shortCourseTitle, STUDY_ACTIVITY_KEY, type StudyActivity } from '@/lib/studyActivity';
+import { LEARNING_CLAIM_REVIEW_ROOT } from '@/shared/queryKeys/learningQueryKeys';
 import { render } from '@/tests/renderWithQueryClient';
 
 const api = vi.hoisted(() => ({ review: vi.fn() }));

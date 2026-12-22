@@ -7,8 +7,8 @@ import { useActiveModels } from '@/features/model/hooks/useActiveModels';
 import { useCloudModelCatalogs } from '@/features/model/hooks/useCloudModels';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { degradedReasonFor, useLoadedModels } from '@/features/model/hooks/useLoadedModels';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import type { ChatModelChoice } from '@/lib/bindings';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import {
   buildChatModelOptions,
   CLOUD_PROVIDER_NAMES,

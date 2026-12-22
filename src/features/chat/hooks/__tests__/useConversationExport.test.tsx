@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useConversationExport } from '@/features/chat/hooks/useConversationExport';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 
 
 const navigate = vi.hoisted(() => vi.fn());

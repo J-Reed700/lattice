@@ -9,7 +9,7 @@
 
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 
-import { useSettingsQuery } from '../features/settings/hooks/useSettingsQuery';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 
 type ResolvedTheme = 'light' | 'dark';
 // Also read by public/theme-bootstrap.js before the application bundle loads.

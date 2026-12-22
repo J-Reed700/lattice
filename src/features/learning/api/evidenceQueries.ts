@@ -1,8 +1,8 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningLessonEvidenceKey, learningOutlineEvidenceKey } from '@/features/learning/api/learningQueryKeys';
 import type { LearningLessonEvidenceDto, LearningOutlineEvidenceDto } from '@/lib/bindings';
+import { learningLessonEvidenceKey, learningOutlineEvidenceKey } from '@/shared/queryKeys/learningQueryKeys';
 
 export type OutlineEvidenceQuery = UseQueryResult<LearningOutlineEvidenceDto | null, Error>;
 export type LessonEvidenceQuery = UseQueryResult<LearningLessonEvidenceDto | null, Error>;

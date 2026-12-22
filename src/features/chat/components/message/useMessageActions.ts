@@ -5,11 +5,11 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useActiveModels } from '@/features/model/hooks/useActiveModels';
 import { useCloudModelCatalogs } from '@/features/model/hooks/useCloudModels';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import type { ChatModelChoice } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import type { GenerationOutcome } from '@/shared/conversations/conversationsStore.types';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { ConversationMessage, DisplayMessage } from '@/types/conversation';
 import {

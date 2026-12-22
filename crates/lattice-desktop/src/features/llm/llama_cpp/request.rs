@@ -3,16 +3,36 @@
 use super::*;
 use crate::features::llm::engine::vision::not_set_up_to_see;
 use crate::features::llm::fitting::Fitted;
-use lattice_core::application::ports::llm_port::{tool_specs, ThinkingMode};
+use lattice_core::application::ports::llm_port::{tool_specs, ThinkingMode, ThinkingPolicy};
+
+/// Tokens reserved out of `max_tokens` after `</think>` so a tight context
+/// window cannot let hidden reasoning consume the entire output ceiling and
+/// starve the visible answer or tool call. When `max_tokens` is smaller than
+/// twice this floor, half of `max_tokens` (rounded up) is reserved instead so
+/// the clamped reasoning budget is always strictly less than `max_tokens`.
+const MIN_VISIBLE_OUTPUT_HEADROOM_TOKENS: u32 = 512;
+
+fn clamp_reasoning_budget(budget: u32, max_tokens: Option<u32>) -> u32 {
+    let Some(ceiling) = max_tokens else {
+        return budget;
+    };
+    let headroom = MIN_VISIBLE_OUTPUT_HEADROOM_TOKENS.min(ceiling.div_ceil(2));
+    budget.min(ceiling.saturating_sub(headroom))
+}
 
 impl LlamaCppLlm {
-    /// The mode the model runs `request` in: the user's pin first, then the
-    /// model's own, then the request.
-    pub(super) fn thinking_mode(&self, request: &CompletionRequest) -> ThinkingMode {
+    /// The active thinking policy: the user's override first, then the model's.
+    fn thinking_policy(&self) -> ThinkingPolicy {
         self.config
             .generation
             .thinking_override
             .or(self.config.model_thinking)
+    }
+
+    /// The mode the model runs `request` in: the user's pin first, then the
+    /// model's own, then the request.
+    pub(super) fn thinking_mode(&self, request: &CompletionRequest) -> ThinkingMode {
+        self.thinking_policy()
             .mode_for_model(&self.config.model, request)
     }
 
@@ -95,6 +115,15 @@ impl LlamaCppLlm {
             .filter(|effort| thinks && request.thinking == ThinkingMode::On && *effort != "none")
         {
             body.insert("reasoning_effort".into(), json!(effort));
+        }
+        if thinks {
+            if let Some(budget) = self
+                .thinking_policy()
+                .reasoning_budget_for_model(&self.config.model, request)
+            {
+                let clamped = clamp_reasoning_budget(budget, fitted.ceiling());
+                body.insert("reasoning_budget_tokens".into(), json!(clamped));
+            }
         }
         if !request.tools().is_empty() {
             body.insert("tools".into(), tool_specs(request.tools()));

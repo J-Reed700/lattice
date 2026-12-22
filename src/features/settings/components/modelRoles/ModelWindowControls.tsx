@@ -10,8 +10,8 @@
 import { useEffect, useState } from 'react';
 
 import { useModelLimits } from '@/features/model/hooks/useModelLimits';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { ModelRef, ModelWindowDto } from '@/lib/bindings';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { CLOUD_PROVIDER_NAMES, modelRefKey } from '@/utils/chatModelSelection';
 

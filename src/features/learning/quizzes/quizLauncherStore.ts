@@ -1,10 +1,10 @@
 import { create } from 'zustand';
 
 
-import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import type { ApiClient } from '@/lib/api';
 import type { LearningQuizScopeDto, LearningQuizStatusDto } from '@/lib/bindings';
+import { learningPlanKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 import type { QueryClient } from '@tanstack/react-query';

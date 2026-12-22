@@ -15,10 +15,10 @@ import type { AttachmentImport } from '@/features/chat/hooks/useAttachmentImport
 import { useComposerToolPreferences } from '@/features/chat/hooks/useComposerToolPreferences';
 import { useSpaceDocuments } from '@/features/chat/hooks/useSpaceDocuments';
 import { useModelWarmupStore } from '@/features/model/stores/modelWarmupStore';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import type { GenerationOutcome } from '@/shared/conversations/conversationsStore.types';
 import { conversationDraftKey, useDraft } from '@/shared/drafts/drafts';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import type { CustomToolSettings } from '@/types';
 import { voidAsync } from '@/utils/promiseHandlers';
 

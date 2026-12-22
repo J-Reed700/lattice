@@ -17,7 +17,7 @@ const store = vi.hoisted(() => ({
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: unknown) => unknown) => select(store),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
 vi.mock('@/features/chat/hooks/useSpaceDocuments', () => ({
   useSpaceDocuments: () => ({ documents: [], isLoading: false }),
 }));

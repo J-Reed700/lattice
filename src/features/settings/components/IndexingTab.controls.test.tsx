@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   removeFolder: vi.fn(),
   toast: { error: vi.fn() },
 }));
-vi.mock('../hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => h.settings,
   useUpdateSettingsMutation: () => h.mutation,
 }));

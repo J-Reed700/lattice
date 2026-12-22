@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 
 import { useApi } from '@/contexts/ApiContext';
-import { LEARNING_RUNTIME_CATALOG_KEY, learningPracticalWorkspaceKey as workspaceKey } from "@/features/learning/api/learningQueryKeys";
 import { newId, unwrap } from '@/lib/api';
 import type {
   LearningContainerEngine,
@@ -21,6 +20,7 @@ import type {
   LearningRuntimePresetDto,
 } from "@/lib/bindings";
 import { getErrorMessage } from '@/lib/errorUtils';
+import { LEARNING_RUNTIME_CATALOG_KEY, learningPracticalWorkspaceKey as workspaceKey } from "@/shared/queryKeys/learningQueryKeys";
 
 const presetOrder = ["csharp", "rust", "node", "python"] as const;
 const presetActionNames: Record<(typeof presetOrder)[number], string> = {

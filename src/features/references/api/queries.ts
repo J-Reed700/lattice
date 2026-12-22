@@ -7,9 +7,9 @@ import {
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { ConversationMessageBookmarkDto } from '@/types';
 import { unwrapApiResult } from '@/types/api/result';
 import { resolveBookmarkPayload } from '@/utils/chatBookmarks';

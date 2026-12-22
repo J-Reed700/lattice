@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import js from '@eslint/js';
@@ -8,6 +8,129 @@ import reactPlugin from 'eslint-plugin-react';
 import reactHooksPlugin from 'eslint-plugin-react-hooks';
 import importPlugin from 'eslint-plugin-import';
 import globals from 'globals';
+
+// Which feature may import which. import/no-cycle sees cycles between files
+// only; this order also keeps features from depending on each other in a loop.
+// A feature imports only from earlier lines, never from its own line or a later
+// one. To let a feature use another, move it to a later line. If that would make
+// a loop, move what both need to src/shared, take it as props, or combine the two
+// in src/pages. Tests are exempt: they may set up a feature with a later one.
+const FEATURE_LAYERS = [
+  [
+    'backup', 'batch', 'cache', 'corpus', 'corpus-shape', 'download', 'embeddings', 'extraction', 'favorites',
+    'file-edit', 'functions', 'health', 'hub', 'huggingface', 'mention', 'qa', 'reading', 'spaces', 'speech',
+    'study', 'tags', 'transcription', 'updates', 'vault', 'web',
+  ],
+  ['files', 'model', 'voice'],
+  ['activity', 'journal', 'search'],
+  ['compare', 'palette', 'references'],
+  ['chat'],
+  ['code-tangents', 'memory'],
+  ['explorer'],
+  ['git-review', 'learning'],
+  ['dashboard', 'iris'],
+  ['settings'],
+];
+
+const listedFeatures = FEATURE_LAYERS.flat().sort();
+const featureFolders = readdirSync(new URL('./src/features', import.meta.url), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+if (listedFeatures.join() !== featureFolders.join()) {
+  const unlisted = featureFolders.filter((name) => !listedFeatures.includes(name));
+  const gone = listedFeatures.filter((name, i) => !featureFolders.includes(name) || listedFeatures.indexOf(name) !== i);
+  throw new Error(
+    `FEATURE_LAYERS in eslint.config.js must list every folder of src/features once. ` +
+    `Not listed: ${unlisted.join(', ') || 'none'}. Listed twice or gone: ${gone.join(', ') || 'none'}.`,
+  );
+}
+
+const FEATURE_LAYER_ZONES = FEATURE_LAYERS.flatMap((layer, index) => layer.map((feature) => ({
+  target: `./src/features/${feature}`,
+  from: FEATURE_LAYERS.slice(index).flat().filter((other) => other !== feature).map((other) => `./src/features/${other}`),
+  message: `${feature} may import only the features on earlier lines of FEATURE_LAYERS (eslint.config.js). ` +
+    'Move what both need to src/shared, take it as props, or combine the two in src/pages.',
+})));
+
+// How a feature is reached, and what the code below the features may import.
+const IMPORT_ZONES = [
+  {
+    target: './src/features',
+    from: './src/components/RootLayout.tsx',
+    message: 'Features cannot import the app shell. Put shared constants in src/shared.',
+  },
+  {
+    target: './src/features/git-review',
+    from: './src/features/explorer',
+    except: ['./index.ts'],
+    message: 'Review reaches Explorer through its public surface only (src/features/explorer/index.ts): the folders list, and later the folder index and the folder binding.',
+  },
+  {
+    target: ['./src/features/explorer', './src/features/git-review'],
+    from: './src/features/code-tangents',
+    except: ['./index.ts'],
+    message: 'Explorer and Review reach code tangents through their public surface only (src/features/code-tangents/index.ts).',
+  },
+  {
+    target: './src/features/code-tangents',
+    from: './src/features/chat',
+    except: ['./index.ts'],
+    message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
+  },
+  {
+    target: './src/features/git-review',
+    from: './src/features/chat',
+    except: ['./index.ts'],
+    message: 'Review reaches Chat through its public surface only (src/features/chat/index.ts).',
+  },
+  {
+    target: './src/features/file-edit',
+    from: './src/features',
+    except: ['./file-edit'],
+    message: 'The file editor is a leaf that Explorer and Review build on, so it imports no other feature. Take what it needs as props, or from the cache keys in src/shared/files.',
+  },
+  {
+    target: ['./src/features/explorer', './src/features/git-review'],
+    from: './src/features/file-edit',
+    except: ['./index.ts'],
+    message: 'Explorer and Review reach the file editor through its public surface only (src/features/file-edit/index.ts).',
+  },
+  {
+    target: './src/features/reading',
+    from: './src/features',
+    except: ['./reading'],
+    message: 'Reading is the source reader every feature opens, so it imports no other feature. Take what it needs as props.',
+  },
+  {
+    target: './src/shared',
+    from: './src/features',
+    message: 'Shared modules sit below every feature. Move the shared part here instead.',
+  },
+  {
+    target: './src/features/learning/practice/session',
+    from: './src/features/learning/practice/kinds',
+    message: 'A practice session names no kind. Take what a kind provides through the KindView in session/kind.ts.',
+  },
+  {
+    target: './src/features/learning/practice/kinds/program',
+    from: './src/features/learning/practice/kinds',
+    except: ['./program'],
+    message: 'A kind imports the session and shared/, never another kind. Only kinds/index.ts names every kind.',
+  },
+  {
+    // src/components holds shared UI plus the app shell (Layout,
+    // RootLayout), which composes features and so is not listed.
+    target: [
+      './src/components/ConfirmDialog', './src/components/EmptyState', './src/components/ErrorBoundary',
+      './src/components/ErrorToast', './src/components/LoadingState', './src/components/Skeleton',
+      './src/components/TiptapEditor', './src/components/Toast', './src/components/ui',
+      './src/stores', './src/utils',
+    ],
+    from: './src/features',
+    message: 'Shared UI, stores and utilities sit below every feature. A view that needs a feature belongs in that feature.',
+  },
+];
 
 const RAW_INVOKE_MESSAGE =
   'Only src/shared/ipc/transport.ts calls invoke(). Add a wrapper to the owning ' +
@@ -63,7 +186,11 @@ const GLOBAL_CHAT_MODEL_SELECTORS = [
   { selector: "ImportSpecifier[imported.name='useUpdateSettingsMutation']", message: GLOBAL_CHAT_MODEL_MESSAGE },
   { selector: 'Property[key.name="updates"] > ObjectExpression > Property[key.name=/^(provider|model|llamaCpp)$/]', message: GLOBAL_CHAT_MODEL_MESSAGE },
 ];
-const GLOBAL_CHAT_MODEL_OWNERS = ['src/features/settings/**', 'src/features/model/**'];
+const GLOBAL_CHAT_MODEL_OWNERS = [
+  'src/features/settings/**', 'src/features/model/**',
+  // Defines the settings write those two use. Importing it anywhere else is still an error.
+  'src/shared/settings/useSettingsQuery.ts',
+];
 
 // A forge is named in one place: Review's label table, src/features/git-review/model/forgeLabels.ts
 // (design 5.5 rule 7). Everything else reads its words (what it calls a change request, the
@@ -277,123 +404,7 @@ export default [
       'import/no-unresolved': 'error',
       // Keep cycle detection on the application's graph, outside node_modules.
       'import/no-cycle': ['error', { ignoreExternal: true }],
-      // import/no-cycle sees file-level cycles only. These zones fix the
-      // direction between folders that used to import each other, so a
-      // folder-level cycle cannot come back one file at a time.
-      'import/no-restricted-paths': ['error', {
-        zones: [
-          {
-            target: './src/features',
-            from: './src/components/RootLayout.tsx',
-            message: 'Features cannot import the app shell. Put shared constants in src/shared.',
-          },
-          {
-            target: './src/features/spaces',
-            from: ['./src/features/chat', './src/features/journal', './src/features/explorer'],
-            message: 'Spaces is the leaf that Chat, Journal and Explorer build on.',
-          },
-          {
-            target: './src/features/journal',
-            from: './src/features/chat',
-            message: 'Chat imports Journal, so Journal cannot import Chat. Move what both need to a shared module.',
-          },
-          {
-            target: './src/features/chat',
-            from: './src/features/explorer',
-            message: 'Explorer embeds Chat, so Chat cannot import Explorer. Pass Explorer UI into ChatPanel as props, or reach it through the folder-thread host.',
-          },
-          {
-            target: './src/features/chat',
-            from: './src/features/git-review',
-            message: 'Review embeds Chat, so Chat cannot import Review. Pass Review UI into ChatPanel as props, or reach it through a thread host.',
-          },
-          {
-            target: './src/features/explorer',
-            from: './src/features/git-review',
-            message: 'Review reads Explorer, so Explorer cannot import Review. A button that opens Review navigates to /review.',
-          },
-          {
-            target: './src/features/git-review',
-            from: './src/features/explorer',
-            except: ['./index.ts'],
-            message: 'Review reaches Explorer through its public surface only (src/features/explorer/index.ts): the folders list, and later the folder index and the folder binding.',
-          },
-          {
-            target: './src/features/chat',
-            from: './src/features/code-tangents',
-            message: 'Code tangents embed Chat, so Chat cannot import them. Pass what a tangent needs into ChatPanel as props, or reach it through a thread host.',
-          },
-          {
-            target: './src/features/code-tangents',
-            from: ['./src/features/explorer', './src/features/git-review'],
-            message: 'Explorer and Review use code tangents, so code tangents cannot import either. Take what they need as props or from the surface registry (model/surfaces.ts).',
-          },
-          {
-            target: ['./src/features/explorer', './src/features/git-review'],
-            from: './src/features/code-tangents',
-            except: ['./index.ts'],
-            message: 'Explorer and Review reach code tangents through their public surface only (src/features/code-tangents/index.ts).',
-          },
-          {
-            target: './src/features/code-tangents',
-            from: './src/features/chat',
-            except: ['./index.ts'],
-            message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
-          },
-          {
-            target: './src/features/git-review',
-            from: './src/features/chat',
-            except: ['./index.ts'],
-            message: 'Review reaches Chat through its public surface only (src/features/chat/index.ts).',
-          },
-          {
-            target: './src/features/file-edit',
-            from: './src/features',
-            except: ['./file-edit'],
-            message: 'The file editor is a leaf that Explorer and Review build on, so it imports no other feature. Take what it needs as props, or from the cache keys in src/shared/files.',
-          },
-          {
-            target: ['./src/features/explorer', './src/features/git-review'],
-            from: './src/features/file-edit',
-            except: ['./index.ts'],
-            message: 'Explorer and Review reach the file editor through its public surface only (src/features/file-edit/index.ts).',
-          },
-          {
-            target: './src/features/reading',
-            from: './src/features',
-            except: ['./reading'],
-            message: 'Reading is the source reader every feature opens, so it imports no other feature. Take what it needs as props.',
-          },
-          {
-            target: './src/shared',
-            from: './src/features',
-            message: 'Shared modules sit below every feature. Move the shared part here instead.',
-          },
-          {
-            target: './src/features/learning/practice/session',
-            from: './src/features/learning/practice/kinds',
-            message: 'A practice session names no kind. Take what a kind provides through the KindView in session/kind.ts.',
-          },
-          {
-            target: './src/features/learning/practice/kinds/program',
-            from: './src/features/learning/practice/kinds',
-            except: ['./program'],
-            message: 'A kind imports the session and shared/, never another kind. Only kinds/index.ts names every kind.',
-          },
-          {
-            // src/components holds shared UI plus the app shell (Layout,
-            // RootLayout), which composes features and so is not listed.
-            target: [
-              './src/components/ConfirmDialog', './src/components/EmptyState', './src/components/ErrorBoundary',
-              './src/components/ErrorToast', './src/components/LoadingState', './src/components/Skeleton',
-              './src/components/TiptapEditor', './src/components/Toast', './src/components/ui',
-              './src/stores', './src/utils',
-            ],
-            from: './src/features',
-            message: 'Shared UI, stores and utilities sit below every feature. A view that needs a feature belongs in that feature.',
-          },
-        ],
-      }],
+      'import/no-restricted-paths': ['error', { zones: [...FEATURE_LAYER_ZONES, ...IMPORT_ZONES] }],
       'import/no-self-import': 'error',
       'import/no-duplicates': 'error',
       'import/first': 'error',
@@ -699,6 +710,7 @@ export default [
       },
     },
     rules: {
+      'import/no-restricted-paths': ['error', { zones: IMPORT_ZONES }],
       // Relax rules for test files
       'no-restricted-syntax': 'off',
       // Test doubles frequently need to stand in for broad framework types.

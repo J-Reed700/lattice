@@ -4,7 +4,7 @@ import { Cpu, GitBranch, Library, Paperclip, RefreshCw, Scissors, ScrollText } f
 
 import type { useComposer } from '@/features/chat/hooks/useComposer';
 import type { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
 import { toast } from '@/stores/toastStore';
 

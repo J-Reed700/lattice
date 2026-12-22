@@ -3,13 +3,6 @@ import { useMutation, useMutationState, useQuery, useQueryClient } from '@tansta
 import { useApi } from '@/contexts/ApiContext';
 import { fetchLibraryDocuments, LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
-import {
-  STUDY_CONVERSATION_GENERATION_KEY,
-  STUDY_DECKS_KEY,
-  STUDY_DOCUMENT_GENERATION_KEY,
-  STUDY_GENERATION_ROOT,
-  studyDeckKey,
-} from '@/features/learning/api/learningQueryKeys';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type {
   AddStudyCardRequestDto,
@@ -22,6 +15,13 @@ import type {
   SetStudyCardSuspendedRequestDto,
   SetStudyDeckTargetRequestDto,
 } from '@/lib/bindings';
+import {
+  STUDY_CONVERSATION_GENERATION_KEY,
+  STUDY_DECKS_KEY,
+  STUDY_DOCUMENT_GENERATION_KEY,
+  STUDY_GENERATION_ROOT,
+  studyDeckKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 

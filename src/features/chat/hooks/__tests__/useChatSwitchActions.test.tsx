@@ -28,7 +28,7 @@ const active = vi.hoisted(() => ({ current: null as ActiveModels | null }));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (selector: (_s: typeof state) => unknown) => selector(state),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: appSettings.current }),
 }));
 vi.mock('@/features/model/hooks/useActiveModels', () => ({ useActiveModels: () => ({ activeModels: active.current }) }));

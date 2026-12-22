@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 
 import { EyeOff, Layers, MessageSquare, PanelRight, RefreshCw } from 'lucide-react';
 
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 
 /** Registers the Library's command-palette entries for the focused document. */

@@ -30,6 +30,7 @@ entry points. Put implementation and operational helpers in their owning folders
 | --- | --- |
 | `src/features/<feature>/` | React feature views, hooks, models, and API clients |
 | `src/shared/` | Shared IPC transport and cross-feature primitives |
+| `src/pages/` | Pages that combine features which cannot import each other |
 | `src/components/` | Shared UI primitives and the app shell (`Layout`, `RootLayout`) |
 | `crates/lattice-core/src/application/` | Cross-feature contracts, ports, and orchestration |
 | `crates/lattice-core/src/domain/` | Business rules grouped into conversation, download, models, and shared entities/value objects |
@@ -94,10 +95,11 @@ those rules are listed in `eslint.config.js`; lint fails once a listed file no
 longer needs its entry, so the lists only shrink. Do not add to them. Keep
 shared persisted queries and mutations with their feature; every mutation must
 update or invalidate all relevant query keys. Stores and model helpers must not
-import views, and `import/no-restricted-paths` fixes the direction between
-features: Spaces sits below Chat, Journal and Explorer; Chat may import Journal
-but not Explorer; Reading imports no other feature; `src/shared`, shared UI,
-stores and utilities import no feature.
+import views. Features are listed in order in `FEATURE_LAYERS`
+(`eslint.config.js`), and each may import only from features on earlier lines,
+so they cannot come to depend on each other in a loop. List a new feature folder
+there; lint fails until you do. `src/shared`, shared UI, stores and utilities
+import no feature, and a page that combines two features lives in `src/pages`.
 
 In the frontend, use React Query for state owned by the backend. Zustand is for
 UI-only preferences such as panel state, sorting, and theme. Do not mirror

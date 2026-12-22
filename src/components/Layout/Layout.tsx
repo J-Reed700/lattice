@@ -25,9 +25,9 @@ import { IndexingStatusRail } from '@/features/files/components/IndexingStatus/I
 import { Iris } from '@/features/iris/components/Iris';
 import { DownloadsDrawerOnDemand } from '@/features/model/components/Downloads/DownloadsDrawerOnDemand';
 import { HeaderDownloadsIndicator } from '@/features/model/components/Downloads/HeaderDownloadsIndicator';
-import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
+import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 

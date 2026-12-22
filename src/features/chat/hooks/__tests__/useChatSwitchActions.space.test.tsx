@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (selector: (state: unknown) => unknown) => selector(h.state),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
 vi.mock('@/features/model/hooks/useActiveModels', () => ({
   useActiveModels: () => ({
     activeModels: {

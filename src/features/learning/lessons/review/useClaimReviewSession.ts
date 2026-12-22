@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 
-import { learningClaimReviewKey } from '@/features/learning/api/learningQueryKeys';
 import type { ActionForm } from '@/features/learning/lessons/review/ClaimActions';
 import { announcement, batchDone, batchUndone, putBackMany, putBackUndone, trustedAnnouncement, type AnnouncedAction, type AttachSummary } from '@/features/learning/lessons/review/claimReviewCopy';
 import { defaultGroupMode, groupClaims, isTakenOut, isWaitingForYou, rewrittenSentences, takenOutSentences, type ClaimGroup, type GroupMode } from '@/features/learning/lessons/review/claimReviewPresentation';
@@ -17,6 +16,7 @@ import type {
   LearningTrustOverrideScopeDto,
   LessonClaimReviewDto,
 } from '@/lib/bindings';
+import { learningClaimReviewKey } from '@/shared/queryKeys/learningQueryKeys';
 
 /** How long a resolved claim stays in the queue with its ✓ before it drops out. */
 const SETTLE_MS = 1200;

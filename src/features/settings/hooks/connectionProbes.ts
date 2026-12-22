@@ -23,7 +23,7 @@ export interface SelfHostedProbeResult extends TestOllamaConnectionResponse {
   autoDetected: boolean;
 }
 
-/** Asks an OpenAI-compatible / llama.cpp server for its models and checks it answers a chat. */
+/** Asks an OpenAI-compatible / llama.cpp server for its model list (`/v1/models`) without loading a model. */
 export const probeLlamaCppServer = (
   connection: Parameters<typeof VaultAPI.testLlamaCppConnection>[0],
   api: ApiClient = VaultAPI,

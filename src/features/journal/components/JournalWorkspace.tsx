@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 
 import {
   Button,
@@ -52,6 +52,7 @@ function makeId(prefix: string): string {
 export function JournalWorkspace() {
   const navigate = useAppNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
   const requestedJournalSpaceId = searchParams.get('journalSpaceId');
   const requestedEntryId = searchParams.get('entryId');
   const requestedNoteIdParam = searchParams.get('noteId');
@@ -141,6 +142,7 @@ export function JournalWorkspace() {
     activeNote,
     updateNote,
     searchParams,
+    navigationKey,
     navigate,
     notify,
   });

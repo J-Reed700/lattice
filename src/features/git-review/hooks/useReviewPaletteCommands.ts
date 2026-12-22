@@ -2,10 +2,10 @@ import { useMemo } from 'react';
 
 import { FolderOpen, GitBranch, GitCompareArrows, PanelTop, Pencil } from 'lucide-react';
 
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { toast } from '@/stores/toastStore';
 
 import { useStartReview } from './useStartReview';

@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   toast: { error: vi.fn() },
 }));
 
-vi.mock('../hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => h.settings,
   useUpdateSettingsMutation: () => h.mutation,
 }));

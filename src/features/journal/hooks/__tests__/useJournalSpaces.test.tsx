@@ -27,7 +27,7 @@ function setup(overrides: Partial<Options> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const options: Options = {
     requestedJournalSpaceId: null, journalSpace: null, activeNote: null, updateNote: vi.fn(),
-    searchParams: new URLSearchParams(), navigate: vi.fn(), notify: vi.fn(), ...overrides,
+    searchParams: new URLSearchParams(), navigationKey: 'first', navigate: vi.fn(), notify: vi.fn(), ...overrides,
   };
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const view = renderHook((props: Options) => useJournalSpaces(props), { wrapper, initialProps: options });
@@ -101,11 +101,17 @@ describe('choosing the journal on arrival', () => {
     expect(api.createJournal).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a first journal that could not be created, and retries on request', async () => {
+  it('reports a first journal that could not be created, and retries on request or re-navigation', async () => {
     api.listJournals.mockResolvedValue(ok([]));
     api.createJournal.mockResolvedValueOnce({ ok: false, error: 'disk full' });
     const s = setup();
     await waitFor(() => expect(s.result.current.topLevelError).toBe('Failed to create initial journal: disk full'));
+
+    // Re-navigating to Journal after a failed first-run creation retries instead of dropping into an empty workspace.
+    api.createJournal.mockResolvedValueOnce({ ok: false, error: 'still full' });
+    s.rerender({ ...s, navigationKey: 'second' } as Options);
+    await waitFor(() => expect(s.result.current.topLevelError).toBe('Failed to create initial journal: still full'));
+
     api.createJournal.mockResolvedValue(ok(journal('first', 'Journal 1')));
     act(() => s.result.current.retryJournalLoad());
     await waitFor(() => expect(s.result.current.topLevelError).toBeNull());

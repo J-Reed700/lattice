@@ -1,3 +1,6 @@
+import { refreshRecallReaders, registerLearningAffected } from '@/features/learning/edits/affected';
+import type { CourseTurnEffect } from '@/lib/bindings';
+import { refreshAffected } from '@/shared/edits/affected';
 import {
   LEARNING_ALL_TANGENTS_KEY,
   LEARNING_PRACTICE_SESSION_ROOT,
@@ -30,10 +33,7 @@ import {
   learningSourcesKey,
   learningVerifierAuditKey,
   tutorChatsKey,
-} from '@/features/learning/api/learningQueryKeys';
-import { refreshRecallReaders, registerLearningAffected } from '@/features/learning/edits/affected';
-import type { CourseTurnEffect } from '@/lib/bindings';
-import { refreshAffected } from '@/shared/edits/affected';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 

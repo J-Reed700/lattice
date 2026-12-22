@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRestoreLockoutStore } from '@/features/backup/restoreLockoutStore';
 import { useJournalShortcuts } from '@/features/journal/hooks/useJournalCommands';
 import { useJournalPageActions } from '@/features/journal/hooks/useJournalPageActions';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { useEditMode } from '@/shared/edits/editMode';
 import { NEW_ITEM_EVENT } from '@/shared/newItemEvent';
 import type { WorkspaceNote } from '@/types/api/dailyNotes';
@@ -24,7 +24,7 @@ vi.mock('@/features/journal/synthesis/synthesisPanel', () => ({
   useSynthesisPanel: (select: (state: { saved: unknown }) => unknown) => select({ saved: mocks.savedSynthesis ? {} : null }),
 }));
 vi.mock('@/features/journal/synthesis/SynthesisProgress', () => ({ SynthesisProgress: () => <p>Synthesis in progress</p> }));
-vi.mock('@/features/jobs/research', () => ({ useDeepResearchJobs: mocks.deepResearch }));
+vi.mock('@/features/chat/hooks/useDeepResearchJobs', () => ({ useDeepResearchJobs: mocks.deepResearch }));
 vi.mock('@/features/palette/components/CommandPalette', () => ({ CommandPalette: () => null }));
 vi.mock('@/utils/clipboard', () => ({ readClipboardText: mocks.readClipboardText }));
 vi.mock('@/features/journal/components/QuickCaptureDialog', () => ({

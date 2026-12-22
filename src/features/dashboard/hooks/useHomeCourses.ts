@@ -8,8 +8,8 @@ import {
   rankHomeCourses,
   resolveCourseLessonContext,
 } from '@/features/dashboard/model/homeCourses';
-import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useLearningPrograms } from '@/features/learning/workspace/useLearningStudio';
+import { learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult } from '@/types/api/result';
 
 /**

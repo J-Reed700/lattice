@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useRestoreLockoutStore } from '@/features/backup/restoreLockoutStore';
-import { selectPaletteGroups, usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
+import { selectPaletteGroups, usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { NEW_ITEM_EVENT } from '@/shared/newItemEvent';
 
 import { useJournalPaletteCommands, useJournalShortcuts } from '../useJournalCommands';

@@ -61,6 +61,7 @@ function Location() {
   return <output data-testid="location">{location.search}</output>;
 }
 
+const createFlashcards = { run: vi.fn(), runningFor: null };
 let queryClient: QueryClient;
 
 type Entry = string | { pathname: string; search?: string; state?: unknown };
@@ -74,7 +75,7 @@ const renderView = (url: Entry = '/chat') => {
       </TooltipProvider>
     </QueryClientProvider>
   );
-  return render(<ChatView />, { wrapper });
+  return render(<ChatView createFlashcards={createFlashcards} />, { wrapper });
 };
 
 const search = () => screen.getByTestId('location').textContent;
@@ -234,7 +235,7 @@ describe('ChatView', () => {
 
     // Switching to another thread while create is still in flight must not receive the quote.
     h.store = { ...h.store, activeConversationId: 'other' };
-    view.rerender(<ChatView />);
+    view.rerender(<ChatView createFlashcards={createFlashcards} />);
     expect(h.store.setComposerDraft).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -245,7 +246,7 @@ describe('ChatView', () => {
     expect(h.store.setComposerDraft).not.toHaveBeenCalled();
 
     h.store = { ...h.store, activeConversationId: 'fresh' };
-    view.rerender(<ChatView />);
+    view.rerender(<ChatView createFlashcards={createFlashcards} />);
     await waitFor(() =>
       expect(h.store.setComposerDraft).toHaveBeenCalledWith('> First line\n> Second line\n\n'),
     );
@@ -268,7 +269,7 @@ describe('ChatView', () => {
     });
 
     h.store = { ...h.store, activeConversationId: 'clicked-later', conversations: [{ id: 'clicked-later', spaceId: null }] };
-    view.rerender(<ChatView />);
+    view.rerender(<ChatView createFlashcards={createFlashcards} />);
     await act(async () => {});
     expect(h.store.setComposerDraft).not.toHaveBeenCalled();
     expect(h.linkDocumentToSpace).not.toHaveBeenCalled();
@@ -322,7 +323,7 @@ describe('ChatView', () => {
       expect(search()).toBe('');
 
       h.store = { ...h.store, activeConversationId: 'fresh', conversations: [{ id: 'fresh', spaceId: null }] };
-      view.rerender(<ChatView />);
+      view.rerender(<ChatView createFlashcards={createFlashcards} />);
       await waitFor(() => expect(h.linkDocumentToSpace).toHaveBeenCalledWith({ documentId: 'd1', spaceId: GENERAL_SPACE_ID }));
       expect(h.store.createConversation).toHaveBeenCalledTimes(1);
     });
@@ -332,7 +333,7 @@ describe('ChatView', () => {
       const view = renderView('/chat?documentId=d1');
       expect(h.linkDocumentToSpace).not.toHaveBeenCalled();
       h.store = { ...h.store, activeConversationId: 'c7' };
-      view.rerender(<ChatView />);
+      view.rerender(<ChatView createFlashcards={createFlashcards} />);
       await waitFor(() => expect(h.linkDocumentToSpace).toHaveBeenCalledTimes(1));
     });
   });
@@ -343,7 +344,7 @@ describe('ChatView', () => {
       await waitFor(() => expect(h.store.selectConversation).toHaveBeenCalledWith('c2'));
       expect(search()).toBe('?conversationId=c2');
       h.store = { ...h.store, activeConversationId: 'c2' };
-      view.rerender(<ChatView />);
+      view.rerender(<ChatView createFlashcards={createFlashcards} />);
       await waitFor(() => expect(search()).toBe(''));
     });
 

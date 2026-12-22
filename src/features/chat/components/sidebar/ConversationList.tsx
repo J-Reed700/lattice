@@ -38,16 +38,21 @@ import type { useConversationSynthesis } from '@/features/chat/components/sideba
 import type { ConversationExportActions } from '@/features/chat/hooks/useConversationExport';
 import { useForkLineage } from '@/features/chat/hooks/useForkLineage';
 import { useJournalsQuery } from '@/features/chat/hooks/workspaceQueries';
-import { useGenerateConversationFlashcardDeck } from '@/features/learning/recall/flashcards/useFlashcards';
 import { normalizeHexColor } from '@/features/spaces/model/spaces';
 import { cn } from '@/lib/utils';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
-import { toast } from '@/stores/toastStore';
 import type { ConversationMessage } from '@/types/conversation';
 import { scrollToMessage } from '@/utils/chatMessageNavigation';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 import { plainTextOf } from '@/utils/replyPieces';
+
+/** Turns a conversation into flashcards. Learning owns this, so the page above both passes it in. */
+export interface CreateFlashcardsAction {
+  run: (conversation: { id: string; title: string }) => void;
+  /** The conversation being turned into cards now, if any. */
+  runningFor: string | null;
+}
 
 interface ConversationListProps {
   isJournalScope: boolean;
@@ -57,6 +62,7 @@ interface ConversationListProps {
   synthesis: ReturnType<typeof useConversationSynthesis>;
   /** The two ways out of a conversation. Mounted once, by the sidebar. */
   exportActions: ConversationExportActions;
+  createFlashcards: CreateFlashcardsAction;
 }
 const MENU_ITEM_CLASS = 'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ui text-text-primary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -68,7 +74,7 @@ function lastMessageText(messages: ConversationMessage[] | undefined): string | 
   return last ? plainTextOf(last) : undefined;
 }
 
-export function ConversationList({ isJournalScope, isSelectionMode, selectedConversationIds, toggleConversationSelection, synthesis, exportActions }: ConversationListProps) {
+export function ConversationList({ isJournalScope, isSelectionMode, selectedConversationIds, toggleConversationSelection, synthesis, exportActions, createFlashcards }: ConversationListProps) {
   const spaces = useConversationsStore((state) => state.spaces);
   const allConversations = useConversationsStore((state) => state.conversations);
   const activeConversationId = useConversationsStore((state) => state.activeConversationId);
@@ -95,7 +101,6 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
     copyingConversationId,
     savingConversationId,
   } = exportActions;
-  const generateStudyDeck = useGenerateConversationFlashcardDeck();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
@@ -487,16 +492,13 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                               <button
                                 type="button"
                                 className={MENU_ITEM_CLASS}
-                                disabled={generateStudyDeck.isPending}
+                                disabled={createFlashcards.runningFor !== null}
                                 onClick={() => {
                                   setOpenActionsId(null);
-                                  generateStudyDeck.mutate(
-                                    { conversationId: conversation.id, title: `${conversation.title} · Verified claims` },
-                                    { onError: (error) => toast.error("Couldn't create flashcards", { message: error.message }) },
-                                  );
+                                  createFlashcards.run(conversation);
                                 }}
                               >
-                                {generateStudyDeck.isPending && generateStudyDeck.variables?.conversationId === conversation.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <GraduationCap className="h-4 w-4" />}
+                                {createFlashcards.runningFor === conversation.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <GraduationCap className="h-4 w-4" />}
                                 Create flashcards
                               </button>
                               <button

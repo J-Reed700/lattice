@@ -1,8 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { jobKeys, useJobs } from '@/features/jobs/api';
 import type * as Wire from '@/lib/bindings';
+import { jobKeys, useJobs } from '@/shared/jobs/jobs';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
 /** The jobs runtime's name for the background pass: what its `jobs://status` events carry as `kind`. */

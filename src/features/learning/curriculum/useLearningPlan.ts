@@ -3,16 +3,6 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import {
-  LEARNING_PROGRAMS_KEY,
-  LEARNING_QUIZ_FORM_ROOT,
-  learningClaimReviewPrefix,
-  learningCoursePlanKey,
-  learningPlanKey,
-  learningProgramKey,
-  learningQuizFormKey,
-  learningQuizOverviewKey,
-} from '@/features/learning/api/learningQueryKeys';
 import { useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
 import type VaultAPI from '@/lib/api';
 import { isConflict } from '@/lib/apiResult';
@@ -33,6 +23,16 @@ import type {
   StartLearningLessonsJobsRequestDto,
   SubmitLearningDiagnosticRequestDto,
 } from '@/lib/bindings';
+import {
+  LEARNING_PROGRAMS_KEY,
+  LEARNING_QUIZ_FORM_ROOT,
+  learningClaimReviewPrefix,
+  learningCoursePlanKey,
+  learningPlanKey,
+  learningProgramKey,
+  learningQuizFormKey,
+  learningQuizOverviewKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap, type ApiResult } from '@/types/api/result';
 
 export type CancelLearningGenerationJobRequest = LearningGenerationJobActionRequestDto & {
@@ -45,7 +45,7 @@ function newUuid(): string {
 }
 
 
-export { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
+export { learningPlanKey } from '@/shared/queryKeys/learningQueryKeys';
 export function useLearningPlan(programId: string, preparing = false) {
   const api = useApi();
   const client = useQueryClient();

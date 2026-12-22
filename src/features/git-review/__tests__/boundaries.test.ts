@@ -3,6 +3,8 @@ import { join, relative } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { featureLine } from '@/tests/featureLayers';
+
 /**
  * Review embeds Chat and reads Explorer, never the other way round, and a
  * folder boundary that only a lint rule keeps is one a lint run on a slow
@@ -80,12 +82,10 @@ describe('the file editor that Explorer and Review share', () => {
 
 describe('the lint rule that keeps them so', () => {
   const config = readFileSync(join(ROOT, 'eslint.config.js'), 'utf8');
-  const zone = (target: string, from: string) =>
-    new RegExp(`target:\\s*'\\./src/features/${target}',\\s*from:\\s*'\\./src/features/${from}'`);
 
   it('closes Chat to Review, and Explorer to Review', () => {
-    expect(config).toMatch(zone('chat', 'git-review'));
-    expect(config).toMatch(zone('explorer', 'git-review'));
+    expect(featureLine('chat')).toBeLessThan(featureLine('git-review'));
+    expect(featureLine('explorer')).toBeLessThan(featureLine('git-review'));
   });
 
   it('closes the file editor to Review and Explorer, and opens it to its index file alone', () => {

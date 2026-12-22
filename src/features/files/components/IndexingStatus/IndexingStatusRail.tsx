@@ -7,9 +7,9 @@ import {
   useIndexingControlMutation,
   useIndexingStatusQuery,
 } from '@/features/files/hooks/useIndexingStatusQuery';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { cn } from '@/lib/utils';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 
 import { formatIndexingAriaLabel, shouldShowIndexingRail, shouldSpin } from './formatIndexingStatus';
 import { IndexingStatusPopover } from './IndexingStatusPopover';

@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import {
   EMPTY_PROGRAM_QUIZ_LAUNCHER,
@@ -14,6 +13,7 @@ import type {
   LearningQuizMode,
   LearningQuizStatusDto,
 } from '@/lib/bindings';
+import { learningPlanKey } from '@/shared/queryKeys/learningQueryKeys';
 
 export { scopeKey };
 

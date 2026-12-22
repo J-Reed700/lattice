@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 
 import { useRestoreLockoutStore } from '@/features/backup/restoreLockoutStore';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { useToastStore } from '@/stores/toastStore';
 import type {
   ArchiveStatus,

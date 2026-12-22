@@ -10,7 +10,7 @@ use crate::features::llm::backend::{
 };
 use crate::features::llm::engine::sidecar_manager::SidecarHandle;
 use crate::features::llm::engine::GenerationConfig;
-use crate::features::llm::fitting::{Fitted, OutputLimits, ResponseBudget, Thinking};
+use crate::features::llm::fitting::{Fitted, OutputLimits, Thinking};
 use crate::features::llm::scheduler::SchedulerRegistry;
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -63,6 +63,11 @@ const SIDECAR_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `/health` answers in milliseconds on a live server.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Maximum byte size accepted for a remote OpenAI-compatible `/v1/models`
+/// discovery response (2 MiB — accommodates thousands of model entries while
+/// protecting the desktop client from unbounded allocations).
+const MAX_MODELS_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 /// What one client asks of its server.
 #[derive(Debug, Clone)]
@@ -223,6 +228,13 @@ impl LlamaCppLlm {
         })
     }
 
+    /// Probe a remote OpenAI-compatible server by listing `/v1/models`.
+    ///
+    /// Deliberately avoids sending a `/v1/chat/completions` generation request
+    /// and never requires `connection.model` to match upfront: lazy-switching
+    /// gateways (llama-gate, LM Studio, Ollama `/v1`, vLLM routers) would
+    /// otherwise cold-load or swap a large model and time out just to discover
+    /// available model IDs.
     pub async fn test_connection(
         connection: &LlamaCppSettingsDto,
         header: Option<RemoteHeader>,
@@ -237,47 +249,42 @@ impl LlamaCppLlm {
             .await
             .map_err(network_error)?;
         let response = check_status(response).await?;
-        let value: Value = response.json().await.map_err(network_error)?;
-        let models: Vec<String> = value
-            .get("data")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .filter(|m| !m.trim().is_empty())
-            .map(str::to_owned)
-            .collect();
-        let model = if connection.model.trim().is_empty() {
-            models.first()
-        } else {
-            models.iter().find(|model| *model == &connection.model)
-        }
-        .ok_or_else(|| {
-            AppError::InvalidConfig("The llama.cpp server did not list the selected model".into())
-        })?;
-        // A model list alone does not prove that the generation route works.
-        const PROBE_MAX_TOKENS: u32 = 2048;
-        let response = client
-            .post(format!("{base_url}/chat/completions"))
-            .timeout(probe_timeout)
-            .json(
-                &json!({"model": model, "messages":[{"role":"user","content":"Reply with OK."}],
-                "max_tokens": PROBE_MAX_TOKENS, "stream": false}),
-            )
-            .send()
-            .await
-            .map_err(network_error)?;
-        let response = check_status(response).await?;
-        let probe_budget = ResponseBudget::for_tokens(PROBE_MAX_TOKENS);
-        let value = read_bounded_json(
+        let value: Value = read_bounded_json(
             response,
-            probe_budget.max_whole_bytes,
-            || probe_budget.over_whole_bytes("llama.cpp"),
+            MAX_MODELS_RESPONSE_BYTES,
+            || {
+                AppError::AnswerOverBudget(
+                    "The server's /v1/models response exceeded the size limit".into(),
+                )
+            },
             network_error,
-            |_| AppError::InvalidState("llama.cpp returned invalid JSON".into()),
+            |_| AppError::InvalidState("llama.cpp returned invalid JSON from /v1/models".into()),
         )
         .await?;
-        parse_completion_with_budget(value, probe_budget.max_tool_calls)?;
+        let Some(entries) = value.get("data").and_then(Value::as_array) else {
+            return Err(AppError::InvalidConfig(
+                "The server's /v1/models response did not include an OpenAI-compatible model list"
+                    .into(),
+            ));
+        };
+        let mut models = Vec::new();
+        for entry in entries {
+            if let Some(id) = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                if !models.iter().any(|existing| existing == id) {
+                    models.push(id.to_owned());
+                }
+            }
+        }
+        if models.is_empty() {
+            return Err(AppError::InvalidConfig(
+                "The OpenAI-compatible server did not list any models at /v1/models".into(),
+            ));
+        }
         Ok(models)
     }
 

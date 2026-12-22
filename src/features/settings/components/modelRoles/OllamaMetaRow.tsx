@@ -19,9 +19,10 @@ import { useState } from 'react';
 import { Network, SlidersHorizontal } from 'lucide-react';
 
 import { IconButton } from '@/components/ui';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import type { ActiveModels, ModelRef } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { CONNECTION_ROLES, isLearningModel, isUtilityModel, roleDescriptor } from '@/shared/settings/roleConfig';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import type { LLMSettings } from '@/types/api/settings';
 import type { DownloadedModel } from '@/types/downloadedModels';
 import {
@@ -38,7 +39,6 @@ import { LearningWindowNotice } from './LearningWindowNotice';
 import { useModelRoles } from './ModelRolesContext';
 import { ModelWindowControls } from './ModelWindowControls';
 import { ActiveRoleBadge, RoleButton, RoleToggle } from './RoleButton';
-import { CONNECTION_ROLES, isLearningModel, isUtilityModel, roleDescriptor } from './roleConfig';
 import { ModelVisionDeclaration } from '../AITab/VisionDeclarationEditor';
 
 function providerName(provider: LLMSettings['provider'] | undefined): string {

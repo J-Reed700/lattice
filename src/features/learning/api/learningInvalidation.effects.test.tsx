@@ -7,7 +7,7 @@ import {
   learningMemoryKey,
   learningPracticeDueKey,
   learningRecallKey,
-} from '@/features/learning/api/learningQueryKeys';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 // The backend says what a course turn's tools change; here it says the Notebook alone.
 vi.mock('@/lib/bindings', async (importOriginal) => ({

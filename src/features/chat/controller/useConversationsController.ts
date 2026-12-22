@@ -9,6 +9,7 @@ import { conversationKeys, type ConversationListParams } from '@/shared/conversa
 import type {
   ConversationsState,
 } from '@/shared/conversations/conversationsStore.types';
+import { fetchMemberships } from '@/shared/conversations/memberships';
 import type { Conversation } from '@/types/conversation';
 
 import { createConversationLifecycleRegistry } from './lifecycleRegistry';
@@ -16,10 +17,7 @@ import { deriveMessageMetadata } from './messageMetadata';
 import { reconcilePersistedMessages } from './optimisticMessages';
 import { MAX_OBSERVED_CONVERSATIONS, MAX_OBSERVED_MEMBERSHIPS, useConversationActions } from './useConversationActions';
 import { useConversationTurnLifecycle } from './useConversationTurnLifecycle';
-import {
-  fetchBookmarks, fetchConversationDetail, fetchConversationList, fetchLinkedDocuments,
-  fetchMemberships, fetchMessages, fetchWebSources,
-} from '../api/conversationQueryData';
+import { fetchBookmarks, fetchConversationDetail, fetchConversationList, fetchLinkedDocuments, fetchMessages, fetchWebSources } from '../api/conversationQueryData';
 
 export { conversationKeys } from '@/shared/conversations/conversationKeys';
 export { MAX_OBSERVED_CONVERSATIONS, MAX_OBSERVED_MEMBERSHIPS } from './useConversationActions';

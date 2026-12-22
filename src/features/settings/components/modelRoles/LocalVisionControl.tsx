@@ -18,8 +18,8 @@ import { useDownloadPhase } from '@/features/model/hooks/useDownloadPhase';
 import { useDownloadActions } from '@/features/model/hooks/useDownloads';
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
 import { latestDownloadFor } from '@/features/model/utils/downloadPhase';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { DownloadedVisionDto, JsonValue } from '@/lib/bindings';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 

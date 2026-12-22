@@ -8,8 +8,8 @@ import { conversationUiStore } from '@/features/chat/stores/conversationUiStore'
 import type { DashboardData } from '@/features/dashboard/hooks/useDashboardQuery';
 import type { HomeCourse } from '@/features/dashboard/model/homeCourses';
 import { openDocumentFile } from '@/features/files/hooks/useLibraryDocumentActions';
-import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import VaultAPI from '@/lib/api';
+import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
 import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
 import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
 import type { ConversationSpaceDto } from '@/types';

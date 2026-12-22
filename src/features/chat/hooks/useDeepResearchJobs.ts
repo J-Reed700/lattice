@@ -2,8 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
-
-import { isJobFinished, useJobStatus, type JobDto } from './api';
+import { isJobFinished, useJobStatus, type JobDto } from '@/shared/jobs/jobs';
 
 /** The job kind of a deep research turn; its subject is the conversation. */
 export const DEEP_RESEARCH_JOB = 'chat.deep_research';

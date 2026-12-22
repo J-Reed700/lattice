@@ -9,6 +9,7 @@ import { useApi } from '@/contexts/ApiContext';
 import { ChatPanel } from '@/features/chat/components/ChatPanel';
 import { ConversationSidebar } from '@/features/chat/components/ConversationSidebar';
 import { ConversationSpotlight } from '@/features/chat/components/ConversationSpotlight';
+import type { CreateFlashcardsAction } from '@/features/chat/components/sidebar/ConversationList';
 import { fetchDocumentFileName, useLinkDocumentToSpaceMutation } from '@/features/chat/hooks/useDocumentLinkRequest';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
@@ -69,7 +70,11 @@ function isRequestReady(request: PendingConversationRequest, activeConversationI
   return true;
 }
 
-export function ChatView() {
+interface ChatViewProps {
+  createFlashcards: CreateFlashcardsAction;
+}
+
+export function ChatView({ createFlashcards }: ChatViewProps) {
   const api = useApi();
   const queryClient = useQueryClient();
   const loadConversations = useConversationsStore((state) => state.loadConversations);
@@ -374,7 +379,7 @@ export function ChatView() {
           </IconButton>
         </aside>
       ) : (
-        <ConversationSidebar onCollapse={() => setSidebarCollapsed(true)} />
+        <ConversationSidebar onCollapse={() => setSidebarCollapsed(true)} createFlashcards={createFlashcards} />
       )}
       <ChatPanel showErrorBanner={sidebarCollapsed} showHeaderTitle />
       <ReaderPane rowWidth={row.width} availableWidth={row.available} resetKey={activeConversationId} />

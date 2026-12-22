@@ -5,8 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import VaultAPI, { type ApiClient } from '@/lib/api';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { IndexStatus } from '@/types';
 import type { IndexingActivity } from '@/types/api/files';
 import type { IndexingSnapshot } from '@/types/api/indexing';

@@ -5,11 +5,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 
-import { LEARNING_PROGRAMS_KEY, learningCoursePlanKey, learningPlanKey, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useAcceptLearningCurriculumRevision, useLearningPlan } from '@/features/learning/curriculum/useLearningPlan';
 import { useCompleteLearningLesson, useLearningProgram, usePrepareLearningLesson } from '@/features/learning/workspace/useLearningStudio';
 import VaultAPI from '@/lib/api';
 import type { LearningPlanDto, LearningProgramDto } from '@/lib/bindings';
+import { LEARNING_PROGRAMS_KEY, learningCoursePlanKey, learningPlanKey, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), default: {
   getLearningPlan: vi.fn(), getLearningProgram: vi.fn(), acceptLearningCurriculumRevision: vi.fn(),

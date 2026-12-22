@@ -1,8 +1,8 @@
 import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { describeFailure } from '@/lib/errorHandling';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { RecentDocument } from '@/types';
 import type {
   ConversationDto,
@@ -10,7 +10,7 @@ import type {
   ConversationMessageBookmarkDto,
 } from '@/types/api/conversation';
 
-export { dashboardKeys } from '@/features/dashboard/api/queryKeys';
+export { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 const LAST_JOURNAL_SPACE_KEY = 'journal.lastSpaceId';
 const RECENT_DOCUMENTS = 10;

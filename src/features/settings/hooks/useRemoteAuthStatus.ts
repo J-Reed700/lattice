@@ -5,8 +5,7 @@ import { QueryClient, QueryClientContext, queryOptions, useQuery } from '@tansta
 import { useApi } from '@/contexts/ApiContext';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { RemoteAuthStatusDto } from '@/lib/bindings';
-
-export const REMOTE_AUTH_STATUS_QUERY_KEY = ['remote-auth-status'] as const;
+import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 
 export const NO_REMOTE_AUTH: RemoteAuthStatusDto = { ollama: null, llamaCpp: null };
 

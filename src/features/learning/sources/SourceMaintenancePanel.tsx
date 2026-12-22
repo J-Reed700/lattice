@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, BookmarkPlus, BookOpenText, LoaderCircle, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react';
 
 
-import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
 import {
   useCreateLearningSourceSelector,
   useDeleteLearningSourceV2,
@@ -17,6 +16,7 @@ import { useLearningSourceVersion, useLearningSourceWorkspace } from '@/features
 import { newId } from '@/lib/api';
 import type { LearningSourceLibraryItemDto } from '@/lib/bindings';
 import { utf16ToByte } from '@/shared/edits/offsets';
+import { learningCourseIndexStatusKey } from '@/shared/queryKeys/learningQueryKeys';
 
 function sourceName(source: LearningSourceLibraryItemDto) {
   return source.activeVersion?.title ?? source.pendingVersion?.title ?? source.requestedUrl ?? source.versions[0]?.title ?? 'Saved source';

@@ -3,8 +3,9 @@ import { useCallback } from 'react';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 
-import { DOWNLOADED_MODELS_QUERY_KEY, downloadedModelsQueryOptions } from './useDownloadedModels';
+import { downloadedModelsQueryOptions } from './useDownloadedModels';
 import { DOWNLOADS_QUERY_KEY } from './useDownloads';
 
 /**

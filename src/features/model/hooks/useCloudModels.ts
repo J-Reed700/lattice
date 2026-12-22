@@ -5,9 +5,9 @@ import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import { useApi } from '@/contexts/ApiContext';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { CloudProvider } from '@/lib/bindings';
+import { CLOUD_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import type { CloudModelCatalogs } from '@/utils/chatModelSelection';
 
-export const CLOUD_MODELS_QUERY_KEY = ['cloud-models'] as const;
 const PROVIDERS = ['openai', 'anthropic', 'google'] as const;
 
 export const cloudModelsQueryOptions = (provider: CloudProvider, api: ApiClient = VaultAPI) => queryOptions({

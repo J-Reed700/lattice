@@ -7,10 +7,10 @@
 
 import type { ModelRef } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { ROLES, type RoleId } from '@/shared/settings/roleConfig';
 import { modelRefLabel, remoteOption } from '@/utils/chatModelSelection';
 
 import { useModelRoles } from './ModelRolesContext';
-import { ROLES, type RoleId } from './roleConfig';
 
 type RoleHolder =
   | { kind: 'loading' }

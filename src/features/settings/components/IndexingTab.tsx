@@ -21,13 +21,13 @@ import { Button, Input, PageHeader, SettingsRow, SettingsSection, Switch } from 
 import { IndexingActivitySection } from '@/features/files/components/IndexingStatus/IndexingActivitySection';
 import { useIndexedFoldersActions } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { SettingsNumberField } from './SettingControls';
 import { ROW_ACTION_CLASS, SWITCH_CLASS } from './settingsStyles';
 import { usePickDirectoryDialog } from '../hooks/usePickDirectoryDialog';
-import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 
 const DEFAULT_BATCH_SIZE = 32;
 

@@ -3,8 +3,8 @@ import { useCallback, useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 /** Rename a document's display name; the file on disk keeps its own. */
 export function useRenameDocument() {

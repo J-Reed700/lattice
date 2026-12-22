@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SETTINGS_QUERY_KEY } from '@/features/settings/hooks/useSettingsQuery';
+import { SETTINGS_QUERY_KEY } from '@/shared/settings/useSettingsQuery';
 
 import { INDEXED_FOLDERS_QUERY_KEY, useIndexedFoldersQuery, useSetWatchFolderEnabledMutation } from './useIndexedFoldersQuery';
 

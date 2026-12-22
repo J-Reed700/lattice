@@ -3,13 +3,13 @@ import { useCallback, useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import type { JournalNotify } from '@/features/journal/hooks/useJournalNotice';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { AppNavigate } from '@/hooks/useAppNavigate';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { clearDraft, conversationDraftKey } from '@/shared/drafts/drafts';
+import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import { createDefaultConversationTitle } from '@/utils/conversationTitles';
 
 /** Starts, renames and deletes the conversations filed under a journal. */

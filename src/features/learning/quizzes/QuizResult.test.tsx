@@ -5,18 +5,18 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  STUDY_DECKS_KEY,
-  learningMemoryKey,
-  learningPracticeDueKey,
-  learningRecallKey,
-} from '@/features/learning/api/learningQueryKeys';
 import { QuizResult, type LessonCompletion } from '@/features/learning/quizzes/QuizResult';
 import { resetQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
 import { criterion, formItem, itemResult, quizForm, rationale, reveal, submission } from '@/features/learning/quizzes/quizTestData';
 import type { LearningAssessmentFormDto, LearningGradeContestDto } from '@/lib/bindings';
 import { useEditMode } from '@/shared/edits/editMode';
 import { useEditorStore } from '@/shared/edits/editorStore';
+import {
+  STUDY_DECKS_KEY,
+  learningMemoryKey,
+  learningPracticeDueKey,
+  learningRecallKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 
 vi.mock('@/components/TiptapEditor', () => ({ TiptapViewer: ({ content }: { content: string }) => <div>{content}</div> }));
 

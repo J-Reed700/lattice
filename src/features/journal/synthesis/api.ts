@@ -1,12 +1,12 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { isJobFinished, newerJob, useJobStatus, type JobDto } from '@/features/jobs/api';
 import type {
   JournalSynthesisDto,
   StartJournalSynthesisRequestDto,
   SynthesisActivityDto,
 } from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
+import { isJobFinished, newerJob, useJobStatus, type JobDto } from '@/shared/jobs/jobs';
 import { unwrapApiResult } from '@/types/api/result';
 
 export type { JournalSynthesisDto, SynthesisDestinationDto } from '@/lib/bindings';

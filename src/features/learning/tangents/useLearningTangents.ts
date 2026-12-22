@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { invalidateLearningTangents } from '@/features/learning/api/learningInvalidation';
-import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   CreateLearningTangentRequestDto,
   LearningTangentDto,
 } from '@/lib/bindings';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 const TANGENTS_STALE_MS = 10_000;

@@ -6,13 +6,11 @@ import {
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { LEARNING_CLAIM_REVIEW_ROOT, LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
-import { CLOUD_MODELS_QUERY_KEY } from '@/features/model/hooks/useCloudModels';
-import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
-import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/features/settings/hooks/useRemoteAuthStatus';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { UpdateSettingsRequest } from '@/lib/bindings';
 import { ACTIVE_MODELS_QUERY_KEY, SETTINGS_QUERY_KEY } from '@/lib/queryClient';
+import { LEARNING_CLAIM_REVIEW_ROOT, LEARNING_COURSE_INDEX_ROOT } from '@/shared/queryKeys/learningQueryKeys';
+import { CLOUD_MODELS_QUERY_KEY, DOWNLOADED_MODELS_QUERY_KEY, REMOTE_AUTH_STATUS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import type { AppSettings } from '@/types/api/settings';
 
 export { SETTINGS_QUERY_KEY };

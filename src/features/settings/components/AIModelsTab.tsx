@@ -18,10 +18,10 @@ import {
 } from '@/components/ui';
 import { useActiveModels } from '@/features/model/hooks/useActiveModels';
 import type { ModelRef } from '@/lib/bindings';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 import type { LLMSettings } from '@/types/api/settings';
 import { isCloudProvider, sameModelRef } from '@/utils/chatModelSelection';
 
-import { useSettingsQuery } from '../hooks/useSettingsQuery';
 import { CloudMetaRow } from './modelRoles/CloudMetaRow';
 import { LearningModelBanner } from './modelRoles/LearningModelBanner';
 import { LeftoverEmbeddingFilesRow } from './modelRoles/LeftoverEmbeddingFilesRow';

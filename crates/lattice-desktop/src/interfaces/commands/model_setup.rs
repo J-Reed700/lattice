@@ -209,7 +209,7 @@ pub async fn test_llama_cpp_connection(
         .await
         .map_err(ApiError::from)?;
     Ok(TestOllamaConnectionResponse {
-        endpoint: "/v1/chat/completions".into(),
+        endpoint: "/v1/models".into(),
         models,
     })
 }

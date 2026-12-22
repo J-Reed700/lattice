@@ -19,11 +19,10 @@ import { useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { canModelFulfillRole, isReferenceRole, type RoleDescriptor, type RoleId } from '@/shared/settings/roleConfig';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { useModelRoles } from './ModelRolesContext';
-import { canModelFulfillRole, isReferenceRole, type RoleDescriptor, type RoleId } from './roleConfig';
-
 
 interface RoleButtonProps {
   model: DownloadedModel;
