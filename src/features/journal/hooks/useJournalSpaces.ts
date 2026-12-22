@@ -175,6 +175,7 @@ export function useJournalSpaces(options: {
         const created = await createJournalOnce();
         if (cancelled) return;
         if (!created.ok) {
+          initialJournalHandledRef.current = false;
           setTopLevelError(`Failed to create initial journal: ${created.error}`);
           return;
         }
