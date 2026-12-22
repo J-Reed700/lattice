@@ -31,9 +31,14 @@ impl TurnRetrieval<'_> {
         // well as to its emptiness: passages too weak to answer from send the turn
         // out, passages that answer keep it on the machine. Every other external
         // search keeps the gate it always had.
-        let intent_fallback = search_flags
-            .web_fallback
-            .then(|| intent_web_fallback(library.attempted, library.has_results, kb_sufficient));
+        let intent_fallback = search_flags.web_fallback.then(|| {
+            intent_web_fallback(
+                library.attempted,
+                library.searched,
+                library.has_results,
+                kb_sufficient,
+            )
+        });
         let allow_external_lookup = match intent_fallback {
             Some(reason) => reason.is_some(),
             None => should_execute_external_lookup(
@@ -59,6 +64,7 @@ impl TurnRetrieval<'_> {
         } else if search_flags.web_fallback {
             info!(
                 conversation_id = conversation_id,
+                kb_searched = library.searched,
                 kb_has_results = library.has_results,
                 kb_sufficient = ?kb_sufficient,
                 reason = ?web_reason,

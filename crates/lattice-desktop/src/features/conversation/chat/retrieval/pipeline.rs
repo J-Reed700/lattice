@@ -47,7 +47,10 @@ impl TurnRetrieval<'_> {
 /// What the library search came to, as the external-lookup gate reads it.
 #[derive(Clone, Copy)]
 struct LibraryResult {
+    /// The turn went to the library, whether or not it could be searched.
     attempted: bool,
+    /// A search ran to its end there.
+    searched: bool,
     has_results: bool,
     low_confidence: bool,
 }
@@ -55,6 +58,7 @@ struct LibraryResult {
 impl LibraryResult {
     const NOT_SEARCHED: Self = Self {
         attempted: false,
+        searched: false,
         has_results: false,
         low_confidence: true,
     };

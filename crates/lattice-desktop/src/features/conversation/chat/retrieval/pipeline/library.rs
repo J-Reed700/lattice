@@ -92,6 +92,7 @@ impl TurnRetrieval<'_> {
         outcome.sub_timings.kb_total_ms = kb_total_ms;
         let library = LibraryResult {
             attempted: true,
+            searched: kb_outcome.searched,
             has_results: !outcome.search_response.results.is_empty(),
             low_confidence: kb_outcome.low_confidence,
         };
