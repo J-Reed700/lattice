@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, useNavigate, useSearchParams } from 'react-router';
+import { createMemoryRouter, MemoryRouter, RouterProvider, useNavigate, useSearchParams } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { JournalWorkspace } from '@/features/journal/components/JournalWorkspace';
@@ -139,6 +139,33 @@ describe('JournalWorkspace first-run creation', () => {
     await waitFor(() => expect(screen.getByTestId('journal-id')).toHaveTextContent('saved-journal'));
     expect(createJournal).not.toHaveBeenCalled();
     expect(screen.queryByText('Start a journal.')).not.toBeInTheDocument();
+  });
+
+  it('opens the existing journal when Journal is pressed while its redirect is still pending', async () => {
+    let resolveList: ((value: unknown) => void) | undefined;
+    listJournals.mockImplementationOnce(() => new Promise(resolve => { resolveList = resolve; }));
+    const saved = { ok: true, data: [{ id: 'saved-journal', name: 'Saved journal', isArchived: false }] };
+    listJournals.mockResolvedValue(saved);
+    const router = createMemoryRouter(
+      [{ path: '/journals', element: <><LocationProbe /><JournalWorkspace /></> }],
+      { initialEntries: ['/journals'] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(listJournals).toHaveBeenCalledTimes(1));
+
+    // Both navigations land before React renders either, so the screen goes
+    // from /journals to /journals and never sees the redirect between them.
+    await act(async () => {
+      resolveList?.(saved);
+      await vi.waitFor(() => expect(router.state.location.search).toBe('?journalSpaceId=saved-journal'));
+      await router.navigate('/journals');
+    });
+
+    await waitFor(() => expect(screen.getByTestId('journal-id')).toHaveTextContent('saved-journal'));
   });
 
   it('keeps the workspace empty after the last journal is deleted', async () => {

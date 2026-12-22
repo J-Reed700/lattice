@@ -88,11 +88,13 @@ export function useJournalSpaces(options: {
   activeNote: WorkspaceNote | null;
   updateNote: (updater: (note: WorkspaceNote) => WorkspaceNote) => void;
   searchParams: URLSearchParams;
+  /** Changes with every navigation, even one to the same address. */
+  navigationKey: string;
   navigate: AppNavigate;
   notify: JournalNotify;
 }) {
   const api = useApi();
-  const { requestedJournalSpaceId, journalSpace, activeNote, updateNote, searchParams, navigate, notify } = options;
+  const { requestedJournalSpaceId, journalSpace, activeNote, updateNote, searchParams, navigationKey, navigate, notify } = options;
   const queryClient = useQueryClient();
   const [topLevelError, setTopLevelError] = useState<string | null>(null);
   const [journalLoadAttempt, setJournalLoadAttempt] = useState(0);
@@ -161,8 +163,10 @@ export function useJournalSpaces(options: {
       }
 
       // Opening Journal again removes the selection from the URL without
-      // unmounting this workspace. Resolve it on every such navigation;
-      // createJournalOnce already shares any pending first-journal creation.
+      // unmounting this workspace. Resolve it on every such navigation, told
+      // apart by its key: one that replaces a redirect not yet on screen
+      // leaves the search params as they were. createJournalOnce already
+      // shares any pending first-journal creation.
       if (active.length === 0 && fetched.length === 0) {
         // Deleting the last journal should leave the workspace empty. A
         // navigation during first-run creation may still await that operation.
@@ -171,6 +175,7 @@ export function useJournalSpaces(options: {
         const created = await createJournalOnce();
         if (cancelled) return;
         if (!created.ok) {
+          initialJournalHandledRef.current = false;
           setTopLevelError(`Failed to create initial journal: ${created.error}`);
           return;
         }
@@ -205,7 +210,7 @@ export function useJournalSpaces(options: {
     return () => {
       cancelled = true;
     };
-  }, [queryClient, createJournalOnce, requestedJournalSpaceId, navigate, searchParams, journalLoadAttempt, api]);
+  }, [queryClient, createJournalOnce, requestedJournalSpaceId, navigate, searchParams, navigationKey, journalLoadAttempt, api]);
 
   const retryJournalLoad = useCallback(() => {
     initialJournalHandledRef.current = false;
