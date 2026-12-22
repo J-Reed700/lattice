@@ -9,6 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { remote } from 'webdriverio';
+import { waitForPage } from './ready.mjs';
 import { listProcesses, sameProcess, sampleProcessTree, scanNativeLeaks } from './resources.mjs';
 
 const output = path.resolve('e2e-results/desktop');
@@ -155,8 +156,7 @@ async function launch(env = {}) {
       await delay(1000);
     }
   }
-  await browser.setTimeout({ script: 30_000, implicit: 0 });
-  await browser.waitUntil(async () => browser.execute(() => Boolean(window.__TAURI__?.core)), { timeout: 30_000 });
+  await waitForPage(browser, 30_000);
   assert.equal(await invoke('plugin:app|identifier'), manifest.identifier);
   const titled = await browser.execute(async () => {
     try {
