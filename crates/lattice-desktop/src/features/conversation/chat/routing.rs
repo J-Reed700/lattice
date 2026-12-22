@@ -1,5 +1,10 @@
+mod triage;
+mod unified;
+
+use self::triage::{recent_document, Triage};
 use super::intent::{TriageDocumentAction, UnifiedTurnTriage};
 use super::retrieval::RecentDocumentMetadata;
+use super::router::RouterDecision;
 use super::*;
 use lattice_core::application::ports::turn_source::TurnSourcePolicy;
 use lattice_core::domain::conversation::DocumentReference;
@@ -276,6 +281,26 @@ pub(super) struct TurnTriageOutcome {
     pub(super) record: Option<TurnRouterDto>,
 }
 
+impl TurnTriageOutcome {
+    /// A turn settled before any model is asked: searched afresh, with nothing
+    /// inferred.
+    fn searching_afresh(requested: SearchFlags, router_may_search: bool) -> Self {
+        Self::unrecorded(
+            InferredIntent::as_requested(requested),
+            RouterDecisionOutcome::new_search(None, router_may_search),
+        )
+    }
+
+    /// An outcome with no router answer for the turn's record.
+    fn unrecorded(inferred: InferredIntent, decision: RouterDecisionOutcome) -> Self {
+        Self {
+            inferred,
+            decision,
+            record: None,
+        }
+    }
+}
+
 pub(super) struct TurnTriageInput<'a> {
     pub(super) chat_llm: &'a Arc<dyn lattice_core::application::ports::LLMPort>,
     pub(super) tool_preferences: Option<&'a ToolPreferences>,
@@ -299,349 +324,56 @@ pub(super) async fn triage_turn_with_scope(
     input: TurnTriageInput<'_>,
     metrics: &mut ConversationFlowTimingMetrics,
 ) -> Result<TurnTriageOutcome> {
-    let TurnTriageInput {
-        chat_llm,
-        tool_preferences,
-        requested_flags,
-        validated_message,
-        context,
-        document_context,
-        scope,
-        source,
-        tangent_focus,
-        router_settings,
-        recorder,
-        cancel,
-    } = input;
-    let router_may_search = source.is_none_or(|s| s.routes_to_library);
-    let infers_intent = source.is_none_or(|s| s.infers_intent);
+    let requested = input.requested_flags;
+    let router_may_search = input.source.is_none_or(|s| s.routes_to_library);
+    let infers_intent = input.source.is_none_or(|s| s.infers_intent);
 
-    if requested_flags.closed_book {
-        return Ok(TurnTriageOutcome {
-            inferred: InferredIntent::as_requested(requested_flags),
-            decision: RouterDecisionOutcome {
-                action: RouterAction::NewSearch,
-                recent_doc_meta: None,
-                clarify_message: None,
-                router_may_search,
-            },
-            record: None,
-        });
+    if requested.closed_book {
+        return Ok(TurnTriageOutcome::searching_afresh(
+            requested,
+            router_may_search,
+        ));
     }
 
-    let recent_doc = if scope.resolved {
-        scope.recent_document.clone()
-    } else if !document_context.is_empty() {
-        load_recent_document_metadata(container, document_context).await
-    } else {
-        None
+    let recent_doc = recent_document(container, input.scope, input.document_context).await;
+    let turn = Triage {
+        container,
+        input,
+        router_may_search,
+        recent_doc,
     };
 
-    if !infers_intent || !should_infer_turn_intent(tool_preferences, requested_flags) {
-        // A turn the user marked as a follow-up has answered the router's
-        // question, but only where the router would have been asked.
-        if requested_flags.force_followup_mode
-            && !requested_flags.force_kb_search
-            && may_reuse_recent_document(requested_flags, router_may_search)
-            && router_has_a_choice(router_settings, document_context, recent_doc.as_ref())
-        {
-            return Ok(TurnTriageOutcome {
-                inferred: InferredIntent::as_requested(requested_flags),
-                decision: RouterDecisionOutcome {
-                    action: RouterAction::UseLastDocument,
-                    recent_doc_meta: recent_doc,
-                    clarify_message: None,
-                    router_may_search,
-                },
-                record: None,
-            });
-        }
-        let router_start = Instant::now();
-        let (decision, record) = resolve_router_decision_with_recent(
-            container,
-            document_context,
-            recent_doc,
-            validated_message,
-            requested_flags,
-            source,
-            router_settings,
-            recorder,
-            cancel,
-        )
-        .await?;
-        metrics.router_ms = elapsed_ms(router_start);
-        return Ok(TurnTriageOutcome {
-            inferred: InferredIntent::as_requested(requested_flags),
-            decision,
-            record,
-        });
+    if !infers_intent || !should_infer_turn_intent(turn.input.tool_preferences, requested) {
+        return turn.already_decided(metrics).await;
     }
 
-    if is_trivial_conversational_message(validated_message) {
+    if is_trivial_conversational_message(turn.input.validated_message) {
         let flags = SearchFlags {
-            skip_auto_kb: !requested_flags.strict_sources,
-            ..requested_flags
+            skip_auto_kb: !requested.strict_sources,
+            ..requested
         };
-        let router_start = Instant::now();
-        let (decision, record) = resolve_router_decision_with_recent(
-            container,
-            document_context,
-            recent_doc,
-            validated_message,
-            flags,
-            source,
-            router_settings,
-            recorder,
-            cancel,
-        )
-        .await?;
-        metrics.router_ms = elapsed_ms(router_start);
-        return Ok(TurnTriageOutcome {
-            inferred: InferredIntent::as_requested(flags),
-            decision,
-            record,
-        });
+        return turn
+            .route(InferredIntent::as_requested(flags), metrics)
+            .await;
     }
 
-    if requested_flags.strict_sources && scope.is_known_empty_vault() {
-        return Ok(TurnTriageOutcome {
-            inferred: InferredIntent::as_requested(requested_flags),
-            decision: RouterDecisionOutcome {
-                action: RouterAction::NewSearch,
-                recent_doc_meta: None,
-                clarify_message: None,
-                router_may_search,
-            },
-            record: None,
-        });
+    if requested.strict_sources && turn.input.scope.is_known_empty_vault() {
+        return Ok(TurnTriageOutcome::searching_afresh(
+            requested,
+            router_may_search,
+        ));
     }
 
-    let can_route_recent_doc = router_may_search
-        && router_has_a_choice(router_settings, document_context, recent_doc.as_ref());
+    let can_route_recent_doc = router_may_search && turn.has_a_choice();
     let using_default_router_template =
-        router_settings.prompt_template == RouterSettingsDto::default().prompt_template;
+        turn.input.router_settings.prompt_template == RouterSettingsDto::default().prompt_template;
 
     if can_route_recent_doc && using_default_router_template {
-        let router_start = Instant::now();
-        let step = recorder.begin_guarded(TurnStepKind::Route, "Deciding how to answer", None);
-        let classifier_llm = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(super::cancellation::cancelled_error()),
-            loaded = (container.utility_llm_loader())() => match loaded {
-                Ok(Some(utility)) => utility,
-                Ok(None) => Arc::clone(chat_llm),
-                Err(e) => {
-                    if cancel.is_cancelled() {
-                        return Err(super::cancellation::cancelled_error());
-                    }
-                    warn!(
-                        error = %e,
-                        "Utility LLM load failed — skipping unified turn triage"
-                    );
-                    step.failed(Some(
-                        "Could not load the model that decides; searching afresh".to_string(),
-                    ));
-                    metrics.router_ms = elapsed_ms(router_start);
-                    return Ok(TurnTriageOutcome {
-                        inferred: InferredIntent::as_requested(requested_flags),
-                        decision: RouterDecisionOutcome {
-                            action: RouterAction::NewSearch,
-                            recent_doc_meta: recent_doc,
-                            clarify_message: None,
-                            router_may_search,
-                        },
-                        record: None,
-                    });
-                }
-            }
-        };
-        let recent_title = recent_doc
-            .as_ref()
-            .map(|meta| meta.title.as_str())
-            .unwrap_or_default();
-        let classifier = IntentClassifier::new(classifier_llm).with_cancellation(cancel.clone());
-        let triage_input = classifier.input_for_recent_document_with_tangent(
-            validated_message,
-            context,
-            recent_title,
-            tangent_focus,
-        );
-        let triage = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(super::cancellation::cancelled_error()),
-            triage = classifier.triage_with_recent_document(&triage_input, recent_title) => triage,
-        };
-        if cancel.is_cancelled() {
-            return Err(super::cancellation::cancelled_error());
-        }
-
-        if triage.used_fallback {
-            step.failed(Some(
-                "No decision from the model; searching afresh".to_string(),
-            ));
-            metrics.router_ms = elapsed_ms(router_start);
-            return Ok(TurnTriageOutcome {
-                inferred: InferredIntent::as_requested(requested_flags),
-                decision: RouterDecisionOutcome {
-                    action: RouterAction::NewSearch,
-                    recent_doc_meta: recent_doc,
-                    clarify_message: None,
-                    router_may_search,
-                },
-                record: None,
-            });
-        }
-
-        let mut merged_flags = apply_turn_triage(requested_flags, &triage);
-
-        info!(
-            needs_knowledge_base = triage.intent.needs_knowledge_base,
-            needs_web = triage.intent.needs_web,
-            is_followup = triage.intent.is_followup,
-            document_action = ?triage.document_action,
-            confidence = triage.intent.confidence,
-            skip_auto_kb = merged_flags.skip_auto_kb,
-            web_fallback = merged_flags.web_fallback,
-            "chat_with_conversation: unified turn triage"
-        );
-
-        if merged_flags.skip_auto_kb || merged_flags.web_planned() {
-            let outcome = if merged_flags.skip_auto_kb {
-                "Answering without searching your files"
-            } else {
-                router_action_label(&RouterAction::NewSearch)
-            };
-            step.done(Some(format!(
-                "{outcome} · {:.0}% confident",
-                triage.intent.confidence * 100.0
-            )));
-            metrics.router_ms = elapsed_ms(router_start);
-            return Ok(TurnTriageOutcome {
-                inferred: InferredIntent {
-                    flags: merged_flags,
-                    standalone_question: triage.intent.standalone_question,
-                },
-                decision: RouterDecisionOutcome {
-                    action: RouterAction::NewSearch,
-                    recent_doc_meta: if merged_flags.skip_auto_kb {
-                        None
-                    } else {
-                        recent_doc
-                    },
-                    clarify_message: None,
-                    router_may_search,
-                },
-                record: None,
-            });
-        }
-
-        let action = super::router::settle_unsure(
-            match triage.document_action {
-                TriageDocumentAction::UseLastDocument => RouterAction::UseLastDocument,
-                TriageDocumentAction::Clarify => RouterAction::Clarify,
-                TriageDocumentAction::NewSearch | TriageDocumentAction::None => {
-                    RouterAction::NewSearch
-                }
-            },
-            triage.intent.confidence,
-            router_settings.ambiguity_threshold,
-        );
-        if matches!(
-            action,
-            RouterAction::UseLastDocument | RouterAction::Clarify
-        ) && !requested_flags.user_requested_kb
-        {
-            merged_flags.force_kb_search = false;
-        }
-        let clarify_message = if action == RouterAction::Clarify {
-            Some(
-                triage
-                    .clarify_question
-                    .filter(|q| !q.trim().is_empty())
-                    .unwrap_or_else(|| {
-                        router_settings
-                            .clarify_prompt_template
-                            .replace("{recent_document_title}", recent_title)
-                    }),
-            )
-        } else {
-            None
-        };
-        let action_code = router_action_code(&action);
-        step.done(Some(format!(
-            "{} · {:.0}% confident",
-            router_action_label(&action),
-            triage.intent.confidence * 100.0
-        )));
-        metrics.router_ms = elapsed_ms(router_start);
-        return Ok(TurnTriageOutcome {
-            inferred: InferredIntent {
-                flags: merged_flags,
-                standalone_question: triage.intent.standalone_question,
-            },
-            decision: RouterDecisionOutcome {
-                action,
-                recent_doc_meta: recent_doc,
-                clarify_message,
-                router_may_search,
-            },
-            record: Some(TurnRouterDto {
-                action: action_code,
-                confidence: triage.intent.confidence,
-                rationale: triage.rationale,
-            }),
-        });
+        return turn.decide_in_one_call(metrics).await;
     }
 
-    let inferred = infer_turn_intent(
-        container,
-        chat_llm,
-        requested_flags,
-        validated_message,
-        context,
-        tangent_focus,
-        cancel.clone(),
-    )
-    .await;
-
-    if !can_route_recent_doc {
-        let recent_doc_meta = if inferred.flags.skip_auto_kb || inferred.flags.web_planned() {
-            None
-        } else {
-            recent_doc
-        };
-        return Ok(TurnTriageOutcome {
-            inferred,
-            decision: RouterDecisionOutcome {
-                action: RouterAction::NewSearch,
-                recent_doc_meta,
-                clarify_message: None,
-                router_may_search,
-            },
-            record: None,
-        });
-    }
-
-    let router_start = Instant::now();
-    let flags = inferred.flags;
-    let (decision, record) = resolve_router_decision_with_recent(
-        container,
-        document_context,
-        recent_doc,
-        validated_message,
-        flags,
-        source,
-        router_settings,
-        recorder,
-        cancel,
-    )
-    .await?;
-    metrics.router_ms = elapsed_ms(router_start);
-    Ok(TurnTriageOutcome {
-        inferred,
-        decision,
-        record,
-    })
+    turn.classify_then_route(can_route_recent_doc, metrics)
+        .await
 }
 
 /// Whether the turn may go back to its recent document at all. Not a
@@ -682,15 +414,8 @@ async fn resolve_router_decision_with_recent(
     // router's default "search the library" is not enough to start one.
     let router_may_search = source.is_none_or(|source| source.routes_to_library);
     if !may_reuse_recent_document(search_flags, router_may_search) {
-        return Ok((
-            RouterDecisionOutcome {
-                action: RouterAction::NewSearch,
-                recent_doc_meta: None,
-                clarify_message: None,
-                router_may_search,
-            },
-            None,
-        ));
+        let decision = RouterDecisionOutcome::new_search(None, router_may_search);
+        return Ok((decision, None));
     }
 
     if !router_has_a_choice(
@@ -698,15 +423,8 @@ async fn resolve_router_decision_with_recent(
         conversation_document_context,
         recent_doc_meta.as_ref(),
     ) {
-        return Ok((
-            RouterDecisionOutcome {
-                action: RouterAction::NewSearch,
-                recent_doc_meta,
-                clarify_message: None,
-                router_may_search,
-            },
-            None,
-        ));
+        let decision = RouterDecisionOutcome::new_search(recent_doc_meta, router_may_search);
+        return Ok((decision, None));
     }
 
     let router_input = RouterInput {
@@ -714,6 +432,33 @@ async fn resolve_router_decision_with_recent(
         has_recent_document: recent_doc_meta.is_some(),
         recent_document_title: recent_doc_meta.as_ref().map(|m| m.title.clone()),
     };
+    let decision = ask_router(container, router_input, router_settings, recorder, cancel).await?;
+    let record = TurnRouterDto {
+        action: router_action_code(&decision.action),
+        confidence: decision.confidence,
+        rationale: decision.rationale,
+    };
+
+    Ok((
+        RouterDecisionOutcome {
+            action: decision.action,
+            recent_doc_meta,
+            clarify_message: decision.clarify_question,
+            router_may_search,
+        },
+        Some(record),
+    ))
+}
+
+/// Asks the router model about the recent document, under a Route step that
+/// covers loading the model too.
+async fn ask_router(
+    container: &dyn ChatRuntime,
+    router_input: RouterInput,
+    router_settings: &RouterSettingsDto,
+    recorder: &TurnRecorder,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<RouterDecision> {
     let step = recorder.begin_guarded(TurnStepKind::Route, "Deciding how to answer", None);
     let router_llm = tokio::select! {
         biased;
@@ -730,26 +475,11 @@ async fn resolve_router_decision_with_recent(
     if cancel.is_cancelled() {
         return Err(super::cancellation::cancelled_error());
     }
-    let action = router_action_code(&decision.action);
-    step.done(Some(format!(
-        "{} · {:.0}% confident",
+    step.done(Some(confidence_line(
         router_action_label(&decision.action),
-        decision.confidence * 100.0
+        decision.confidence,
     )));
-
-    Ok((
-        RouterDecisionOutcome {
-            action: decision.action,
-            recent_doc_meta,
-            clarify_message: decision.clarify_question,
-            router_may_search,
-        },
-        Some(TurnRouterDto {
-            action,
-            confidence: decision.confidence,
-            rationale: decision.rationale,
-        }),
-    ))
+    Ok(decision)
 }
 
 /// The stable code the UI and tests match on.
@@ -769,4 +499,9 @@ pub(super) fn router_action_label(action: &RouterAction) -> &'static str {
         RouterAction::NewSearch => "Searching afresh",
         RouterAction::Clarify => "Asking what you mean",
     }
+}
+
+/// The Route step's closing line: what the turn does, and how sure the model was.
+fn confidence_line(what: &str, confidence: f32) -> String {
+    format!("{what} · {:.0}% confident", confidence * 100.0)
 }

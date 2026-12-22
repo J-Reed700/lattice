@@ -152,6 +152,21 @@ pub(super) struct RouterDecisionOutcome {
     pub(super) router_may_search: bool,
 }
 
+impl RouterDecisionOutcome {
+    /// A fresh search, with no question to ask first.
+    pub(super) fn new_search(
+        recent_doc_meta: Option<RecentDocumentMetadata>,
+        router_may_search: bool,
+    ) -> Self {
+        Self {
+            action: RouterAction::NewSearch,
+            recent_doc_meta,
+            clarify_message: None,
+            router_may_search,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct RetrievalPipelineOutcome {
     pub(super) short_circuit_response: Option<String>,
