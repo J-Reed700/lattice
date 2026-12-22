@@ -1,0 +1,37 @@
+name: Rust cache
+description: Swatinem/rust-cache, with the workspace's build profiles in its key.
+
+inputs:
+  key:
+    description: Separates this job's cache from the others.
+    required: true
+  save-if:
+    description: Whether this run may save a cache.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # rust-cache hashes the member crates' manifests, Cargo.lock and every
+    # .cargo/config.toml, but not the root Cargo.toml, which holds the profiles.
+    # When a profile changed, every dependency was rebuilt in every run, and the
+    # stale cache still counted as current, so it was never replaced.
+    #
+    # Copying the profiles to a .cargo/config.toml puts them in the key's last
+    # hash. A changed profile then saves a new cache, and until it does the
+    # newest old one is still restored. In `key:` they would lose that fallback,
+    # and cache cleanup would never delete the old caches. Cargo itself reads
+    # .cargo only in the working directory and its parents, so not this copy.
+    - name: Put the build profiles in the cache key
+      shell: bash
+      run: |
+        dir=.rust-cache-key/.cargo
+        mkdir -p "$dir"
+        awk '/^\[/ { on = /^\[profile[.]/ } on && NF && !/^#/' Cargo.toml > "$dir/config.toml"
+        test -s "$dir/config.toml" || { echo "::error::no [profile.*] tables found in Cargo.toml"; exit 1; }
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.key }}
+        save-if: ${{ inputs.save-if }}
+        cache-on-failure: true

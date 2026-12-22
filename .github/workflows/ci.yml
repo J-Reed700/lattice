@@ -122,11 +122,10 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           key: rust-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
 
       - name: Create build placeholders for source checks
         shell: bash
@@ -175,11 +174,10 @@ jobs:
           toolchain: 1.100.0
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           key: process-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
 
       - name: Clippy
         run: cargo clippy --keep-going --locked -p lattice-core --all-targets -- -D warnings
@@ -249,11 +247,10 @@ jobs:
 
       # Only main saves: each pull request's own cache pushed the repository
       # past GitHub's 10 GB, which evicted main's, so every job started cold.
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           key: rust-check
           save-if: ${{ github.ref == 'refs/heads/main' && runner.os != 'macOS' }}
-          cache-on-failure: true
 
       # Debug builds accept empty sidecars; the sidecar-binaries job checks
       # the real ones.
@@ -506,12 +503,10 @@ jobs:
       # Elsewhere the release build's time is the workspace crates, which the
       # cache never holds, so their caches only crowded out rust-check's.
       - if: matrix.intel
-        uses: Swatinem/rust-cache@v2
+        uses: ./.github/actions/rust-cache
         with:
-          workspaces: ". -> target"
           key: desktop-compatibility-${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
       # Not on Intel: its restored cache holds the shipped profile, and another profile changes every fingerprint.
       - name: Faster release build for pull requests
         if: github.event_name == 'pull_request' && !matrix.intel

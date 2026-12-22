@@ -11,8 +11,8 @@ use super::spoke_client_wire::{
     auth_header_name, build_auth_header, parse_manifest_doc, parse_proposal_outcome,
     parse_remote_memory_sync_entry, parse_scope_summary, read_bounded_bytes, read_bounded_text,
 };
+use super::upload_progress::{tracked_chunks, UploadProgress};
 use crate::features::hub::repository::pull_sync_store::{RemoteManifestDoc, RemoteMemorySyncEntry};
-use futures::stream::try_unfold;
 use lattice_hub::domain::{
     ContentDigest, FactScope, ImportMeta, ImportReceipt, ProposeRequest, ReviseRequest,
     RevisionAction,
@@ -23,9 +23,8 @@ use reqwest::{redirect, Client, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
@@ -352,38 +351,9 @@ impl SpokeHttpClient {
             .metadata()
             .await
             .map_err(|err| SpokeError::Io(format!("failed to stat {}: {err}", path.display())))?;
-        let started = Instant::now();
-        let last_progress_ms = Arc::new(AtomicU64::new(0));
-        let stream_progress = Arc::clone(&last_progress_ms);
-        let stream = try_unfold(
-            (file, stream_progress),
-            move |(mut file, progress)| async move {
-                let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
-                let read_len = file.read(&mut buf).await?;
-                let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                progress.store(now_ms, Ordering::Release);
-                if read_len == 0 {
-                    Ok::<Option<(Vec<u8>, (tokio::fs::File, Arc<AtomicU64>))>, std::io::Error>(None)
-                } else {
-                    buf.truncate(read_len);
-                    Ok(Some((buf, (file, progress))))
-                }
-            },
-        );
-        let body = reqwest::Body::wrap_stream(stream);
+        let progress = UploadProgress::start();
+        let body = reqwest::Body::wrap_stream(tracked_chunks(file, Arc::clone(&progress)));
         let idle_timeout = self.upload_idle_timeout;
-        let watchdog_progress = Arc::clone(&last_progress_ms);
-        let watchdog = async move {
-            loop {
-                let last_ms = watchdog_progress.load(Ordering::Acquire);
-                let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                let elapsed = Duration::from_millis(now_ms.saturating_sub(last_ms));
-                if elapsed >= idle_timeout {
-                    return;
-                }
-                tokio::time::sleep(idle_timeout.saturating_sub(elapsed)).await;
-            }
-        };
 
         let send_fut = self
             .upload_http
@@ -398,7 +368,7 @@ impl SpokeHttpClient {
             result = send_fut => {
                 result.map_err(|err| SpokeError::Transport(err.without_url().to_string()))?
             }
-            () = watchdog => {
+            () = progress.stalled(idle_timeout) => {
                 return Err(SpokeError::Transport(format!(
                     "blob upload stalled (no progress for {}ms)",
                     idle_timeout.as_millis()

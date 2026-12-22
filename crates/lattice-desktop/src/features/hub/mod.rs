@@ -25,6 +25,7 @@ pub mod spoke_client;
 mod spoke_client_wire;
 pub mod spoke_trigger;
 pub mod uplink;
+mod upload_progress;
 
 #[cfg(test)]
 mod proposal_tests;
