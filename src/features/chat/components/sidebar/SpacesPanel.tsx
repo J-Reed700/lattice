@@ -26,6 +26,7 @@ import {
 } from '@/components/ui';
 import { SPACES_MODAL_LAYER_CLASSES } from '@/features/chat/components/sidebar/sidebarUtils';
 import type { useNewSpaceForm } from '@/features/chat/components/sidebar/useNewSpaceForm';
+import { SpaceSensitivityControl } from '@/features/hub';
 import { SpaceGlyph } from '@/features/spaces/components/SpaceGlyph';
 import type { useSpaceEditor } from '@/features/spaces/hooks/useSpaceEditor';
 import { GENERAL_SPACE_ID, normalizeHexColor, openSpacesInOrder } from '@/features/spaces/model/spaces';
@@ -471,6 +472,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                           Deep research is on for this space. Responses will be slower.
                         </div>
                       )}
+                      {selectedSpace && <SpaceSensitivityControl spaceId={selectedSpace.id} />}
                     </div>
                   </details>
 

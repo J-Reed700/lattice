@@ -1,0 +1,455 @@
+//! In-app Memory Hub host configuration, Spoke uplink settings, connection
+//! probing, and durable Pull-Sync / Safe Disconnect commands (`plugin:hub`).
+
+use crate::features::hub::commands::map_hub_err;
+use crate::features::hub::dto::{
+    HubConnectionTestResultDto, HubHostStatusDto, HubPullSyncStatusDto,
+    HubSaveHostConfigRequestDto, HubSaveSpokeConfigRequestDto, HubSpokeStatusDto,
+};
+use crate::features::hub::pull_sync::{PullSyncJobPayload, HUB_PULL_SYNC_JOB_KIND};
+use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
+use crate::features::hub::repository::pull_sync_store;
+use crate::features::hub::repository::spoke_store::{
+    self, MemoryForwarding, SpokeRole, SpokeSettings,
+};
+use crate::features::hub::runtime_host::{HubHostController, HubHostRuntimeState};
+use crate::features::hub::spoke_client::{SpokeError, SpokeHttpClient};
+use crate::features::hub::uplink::{EnvOrFileTokenProvider, HubUplinkService, SpokeTokenProvider};
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::Database;
+use lattice_core::shared::runtime::jobs::{JobRuntime, NewJob};
+use lattice_hub::domain::Sensitivity;
+use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::str::FromStr;
+use std::sync::Arc;
+use url::Url;
+
+const SPOKE_TOKEN_FILE_NAME: &str = ".lattice-hub-spoke.token";
+
+/// Whether `target` is the Hub that the saved connection points at. A token is
+/// issued by one Hub, so a saved one is never sent to another address, and
+/// neither is the opt-in to plain `http://`.
+fn is_saved_hub(saved: Option<&str>, target: &Url) -> bool {
+    saved
+        .and_then(|raw| Url::parse(raw.trim()).ok())
+        .is_some_and(|saved| saved.origin() == target.origin())
+}
+
+fn has_saved_token(settings: &SpokeSettings) -> bool {
+    settings
+        .credential_ref
+        .as_deref()
+        .is_some_and(|reference| !reference.trim().is_empty())
+}
+
+fn token_belongs_to_another_hub() -> AppError {
+    AppError::InvalidInput(
+        "Enter a token for this Hub. The saved one belongs to a different address.".into(),
+    )
+}
+
+pub fn compose_host_status(
+    runtime: HubHostRuntimeState,
+    settings: HubHostSettingsRow,
+) -> HubHostStatusDto {
+    let (state, bound_addr, started_at, error) = match runtime {
+        HubHostRuntimeState::Stopped => ("stopped".to_owned(), None, None, None),
+        HubHostRuntimeState::Running {
+            bound_addr,
+            started_at,
+        } => (
+            "running".to_owned(),
+            Some(bound_addr),
+            Some(started_at),
+            None,
+        ),
+        HubHostRuntimeState::Failed { message } => ("failed".to_owned(), None, None, Some(message)),
+    };
+    HubHostStatusDto {
+        state,
+        bound_addr,
+        started_at,
+        error,
+        enabled: settings.enabled,
+        auto_start: settings.auto_start,
+        configured_bind_addr: settings.bind_addr,
+        allow_hosts: settings.allow_hosts,
+        allow_origins: settings.allow_origins,
+        default_vault_sensitivity: settings.default_vault_sensitivity.as_str().to_owned(),
+    }
+}
+
+pub async fn hub_get_host_status_impl(
+    db: &Database,
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let settings = control_store::load_host_settings(db)
+        .await
+        .map_err(map_hub_err)?;
+    let runtime = controller.status().await;
+    Ok(compose_host_status(runtime, settings))
+}
+
+/// Result of saving the in-app host's settings.
+#[derive(Debug)]
+pub struct SavedHostConfig {
+    pub status: HubHostStatusDto,
+    /// The server is running with settings that this save replaced. A removed
+    /// allowlist entry keeps working until it restarts.
+    pub needs_restart: bool,
+}
+
+pub async fn hub_save_host_config_impl(
+    db: &Database,
+    controller: &HubHostController,
+    request: HubSaveHostConfigRequestDto,
+) -> Result<SavedHostConfig> {
+    let bind_addr = request.bind_addr.trim().to_owned();
+    if bind_addr.parse::<SocketAddr>().is_err() {
+        return Err(AppError::InvalidInput(format!(
+            "Invalid bind address '{bind_addr}' (expected host:port, e.g. 127.0.0.1:7420)"
+        )));
+    }
+    let default_vault_sensitivity = Sensitivity::from_str(&request.default_vault_sensitivity)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid sensitivity: {e}")))?;
+    let allow_hosts: Vec<String> = request
+        .allow_hosts
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let allow_origins: Vec<String> = request
+        .allow_origins
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Validate host/origin allowlists eagerly via `OriginHostPolicy` so invalid
+    // entries are rejected on save rather than failing later on host startup.
+    let mut probe_policy = lattice_mcp::OriginHostPolicy::loopback();
+    for host in &allow_hosts {
+        probe_policy = probe_policy.with_host(host).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed host '{host}': {err}"))
+        })?;
+    }
+    for origin in &allow_origins {
+        probe_policy = probe_policy.with_origin(origin).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed origin '{origin}': {err}"))
+        })?;
+    }
+    let _ = probe_policy;
+
+    let previous = control_store::load_host_settings(db)
+        .await
+        .map_err(map_hub_err)?;
+    let row = HubHostSettingsRow {
+        enabled: request.enabled,
+        auto_start: request.auto_start,
+        bind_addr,
+        allow_hosts,
+        allow_origins,
+        default_vault_sensitivity,
+        updated_at: String::new(),
+    };
+    control_store::save_host_settings(db, &row)
+        .await
+        .map_err(map_hub_err)?;
+
+    let saved = control_store::load_host_settings(db)
+        .await
+        .map_err(map_hub_err)?;
+    let runtime = controller.status().await;
+    let needs_restart = matches!(runtime, HubHostRuntimeState::Running { .. })
+        && (previous.bind_addr != saved.bind_addr
+            || previous.allow_hosts != saved.allow_hosts
+            || previous.allow_origins != saved.allow_origins
+            || previous.default_vault_sensitivity != saved.default_vault_sensitivity);
+    Ok(SavedHostConfig {
+        status: compose_host_status(runtime, saved),
+        needs_restart,
+    })
+}
+
+pub async fn hub_stop_host_impl(
+    db: &Database,
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let runtime = controller.stop().await;
+    let mut settings = control_store::load_host_settings(db)
+        .await
+        .map_err(map_hub_err)?;
+    if settings.enabled {
+        settings.enabled = false;
+        control_store::save_host_settings(db, &settings)
+            .await
+            .map_err(map_hub_err)?;
+    }
+    Ok(compose_host_status(runtime, settings))
+}
+
+pub async fn hub_get_spoke_status_impl(db: &Database) -> Result<HubSpokeStatusDto> {
+    let settings = spoke_store::load_spoke_settings(db).await?;
+    let pull_sync = pull_sync_store::load_sync_state(db)
+        .await
+        .map_err(map_hub_err)?;
+
+    let has_env = std::env::var("LATTICE_HUB_TOKEN")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
+    let has_file = settings
+        .credential_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|p| Path::new(p).is_file());
+
+    Ok(HubSpokeStatusDto {
+        role: settings.role.as_str().to_owned(),
+        hub_url: settings.hub_url,
+        has_credential: has_env || has_file,
+        memory_forwarding: settings.memory_forwarding.as_str().to_owned(),
+        pull_sync: HubPullSyncStatusDto {
+            state: pull_sync.state.as_str().to_owned(),
+            hub_url: pull_sync.hub_url,
+            docs_complete: pull_sync.docs_complete,
+            memories_complete: pull_sync.memories_complete,
+            disconnect_on_complete: pull_sync.disconnect_on_complete,
+            docs_synced: pull_sync.docs_synced,
+            docs_deduped: pull_sync.docs_deduped,
+            memories_synced: pull_sync.memories_synced,
+            memories_deduped: pull_sync.memories_deduped,
+            last_error: pull_sync.last_error,
+            completed_at: pull_sync.completed_at,
+        },
+    })
+}
+
+pub async fn hub_save_spoke_config_impl(
+    db: &Database,
+    data_dir: &Path,
+    request: HubSaveSpokeConfigRequestDto,
+) -> Result<HubSpokeStatusDto> {
+    let role = match request.role.trim() {
+        "hub" => SpokeRole::Hub,
+        "spoke" => SpokeRole::Spoke,
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid role '{other}' (expected 'hub' or 'spoke')"
+            )));
+        }
+    };
+    let memory_forwarding = match request.memory_forwarding.trim() {
+        "off" => MemoryForwarding::Off,
+        "propose_to_hub" => MemoryForwarding::ProposeToHub,
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid memory forwarding mode '{other}' (expected 'off' or 'propose_to_hub')"
+            )));
+        }
+    };
+    let existing = spoke_store::load_spoke_settings(db).await?;
+    let new_token = request
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (hub_url, allow_insecure_http) = match request
+        .hub_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            let parsed = Url::parse(raw)
+                .map_err(|e| AppError::InvalidInput(format!("Invalid hub URL '{raw}': {e}")))?;
+            let same_hub = is_saved_hub(existing.hub_url.as_deref(), &parsed);
+            let allow_insecure_http = same_hub && existing.allow_insecure_http;
+            SpokeHttpClient::validate_hub_url(&parsed, allow_insecure_http)
+                .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+            if !same_hub && new_token.is_none() && has_saved_token(&existing) {
+                return Err(token_belongs_to_another_hub());
+            }
+            (
+                Some(raw.trim_end_matches('/').to_owned()),
+                allow_insecure_http,
+            )
+        }
+        None => (None, false),
+    };
+
+    let credential_ref = if let Some(raw_token) = new_token {
+        let token_path = data_dir.join(SPOKE_TOKEN_FILE_NAME);
+        write_owner_only_token_file(&token_path, raw_token)?;
+        Some(token_path.display().to_string())
+    } else {
+        existing.credential_ref
+    };
+
+    spoke_store::save_spoke_settings(
+        db,
+        &SpokeSettings {
+            role,
+            hub_url,
+            credential_ref,
+            memory_forwarding,
+            allow_insecure_http,
+        },
+    )
+    .await?;
+
+    hub_get_spoke_status_impl(db).await
+}
+
+pub async fn hub_test_hub_connection_impl(
+    db: &Database,
+    hub_url: Option<String>,
+    token: Option<String>,
+) -> Result<HubConnectionTestResultDto> {
+    let settings = spoke_store::load_spoke_settings(db).await?;
+    let target_url_raw = hub_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| settings.hub_url.clone())
+        .ok_or_else(|| AppError::InvalidInput("Enter a Hub URL first".into()))?;
+    let parsed_url = Url::parse(&target_url_raw)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid Hub URL: {e}")))?;
+    let same_hub = is_saved_hub(settings.hub_url.as_deref(), &parsed_url);
+
+    let bearer = if let Some(t) = token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        zeroize::Zeroizing::new(t.to_owned())
+    } else if !same_hub && has_saved_token(&settings) {
+        return Err(token_belongs_to_another_hub());
+    } else {
+        EnvOrFileTokenProvider
+            .resolve(settings.credential_ref.as_deref())
+            .await?
+    };
+
+    let client = SpokeHttpClient::new_with_options(
+        parsed_url,
+        bearer,
+        same_hub && settings.allow_insecure_http,
+    )
+    .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    match client.probe_connection().await {
+        Ok(tools) => Ok(HubConnectionTestResultDto {
+            reachable: true,
+            authenticated: true,
+            tools,
+            message: "Connected and authenticated to Memory Hub".to_owned(),
+        }),
+        Err(err) => Ok(HubConnectionTestResultDto {
+            // Any answer at all, even a refusal, means the address is right.
+            reachable: !matches!(err, SpokeError::Transport(_)),
+            authenticated: false,
+            tools: Vec::new(),
+            message: err.to_string(),
+        }),
+    }
+}
+
+pub async fn hub_uplink_document_impl(
+    db: &Database,
+    jobs: Arc<JobRuntime>,
+    document_id: String,
+    target_vault: Option<String>,
+) -> Result<String> {
+    let trimmed = document_id.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Document ID is required".into()));
+    }
+    let service = HubUplinkService::new(db.clone(), jobs);
+    service
+        .enqueue_document(trimmed, target_vault.as_deref())
+        .await
+}
+
+pub async fn hub_start_pull_sync_impl(
+    db: &Database,
+    jobs: Arc<JobRuntime>,
+    disconnect: bool,
+) -> Result<String> {
+    let settings = spoke_store::load_spoke_settings(db).await?;
+    let hub_url = settings
+        .hub_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::InvalidInput("Configure a remote Hub URL before syncing".into())
+        })?;
+    let payload = PullSyncJobPayload {
+        hub_url: Some(hub_url.to_owned()),
+        disconnect,
+    };
+    let requested = serde_json::to_value(&payload)
+        .map_err(|e| AppError::InternalError(format!("Failed to encode pull sync payload: {e}")))?;
+    let payload_hash = hex::encode(Sha256::digest(requested.to_string().as_bytes()));
+    let operation_id = format!(
+        "{HUB_PULL_SYNC_JOB_KIND}:{}:{}",
+        if disconnect { "disconnect" } else { "sync" },
+        chrono::Utc::now().timestamp_millis()
+    );
+    let record = jobs
+        .submit(&NewJob {
+            kind: HUB_PULL_SYNC_JOB_KIND.to_owned(),
+            subject_id: Some("hub_pull_sync".to_owned()),
+            operation_id,
+            payload_hash,
+            requested,
+            progress_total: 1,
+            message: if disconnect {
+                "Pulling all data from Hub before disconnecting".to_owned()
+            } else {
+                "Syncing documents and memories from Hub".to_owned()
+            },
+        })
+        .await?;
+    Ok(record.id)
+}
+
+fn write_owner_only_token_file(path: &Path, token: &str) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                AppError::InternalError(format!("Failed to create token directory: {e}"))
+            })?;
+        }
+    }
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| AppError::InternalError(format!("Failed to open token file: {e}")))?
+    };
+    #[cfg(not(unix))]
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| AppError::InternalError(format!("Failed to open token file: {e}")))?;
+
+    writeln!(file, "{token}")
+        .and_then(|()| file.flush())
+        .map_err(|e| AppError::InternalError(format!("Failed to write token file: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
+            AppError::InternalError(format!("Failed to set 0600 permissions on token file: {e}"))
+        })?;
+    }
+    Ok(())
+}

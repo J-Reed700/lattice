@@ -18,6 +18,7 @@ import { hubVaultClient } from '@/features/hub/api/client';
 import { huggingfaceApi } from '@/features/huggingface/api/client';
 import { journalApi } from '@/features/journal/api/client';
 import { learningApi } from '@/features/learning/api/client';
+import { memoryVaultClient } from '@/features/memory/api/client';
 import { mentionApi } from '@/features/mention/api/client';
 import { modelApi } from '@/features/model/api/client';
 import { qaApi } from '@/features/qa/api/client';
@@ -55,6 +56,7 @@ export const vaultClients = {
   ...updatesApi,
   ...huggingfaceApi,
   ...hubVaultClient,
+  ...memoryVaultClient,
   ...batchApi,
   ...mentionApi,
   ...corpusVaultClient,

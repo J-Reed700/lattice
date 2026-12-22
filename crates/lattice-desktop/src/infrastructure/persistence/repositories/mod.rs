@@ -5,6 +5,7 @@
 
 pub mod document_scope;
 pub mod file_library;
+pub mod memory_ledger;
 pub mod mentions;
 pub use lattice_store::workspace_notes;
 

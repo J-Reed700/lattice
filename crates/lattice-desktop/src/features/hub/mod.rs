@@ -18,6 +18,7 @@ pub mod provenance_lookup;
 pub mod pull_sync;
 pub mod repository;
 pub mod review_queue;
+pub mod runtime_host;
 pub mod scope;
 pub mod search_adapter;
 pub mod source_reader;
@@ -27,6 +28,8 @@ pub mod spoke_trigger;
 pub mod uplink;
 mod upload_progress;
 
+#[cfg(test)]
+mod control_plane_tests;
 #[cfg(test)]
 mod proposal_tests;
 #[cfg(test)]

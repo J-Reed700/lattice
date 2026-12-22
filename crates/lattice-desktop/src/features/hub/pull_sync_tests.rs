@@ -206,14 +206,21 @@ async fn insert_memory(
     .unwrap();
 }
 
-async fn register_client(database: &Database, name: &str, grant: &Grant) -> (ClientId, String) {
+pub(super) async fn register_client(
+    database: &Database,
+    name: &str,
+    grant: &Grant,
+) -> (ClientId, String) {
     let created = grant_store::create_client(database, name, grant)
         .await
         .unwrap();
     (created.id, created.token)
 }
 
-fn build_pull_hub(database: Database, instance_id: InstanceId) -> (Hub, BatchedAuditLog) {
+pub(super) fn build_pull_hub(
+    database: Database,
+    instance_id: InstanceId,
+) -> (Hub, BatchedAuditLog) {
     let audit = BatchedAuditLog::start(database.clone());
     let manifest: Arc<dyn DocumentManifest> = Arc::new(SqlDocumentManifest::new(
         database.clone(),

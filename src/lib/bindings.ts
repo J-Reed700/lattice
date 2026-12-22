@@ -927,6 +927,14 @@ async hubListProposals(state: string | null, limit: number | null, cursor: strin
     else return { status: "error", error: e  as any };
 }
 },
+async hubPendingProposalCount() : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_pending_proposal_count") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async hubAcceptProposal(proposalId: string) : Promise<Result<HubProposalDecisionDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_accept_proposal", { proposalId }) };
@@ -938,6 +946,270 @@ async hubAcceptProposal(proposalId: string) : Promise<Result<HubProposalDecision
 async hubRejectProposal(proposalId: string) : Promise<Result<HubProposalDecisionDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_reject_proposal", { proposalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubAcceptOwnerProposals() : Promise<Result<HubBulkAcceptProposalsDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_accept_owner_proposals") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubListClients() : Promise<Result<HubClientDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_clients") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubCreateClient(request: HubCreateClientRequestDto) : Promise<Result<HubClientTokenResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_create_client", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubUpdateClientGrant(clientId: string, grant: HubGrantDto) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_update_client_grant", { clientId, grant }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubRotateClientToken(clientId: string) : Promise<Result<HubClientTokenResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_rotate_client_token", { clientId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubRevokeClient(clientId: string) : Promise<Result<boolean, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_revoke_client", { clientId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubPreviewClientAccess(grant: HubGrantDto) : Promise<Result<HubAccessMatrixPreviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_preview_client_access", { grant }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubPreviewMemoryAccess(memoryId: string) : Promise<Result<HubClientMemoryVisibilityDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_preview_memory_access", { memoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubListVaults() : Promise<Result<HubVaultsOverviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_vaults") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubPreviewSensitivityChange(spaceId: string, nextSensitivity: string) : Promise<Result<HubSensitivityImpactDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_preview_sensitivity_change", { spaceId, nextSensitivity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSetSpaceSensitivity(spaceId: string, sensitivity: string) : Promise<Result<HubSensitivityImpactDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_set_space_sensitivity", { spaceId, sensitivity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSetDefaultVaultSensitivity(sensitivity: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_set_default_vault_sensitivity", { sensitivity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSetUplinkSpace(spaceId: string, enabled: boolean) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_set_uplink_space", { spaceId, enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubGetHostStatus() : Promise<Result<HubHostStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_get_host_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSaveHostConfig(request: HubSaveHostConfigRequestDto) : Promise<Result<HubHostStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_save_host_config", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubStartHost() : Promise<Result<HubHostStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_start_host") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubStopHost() : Promise<Result<HubHostStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_stop_host") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubGetSpokeStatus() : Promise<Result<HubSpokeStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_get_spoke_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSaveSpokeConfig(request: HubSaveSpokeConfigRequestDto) : Promise<Result<HubSpokeStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_save_spoke_config", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubTestHubConnection(hubUrl: string | null, token: string | null) : Promise<Result<HubConnectionTestResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_test_hub_connection", { hubUrl, token }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubUplinkDocument(documentId: string, targetVault: string | null) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_uplink_document", { documentId, targetVault }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubStartPullSync(disconnect: boolean) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_start_pull_sync", { disconnect }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubListAuditEntries(query: HubAuditQueryDto | null) : Promise<Result<HubAuditPageDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_list_audit_entries", { query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubExportAuditJsonl(query: HubAuditQueryDto | null, outputPath: string) : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_export_audit_jsonl", { query, outputPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubGetDocumentProvenance(documentId: string) : Promise<Result<HubDocumentProvenanceDto | null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_get_document_provenance", { documentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubGetStagingStatus() : Promise<Result<HubStagingStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_get_staging_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hubSweepStagedBlobs() : Promise<Result<number, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:hub|hub_sweep_staged_blobs") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryListCatalog(request: MemoryCatalogRequestDto | null) : Promise<Result<MemoryCatalogPageDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_list_catalog", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryGetSummaryCounts() : Promise<Result<MemorySummaryCountsDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_get_summary_counts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryGetDetail(memoryId: string) : Promise<Result<MemoryDetailDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_get_detail", { memoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryCreate(request: MemoryCreateRequestDto) : Promise<Result<MemoryMutationResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_create", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryApplyCommand(request: MemoryCommandRequestDto) : Promise<Result<MemoryMutationResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_apply_command", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async memoryBulkCommand(request: MemoryBulkCommandRequestDto) : Promise<Result<MemoryBulkCommandResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:memory|memory_bulk_command", { request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -9191,22 +9463,75 @@ export type HiddenCountDto = {
  * `whitespaceOnly`, `viewed`, `noDiscussions` or `noUnresolved`.
  */
 reason: string; count: number }
+export type HubAccessMatrixPreviewDto = { vaults: HubVaultAccessVerdictDto[]; unfiledCanRead: boolean; unfiledBlockReason: string | null; defaultVaultSensitivity: string }
+export type HubAuditEntryDto = { id: number; at: string; clientId: string; clientName: string | null; operation: string; outcome: string; resultCount: number; latencyMs: number }
+export type HubAuditPageDto = { entries: HubAuditEntryDto[]; nextCursor: string | null }
+export type HubAuditQueryDto = { clientId: string | null; operation: string | null;
+/**
+ * `"all"`, `"ok"`, `"denied"`, or `"error"`.
+ */
+outcomeClass: string | null; cursor: string | null; pageSize: number | null }
+/**
+ * Outcome returned by `hub_accept_owner_proposals`.
+ */
+export type HubBulkAcceptProposalsDto = { acceptedCount: number; skippedCount: number }
+/**
+ * Non-secret client summary returned by `hub_list_clients`.
+ */
+export type HubClientDto = { id: string; name: string; createdAt: string; revokedAt: string | null; lastSeenAt: string | null; grant: HubGrantDto }
+/**
+ * Per-client visibility of one memory item (`Policy::evaluate_memory_visibility`).
+ */
+export type HubClientMemoryVisibilityDto = { clientId: string; clientName: string; canRead: boolean; blockReason: string | null }
+export type HubClientRefDto = { id: string; name: string }
+/**
+ * One-time client creation / token rotation response. Plaintext `token` is
+ * never stored and cannot be retrieved again after this call.
+ */
+export type HubClientTokenResultDto = { clientId: string; name: string; token: string; mcpEndpoint: string }
+export type HubConnectionTestResultDto = { reachable: boolean; authenticated: boolean; tools: string[]; message: string }
+/**
+ * Request to register a new MCP / Spoke client.
+ */
+export type HubCreateClientRequestDto = { name: string;
+/**
+ * Optional preset (`"owner"`, `"builder"`, `"spoke"`). Ignored when `grant` is provided.
+ */
+preset: string | null; grant: HubGrantDto | null }
+export type HubDocumentProvenanceDto = { documentId: string; instanceId: string; clientId: string | null; clientName: string | null; trust: string; observedAt: string }
+/**
+ * Serializable representation of a [`lattice_hub::domain::Grant`].
+ */
+export type HubGrantDto = {
+/**
+ * `"all"` or `"only"`
+ */
+readVaultsMode: string; readVaultIds: string[];
+/**
+ * `null` (write-only), `"public"`, `"personal"`, or `"sensitive"`.
+ * `"restricted"` is ungrantable by design.
+ */
+readCeiling: string | null; includePersonalMemory: boolean;
+/**
+ * `"all"` or `"only"`
+ */
+writeVaultsMode: string; writeVaultIds: string[];
+/**
+ * Subset of `["search", "read", "recall", "propose", "revise", "import"]`.
+ */
+capabilities: string[]; autoAcceptPoolMemory: boolean }
+/**
+ * Persisted + live status of the optional in-app Memory Hub HTTP host.
+ */
+export type HubHostStatusDto = {
+/**
+ * `"stopped"`, `"running"`, or `"failed"`.
+ */
+state: string; boundAddr: string | null; startedAt: string | null; error: string | null; enabled: boolean; autoStart: boolean; configuredBindAddr: string; allowHosts: string[]; allowOrigins: string[]; defaultVaultSensitivity: string }
 /**
  * Outcome returned by `hub_accept_proposal` and `hub_reject_proposal`.
  */
-export type HubProposalDecisionDto = { proposalId: string;
-/**
- * Final state: `"accepted"` or `"rejected"`.
- */
-state: string;
-/**
- * `true` when the proposal had already been decided before this call.
- */
-alreadyDecided: boolean;
-/**
- * Created or updated memory item ID when accepted.
- */
-memoryId: string | null }
+export type HubProposalDecisionDto = { proposalId: string; state: string; alreadyDecided: boolean; memoryId: string | null }
 /**
  * A memory proposal queued for owner review (returned by `hub_list_proposals`).
  */
@@ -9218,43 +9543,11 @@ proposalKind: string;
 /**
  * For `"revise"`: `"correct"`, `"forget"`, or `"verify"`.
  */
-reviseAction: string | null;
-/**
- * For `"revise"`: target memory item ID.
- */
-targetMemoryId: string | null;
-/**
- * Current statement (`conversation_memory_items.label`) of the target memory item for `"revise"`, when it exists.
- */
-targetMemoryStatement: string | null;
-/**
- * Statement text for `"remember"` or `"correct"`.
- */
-statement: string | null;
-/**
- * Optional reason provided for `"revise"`.
- */
-reason: string | null;
-/**
- * Fact kind (e.g. `"user_fact"`, `"preference"`, `"constraint"`, `"goal"`, `"decision"`, `"open_question"`).
- */
-kind: string | null;
+reviseAction: string | null; targetMemoryId: string | null; targetMemoryStatement: string | null; statement: string | null; reason: string | null; kind: string | null;
 /**
  * `"personal"` or `"space"`.
  */
-scope: string | null;
-/**
- * Space/vault ID when `scope == "space"`.
- */
-vaultId: string | null;
-/**
- * Human-readable space name when `scope == "space"` and the space exists.
- */
-vaultName: string | null; validFrom: string | null; validUntil: string | null;
-/**
- * Compact evidence reference strings (`"doc:..."`, `"passage:..."`, `"memory:..."`).
- */
-evidenceRefs: string[];
+scope: string | null; vaultId: string | null; vaultName: string | null; validFrom: string | null; validUntil: string | null; evidenceRefs: string[];
 /**
  * Server-resolved evidence trust: `"owner"`, `"client"`, or `"untrusted"`.
  */
@@ -9275,6 +9568,44 @@ export type HubProposalPageDto = { items: HubProposalDto[]; nextCursor: string |
  * Total number of `pending` proposals across all pages (`u32` so Specta emits `number`).
  */
 totalPending: number }
+/**
+ * Spoke configuration & pull-sync status (never exposes raw token).
+ */
+export type HubPullSyncStatusDto = { state: string; hubUrl: string | null; docsComplete: boolean; memoriesComplete: boolean; disconnectOnComplete: boolean; docsSynced: number; docsDeduped: number; memoriesSynced: number; memoriesDeduped: number; lastError: string | null; completedAt: string | null }
+export type HubSaveHostConfigRequestDto = { enabled: boolean; autoStart: boolean; bindAddr: string; allowHosts: string[]; allowOrigins: string[]; defaultVaultSensitivity: string }
+export type HubSaveSpokeConfigRequestDto = {
+/**
+ * `"hub"` or `"spoke"`.
+ */
+role: string; hubUrl: string | null;
+/**
+ * Optional new bearer token; stored securely outside SQLite when supplied.
+ */
+token: string | null;
+/**
+ * `"off"` or `"propose_to_hub"`.
+ */
+memoryForwarding: string }
+export type HubSensitivityImpactDto = { spaceId: string; currentSensitivity: string; nextSensitivity: string; gainingRead: HubClientRefDto[]; losingRead: HubClientRefDto[] }
+export type HubSpokeStatusDto = {
+/**
+ * `"hub"` or `"spoke"`.
+ */
+role: string; hubUrl: string | null; hasCredential: boolean;
+/**
+ * `"off"` or `"propose_to_hub"`.
+ */
+memoryForwarding: string; pullSync: HubPullSyncStatusDto }
+export type HubStagingStatusDto = { blobCount: number; totalBytes: number; oldestUploadedAt: string | null }
+/**
+ * Per-vault read/write verdict computed by `lattice_hub::Policy::evaluate_vault_matrix`.
+ */
+export type HubVaultAccessVerdictDto = { vaultId: string; name: string; sensitivity: string; canRead: boolean; canWrite: boolean; readBlockReason: string | null; writeBlockReason: string | null }
+/**
+ * Space/vault row for Vaults & Sensitivity management.
+ */
+export type HubVaultDto = { spaceId: string; name: string; icon: string | null; accentColor: string | null; sensitivity: string; documentCount: number; memoryCount: number; autoPushEnabled: boolean }
+export type HubVaultsOverviewDto = { defaultVaultSensitivity: string; vaults: HubVaultDto[] }
 export type HumanVerdictDto = { at: number; note: string | null; boundSources: SourceRefDto[] }
 export type HybridSearchArgs = { query: string; limit: number; search_mode: string }
 /**
@@ -11348,6 +11679,51 @@ kvCacheQuantization?: boolean;
  */
 vision?: boolean | null }
 export type MatchLearningSourceSelectorRequestDto = { programId: string; selectorId: string; targetVersionId: string }
+export type MemoryBulkCommandRequestDto = {
+/**
+ * `verify` | `forget` | `restore` | `scope`
+ */
+action: string; memoryIds: string[]; scope: string | null; spaceId: string | null }
+export type MemoryBulkCommandResultDto = { updatedCount: number;
+/**
+ * Memories the action no longer applied to.
+ */
+skippedIds: string[] }
+export type MemoryCatalogEvidenceDto = { messageId: string; sequence: number; role: string; purpose: string; startByte: number; endByte: number; text: string | null }
+export type MemoryCatalogItemDto = { id: string; conversationId: string; conversationTitle: string; isSystemLedger: boolean; label: string; kind: string; state: string; scope: string; spaceId: string | null; spaceName: string | null; spaceSensitivity: string; origin: string; learnedAt: string; validFrom: string | null; validUntil: string | null; verifiedAt: string | null; forgotten: boolean; supersededBy: string | null; evidence: MemoryCatalogEvidenceDto[] }
+export type MemoryCatalogPageDto = { items: MemoryCatalogItemDto[]; nextCursor: string | null }
+export type MemoryCatalogRequestDto = { text: string | null;
+/**
+ * `active` | `needs_verification` | `expiring_soon` | `scheduled` | `expired` | `forgotten` | `superseded` | `archived` | `all`
+ */
+lifecycle: string | null;
+/**
+ * `all` | `personal` | `space` | `conversation` | `folder` | `course`
+ */
+scope: string | null; spaceId: string | null; kinds: string[] | null;
+/**
+ * `manual` | `chat_extracted` | `hub_proposed` | `hub_pulled`
+ */
+origins: string[] | null; cursor: string | null; pageSize: number | null }
+export type MemoryCommandRequestDto = {
+/**
+ * `correct` | `scope` | `dates` | `verify` | `forget` | `restore`
+ */
+action: string; memoryId: string; text: string | null;
+/**
+ * `conversation` | `personal` | `space`
+ */
+scope: string | null; spaceId: string | null; validFrom: string | null; validUntil: string | null }
+export type MemoryCreateRequestDto = { text: string; kind: string;
+/**
+ * `personal` or `space`
+ */
+scope: string;
+/**
+ * Required when `scope == "space"`.
+ */
+spaceId: string | null; validFrom: string | null; validUntil: string | null }
+export type MemoryDetailDto = { item: MemoryCatalogItemDto; revisions: MemoryRevisionDto[] }
 /**
  * One quoted passage behind a memory item.
  */
@@ -11368,6 +11744,14 @@ purpose: string; startByte: number; endByte: number;
  * back through a details view.
  */
 text: string | null }
+export type MemoryMutationResultDto = {
+/**
+ * The replacement's id after a correction, otherwise the memory's own.
+ */
+itemId: string }
+export type MemoryRevisionDto = { id: string; label: string; state: string; learnedAt: string; supersededBy: string | null }
+export type MemorySpaceCountDto = { spaceId: string; spaceName: string; sensitivity: string; activeCount: number }
+export type MemorySummaryCountsDto = { active: number; personal: number; needsVerification: number; expiringSoon: number; archived: number; bySpace: MemorySpaceCountDto[] }
 export type MentionDto = { id: string; name: string; mentionType: string; metadata: string | null; createdAt: string }
 export type MentionWithContextDto = { id: string; name: string; mentionType: string; documentId: string; context: string; position: number; createdAt: string }
 /**
@@ -15162,9 +15546,37 @@ export type CommandArgs = {
 	git_review_unwatch: { reviewId: string };
 	git_review_watch: { reviewId: string };
 	health_check: void;
+	hub_accept_owner_proposals: void;
 	hub_accept_proposal: { proposalId: string };
+	hub_create_client: { request: HubCreateClientRequestDto };
+	hub_export_audit_jsonl: { query?: HubAuditQueryDto | null; outputPath: string };
+	hub_get_document_provenance: { documentId: string };
+	hub_get_host_status: void;
+	hub_get_spoke_status: void;
+	hub_get_staging_status: void;
+	hub_list_audit_entries: void | { query?: HubAuditQueryDto | null };
+	hub_list_clients: void;
 	hub_list_proposals: void | { state?: string | null; limit?: number | null; cursor?: string | null };
+	hub_list_vaults: void;
+	hub_pending_proposal_count: void;
+	hub_preview_client_access: { grant: HubGrantDto };
+	hub_preview_memory_access: { memoryId: string };
+	hub_preview_sensitivity_change: { spaceId: string; nextSensitivity: string };
 	hub_reject_proposal: { proposalId: string };
+	hub_revoke_client: { clientId: string };
+	hub_rotate_client_token: { clientId: string };
+	hub_save_host_config: { request: HubSaveHostConfigRequestDto };
+	hub_save_spoke_config: { request: HubSaveSpokeConfigRequestDto };
+	hub_set_default_vault_sensitivity: { sensitivity: string };
+	hub_set_space_sensitivity: { spaceId: string; sensitivity: string };
+	hub_set_uplink_space: { spaceId: string; enabled: boolean };
+	hub_start_host: void;
+	hub_start_pull_sync: { disconnect: boolean };
+	hub_stop_host: void;
+	hub_sweep_staged_blobs: void;
+	hub_test_hub_connection: void | { hubUrl?: string | null; token?: string | null };
+	hub_update_client_grant: { clientId: string; grant: HubGrantDto };
+	hub_uplink_document: { documentId: string; targetVault?: string | null };
 	hybrid_search: { args: HybridSearchArgs };
 	import_settings: { request: ImportSettingsRequest };
 	index_directory: { path: string; recursive: boolean; spaceId?: string | null };
@@ -15217,6 +15629,12 @@ export type CommandArgs = {
 	manage_knowledge: { request: KnowledgeRequestDto };
 	mark_journal_synthesis_applied: { jobId: string };
 	match_learning_source_selector: { request: MatchLearningSourceSelectorRequestDto };
+	memory_apply_command: { request: MemoryCommandRequestDto };
+	memory_bulk_command: { request: MemoryBulkCommandRequestDto };
+	memory_create: { request: MemoryCreateRequestDto };
+	memory_get_detail: { memoryId: string };
+	memory_get_summary_counts: void;
+	memory_list_catalog: void | { request?: MemoryCatalogRequestDto | null };
 	move_conversation_to_space: { request: MoveConversationToSpaceRequestDto };
 	move_custom_collection: { collectionId: string; parentId?: string | null };
 	move_practice_stage: { request: MovePracticeStageRequestDto };
@@ -15725,9 +16143,37 @@ export type CommandResults = {
 	git_review_unwatch: null;
 	git_review_watch: null;
 	health_check: HealthStatus;
+	hub_accept_owner_proposals: HubBulkAcceptProposalsDto;
 	hub_accept_proposal: HubProposalDecisionDto;
+	hub_create_client: HubClientTokenResultDto;
+	hub_export_audit_jsonl: number;
+	hub_get_document_provenance: HubDocumentProvenanceDto | null;
+	hub_get_host_status: HubHostStatusDto;
+	hub_get_spoke_status: HubSpokeStatusDto;
+	hub_get_staging_status: HubStagingStatusDto;
+	hub_list_audit_entries: HubAuditPageDto;
+	hub_list_clients: HubClientDto[];
 	hub_list_proposals: HubProposalPageDto;
+	hub_list_vaults: HubVaultsOverviewDto;
+	hub_pending_proposal_count: number;
+	hub_preview_client_access: HubAccessMatrixPreviewDto;
+	hub_preview_memory_access: HubClientMemoryVisibilityDto[];
+	hub_preview_sensitivity_change: HubSensitivityImpactDto;
 	hub_reject_proposal: HubProposalDecisionDto;
+	hub_revoke_client: boolean;
+	hub_rotate_client_token: HubClientTokenResultDto;
+	hub_save_host_config: HubHostStatusDto;
+	hub_save_spoke_config: HubSpokeStatusDto;
+	hub_set_default_vault_sensitivity: null;
+	hub_set_space_sensitivity: HubSensitivityImpactDto;
+	hub_set_uplink_space: null;
+	hub_start_host: HubHostStatusDto;
+	hub_start_pull_sync: string;
+	hub_stop_host: HubHostStatusDto;
+	hub_sweep_staged_blobs: number;
+	hub_test_hub_connection: HubConnectionTestResultDto;
+	hub_update_client_grant: null;
+	hub_uplink_document: string;
 	hybrid_search: SearchResultDto[];
 	import_settings: SettingsDto;
 	index_directory: null;
@@ -15780,6 +16226,12 @@ export type CommandResults = {
 	manage_knowledge: KnowledgeResponseDto;
 	mark_journal_synthesis_applied: boolean;
 	match_learning_source_selector: LearningQuoteMatch;
+	memory_apply_command: MemoryMutationResultDto;
+	memory_bulk_command: MemoryBulkCommandResultDto;
+	memory_create: MemoryMutationResultDto;
+	memory_get_detail: MemoryDetailDto;
+	memory_get_summary_counts: MemorySummaryCountsDto;
+	memory_list_catalog: MemoryCatalogPageDto;
 	move_conversation_to_space: RenameConversationResponseDto;
 	move_custom_collection: null;
 	move_practice_stage: PracticeSessionDto;

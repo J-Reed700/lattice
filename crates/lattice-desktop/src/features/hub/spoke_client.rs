@@ -30,6 +30,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use zeroize::Zeroizing;
 
+mod probe;
+
 /// TCP/TLS connect timeout applied to spoke-to-hub requests (fails fast when
 /// the hub host is unreachable or firewalled).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

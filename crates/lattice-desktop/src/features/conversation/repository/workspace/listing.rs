@@ -156,6 +156,7 @@ impl<'a> ConversationListing<'a> {
             ) AS last_message_metadata
         FROM conversations c
         WHERE c.tangent_parent_id IS NULL
+          AND COALESCE(c.is_system_ledger, 0) = 0
           AND c.id != 
         "#,
         );

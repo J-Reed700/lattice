@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Bookmark,
   BookOpenCheck,
+  Brain,
   Command,
   FileCheck2,
   FilePlus2,
@@ -60,7 +61,7 @@ function writeCompact(value: boolean): void {
   }
 }
 
-type View = 'home' | 'search' | 'files' | 'journals' | 'chat' | 'references' | 'explorer' | 'studio' | 'review' | 'ingest' | 'settings';
+type View = 'home' | 'search' | 'files' | 'journals' | 'chat' | 'references' | 'explorer' | 'studio' | 'review' | 'memory' | 'ingest' | 'settings';
 
 interface NavItem {
   view: View;
@@ -82,6 +83,7 @@ const PRIMARY_NAV: NavItem[] = [
   { view: 'explorer', label: 'Explorer', shortcut: '⌘6', icon: <FolderTree className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'studio', label: 'Studio', shortcut: '⌘7', icon: <BookOpenCheck className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'review', label: 'Review', shortcut: '⌘8', icon: <FileCheck2 className={ICON_CLASS} strokeWidth={STROKE} /> },
+  { view: 'memory', label: 'Memory', shortcut: '⌘9', icon: <Brain className={ICON_CLASS} strokeWidth={STROKE} /> },
 ];
 
 const IMPORT_NAV: NavItem = {

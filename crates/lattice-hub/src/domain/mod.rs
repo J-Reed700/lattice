@@ -5,6 +5,7 @@ pub mod audit;
 pub mod error;
 pub mod ids;
 pub mod ingest;
+pub mod preview;
 pub mod proposal;
 pub mod records;
 pub mod sync;
@@ -26,6 +27,10 @@ pub use ingest::{
     BlobPresence, ImportFilename, ImportMeta, ImportReceipt, ImportRequest, InvalidFilenameError,
     StagedBlob, DEFAULT_MAX_BLOB_BYTES, DEFAULT_STAGING_QUOTA_BYTES, DEFAULT_UPLOAD_TIMEOUT,
     MAX_FILENAME_BYTES,
+};
+pub use preview::{
+    AccessBlockReason, AuditOutcomeClass, ClientMemoryVisibility, ClientRef,
+    MemoryVisibilityTarget, SensitivityChangeImpact, VaultAccessVerdict, VaultMeta,
 };
 pub use proposal::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, ParseProposalStateError, Proposal,

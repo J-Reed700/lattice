@@ -133,6 +133,9 @@ pub enum KnowledgeCommand {
     },
     /// Mark an active item as forgotten and suppress its assertion span.
     Forget { memory_id: String },
+    /// Restore a previously forgotten memory item back to active state and
+    /// remove its assertion suppressions.
+    Restore { memory_id: String },
     /// Stamp `verified_at` on an existing item.
     Verify { memory_id: String },
     /// Update temporal validity bounds on an existing item.

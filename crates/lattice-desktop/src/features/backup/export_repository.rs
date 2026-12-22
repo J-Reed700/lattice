@@ -79,6 +79,7 @@ impl ExportRepository {
             SELECT id, title, model_choice, created_at, updated_at
               FROM conversations
              WHERE id != ?
+               AND COALESCE(is_system_ledger, 0) = 0
                AND id NOT LIKE ? ESCAPE '\'
              ORDER BY updated_at DESC
             "#,

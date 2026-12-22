@@ -252,9 +252,56 @@ export async function installTauriMock(page: Page) {
       chat_model: null,
       total_estimated_size_bytes: null,
     }),
-    // Default fallback handlers for the unified corpus plugin; both `mockCommands`
-    // and `serveCommands` take precedence over these defaults.
+    // Default fallback handlers for the unified corpus, memory, and hub plugins;
+    // both `mockCommands` and `serveCommands` take precedence over these defaults.
     corpus_list_sources: () => ({ sources: [], providerErrors: [] }),
+    hub_list_proposals: () => ({ items: [], nextCursor: null, totalPending: 0 }),
+    hub_pending_proposal_count: () => 0,
+    hub_list_clients: () => [],
+    hub_list_vaults: () => ({ defaultVaultSensitivity: 'personal', vaults: [] }),
+    hub_get_host_status: () => ({
+      state: 'stopped',
+      boundAddr: null,
+      startedAt: null,
+      error: null,
+      enabled: false,
+      autoStart: false,
+      configuredBindAddr: '127.0.0.1:7420',
+      allowHosts: [],
+      allowOrigins: [],
+      defaultVaultSensitivity: 'personal',
+    }),
+    hub_get_spoke_status: () => ({
+      role: 'hub',
+      hubUrl: null,
+      hasCredential: false,
+      memoryForwarding: 'off',
+      pullSync: {
+        state: 'idle',
+        hubUrl: null,
+        docsComplete: false,
+        memoriesComplete: false,
+        disconnectOnComplete: false,
+        docsSynced: 0,
+        docsDeduped: 0,
+        memoriesSynced: 0,
+        memoriesDeduped: 0,
+        lastError: null,
+        completedAt: null,
+      },
+    }),
+    hub_list_audit_entries: () => ({ entries: [], nextCursor: null }),
+    hub_get_staging_status: () => ({ blobCount: 0, totalBytes: 0, oldestUploadedAt: null }),
+    hub_preview_memory_access: () => [],
+    memory_list_catalog: () => ({ items: [], nextCursor: null }),
+    memory_get_summary_counts: () => ({
+      active: 0,
+      personal: 0,
+      needsVerification: 0,
+      expiringSoon: 0,
+      archived: 0,
+      bySpace: [],
+    }),
     corpus_list_entries: (args) => {
       const request = (args.request ?? {}) as { sourceId?: string; parentPath?: string };
       return {

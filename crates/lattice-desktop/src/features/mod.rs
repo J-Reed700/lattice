@@ -34,6 +34,7 @@ pub mod indexing;
 pub mod initialization;
 pub mod jobs;
 pub mod llm;
+pub mod memory;
 pub mod mentions;
 pub mod metrics;
 pub mod model_management;

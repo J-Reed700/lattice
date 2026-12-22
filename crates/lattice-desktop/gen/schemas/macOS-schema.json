@@ -5655,10 +5655,64 @@
           "markdownDescription": "Denies the initialize_database command without any pre-configured scope."
         },
         {
+          "description": "Enables the hub_accept_owner_proposals command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-accept-owner-proposals",
+          "markdownDescription": "Enables the hub_accept_owner_proposals command without any pre-configured scope."
+        },
+        {
           "description": "Enables the hub_accept_proposal command without any pre-configured scope.",
           "type": "string",
           "const": "hub:allow-hub-accept-proposal",
           "markdownDescription": "Enables the hub_accept_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_create_client command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-create-client",
+          "markdownDescription": "Enables the hub_create_client command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_export_audit_jsonl command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-export-audit-jsonl",
+          "markdownDescription": "Enables the hub_export_audit_jsonl command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_get_document_provenance command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-get-document-provenance",
+          "markdownDescription": "Enables the hub_get_document_provenance command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_get_host_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-get-host-status",
+          "markdownDescription": "Enables the hub_get_host_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_get_spoke_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-get-spoke-status",
+          "markdownDescription": "Enables the hub_get_spoke_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_get_staging_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-get-staging-status",
+          "markdownDescription": "Enables the hub_get_staging_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_list_audit_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-list-audit-entries",
+          "markdownDescription": "Enables the hub_list_audit_entries command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_list_clients command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-list-clients",
+          "markdownDescription": "Enables the hub_list_clients command without any pre-configured scope."
         },
         {
           "description": "Enables the hub_list_proposals command without any pre-configured scope.",
@@ -5667,10 +5721,130 @@
           "markdownDescription": "Enables the hub_list_proposals command without any pre-configured scope."
         },
         {
+          "description": "Enables the hub_list_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-list-vaults",
+          "markdownDescription": "Enables the hub_list_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_pending_proposal_count command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-pending-proposal-count",
+          "markdownDescription": "Enables the hub_pending_proposal_count command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_preview_client_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-preview-client-access",
+          "markdownDescription": "Enables the hub_preview_client_access command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_preview_memory_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-preview-memory-access",
+          "markdownDescription": "Enables the hub_preview_memory_access command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_preview_sensitivity_change command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-preview-sensitivity-change",
+          "markdownDescription": "Enables the hub_preview_sensitivity_change command without any pre-configured scope."
+        },
+        {
           "description": "Enables the hub_reject_proposal command without any pre-configured scope.",
           "type": "string",
           "const": "hub:allow-hub-reject-proposal",
           "markdownDescription": "Enables the hub_reject_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_revoke_client command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-revoke-client",
+          "markdownDescription": "Enables the hub_revoke_client command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_rotate_client_token command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-rotate-client-token",
+          "markdownDescription": "Enables the hub_rotate_client_token command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_save_host_config command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-save-host-config",
+          "markdownDescription": "Enables the hub_save_host_config command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_save_spoke_config command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-save-spoke-config",
+          "markdownDescription": "Enables the hub_save_spoke_config command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_set_default_vault_sensitivity command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-set-default-vault-sensitivity",
+          "markdownDescription": "Enables the hub_set_default_vault_sensitivity command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_set_space_sensitivity command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-set-space-sensitivity",
+          "markdownDescription": "Enables the hub_set_space_sensitivity command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_set_uplink_space command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-set-uplink-space",
+          "markdownDescription": "Enables the hub_set_uplink_space command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_start_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-start-host",
+          "markdownDescription": "Enables the hub_start_host command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_start_pull_sync command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-start-pull-sync",
+          "markdownDescription": "Enables the hub_start_pull_sync command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_stop_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-stop-host",
+          "markdownDescription": "Enables the hub_stop_host command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_sweep_staged_blobs command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-sweep-staged-blobs",
+          "markdownDescription": "Enables the hub_sweep_staged_blobs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_test_hub_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-test-hub-connection",
+          "markdownDescription": "Enables the hub_test_hub_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_update_client_grant command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-update-client-grant",
+          "markdownDescription": "Enables the hub_update_client_grant command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_uplink_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:allow-hub-uplink-document",
+          "markdownDescription": "Enables the hub_uplink_document command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_accept_owner_proposals command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-accept-owner-proposals",
+          "markdownDescription": "Denies the hub_accept_owner_proposals command without any pre-configured scope."
         },
         {
           "description": "Denies the hub_accept_proposal command without any pre-configured scope.",
@@ -5679,16 +5853,178 @@
           "markdownDescription": "Denies the hub_accept_proposal command without any pre-configured scope."
         },
         {
+          "description": "Denies the hub_create_client command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-create-client",
+          "markdownDescription": "Denies the hub_create_client command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_export_audit_jsonl command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-export-audit-jsonl",
+          "markdownDescription": "Denies the hub_export_audit_jsonl command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_get_document_provenance command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-get-document-provenance",
+          "markdownDescription": "Denies the hub_get_document_provenance command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_get_host_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-get-host-status",
+          "markdownDescription": "Denies the hub_get_host_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_get_spoke_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-get-spoke-status",
+          "markdownDescription": "Denies the hub_get_spoke_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_get_staging_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-get-staging-status",
+          "markdownDescription": "Denies the hub_get_staging_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_list_audit_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-list-audit-entries",
+          "markdownDescription": "Denies the hub_list_audit_entries command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_list_clients command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-list-clients",
+          "markdownDescription": "Denies the hub_list_clients command without any pre-configured scope."
+        },
+        {
           "description": "Denies the hub_list_proposals command without any pre-configured scope.",
           "type": "string",
           "const": "hub:deny-hub-list-proposals",
           "markdownDescription": "Denies the hub_list_proposals command without any pre-configured scope."
         },
         {
+          "description": "Denies the hub_list_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-list-vaults",
+          "markdownDescription": "Denies the hub_list_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_pending_proposal_count command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-pending-proposal-count",
+          "markdownDescription": "Denies the hub_pending_proposal_count command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_preview_client_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-preview-client-access",
+          "markdownDescription": "Denies the hub_preview_client_access command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_preview_memory_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-preview-memory-access",
+          "markdownDescription": "Denies the hub_preview_memory_access command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_preview_sensitivity_change command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-preview-sensitivity-change",
+          "markdownDescription": "Denies the hub_preview_sensitivity_change command without any pre-configured scope."
+        },
+        {
           "description": "Denies the hub_reject_proposal command without any pre-configured scope.",
           "type": "string",
           "const": "hub:deny-hub-reject-proposal",
           "markdownDescription": "Denies the hub_reject_proposal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_revoke_client command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-revoke-client",
+          "markdownDescription": "Denies the hub_revoke_client command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_rotate_client_token command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-rotate-client-token",
+          "markdownDescription": "Denies the hub_rotate_client_token command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_save_host_config command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-save-host-config",
+          "markdownDescription": "Denies the hub_save_host_config command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_save_spoke_config command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-save-spoke-config",
+          "markdownDescription": "Denies the hub_save_spoke_config command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_set_default_vault_sensitivity command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-set-default-vault-sensitivity",
+          "markdownDescription": "Denies the hub_set_default_vault_sensitivity command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_set_space_sensitivity command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-set-space-sensitivity",
+          "markdownDescription": "Denies the hub_set_space_sensitivity command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_set_uplink_space command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-set-uplink-space",
+          "markdownDescription": "Denies the hub_set_uplink_space command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_start_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-start-host",
+          "markdownDescription": "Denies the hub_start_host command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_start_pull_sync command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-start-pull-sync",
+          "markdownDescription": "Denies the hub_start_pull_sync command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_stop_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-stop-host",
+          "markdownDescription": "Denies the hub_stop_host command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_sweep_staged_blobs command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-sweep-staged-blobs",
+          "markdownDescription": "Denies the hub_sweep_staged_blobs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_test_hub_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-test-hub-connection",
+          "markdownDescription": "Denies the hub_test_hub_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_update_client_grant command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-update-client-grant",
+          "markdownDescription": "Denies the hub_update_client_grant command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_uplink_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "hub:deny-hub-uplink-document",
+          "markdownDescription": "Denies the hub_uplink_document command without any pre-configured scope."
         },
         {
           "description": "Enables the delete_huggingface_token command without any pre-configured scope.",
@@ -7921,6 +8257,78 @@
           "type": "string",
           "const": "learning:deny-update-learning-source-policy",
           "markdownDescription": "Denies the update_learning_source_policy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_apply_command command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-apply-command",
+          "markdownDescription": "Enables the memory_apply_command command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_bulk_command command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-bulk-command",
+          "markdownDescription": "Enables the memory_bulk_command command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-create",
+          "markdownDescription": "Enables the memory_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_get_detail command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-get-detail",
+          "markdownDescription": "Enables the memory_get_detail command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_get_summary_counts command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-get-summary-counts",
+          "markdownDescription": "Enables the memory_get_summary_counts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the memory_list_catalog command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:allow-memory-list-catalog",
+          "markdownDescription": "Enables the memory_list_catalog command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_apply_command command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-apply-command",
+          "markdownDescription": "Denies the memory_apply_command command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_bulk_command command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-bulk-command",
+          "markdownDescription": "Denies the memory_bulk_command command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-create",
+          "markdownDescription": "Denies the memory_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_get_detail command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-get-detail",
+          "markdownDescription": "Denies the memory_get_detail command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_get_summary_counts command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-get-summary-counts",
+          "markdownDescription": "Denies the memory_get_summary_counts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the memory_list_catalog command without any pre-configured scope.",
+          "type": "string",
+          "const": "memory:deny-memory-list-catalog",
+          "markdownDescription": "Denies the memory_list_catalog command without any pre-configured scope."
         },
         {
           "description": "Enables the create_mention command without any pre-configured scope.",

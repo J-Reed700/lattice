@@ -67,6 +67,11 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
 
     tauri::async_runtime::block_on(async {
         let shutdown_future = async {
+            if let Some(hub_host) =
+                app_handle.try_state::<crate::features::hub::runtime_host::HubHostController>()
+            {
+                let _ = tokio::time::timeout(Duration::from_secs(2), hub_host.stop()).await;
+            }
             if let Some(tasks) = app_handle
                 .try_state::<std::sync::Arc<lattice_core::shared::runtime::background::BackgroundTasks>>()
             {

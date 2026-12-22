@@ -7,6 +7,9 @@ use crate::features::conversation::memory_dto::MemoryEvidenceDto;
 use crate::infrastructure::persistence::memory_ledger::{
     self, MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_STATE_READY_FILTER_SQL,
 };
+use crate::infrastructure::persistence::repositories::memory_ledger::{
+    normalize_validity_bounds, validate_memory_text,
+};
 use lattice_core::application::ports::conversation_memory::SHARED_RELEVANCE_FLOOR;
 use lattice_core::domain::conversation::memory::compute_digest;
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
@@ -239,14 +242,14 @@ impl ConversationRepository {
         ) -> Result<String> {
             // A correction or a forget reaches a shared item from any chat that
             // can read it. Its sharing, dates and check stay with its source —
-            // except hub-inbox memories, which have no user-openable chat and
-            // can therefore be verified, re-scoped, and dated from any chat in
-            // that readable pool.
+            // except Hub-inbox and Memory page items, which have no chat the user
+            // can open and can therefore be verified, re-scoped, and dated from
+            // any chat in that readable pool.
             let reach = if across_chats {
                 pool.readable_by_sql()
             } else {
                 format!(
-                    r"(i.conversation_id=? OR (i.conversation_id LIKE ? ESCAPE '\' AND {}))",
+                    "(i.conversation_id=? OR (c.is_system_ledger=1 AND {}))",
                     pool.readable_by_sql()
                 )
             };
@@ -263,9 +266,7 @@ impl ConversationRepository {
                     owner = owner.bind(value);
                 }
             } else {
-                owner = owner
-                    .bind(conv_id)
-                    .bind(super::conversations::INTERNAL_HUB_INBOX_LIKE);
+                owner = owner.bind(conv_id);
                 for value in pool.bind_values(conv_id)? {
                     owner = owner.bind(value);
                 }
@@ -273,35 +274,6 @@ impl ConversationRepository {
             owner.fetch_optional(&mut **tx).await?.ok_or_else(|| {
                 AppError::NotFound("Open the source conversation to change this memory".into())
             })
-        }
-
-        fn validate_text(raw: &str) -> Result<&str> {
-            let max_chars = lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
-            let trimmed = raw.trim();
-            if trimmed.is_empty()
-                || (trimmed.len() > max_chars && trimmed.chars().count() > max_chars)
-            {
-                return Err(AppError::InvalidInput(format!(
-                    "Memory must contain between 1 and {max_chars} characters of text"
-                )));
-            }
-            Ok(trimmed)
-        }
-
-        fn validate_bounds(
-            from: Option<&str>,
-            until: Option<&str>,
-        ) -> Result<(Option<String>, Option<String>)> {
-            let valid_from = timestamp(from)?;
-            let valid_until = timestamp(until)?;
-            if let (Some(a), Some(b)) = (&valid_from, &valid_until) {
-                if a >= b {
-                    return Err(AppError::InvalidInput(
-                        "Valid until must follow valid from".into(),
-                    ));
-                }
-            }
-            Ok((valid_from, valid_until))
         }
 
         match command {
@@ -315,9 +287,9 @@ impl ConversationRepository {
                 if !kind.is_user_writable() {
                     return Err(AppError::InvalidInput("Choose a user memory kind".into()));
                 }
-                let trimmed = validate_text(&text)?;
+                let trimmed = validate_memory_text(&text)?;
                 let (valid_from, valid_until) =
-                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                    normalize_validity_bounds(valid_from.as_deref(), valid_until.as_deref())?;
                 let (scope_kind, scope_key) = if explicit_scope {
                     resolve_scope(&scope, &chat_pool)
                 } else {
@@ -347,9 +319,9 @@ impl ConversationRepository {
                 valid_from,
                 valid_until,
             } => {
-                let trimmed = validate_text(&text)?;
+                let trimmed = validate_memory_text(&text)?;
                 let (valid_from, valid_until) =
-                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                    normalize_validity_bounds(valid_from.as_deref(), valid_until.as_deref())?;
                 let owner =
                     find_target_owner(&mut tx, &memory_id, true, conversation_id, &chat_pool)
                         .await?;
@@ -396,7 +368,7 @@ impl ConversationRepository {
                 valid_until,
             } => {
                 let (valid_from, valid_until) =
-                    validate_bounds(valid_from.as_deref(), valid_until.as_deref())?;
+                    normalize_validity_bounds(valid_from.as_deref(), valid_until.as_deref())?;
                 let owner =
                     find_target_owner(&mut tx, &memory_id, false, conversation_id, &chat_pool)
                         .await?;
@@ -440,8 +412,12 @@ impl ConversationRepository {
                 )
                 .await?;
             }
-            KnowledgeCommand::List { .. } => {
-                return Err(AppError::InvalidInput("Unexpected list command".into()));
+            // A forgotten memory leaves every chat that could read it, so it is
+            // restored from the Memory page.
+            KnowledgeCommand::List { .. } | KnowledgeCommand::Restore { .. } => {
+                return Err(AppError::InvalidInput(
+                    "This command does not change a memory in a chat".into(),
+                ));
             }
         }
 
@@ -449,19 +425,6 @@ impl ConversationRepository {
         tx.commit().await?;
         Ok(response)
     }
-}
-fn timestamp(value: Option<&str>) -> Result<Option<String>> {
-    value
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            chrono::DateTime::parse_from_rfc3339(s)
-                .map(|d| {
-                    d.with_timezone(&chrono::Utc)
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                })
-                .map_err(|_| AppError::InvalidInput("Dates must be ISO 8601 timestamps".into()))
-        })
-        .transpose()
 }
 
 impl ConversationRepository {

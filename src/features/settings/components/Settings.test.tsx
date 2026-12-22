@@ -111,7 +111,7 @@ describe('Settings', () => {
 
   it('resolves all canonical tab IDs, domain IDs, and legacy ?tab= aliases cleanly', () => {
     expect(SETTINGS_DOMAINS).toHaveLength(6);
-    expect(ALL_SETTINGS_TABS).toHaveLength(15);
+    expect(ALL_SETTINGS_TABS).toHaveLength(16);
 
     for (const tab of ALL_SETTINGS_TABS) {
       const resolved = resolveSettingsTab(tab.id);

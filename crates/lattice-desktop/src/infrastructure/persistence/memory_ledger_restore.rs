@@ -1,0 +1,114 @@
+//! Restoring a forgotten memory to the audience it had when it was forgotten.
+//!
+//! `forget_memory_tx` narrows an item to its own conversation, so the scope it
+//! had before is kept in `forgotten_scope_kind` / `forgotten_scope_key`. The
+//! tombstones are no substitute: an item keeps one for every space it was ever
+//! un-shared from, and picking one of those would share it there again.
+
+use super::{db_err, reactivate_memory_tx, ReactivateParams};
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::WriteTx;
+use sqlx::Row;
+
+/// `forgotten_scope_kind` value for an item that had no scope of its own and
+/// followed its chat. SQL `NULL` in that column means the scope is unknown.
+const INHERITED: &str = "inherited";
+
+/// Keeps the scope an item had just before it is forgotten.
+pub(super) async fn record_forgotten_scope_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    scope_kind: Option<&str>,
+    scope_key: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE conversation_memory_attributes \
+         SET forgotten_scope_kind = ?, forgotten_scope_key = ? WHERE item_id = ?",
+    )
+    .bind(scope_kind.unwrap_or(INHERITED))
+    .bind(scope_key)
+    .bind(item_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_err("Failed to record the forgotten scope"))?;
+    Ok(())
+}
+
+/// Brings a forgotten memory back with the scope, dates and verification it had.
+///
+/// An item forgotten before its scope was recorded, or whose space or course has
+/// since been deleted, comes back private to its own conversation: the user can
+/// share it again, but a restore never widens who can read it.
+///
+/// Fails with `NotFound` when the item is not forgotten or was replaced by a
+/// correction, and with `PermissionDenied` when the Hub it was pulled from has
+/// withdrawn it.
+pub async fn restore_memory_tx(
+    tx: &mut WriteTx,
+    item_id: &str,
+    now: &str,
+    operation: &str,
+    event_operation_id: Option<&str>,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT i.conversation_id, a.valid_from, a.valid_until, \
+                a.forgotten_scope_kind, a.forgotten_scope_key, \
+                CASE a.forgotten_scope_kind \
+                    WHEN 'space' THEN EXISTS( \
+                        SELECT 1 FROM conversation_spaces s WHERE s.id = a.forgotten_scope_key) \
+                    WHEN 'course' THEN EXISTS( \
+                        SELECT 1 FROM learning_programs p WHERE p.id = a.forgotten_scope_key) \
+                    ELSE 1 \
+                END AS scope_exists, \
+                EXISTS( \
+                    SELECT 1 FROM hub_pulled_memories pm \
+                    WHERE pm.local_memory_id = i.id \
+                      AND (pm.withdrawn_by_hub = 1 OR pm.tombstoned_by_hub = 1) \
+                ) AS withdrawn \
+         FROM conversation_memory_items i \
+         JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE i.id = ? AND a.forgotten = 1 AND i.superseded_by IS NULL",
+    )
+    .bind(item_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_err("Failed to load the forgotten memory"))?
+    .ok_or_else(|| AppError::NotFound("Forgotten memory not found".into()))?;
+
+    if row.get::<i64, _>("withdrawn") != 0 {
+        return Err(AppError::PermissionDenied(
+            "This memory was removed on the Hub, so it can't be restored here".into(),
+        ));
+    }
+
+    let conv_id: String = row.get("conversation_id");
+    let valid_from: Option<String> = row.get("valid_from");
+    let valid_until: Option<String> = row.get("valid_until");
+    let previous_kind: Option<String> = row.get("forgotten_scope_kind");
+    let previous_key: Option<String> = row.get("forgotten_scope_key");
+    let scope_exists = row.get::<i64, _>("scope_exists") != 0;
+    let (scope_kind, scope_key) = match previous_kind.as_deref() {
+        Some(INHERITED) => (None, None),
+        Some(kind) if scope_exists => (Some(kind), previous_key.as_deref()),
+        _ => (Some("conversation"), None),
+    };
+
+    reactivate_memory_tx(
+        tx,
+        ReactivateParams {
+            item_id,
+            conv_id: &conv_id,
+            new_statement: None,
+            scope_kind,
+            scope_key,
+            valid_from: valid_from.as_deref(),
+            valid_until: valid_until.as_deref(),
+            verified_at: None,
+            preserve_existing_verified_at: true,
+            now,
+            operation,
+            event_operation_id,
+        },
+    )
+    .await
+}

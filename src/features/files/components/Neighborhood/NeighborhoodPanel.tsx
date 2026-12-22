@@ -4,6 +4,7 @@ import { PanelRight } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { useNeighborhoodQuery } from '@/features/files/hooks/useNeighborhoodQuery';
+import { DocumentProvenanceNote } from '@/features/hub';
 import type { DocumentMetadata } from '@/types/fileBrowser';
 
 const INITIAL_SECTION_ITEMS = 10;
@@ -102,6 +103,8 @@ export function NeighborhoodPanel({
           <PanelRight strokeWidth={1.75} />
         </IconButton>
       </div>
+
+      <DocumentProvenanceNote documentId={documentId} />
 
       <NeighborhoodList
         key={`${documentId}-links`}

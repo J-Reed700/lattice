@@ -5,6 +5,7 @@ import { Command } from 'cmdk'
 import {
   Bookmark,
   BookOpen,
+  Brain,
   Clock,
   Columns3,
   FilePlus,
@@ -397,6 +398,7 @@ export function CommandPaletteDialog({
                 <CommandItem icon={FolderTree} label="Explorer" shortcut={`${cmd}6`} onSelect={goTo('/explorer')} />
                 <CommandItem icon={BookOpen} label="Studio" shortcut={`${cmd}7`} onSelect={goTo('/studio')} />
                 <CommandItem icon={GitCompareArrows} label="Review" shortcut={`${cmd}8`} onSelect={goTo('/review')} />
+                <CommandItem icon={Brain} label="Memory" shortcut={`${cmd}9`} onSelect={goTo('/memory')} />
                 <CommandItem icon={Columns3} label="Compare" onSelect={goTo('/compare')} />
                 <CommandItem icon={Layers} label="Flashcards" onSelect={goTo('/studio?section=flashcards')} />
                 <CommandItem icon={FileSearch} label="Review drills" onSelect={goTo('/studio?drills=open')} />

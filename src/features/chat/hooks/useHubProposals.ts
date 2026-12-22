@@ -112,6 +112,7 @@ export function useHubProposalDecisions() {
           await acceptHubProposal(proposalId, api);
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: hubProposalKeys.all }),
+            queryClient.invalidateQueries({ queryKey: ['memory'] }),
             queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
             queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
           ]);

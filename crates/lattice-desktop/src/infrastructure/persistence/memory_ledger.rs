@@ -6,13 +6,14 @@
 //! - `features::hub::repository::ledger_apply` (accepted proposals & auto-apply)
 //! - `features::hub::repository::pull_sync_memory` (spoke pull-sync tombstones
 //!   and reactivations)
+//! - `repositories::memory_ledger` (Memory page edits by memory id)
 //!
 //! Every primitive operates inside the caller's active [`WriteTx`] so state,
 //! evidence, suppressions, revision bumps, and audit events commit atomically.
 
 use lattice_core::application::ports::llm_port::estimate_tokens;
 use lattice_core::domain::conversation::memory::{
-    compute_digest, effective_shareable_scope, ShareableMemoryScope, MEMORY_SCHEMA_VERSION,
+    compute_digest, effective_shareable_scope, MEMORY_SCHEMA_VERSION,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
@@ -23,6 +24,10 @@ use uuid::Uuid;
 #[path = "memory_ledger_tombstones.rs"]
 mod memory_ledger_tombstones;
 use memory_ledger_tombstones::{delete_tombstone_tx, insert_tombstone_tx, load_scope_meta_tx};
+
+#[path = "memory_ledger_restore.rs"]
+mod memory_ledger_restore;
+pub use memory_ledger_restore::restore_memory_tx;
 
 /// SQL `IN (...)` list matching [`lattice_core::domain::conversation::memory::SHARED_POOL_MEMORY_KINDS`].
 ///
@@ -41,6 +46,36 @@ const _: () = assert!(MEMORY_SCHEMA_VERSION == 1);
 /// SQL predicate requiring a conversation's memory state to be ready at the
 /// current schema version (`MEMORY_SCHEMA_VERSION == 1`).
 pub const MEMORY_STATE_READY_FILTER_SQL: &str = "s.validity = 'ready' AND s.schema_version = 1";
+
+/// SQL predicate for a memory in use now: active, not forgotten, and inside its
+/// validity dates. Reads `i` (items) and `a` (attributes).
+pub const MEMORY_CURRENT_FILTER_SQL: &str = "i.state = 'active' AND COALESCE(a.forgotten, 0) = 0 \
+     AND (a.valid_from IS NULL OR julianday(a.valid_from) <= julianday('now')) \
+     AND (a.valid_until IS NULL OR julianday(a.valid_until) > julianday('now'))";
+
+/// SQL expression for who can read a memory: the scope the user chose, or the
+/// one it inherits from its chat, which a memory about anything but the user
+/// does not. Reads `i` (items), `a` (attributes) and `c` (conversations).
+///
+/// Agrees with `effective_shareable_scope` and with the pool a chat is given
+/// (`ConversationRepository::chat_pool`): a folder, then a course, then the
+/// space, while a review thread with no folder keeps to itself.
+pub const MEMORY_EFFECTIVE_SCOPE_SQL: &str = "CASE \
+     WHEN a.scope_kind IS NOT NULL THEN a.scope_kind \
+     WHEN i.kind NOT IN ('user_fact','preference','goal') THEN 'conversation' \
+     WHEN c.explorer_root IS NOT NULL THEN 'folder' \
+     WHEN c.program_id IS NOT NULL THEN 'course' \
+     WHEN c.review_id IS NOT NULL THEN 'conversation' \
+     ELSE 'space' END";
+
+/// SQL expression for the space a memory is shared with, NULL when it is not
+/// shared with one. A space scope with no key of its own is the chat's.
+pub fn memory_shared_space_sql() -> String {
+    format!(
+        "CASE WHEN {MEMORY_EFFECTIVE_SCOPE_SQL} = 'space' \
+         THEN COALESCE(a.scope_key, c.space_id) END"
+    )
+}
 
 fn db_err(ctx: &'static str) -> impl FnOnce(sqlx::Error) -> AppError {
     move |err| AppError::Database(format!("{ctx}: {err}"))
@@ -341,7 +376,8 @@ async fn upsert_attrs_tx(
          ON CONFLICT(item_id) DO UPDATE SET \
             scope_kind = excluded.scope_kind, scope_key = excluded.scope_key, \
             valid_from = excluded.valid_from, valid_until = excluded.valid_until, \
-            verified_at = excluded.verified_at, forgotten = 0",
+            verified_at = excluded.verified_at, forgotten = 0, \
+            forgotten_scope_kind = NULL, forgotten_scope_key = NULL",
     )
     .bind(item_id)
     .bind(scope_kind)
@@ -522,7 +558,9 @@ pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> R
 /// 1. Record pre-forget shareable scope in `hub_memory_tombstones` (if any)
 /// 2. `state = 'resolved'`, `revision = revision + 1`
 /// 3. Suppress every `'assertion'` evidence span in `conversation_memory_suppressions`
-/// 4. `forgotten = 1, scope_kind = 'conversation', scope_key = NULL`
+/// 4. `forgotten = 1, scope_kind = 'conversation', scope_key = NULL`, keeping the
+///    previous scope in `forgotten_scope_*` so a restore returns to exactly that
+///    audience and never a wider one
 /// 5. Bump `memory_revision`, delete `conversation_summaries`, and record an event
 ///    on every touched conversation.
 pub async fn forget_memory_tx(
@@ -547,6 +585,15 @@ pub async fn forget_memory_tx(
     }
 
     ensure_attrs_row_tx(tx, item_id).await?;
+    if meta.forgotten == 0 {
+        memory_ledger_restore::record_forgotten_scope_tx(
+            tx,
+            item_id,
+            meta.scope_kind.as_deref(),
+            meta.scope_key.as_deref(),
+        )
+        .await?;
+    }
 
     let updated = sqlx::query(
         "UPDATE conversation_memory_items \
@@ -687,18 +734,11 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
     )
     .await?;
 
-    // Clear only the tombstone matching the reactivated scope so any earlier
-    // un-share tombstone for a different space stays intact for that space.
-    let reactivated_scope = match params.scope_kind {
-        Some("personal") => Some(ShareableMemoryScope::Personal),
-        Some("space") => params
-            .scope_key
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(ShareableMemoryScope::Space),
-        _ => None,
-    };
-    if let Some(scope) = reactivated_scope {
+    // Clear only the tombstone matching the reactivated scope (inherited scope
+    // included) so any earlier un-share tombstone for a different space stays
+    // intact for that space.
+    let meta = load_scope_meta_tx(tx, params.item_id).await?;
+    if let Some(scope) = meta.scope_for(params.scope_kind, params.scope_key) {
         delete_tombstone_tx(tx, params.item_id, scope).await?;
     }
 

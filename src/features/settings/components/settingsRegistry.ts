@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { ForgeHostsTab } from '@/features/git-review/components/forge/ForgeHostsTab';
+import { MemoryHubTab } from '@/features/hub';
 
 import { AIModelsTab } from './AIModelsTab';
 import { ChatTab, ModelsTab, ToolsTab, TuningTab } from './AITab';
@@ -43,6 +44,7 @@ export type SettingsTab =
   | 'indexing'
   | 'sources'
   | 'vault'
+  | 'memory-hub'
   | 'source-trust'
   | 'code-hosts'
   | 'privacy'
@@ -183,6 +185,13 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
         description: 'Vault folder, disk mirror, backups, and exports.',
         component: VaultTab,
       },
+      {
+        id: 'memory-hub',
+        label: 'Memory Hub',
+        description: 'MCP server host, vault sensitivity, connected clients and grants, spoke sync, and audit log.',
+        component: MemoryHubTab,
+        wide: true,
+      },
     ],
   },
   {
@@ -258,6 +267,7 @@ const TAB_ALIASES: Readonly<Record<string, SettingsTab>> = {
   connections: 'chat',
   behavior: 'tuning',
   voice: 'read-aloud',
+  hub: 'memory-hub',
   retrieval: 'search',
   'web-sources': 'sources',
   'learning-studio': 'source-trust',
@@ -618,6 +628,39 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     label: 'Vault folder & markdown mirror',
     description: 'Choose the ~/Lattice mirror path, backfill notes, and watch external edits.',
     keywords: ['vault', 'folder', 'markdown', 'mirror', 'sync', 'obsidian', 'external edits'],
+  },
+  // Storage & Backups — Memory Hub
+  {
+    id: 'hub.connection',
+    tabId: 'memory-hub',
+    section: 'Connection & Mode',
+    label: 'Memory Hub server & Spoke mode',
+    description: 'Toggle the in-app MCP server, configure remote Hub URL, memory forwarding, and Pull Sync.',
+    keywords: ['memory hub', 'mcp', 'headless', 'spoke', 'pull sync', 'disconnect', 'bearer token'],
+  },
+  {
+    id: 'hub.vaults',
+    tabId: 'memory-hub',
+    section: 'Vaults & Sensitivity',
+    label: 'Space vault sensitivity & auto-push',
+    description: 'Classify spaces as Public, Personal, Sensitive, or Restricted and manage spoke auto-push.',
+    keywords: ['sensitivity', 'restricted', 'vault', 'space', 'privacy', 'auto-push', 'uplink'],
+  },
+  {
+    id: 'hub.clients',
+    tabId: 'memory-hub',
+    section: 'Clients & Grants',
+    label: 'MCP clients, bearer tokens & grants',
+    description: 'Mint, rotate, edit, or revoke scoped tokens for Claude Code, Builder, Cursor, and spokes.',
+    keywords: ['client', 'token', 'grant', 'claude code', 'builder', 'cursor', 'mcp', 'permissions'],
+  },
+  {
+    id: 'hub.audit',
+    tabId: 'memory-hub',
+    section: 'Activity & Storage',
+    label: 'Memory Hub audit log & staged uploads',
+    description: 'Inspect metadata-only external access logs, export JSONL, and clean expired staged blobs.',
+    keywords: ['audit', 'log', 'jsonl', 'staged', 'blobs', 'activity', 'access history'],
   },
   {
     id: 'vault.backups',

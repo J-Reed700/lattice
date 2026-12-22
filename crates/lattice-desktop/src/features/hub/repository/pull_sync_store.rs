@@ -75,6 +75,8 @@ pub struct PullSyncState {
     pub memories_deduped: u64,
     pub last_error: Option<String>,
     pub last_scope_fingerprint: Option<String>,
+    /// When the last sync finished; `None` while one is under way.
+    pub completed_at: Option<String>,
 }
 
 /// Counts produced by reconciling one memory recall page.
@@ -119,7 +121,7 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
         "SELECT hub_url, hub_instance_id, state, doc_cursor, docs_complete, \
                 memory_cursor, memories_complete, disconnect_on_complete, \
                 docs_synced, docs_deduped, memories_synced, memories_deduped, \
-                last_error, last_scope_fingerprint \
+                last_error, last_scope_fingerprint, completed_at \
          FROM hub_pull_sync_state WHERE id = 1",
     )
     .fetch_optional(&mut *read)
@@ -145,6 +147,7 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
             memories_deduped: 0,
             last_error: None,
             last_scope_fingerprint: None,
+            completed_at: None,
         });
     };
 
@@ -163,6 +166,7 @@ pub async fn load_sync_state(db: &Database) -> HubResult<PullSyncState> {
         memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
         last_error: row.get("last_error"),
         last_scope_fingerprint: row.get("last_scope_fingerprint"),
+        completed_at: row.get("completed_at"),
     })
 }
 
@@ -264,6 +268,7 @@ pub async fn begin_or_resume_sync(
             memories_deduped,
             last_error: None,
             last_scope_fingerprint,
+            completed_at: None,
         }
     } else {
         sqlx::query(
@@ -301,6 +306,7 @@ pub async fn begin_or_resume_sync(
             memories_deduped: 0,
             last_error: None,
             last_scope_fingerprint: None,
+            completed_at: None,
         }
     };
 
@@ -799,6 +805,7 @@ pub async fn complete_sync_and_maybe_disconnect(
         memories_deduped: u64::try_from(row.get::<i64, _>("memories_deduped")).unwrap_or(0),
         last_error: None,
         last_scope_fingerprint: row.get("last_scope_fingerprint"),
+        completed_at: Some(now),
     })
 }
 

@@ -1,4 +1,4 @@
-//! Specta-exported DTOs for the Memory Hub proposal review queue UI.
+//! Specta-exported DTOs for the Memory Hub Control Plane (`plugin:hub`).
 
 use serde::{Deserialize, Serialize};
 
@@ -14,25 +14,17 @@ pub struct HubProposalDto {
     pub proposal_kind: String,
     /// For `"revise"`: `"correct"`, `"forget"`, or `"verify"`.
     pub revise_action: Option<String>,
-    /// For `"revise"`: target memory item ID.
     pub target_memory_id: Option<String>,
-    /// Current statement (`conversation_memory_items.label`) of the target memory item for `"revise"`, when it exists.
     pub target_memory_statement: Option<String>,
-    /// Statement text for `"remember"` or `"correct"`.
     pub statement: Option<String>,
-    /// Optional reason provided for `"revise"`.
     pub reason: Option<String>,
-    /// Fact kind (e.g. `"user_fact"`, `"preference"`, `"constraint"`, `"goal"`, `"decision"`, `"open_question"`).
     pub kind: Option<String>,
     /// `"personal"` or `"space"`.
     pub scope: Option<String>,
-    /// Space/vault ID when `scope == "space"`.
     pub vault_id: Option<String>,
-    /// Human-readable space name when `scope == "space"` and the space exists.
     pub vault_name: Option<String>,
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
-    /// Compact evidence reference strings (`"doc:..."`, `"passage:..."`, `"memory:..."`).
     pub evidence_refs: Vec<String>,
     /// Server-resolved evidence trust: `"owner"`, `"client"`, or `"untrusted"`.
     pub evidence_trust: String,
@@ -60,10 +52,265 @@ pub struct HubProposalPageDto {
 #[serde(rename_all = "camelCase")]
 pub struct HubProposalDecisionDto {
     pub proposal_id: String,
-    /// Final state: `"accepted"` or `"rejected"`.
     pub state: String,
-    /// `true` when the proposal had already been decided before this call.
     pub already_decided: bool,
-    /// Created or updated memory item ID when accepted.
     pub memory_id: Option<String>,
+}
+
+/// Outcome returned by `hub_accept_owner_proposals`.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubBulkAcceptProposalsDto {
+    pub accepted_count: u32,
+    pub skipped_count: u32,
+}
+
+/// Serializable representation of a [`lattice_hub::domain::Grant`].
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubGrantDto {
+    /// `"all"` or `"only"`
+    pub read_vaults_mode: String,
+    pub read_vault_ids: Vec<String>,
+    /// `null` (write-only), `"public"`, `"personal"`, or `"sensitive"`.
+    /// `"restricted"` is ungrantable by design.
+    pub read_ceiling: Option<String>,
+    pub include_personal_memory: bool,
+    /// `"all"` or `"only"`
+    pub write_vaults_mode: String,
+    pub write_vault_ids: Vec<String>,
+    /// Subset of `["search", "read", "recall", "propose", "revise", "import"]`.
+    pub capabilities: Vec<String>,
+    pub auto_accept_pool_memory: bool,
+}
+
+/// Non-secret client summary returned by `hub_list_clients`.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubClientDto {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub revoked_at: Option<String>,
+    pub last_seen_at: Option<String>,
+    pub grant: HubGrantDto,
+}
+
+/// Request to register a new MCP / Spoke client.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubCreateClientRequestDto {
+    pub name: String,
+    /// Optional preset (`"owner"`, `"builder"`, `"spoke"`). Ignored when `grant` is provided.
+    pub preset: Option<String>,
+    pub grant: Option<HubGrantDto>,
+}
+
+/// One-time client creation / token rotation response. Plaintext `token` is
+/// never stored and cannot be retrieved again after this call.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubClientTokenResultDto {
+    pub client_id: String,
+    pub name: String,
+    pub token: String,
+    pub mcp_endpoint: String,
+}
+
+/// Per-vault read/write verdict computed by `lattice_hub::Policy::evaluate_vault_matrix`.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubVaultAccessVerdictDto {
+    pub vault_id: String,
+    pub name: String,
+    pub sensitivity: String,
+    pub can_read: bool,
+    pub can_write: bool,
+    pub read_block_reason: Option<String>,
+    pub write_block_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAccessMatrixPreviewDto {
+    pub vaults: Vec<HubVaultAccessVerdictDto>,
+    pub unfiled_can_read: bool,
+    pub unfiled_block_reason: Option<String>,
+    pub default_vault_sensitivity: String,
+}
+
+/// Per-client visibility of one memory item (`Policy::evaluate_memory_visibility`).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubClientMemoryVisibilityDto {
+    pub client_id: String,
+    pub client_name: String,
+    pub can_read: bool,
+    pub block_reason: Option<String>,
+}
+
+/// Space/vault row for Vaults & Sensitivity management.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubVaultDto {
+    pub space_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub accent_color: Option<String>,
+    pub sensitivity: String,
+    pub document_count: u32,
+    pub memory_count: u32,
+    pub auto_push_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubVaultsOverviewDto {
+    pub default_vault_sensitivity: String,
+    pub vaults: Vec<HubVaultDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubClientRefDto {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSensitivityImpactDto {
+    pub space_id: String,
+    pub current_sensitivity: String,
+    pub next_sensitivity: String,
+    pub gaining_read: Vec<HubClientRefDto>,
+    pub losing_read: Vec<HubClientRefDto>,
+}
+
+/// Persisted + live status of the optional in-app Memory Hub HTTP host.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubHostStatusDto {
+    /// `"stopped"`, `"running"`, or `"failed"`.
+    pub state: String,
+    pub bound_addr: Option<String>,
+    pub started_at: Option<String>,
+    pub error: Option<String>,
+    pub enabled: bool,
+    pub auto_start: bool,
+    pub configured_bind_addr: String,
+    pub allow_hosts: Vec<String>,
+    pub allow_origins: Vec<String>,
+    pub default_vault_sensitivity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSaveHostConfigRequestDto {
+    pub enabled: bool,
+    pub auto_start: bool,
+    pub bind_addr: String,
+    pub allow_hosts: Vec<String>,
+    pub allow_origins: Vec<String>,
+    pub default_vault_sensitivity: String,
+}
+
+/// Spoke configuration & pull-sync status (never exposes raw token).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubPullSyncStatusDto {
+    pub state: String,
+    pub hub_url: Option<String>,
+    pub docs_complete: bool,
+    pub memories_complete: bool,
+    pub disconnect_on_complete: bool,
+    pub docs_synced: u64,
+    pub docs_deduped: u64,
+    pub memories_synced: u64,
+    pub memories_deduped: u64,
+    pub last_error: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSpokeStatusDto {
+    /// `"hub"` or `"spoke"`.
+    pub role: String,
+    pub hub_url: Option<String>,
+    pub has_credential: bool,
+    /// `"off"` or `"propose_to_hub"`.
+    pub memory_forwarding: String,
+    pub pull_sync: HubPullSyncStatusDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSaveSpokeConfigRequestDto {
+    /// `"hub"` or `"spoke"`.
+    pub role: String,
+    pub hub_url: Option<String>,
+    /// Optional new bearer token; stored securely outside SQLite when supplied.
+    pub token: Option<String>,
+    /// `"off"` or `"propose_to_hub"`.
+    pub memory_forwarding: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubConnectionTestResultDto {
+    pub reachable: bool,
+    pub authenticated: bool,
+    pub tools: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAuditQueryDto {
+    pub client_id: Option<String>,
+    pub operation: Option<String>,
+    /// `"all"`, `"ok"`, `"denied"`, or `"error"`.
+    pub outcome_class: Option<String>,
+    pub cursor: Option<String>,
+    pub page_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAuditEntryDto {
+    pub id: i64,
+    pub at: String,
+    pub client_id: String,
+    pub client_name: Option<String>,
+    pub operation: String,
+    pub outcome: String,
+    pub result_count: u32,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAuditPageDto {
+    pub entries: Vec<HubAuditEntryDto>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubDocumentProvenanceDto {
+    pub document_id: String,
+    pub instance_id: String,
+    pub client_id: Option<String>,
+    pub client_name: Option<String>,
+    pub trust: String,
+    pub observed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HubStagingStatusDto {
+    pub blob_count: u32,
+    pub total_bytes: u64,
+    pub oldest_uploaded_at: Option<String>,
 }

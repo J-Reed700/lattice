@@ -10,6 +10,7 @@ mod copies;
 mod document_references;
 mod fork;
 mod knowledge;
+mod ledger_anchors;
 mod memory;
 mod memory_pools_migration;
 mod messages;

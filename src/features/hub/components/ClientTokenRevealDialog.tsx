@@ -1,0 +1,169 @@
+import { useState } from 'react';
+
+import { Check, Copy, KeyRound } from 'lucide-react';
+
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui';
+import type { HubClientTokenResultDto } from '@/lib/bindings';
+import { toast } from '@/stores/toastStore';
+
+interface ClientTokenRevealDialogProps {
+  /** Ephemeral one-time token result; never stored in React Query cache. */
+  result: HubClientTokenResultDto | null;
+  onClose: () => void;
+}
+
+export function ClientTokenRevealDialog({ result, onClose }: ClientTokenRevealDialogProps) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  if (!result) return null;
+
+  const copyText = (key: string, value: string, label: string) => {
+    void navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    toast.success(`Copied ${label}`);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+  };
+
+  const claudeCodeSnippet = `claude mcp add --transport http lattice "${result.mcpEndpoint}" \\\n  --header "Authorization: Bearer ${result.token}"`;
+
+  const desktopJsonSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        lattice: {
+          url: result.mcpEndpoint,
+          headers: {
+            Authorization: `Bearer ${result.token}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const stdioSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        lattice: {
+          command: 'lattice-mcp-stdio',
+          args: ['--hub', result.mcpEndpoint],
+          env: {
+            LATTICE_HUB_TOKEN: result.token,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-xl">
+        <div className="flex items-center gap-2">
+          <KeyRound className="h-4 w-4 text-accent" />
+          <DialogTitle>Save bearer token for {result.name}</DialogTitle>
+        </div>
+        <DialogDescription>
+          This 256-bit token is shown <strong>once</strong>. Lattice stores only its SHA-256
+          digest and cannot reveal it again — if lost, rotate the token.
+        </DialogDescription>
+
+        <div className="mt-3 space-y-4">
+          <div className="flex items-center gap-2 rounded-lg border border-border-default bg-surface-sunken px-3 py-2">
+            <code
+              data-testid="hub-one-time-token"
+              className="min-w-0 flex-1 break-all font-mono text-xs text-text-primary select-all"
+            >
+              {result.token}
+            </code>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyText('token', result.token, 'bearer token')}
+            >
+              {copiedKey === 'token' ? (
+                <Check className="mr-1 h-3.5 w-3.5" />
+              ) : (
+                <Copy className="mr-1 h-3.5 w-3.5" />
+              )}
+              Copy
+            </Button>
+          </div>
+
+          <Tabs defaultValue="claude-code">
+            <TabsList>
+              <TabsTrigger value="claude-code">Claude Code</TabsTrigger>
+              <TabsTrigger value="http-json">Claude Desktop / Cursor</TabsTrigger>
+              <TabsTrigger value="stdio">Stdio Bridge (Builder)</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="claude-code" className="mt-2">
+              <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-surface-sunken p-3 font-mono text-xxs text-text-secondary">
+                {claudeCodeSnippet}
+              </pre>
+              <div className="mt-1.5 flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => copyText('cc', claudeCodeSnippet, 'Claude Code command')}
+                >
+                  <Copy className="mr-1 h-3 w-3" />
+                  Copy command
+                </Button>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="http-json" className="mt-2">
+              <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-surface-sunken p-3 font-mono text-xxs text-text-secondary">
+                {desktopJsonSnippet}
+              </pre>
+              <div className="mt-1.5 flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => copyText('http', desktopJsonSnippet, 'MCP JSON config')}
+                >
+                  <Copy className="mr-1 h-3 w-3" />
+                  Copy JSON
+                </Button>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="stdio" className="mt-2">
+              <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-surface-sunken p-3 font-mono text-xxs text-text-secondary">
+                {stdioSnippet}
+              </pre>
+              <div className="mt-1.5 flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => copyText('stdio', stdioSnippet, 'stdio bridge config')}
+                >
+                  <Copy className="mr-1 h-3 w-3" />
+                  Copy JSON
+                </Button>
+              </div>
+            </TabsContent>
+          </Tabs>
+
+          <div className="flex justify-end pt-1">
+            <Button size="sm" onClick={onClose}>
+              I’ve saved this token
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

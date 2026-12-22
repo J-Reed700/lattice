@@ -322,3 +322,101 @@ impl AdoptedDocumentIndexer for ContainerReindexAdapter {
         true
     }
 }
+
+/// Starts (or restarts) the optional in-app Memory Hub HTTP server from persisted
+/// `hub_host_settings`, wiring `mount_hub` against the live desktop [`Container`].
+pub async fn start_in_app_host(
+    container: &Container,
+    controller: &crate::features::hub::runtime_host::HubHostController,
+) -> Result<crate::features::hub::dto::HubHostStatusDto> {
+    use crate::features::hub::commands::host_spoke::compose_host_status;
+    use crate::features::hub::commands::map_hub_err;
+    use crate::features::hub::repository::{control_store, manifest_repo};
+    use lattice_core::shared::error::AppError;
+    use std::net::SocketAddr;
+
+    let mut settings = control_store::load_host_settings(container.database())
+        .await
+        .map_err(map_hub_err)?;
+    let bind_addr: SocketAddr = settings.bind_addr.parse().map_err(|err| {
+        AppError::InvalidInput(format!(
+            "Invalid bind address '{}': {err}",
+            settings.bind_addr
+        ))
+    })?;
+    let instance_id =
+        load_or_create_instance_id(container.core.data_dir()).map_err(AppError::InternalError)?;
+
+    let mut security = OriginHostPolicy::loopback();
+    for host in &settings.allow_hosts {
+        security = security.with_host(host).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed host '{host}': {err}"))
+        })?;
+    }
+    for origin in &settings.allow_origins {
+        security = security.with_origin(origin).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed origin '{origin}': {err}"))
+        })?;
+    }
+
+    // Spokes that already synced learn that unfiled documents gained or lost
+    // visibility only from this, so a server that cannot record it must not run.
+    manifest_repo::sync_default_vault_sensitivity(
+        container.database(),
+        settings.default_vault_sensitivity,
+    )
+    .await
+    .map_err(map_hub_err)?;
+
+    let handle = mount_hub(
+        container,
+        HubConfig {
+            instance_id,
+            default_vault_sensitivity: settings.default_vault_sensitivity,
+            security,
+            settings: HubSettings::default(),
+            staging: None,
+            indexer: None,
+        },
+    );
+
+    let runtime = controller.start(bind_addr, handle).await?;
+    if !settings.enabled {
+        settings.enabled = true;
+        control_store::save_host_settings(container.database(), &settings)
+            .await
+            .map_err(map_hub_err)?;
+    }
+    Ok(compose_host_status(runtime, settings))
+}
+
+/// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
+pub fn load_or_create_instance_id(
+    data_dir: &std::path::Path,
+) -> std::result::Result<InstanceId, String> {
+    use std::io::Write;
+    let path = data_dir.join(".lattice-instance-id");
+    if path.exists() {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|err| format!("failed to read instance id {}: {err}", path.display()))?;
+        return InstanceId::new(raw.trim().to_owned())
+            .map_err(|err| format!("invalid instance id in {}: {err}", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+        }
+    }
+    let id = InstanceId::new(format!("inst_{}", uuid::Uuid::new_v4().simple()))
+        .map_err(|err| format!("failed to construct generated instance id: {err}"))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|err| format!("failed to create instance id {}: {err}", path.display()))?;
+    writeln!(file, "{}", id.as_str())
+        .and_then(|()| file.flush())
+        .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
+    Ok(id)
+}

@@ -10,6 +10,10 @@ vi.mock('@/features/files/hooks/useNeighborhoodQuery', () => ({
   useNeighborhoodQuery: (...args: unknown[]) => { h.args = args; return h.query; },
 }));
 
+vi.mock('@/features/hub', () => ({
+  DocumentProvenanceNote: ({ documentId }: { documentId: string }) => <p>Origin of {documentId}</p>,
+}));
+
 const renderPanel = () => {
   const props = { onOpenDocument: vi.fn(), onOpenConversation: vi.fn(), onClose: vi.fn() };
   const documentsById = new Map();
@@ -27,6 +31,7 @@ describe('NeighborhoodPanel', () => {
     const { documentsById } = renderPanel();
     expect(h.args).toEqual(['d1', 'Herbal.pdf', documentsById]);
     expect(screen.getAllByText('Loading…')).toHaveLength(3);
+    expect(screen.getByText('Origin of d1')).toBeInTheDocument();
   });
 
   it('says when each list is empty', () => {
