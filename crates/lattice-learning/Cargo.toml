@@ -28,7 +28,7 @@ lazy-regex = "3"
 parking_lot = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
-rquickjs = { version = "=0.14.0", default-features = false, features = ["std", "loader"], optional = true }
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -47,7 +47,19 @@ export function patchedReleaseExists(name, range, versions = publishedVersions) 
   return !versions(`${name}@${range}`).includes(latest);
 }
 
-export function auditFailures(audit, allowList, patched) {
+// Whether `release` (`name@version`) is still the newest its package has
+// published. An exception can wait on one whose own requirements keep the
+// fixed version out; its next release is when to look again.
+export function isLatestRelease(release, versions = publishedVersions) {
+  const at = release.lastIndexOf("@");
+  const [name, version] = [release.slice(0, at), release.slice(at + 1)];
+  if (!SAFE_NAME.test(name)) {
+    throw new Error(`npm-audit-allow.json waits on an unexpected package: ${JSON.stringify(release)}`);
+  }
+  return versions(name)[0] === version;
+}
+
+export function auditFailures(audit, allowList, patched, isLatest = isLatestRelease) {
   if (!audit.vulnerabilities) return [`npm audit gave no report: ${audit.error?.summary ?? JSON.stringify(audit)}`];
   const failures = [];
   const found = reported(audit);
@@ -57,7 +69,7 @@ export function auditFailures(audit, allowList, patched) {
   for (const advisory of found.values()) {
     if (BLOCKING.has(advisory.severity) && !allowed.has(advisory.id)) {
       failures.push(
-        `${advisory.id} (${advisory.severity}, ${advisory.package}): ${advisory.title}. Fix it, or add it to scripts/ci/npm-audit-allow.json if no fixed release exists.`,
+        `${advisory.id} (${advisory.severity}, ${advisory.package}): ${advisory.title}. Fix it, or add it to scripts/ci/npm-audit-allow.json if no fixed release can be installed.`,
       );
     }
   }
@@ -72,7 +84,11 @@ export function auditFailures(audit, allowList, patched) {
       failures.push(`${entry.id} is reported for ${advisory.package}, not ${entry.package}: correct its entry in scripts/ci/npm-audit-allow.json.`);
       continue;
     }
-    if (realFix(vulnerabilities[advisory.owner]?.fixAvailable) || patched(advisory.package, advisory.range)) {
+    if (entry.waitingOn && !isLatest(entry.waitingOn)) {
+      failures.push(`${entry.id} (${entry.package}) was waiting on a release after ${entry.waitingOn}, and there is one: update to it, or correct the entry in scripts/ci/npm-audit-allow.json.`);
+      continue;
+    }
+    if (realFix(vulnerabilities[advisory.owner]?.fixAvailable) || (!entry.waitingOn && patched(advisory.package, advisory.range))) {
       failures.push(`${entry.id} (${entry.package}) now has a fix available: update the dependency and remove it from scripts/ci/npm-audit-allow.json.`);
     }
   }
