@@ -117,16 +117,7 @@ impl HubMemoryForwardJobHandler {
             // It may have reached the Hub before it was forgotten here, with
             // taking it back interrupted. This is the retry.
             return match spoke_store::lookup_forwarded_target(&self.database, &item.id).await? {
-                Some(target) => {
-                    self.take_back(
-                        context,
-                        client,
-                        &item.id,
-                        item.superseded_by.as_deref(),
-                        target,
-                    )
-                    .await
-                }
+                Some(target) => self.take_back(context, client, &item.id, target).await,
                 None => Ok(JobOutcome::Failed {
                     code: "memory_inactive".to_owned(),
                     message: "Inactive or forgotten memories are not forwarded to the hub"
@@ -139,6 +130,11 @@ impl HubMemoryForwardJobHandler {
         }
         if shareable_scope(&item).is_none() {
             return Ok(private_to_this_device(item.id));
+        }
+        // This is the retry of one that went as a new memory. The Hub knows it by
+        // its operation, and answers as it did then.
+        if self.was_sent_on_its_own(&item.id).await? {
+            return self.propose(context, client, item).await;
         }
 
         // Sent as a new memory, a correction would leave the Hub with the text
@@ -223,18 +219,66 @@ impl HubMemoryForwardJobHandler {
         {
             return Ok(taken_back);
         }
-        // The version it replaces may have reached the Hub in the meantime.
-        if let EarlierVersion::OnHub {
-            local_memory_id,
-            remote_id,
-        } = self
-            .earlier_version_on_hub(context, client, &item.id)
+        if !self
+            .forget_earlier_version(context, client, &item.id)
             .await?
         {
-            self.forget_on_hub(context, client, &local_memory_id, remote_id, None)
-                .await?;
+            return Ok(JobOutcome::Stopped);
         }
         Ok(forwarded("memory", &item.id, &outcome))
+    }
+
+    /// Forgets the version that `memory_item_id` replaces, which may have reached
+    /// the Hub while the newer one was being sent as a memory of its own. Returns
+    /// false if the job was told to stop first, so that it runs again.
+    async fn forget_earlier_version(
+        &self,
+        context: &JobContext,
+        client: &SpokeHttpClient,
+        memory_item_id: &str,
+    ) -> Result<bool> {
+        match self
+            .earlier_version_on_hub(context, client, memory_item_id)
+            .await?
+        {
+            EarlierVersion::OnHub {
+                local_memory_id,
+                remote_id,
+            } => {
+                let outcome = self
+                    .forget_on_hub(context, client, &local_memory_id, remote_id, None)
+                    .await?;
+                Ok(!matches!(outcome, JobOutcome::Stopped))
+            }
+            EarlierVersion::NotOnHub => Ok(true),
+            EarlierVersion::Stopped => Ok(false),
+        }
+    }
+
+    /// Whether a memory went to the Hub as a new one, and not as the correction
+    /// of one the Hub had.
+    async fn was_sent_on_its_own(&self, memory_item_id: &str) -> Result<bool> {
+        let sent_as = spoke_store::forwarded_operation_id(&self.database, memory_item_id).await?;
+        self.is_its_own_operation(memory_item_id, sent_as.as_deref())
+    }
+
+    fn is_its_own_operation(&self, memory_item_id: &str, sent_as: Option<&str>) -> Result<bool> {
+        let own = deterministic_operation_id(&self.instance_id, memory_item_id)?;
+        Ok(sent_as == Some(own.as_str()))
+    }
+
+    /// Whether a later version of a memory puts it right on the Hub: one is in
+    /// use, and none went there as a memory of its own, which is what happens to
+    /// one sent before this one got there.
+    async fn is_left_to_a_later_version(&self, memory_item_id: &str) -> Result<bool> {
+        let mut one_is_in_use = false;
+        for later in spoke_store::later_versions(&self.database, memory_item_id).await? {
+            if self.is_its_own_operation(&later.local_memory_id, later.operation_id.as_deref())? {
+                return Ok(false);
+            }
+            one_is_in_use |= later.is_in_use;
+        }
+        Ok(one_is_in_use)
     }
 
     async fn run_revise(
@@ -453,16 +497,9 @@ impl HubMemoryForwardJobHandler {
             (None, Some(proposal_id)) => ForwardedTarget::PendingProposal(proposal_id.clone()),
             (None, None) => return Ok(None),
         };
-        let replaced_by = now.and_then(|item| item.superseded_by);
-        self.take_back(
-            context,
-            client,
-            memory_item_id,
-            replaced_by.as_deref(),
-            target,
-        )
-        .await
-        .map(Some)
+        self.take_back(context, client, memory_item_id, target)
+            .await
+            .map(Some)
     }
 
     /// Takes back what the Hub was sent of a memory that is no longer in use here.
@@ -471,9 +508,15 @@ impl HubMemoryForwardJobHandler {
         context: &JobContext,
         client: &SpokeHttpClient,
         memory_item_id: &str,
-        replaced_by: Option<&str>,
         target: ForwardedTarget,
     ) -> Result<JobOutcome> {
+        if self.was_sent_on_its_own(memory_item_id).await?
+            && !self
+                .forget_earlier_version(context, client, memory_item_id)
+                .await?
+        {
+            return Ok(JobOutcome::Stopped);
+        }
         let remote_id = match target {
             ForwardedTarget::RemoteMemory(remote_id) => remote_id,
             ForwardedTarget::PendingProposal(proposal_id) => {
@@ -492,14 +535,8 @@ impl HubMemoryForwardJobHandler {
                 }
             }
         };
-        if let Some(later) = replaced_by {
-            // The later version corrects it on the Hub, unless it was sent before
-            // this one got there and so went as a memory of its own.
-            let sent_as = spoke_store::forwarded_operation_id(&self.database, later).await?;
-            let on_its_own = deterministic_operation_id(&self.instance_id, later)?;
-            if sent_as.as_deref() != Some(on_its_own.as_str()) {
-                return Ok(no_longer_used(memory_item_id.to_owned()));
-            }
+        if self.is_left_to_a_later_version(memory_item_id).await? {
+            return Ok(no_longer_used(memory_item_id.to_owned()));
         }
         self.forget_on_hub(context, client, memory_item_id, remote_id, None)
             .await

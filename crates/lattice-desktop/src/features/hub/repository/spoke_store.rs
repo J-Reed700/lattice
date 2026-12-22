@@ -450,6 +450,50 @@ pub async fn earlier_versions_on_hub(
     Ok(found)
 }
 
+/// A version of a memory that came after another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaterVersion {
+    pub is_in_use: bool,
+    pub local_memory_id: String,
+    /// The operation it was sent to the Hub with, if it was sent.
+    pub operation_id: Option<String>,
+}
+
+/// Every version of a memory after `local_memory_id`.
+pub async fn later_versions(db: &Database, local_memory_id: &str) -> Result<Vec<LaterVersion>> {
+    let mut read = db.begin_read().await?;
+    // `UNION` drops an id it has already found, so a cycle ends.
+    let rows = sqlx::query(
+        "WITH RECURSIVE later(id) AS ( \
+             SELECT superseded_by FROM conversation_memory_items \
+             WHERE id = ? AND superseded_by IS NOT NULL \
+             UNION \
+             SELECT i.superseded_by FROM conversation_memory_items i \
+             JOIN later l ON i.id = l.id \
+             WHERE i.superseded_by IS NOT NULL \
+         ) \
+         SELECT i.id, f.operation_id, \
+                (i.state = 'active' AND COALESCE(a.forgotten, 0) = 0) AS is_in_use \
+         FROM later l \
+         JOIN conversation_memory_items i ON i.id = l.id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         LEFT JOIN hub_forwarded_memories f ON f.local_memory_id = i.id",
+    )
+    .bind(local_memory_id)
+    .fetch_all(&mut *read)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to load later versions: {err}")))?;
+    read.commit().await?;
+    Ok(rows
+        .iter()
+        .map(|row| LaterVersion {
+            is_in_use: row.get("is_in_use"),
+            local_memory_id: row.get("id"),
+            operation_id: row.get("operation_id"),
+        })
+        .collect())
+}
+
 /// Looks up the remote hub memory ID or pending hub proposal ID associated with
 /// `local_memory_id`, checking `hub_pulled_memories` first and falling back to
 /// `hub_forwarded_memories`.

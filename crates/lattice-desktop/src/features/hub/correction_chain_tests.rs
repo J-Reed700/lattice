@@ -1,6 +1,6 @@
-//! A memory the Hub has already accepted, corrected and forgotten here while the
-//! Hub's owner has not answered yet: whatever is asked last must reach the memory
-//! the Hub has, and nothing superseded may be left waiting there.
+//! A memory corrected and forgotten here while the Hub, or its owner, has not
+//! answered yet: whatever is asked last must reach the memory the Hub has, and
+//! nothing superseded may be left there.
 
 use super::round3_tests::{
     forget_locally, seed_memory, seed_space, spawn_full_hub, test_db, StaticToken,
@@ -19,14 +19,74 @@ use lattice_hub::domain::{
     Capability, CapabilitySet, Grant, GrantableSensitivity, InstanceId, VaultSelector,
 };
 use sqlx::SqlitePool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use url::Url;
 use zeroize::Zeroizing;
 
 const FIRST_TEXT: &str = "Works in Oslo";
 
+/// The network between the device and the Hub. It passes everything on, and can
+/// keep the Hub's answers to some of the requests from arriving.
+struct Network {
+    url: Url,
+    keeps_answers: Arc<AtomicBool>,
+    deliver: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Network {
+    async fn to(hub: &Url) -> Self {
+        let hub_addr = hub.socket_addrs(|| None).unwrap()[0];
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let keeps_answers = Arc::new(AtomicBool::new(false));
+        let keeps = Arc::clone(&keeps_answers);
+        let (deliver, delivered) = watch::channel(false);
+        let task = tokio::spawn(async move {
+            while let Ok((device, _)) = listener.accept().await {
+                let hub = TcpStream::connect(hub_addr).await.unwrap();
+                let is_kept = keeps.load(Ordering::SeqCst);
+                let mut delivered = delivered.clone();
+                tokio::spawn(async move {
+                    let (mut from_device, mut to_device) = device.into_split();
+                    let (mut from_hub, mut to_hub) = hub.into_split();
+                    let answers = async {
+                        if is_kept {
+                            let _ = delivered.wait_for(|deliver| *deliver).await;
+                        }
+                        let _ = tokio::io::copy(&mut from_hub, &mut to_device).await;
+                    };
+                    let _ = tokio::join!(tokio::io::copy(&mut from_device, &mut to_hub), answers);
+                });
+            }
+        });
+        Self {
+            url,
+            keeps_answers,
+            deliver,
+            task,
+        }
+    }
+
+    /// Whether the answers to requests made from now on are kept back.
+    fn keep_answers(&self, keep: bool) {
+        self.keeps_answers.store(keep, Ordering::SeqCst);
+    }
+
+    /// Lets every answer that was kept back arrive.
+    fn deliver_answers(&self) {
+        self.deliver.send(true).unwrap();
+    }
+}
+
 /// A device that sends its memories to a Hub, both running.
 struct Connected {
+    hub_db: Database,
+    network: Network,
     hub_pool: SqlitePool,
     spoke_pool: SqlitePool,
     spoke_db: Database,
@@ -37,9 +97,7 @@ struct Connected {
 }
 
 impl Connected {
-    /// Starts both, with the memory `m1` accepted by the Hub's owner. Returns the
-    /// id it has there too.
-    async fn with_an_accepted_memory() -> (Self, String) {
+    async fn start() -> Self {
         let (hub_pool, hub_db) = test_db().await;
         let (spoke_pool, spoke_db) = test_db().await;
         seed_space(&hub_pool, "sp_shared", "Shared", "personal").await;
@@ -60,11 +118,12 @@ impl Connected {
             .await
             .unwrap();
         let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-chain").await;
+        let network = Network::to(&hub_url).await;
         spoke_store::save_spoke_settings(
             &spoke_db,
             &spoke_store::SpokeSettings {
                 role: spoke_store::SpokeRole::Spoke,
-                hub_url: Some(hub_url.to_string()),
+                hub_url: Some(network.url.to_string()),
                 credential_ref: None,
                 memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
                 allow_insecure_http: false,
@@ -86,18 +145,50 @@ impl Connected {
         )
         .await
         .unwrap();
-        let device = Self {
+        Self {
             trigger: JobRuntimeSpokeTrigger::new(spoke_db.clone(), Arc::clone(&jobs)),
+            hub_db,
+            network,
             hub_pool,
             spoke_pool,
             spoke_db,
             jobs,
             server,
             audit,
-        };
+        }
+    }
 
+    /// Starts both, with the memory `m1` accepted by the Hub's owner. Returns the
+    /// id it has there too.
+    async fn with_an_accepted_memory() -> (Self, String) {
+        let device = Self::start().await;
+        device.learn_first_memory().await;
+        device.settle().await;
+        let remote_id = device.accept_first_memory().await;
+        (device, remote_id)
+    }
+
+    /// The same, but the Hub's answer to being sent `m1` has not arrived yet, so
+    /// the device does not know that the Hub has it.
+    async fn with_an_accepted_memory_it_does_not_know_of() -> (Self, String) {
+        let device = Self::start().await;
+        device.network.keep_answers(true);
+        device.learn_first_memory().await;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while device.waiting().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the Hub must get the memory");
+        device.network.keep_answers(false);
+        let remote_id = device.accept_first_memory().await;
+        (device, remote_id)
+    }
+
+    async fn learn_first_memory(&self) {
         seed_memory(
-            &device.spoke_pool,
+            &self.spoke_pool,
             "c1",
             "sp_shared",
             "m1",
@@ -109,28 +200,38 @@ impl Connected {
             "2026-12-01T00:00:00.000Z",
         )
         .await;
-        device.trigger.on_memory_committed("m1").await;
-        device.settle().await;
+        self.trigger.on_memory_committed("m1").await;
+    }
+
+    async fn accept_first_memory(&self) -> String {
         let proposal: String =
             sqlx::query_scalar("SELECT id FROM hub_proposals WHERE state = 'pending'")
-                .fetch_one(&device.hub_pool)
+                .fetch_one(&self.hub_pool)
                 .await
                 .unwrap();
-        let accepted = proposal_store::accept_proposal(&hub_db, &proposal)
+        proposal_store::accept_proposal(&self.hub_db, &proposal)
             .await
-            .unwrap();
-        (device, accepted.memory_id.unwrap())
+            .unwrap()
+            .memory_id
+            .unwrap()
     }
 
     /// Waits until nothing is left to send.
     async fn settle(&self) {
+        self.finish_jobs_of("%").await;
+    }
+
+    /// Waits for the jobs of the memories whose ids are like `memory_id`.
+    async fn finish_jobs_of(&self, memory_id: &str) {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let unfinished: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM jobs \
-                     WHERE kind = ? AND status NOT IN ('completed', 'failed', 'cancelled')",
+                     WHERE kind = ? AND subject_id LIKE ? \
+                       AND status NOT IN ('completed', 'failed', 'cancelled')",
                 )
                 .bind(HUB_MEMORY_FORWARD_JOB_KIND)
+                .bind(memory_id)
                 .fetch_one(&self.spoke_pool)
                 .await
                 .unwrap();
@@ -205,6 +306,7 @@ impl Connected {
     async fn stop(self) {
         self.jobs.close();
         self.jobs.drain().await;
+        self.network.task.abort();
         self.server.abort();
         self.audit.shutdown().await;
     }
@@ -255,5 +357,48 @@ async fn forgetting_a_correction_that_was_never_sent_forgets_the_memory_it_corre
     device.settle().await;
 
     assert_only_asks(&device.waiting().await, "forget", &remote_id);
+    device.stop().await;
+}
+
+#[tokio::test]
+async fn a_memory_corrected_and_forgotten_while_it_was_being_sent_is_forgotten_there() {
+    for its_answer_comes_first in [true, false] {
+        let (device, remote_id) = Connected::with_an_accepted_memory_it_does_not_know_of().await;
+        let corrected = device.correct_locally("m1", "Works in Bergen").await;
+        forget_locally(&device.spoke_db, &corrected).await;
+
+        // The correction queued this job, which starts only now.
+        if its_answer_comes_first {
+            device.network.deliver_answers();
+            device.settle().await;
+            device.trigger.on_memory_committed(&corrected).await;
+        } else {
+            device.trigger.on_memory_committed(&corrected).await;
+            device.finish_jobs_of(&corrected).await;
+            assert!(device.waiting().await.is_empty());
+            device.network.deliver_answers();
+        }
+        device.settle().await;
+
+        assert_only_asks(&device.waiting().await, "forget", &remote_id);
+        device.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_memory_that_got_there_after_a_later_version_of_it_is_forgotten_there() {
+    let (device, remote_id) = Connected::with_an_accepted_memory_it_does_not_know_of().await;
+    let second = device.correct_locally("m1", "Works in Bergen").await;
+    let third = device.correct_locally(&second, "Works in Tromsø").await;
+    device.trigger.on_memory_committed(&third).await;
+    device.finish_jobs_of(&third).await;
+
+    device.network.deliver_answers();
+    device.settle().await;
+
+    let waiting = device.waiting().await;
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    assert!(waiting[0].contains("Works in Tromsø"), "{waiting:?}");
+    assert_only_asks(&waiting[1..], "forget", &remote_id);
     device.stop().await;
 }
