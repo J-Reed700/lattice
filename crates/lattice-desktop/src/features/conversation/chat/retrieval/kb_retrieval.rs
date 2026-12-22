@@ -2,18 +2,65 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::features::conversation::chat::ports::{ChatRecords, ChatRuntime, TangentFocus};
+use crate::features::conversation::chat::ports::{ChatRecords, ChatRuntime};
 use crate::features::conversation::chat::turn_record::TurnStepKind;
 use crate::features::conversation::chat::ChatTurn;
-use lattice_core::application::contracts::search::CorpusDocument;
 use lattice_core::application::contracts::search::RerankOptions;
 use lattice_core::application::contracts::search::{SearchResponseDto, SearchResultDto};
 use lattice_core::application::contracts::settings::RetrievalTuningSettingsDto;
-use lattice_core::domain::qa::hyde::QueryType;
+use lattice_core::application::contracts::sources::SourceDto;
+use lattice_core::application::ports::EmbeddingPort;
+use lattice_core::domain::qa::hyde::{HyDEInterpretation, QueryType};
 
-use super::summary_tier::summary_tier;
+use super::corpus_plan::{CorpusSearchPlan, PlannerTurn};
+use super::summary_tier::{summary_tier, SummaryTier};
+
+mod correction;
+mod planning;
+mod scope;
+
+/// What a turn's search works from, settled before its first plan.
+#[derive(Clone, Copy)]
+struct KbSearch<'a> {
+    container: &'a dyn ChatRuntime,
+    turn: ChatTurn<'a>,
+    repository: &'a dyn ChatRecords,
+    scope: &'a super::SpaceDocumentScope,
+    summaries: &'a SummaryTier,
+    /// The turn's stop button, which the planner's model calls carry.
+    cancel: &'a CancellationToken,
+}
+
+/// What every pass of a turn's search is held to.
+#[derive(Clone, Copy)]
+struct PassSettings<'a> {
+    /// The first plan, which a retry is still judged against.
+    plan: &'a CorpusSearchPlan,
+    interpretation: &'a HyDEInterpretation,
+    tuning: &'a RetrievalTuningSettingsDto,
+    /// How many passages the reranker's shortlist holds.
+    candidate_limit: usize,
+    /// How many passages the turn keeps.
+    kb_search_limit: usize,
+}
+
+/// A pass's passages and the verdict on them.
+struct Judged {
+    response: SearchResponseDto,
+    verdict: super::SufficiencyVerdict,
+    /// Why the first pass's search failed, when it did.
+    search_error: Option<String>,
+}
+
+/// Why a turn searches nothing.
+struct NothingToSearch {
+    /// The reason to give the user, when there is one.
+    reason: Option<String>,
+    scope_is_linked: bool,
+}
 
 pub(super) async fn run_kb_retrieval(
     container: &dyn ChatRuntime,
@@ -29,254 +76,149 @@ pub(super) async fn run_kb_retrieval(
     cancel: &tokio_util::sync::CancellationToken,
     scope_snapshot: Option<&crate::features::conversation::chat::scope::ScopeSnapshot>,
 ) -> super::KbRetrievalOutcome {
-    let ChatTurn {
-        conv_service,
-        conversation_id,
-        message: validated_message,
-        standalone_question,
-        highlight_terms,
-        focus,
-        tangent_focus,
-        recorder,
-        ..
-    } = turn;
     let kb_start = Instant::now();
     let mut timings = super::RetrievalSubTimingMetrics::default();
-
-    let (scope, scope_load_ms) = if let Some(snapshot) = scope_snapshot.filter(|s| s.resolved) {
-        (snapshot.space.clone(), snapshot.load_ms)
-    } else {
-        let scope_load_start = Instant::now();
-        let mut loaded = super::load_space_document_scope(container, conversation_id).await;
-        if let Some(scope) = loaded.as_mut() {
-            // A chat pinned to particular documents searches those and no others. The
-            // focus was already intersected with this same space scope, so this can
-            // only ever remove ids; when it removes all of them the request named
-            // nothing this chat can reach, and the turn searches nothing rather than
-            // falling back to the whole space.
-            focus.confine(&mut scope.document_ids);
-        }
-        (loaded, super::elapsed_ms(scope_load_start))
+    let resolved =
+        scope::searchable_scope(container, turn, scope_snapshot, cancel, &mut timings).await;
+    let scope = match resolved {
+        Ok(scope) => scope,
+        Err(nothing) => return searched_nothing(turn.message, kb_start, timings, nothing),
     };
-    timings.kb_scope_load_ms = scope_load_ms;
-    let Some(scope) = scope else {
-        warn!(
-            conversation_id = conversation_id,
-            "Unable to resolve hard space scope; failing closed before retrieval"
-        );
-        return searched_nothing(
-            validated_message,
-            kb_start,
-            timings,
-            Some("the conversation scope could not be resolved".to_string()),
-            false,
-        );
-    };
-    // The exact set the hard filter allows. Reported to the UI verbatim so
-    // "Searched N documents" is a fact, not a corpus-sized guess.
-    let searched_documents = scope.document_ids.len();
-    let scope_is_linked = scope.space_id != super::DEFAULT_SPACE_ID;
-
-    if focus.blocks_everything() {
-        warn!(
-            conversation_id = conversation_id,
-            space_id = scope.space_id.as_str(),
-            "Focus documents are outside this conversation's space; searching nothing"
-        );
-        return searched_nothing(
-            validated_message,
-            kb_start,
-            timings,
-            Some(focus.unavailable_reason().to_string()),
-            scope_is_linked,
-        );
-    }
-
-    if scope.document_ids.is_empty() {
-        info!(
-            conversation_id = conversation_id,
-            space_id = scope.space_id.as_str(),
-            "Space scope contains no indexed documents; skipping KB retrieval"
-        );
-        return searched_nothing(
-            validated_message,
-            kb_start,
-            timings,
-            Some(if scope.space_id == super::DEFAULT_SPACE_ID {
-                "the vault has no indexed documents yet".to_string()
-            } else {
-                "no indexed documents are assigned to this conversation’s space".to_string()
-            }),
-            scope_is_linked,
-        );
-    }
-
-    if cancel.is_cancelled() {
-        return searched_nothing(validated_message, kb_start, timings, None, scope_is_linked);
-    }
 
     let repository = container.chat_records();
-    // How deep to read: as many passages as the evidence budget can carry, at
-    // what a passage of this library actually measures.
-    // Overlap cold embedding load with the mean-chunk-chars query so an empty
-    // space or focus-blocked turn never wakes the embedding model.
-    let (embedding_result, passage_chars_result) = tokio::join!(
+    let (embedding, passage_chars) =
+        load_embedding_and_measure(container, repository.as_ref(), &scope).await;
+    let embedding_unavailable_reason = embedding_gap(&embedding);
+    if cancel.is_cancelled() {
+        return searched_nothing(turn.message, kb_start, timings, scope::stopped(&scope));
+    }
+    let kb_search_limit = search_limit(passage_chars, evidence_tokens, chars_per_token);
+    let summaries = summary_tier(container, turn.message, &scope).await;
+
+    let search = KbSearch {
+        container,
+        turn,
+        repository: repository.as_ref(),
+        scope: &scope,
+        summaries: &summaries,
+        cancel,
+    };
+    let (interpretation, mut found) =
+        find_passages(search, search_flags, kb_search_limit, tuning, &mut timings).await;
+    timings.kb_sufficient = Some(found.verdict.sufficient);
+    add_section_context(search, &mut found.response, kb_search_limit).await;
+    cite_and_report(
+        search,
+        interpretation,
+        found,
+        embedding_unavailable_reason,
+        kb_start,
+        timings,
+    )
+    .await
+}
+
+/// Overlap cold embedding load with the mean-chunk-chars query so an empty
+/// space or focus-blocked turn never wakes the embedding model.
+async fn load_embedding_and_measure(
+    container: &dyn ChatRuntime,
+    repository: &dyn ChatRecords,
+    scope: &super::SpaceDocumentScope,
+) -> (
+    lattice_core::shared::error::Result<Arc<dyn EmbeddingPort>>,
+    lattice_core::shared::error::Result<Option<usize>>,
+) {
+    tokio::join!(
         container.get_or_load_embedding(),
         repository.retrieval_mean_chunk_chars(&scope.document_ids),
+    )
+}
+
+/// Why the embedding model is unavailable, when it did not load.
+fn embedding_gap(
+    embedding: &lattice_core::shared::error::Result<Arc<dyn EmbeddingPort>>,
+) -> Option<String> {
+    let error = embedding.as_ref().err()?;
+    tracing::debug!(
+        error = %error,
+        "Embedding model not available for RAG — keyword search only"
     );
-    let embedding_unavailable_reason = match embedding_result {
-        Ok(_) => None,
-        Err(e) => {
-            tracing::debug!(
-                error = %e,
-                "Embedding model not available for RAG — keyword search only"
-            );
-            Some("the embedding model is not ready".to_string())
-        }
-    };
-    if cancel.is_cancelled() {
-        return searched_nothing(validated_message, kb_start, timings, None, scope_is_linked);
-    }
-    let passage_chars = match passage_chars_result {
+    Some("the embedding model is not ready".to_string())
+}
+
+/// How deep to read: as many passages as the evidence budget can carry, at
+/// what a passage of this library actually measures.
+fn search_limit(
+    passage_chars: lattice_core::shared::error::Result<Option<usize>>,
+    evidence_tokens: usize,
+    chars_per_token: f64,
+) -> usize {
+    let passage_chars = match passage_chars {
         Ok(measured) => measured,
         Err(error) => {
             warn!(%error, "Could not measure passage length; assuming the chunker's target");
             None
         }
     };
-    let kb_search_limit = super::reading_depth(evidence_tokens, passage_chars, chars_per_token);
-    let summaries = summary_tier(container, validated_message, &scope).await;
-    let planning_start = Instant::now();
-    let plan_step = recorder.begin_guarded(
-        TurnStepKind::Plan,
-        if focus.narrows() {
-            "Planning a search of the documents you named"
-        } else {
-            "Planning what to search for"
-        },
-        None,
-    );
+    super::reading_depth(evidence_tokens, passage_chars, chars_per_token)
+}
+
+/// Plans, searches and reranks, judges what came back, and retries once if
+/// that falls short.
+async fn find_passages(
+    search: KbSearch<'_>,
+    search_flags: super::SearchFlags,
+    kb_search_limit: usize,
+    tuning: &RetrievalTuningSettingsDto,
+    timings: &mut super::RetrievalSubTimingMetrics,
+) -> (HyDEInterpretation, Judged) {
     // One turn's use of the planner: the shortlist search runs once however
     // many times the turn plans.
-    let planner_health = container.planner_health();
-    let mut planner_turn = super::corpus_plan::PlannerTurn::with_health(&planner_health);
-    let (mut plan, catalog) = match repository.retrieval_catalog(&scope.document_ids).await {
-        Ok(catalog) => {
-            let plan = if let Some(plan) =
-                super::corpus_plan::ordered_learning_plan(validated_message, &catalog)
-            {
-                timings.kb_planner_skipped = true;
-                plan
-            } else if super::corpus_plan::whole_document_intent(validated_message)
-                || standalone_question.is_some_and(super::corpus_plan::whole_document_intent)
-                || super::corpus_plan::has_section_identifiers(validated_message)
-                || standalone_question.is_some_and(super::corpus_plan::has_section_identifiers)
-            {
-                // Whole-document, collection-structure, and numbered-clause questions cannot be
-                // disambiguated by passage similarity alone, so plan opening documents upfront.
-                planned_or_fallback(
-                    container,
-                    conv_service,
-                    conversation_id,
-                    validated_message,
-                    tangent_focus,
-                    &catalog,
-                    &scope,
-                    &summaries.summaries,
-                    &mut planner_turn,
-                    &mut timings,
-                    cancel,
-                )
-                .await
-            } else if let Some((plan, anchors)) = planner_skip_plan(
-                conv_service,
-                conversation_id,
-                validated_message,
-                tangent_focus,
-                &catalog,
-            )
-            .await
-            {
-                timings.kb_planner_skipped = true;
-                info!(
-                    conversation_id = conversation_id,
-                    shared_anchor_terms = ?anchors,
-                    queries = ?plan.queries,
-                    "retrieval: planner skipped — short message continues the previous turn"
-                );
-                plan
-            } else if needs_prior_turn_planning(
-                conv_service,
-                conversation_id,
-                &search_flags,
-                standalone_question,
-                validated_message,
-            )
-            .await
-            {
-                // Multi-turn follow-ups, returns to earlier turns, and anaphoric
-                // prompts without shared immediate anchors need conversation-history
-                // planning upfront so indirect entity/document references reach Pass 1.
-                planned_or_fallback(
-                    container,
-                    conv_service,
-                    conversation_id,
-                    validated_message,
-                    tangent_focus,
-                    &catalog,
-                    &scope,
-                    &summaries.summaries,
-                    &mut planner_turn,
-                    &mut timings,
-                    cancel,
-                )
-                .await
-            } else {
-                // Optimistic Pass 1 on standalone first turns: run local hybrid retrieval with
-                // zero LLM calls, escalating to the utility planner only if sufficiency falls short.
-                timings.kb_planner_skipped = true;
-                super::corpus_plan::fallback_with_catalog(validated_message, &catalog)
-            };
-            (plan, catalog)
-        }
-        Err(error) => {
-            warn!(%error, "Could not load retrieval catalog; searching request directly");
-            timings.kb_planner_skipped = true;
-            (
-                super::corpus_plan::CorpusSearchPlan::fallback(validated_message),
-                Vec::new(),
-            )
-        }
-    };
-    if let Some(question) = standalone_question {
-        plan.also_search(question);
-    } else if let Some(focus) = tangent_focus.filter(|focus| focus.is_opening_turn) {
-        // Without a rewritten standalone question, a short referential opening
-        // question like "can you go more into this?" carries no subject terms
-        // of its own, so search the highlighted passage too.
-        let message_terms =
-            super::select_informative_terms(super::tokenize_keyword_terms(validated_message), 4);
-        if message_terms.len() < 3 {
-            plan.also_search(&focus.selected_text);
-        }
-    }
-    summaries.apply(&mut plan, validated_message, &catalog);
-    timings.kb_hyde_interpretation_ms = super::elapsed_ms(planning_start);
-    // The queries themselves: the one thing a reader can judge a search by.
-    plan_step.done(Some(plan.queries.join(" · ")));
-    info!(queries = ?plan.queries, opening_documents = ?plan.opening_document_ids, "Corpus retrieval plan");
-    let interpretation = lattice_core::domain::qa::hyde::HyDEInterpretation::raw_only(
-        validated_message.to_string(),
+    let planner_health = search.container.planner_health();
+    let mut planner_turn = PlannerTurn::with_health(&planner_health);
+    let (plan, catalog) =
+        planning::first_plan(search, search_flags, &mut planner_turn, timings).await;
+    let interpretation = HyDEInterpretation::raw_only(
+        search.turn.message.to_string(),
         if search_flags.force_followup_mode {
             QueryType::Followup
         } else {
             QueryType::Question
         },
     );
+    let pass = PassSettings {
+        plan: &plan,
+        interpretation: &interpretation,
+        tuning,
+        // The shortlist the reranker gets to see. The corrective pass reuses it so
+        // both passes contribute the same number of candidates to the fusion.
+        candidate_limit: RerankOptions::candidate_pool(kb_search_limit),
+        kb_search_limit,
+    };
+    let (response, reranked, search_error) = search_and_rerank(search, pass, timings).await;
+    let verdict = judge_first_pass(search.turn, pass, &response.results, reranked, timings);
+    let first = Judged {
+        response,
+        verdict,
+        search_error,
+    };
+    let found =
+        correction::retry_if_short(search, &catalog, pass, first, &mut planner_turn, timings).await;
+    (interpretation, found)
+}
+
+/// Searches the plan and reranks what it found. Also says whether the
+/// cross-encoder scored the passages, and why the search failed if it did.
+async fn search_and_rerank(
+    search: KbSearch<'_>,
+    pass: PassSettings<'_>,
+    timings: &mut super::RetrievalSubTimingMetrics,
+) -> (SearchResponseDto, bool, Option<String>) {
     let search_start = Instant::now();
-    let search_step = recorder.begin_guarded(
+    let searched_documents = search.scope.document_ids.len();
+    let search_step = search.turn.recorder.begin_guarded(
         TurnStepKind::SearchDocuments,
-        if focus.narrows() {
+        if search.turn.focus.narrows() {
             "Searching the documents you named"
         } else {
             "Searching your documents"
@@ -290,21 +232,18 @@ pub(super) async fn run_kb_retrieval(
             }
         )),
     );
-    // The shortlist the reranker gets to see. The corrective pass reuses it so
-    // both passes contribute the same number of candidates to the fusion.
-    let candidate_limit = RerankOptions::candidate_pool(kb_search_limit);
     let response = super::corpus_plan::retrieve(
-        repository.as_ref(),
-        container.library_search().as_ref(),
-        validated_message,
-        &plan,
-        &scope,
-        candidate_limit,
+        search.repository,
+        search.container.library_search().as_ref(),
+        search.turn.message,
+        pass.plan,
+        search.scope,
+        pass.candidate_limit,
     )
     .await;
     timings.kb_search_plan_ms = super::elapsed_ms(search_start);
     timings.kb_query_execution_ms = timings.kb_search_plan_ms;
-    let (search_response, mut kb_unavailable_reason) = match response {
+    let (response, search_error) = match response {
         Ok(response) => {
             search_step.done(Some(passage_count_line(&response.results)));
             (response, None)
@@ -315,171 +254,136 @@ pub(super) async fn run_kb_retrieval(
             (super::empty_search_response(), Some(error.to_string()))
         }
     };
-    let (mut search_response, mut reranked) = rerank_pass(
-        container,
-        &plan.queries.join(" "),
-        &interpretation,
-        search_response,
-        kb_search_limit,
-        tuning,
-        &mut timings,
+    let (response, reranked) = rerank_pass(
+        search.container,
+        &pass.plan.queries.join(" "),
+        pass.interpretation,
+        response,
+        pass.kb_search_limit,
+        pass.tuning,
+        timings,
     )
     .await;
+    (response, reranked, search_error)
+}
 
-    // Corrective retrieval. One local verdict, and at most one replanned retry
-    // when it fails — a loop that could run twice is a loop that will run twice
-    // on the turn a user is already waiting on.
+/// The local verdict on the first pass, noted on the turn and logged.
+fn judge_first_pass(
+    turn: ChatTurn<'_>,
+    pass: PassSettings<'_>,
+    results: &[SearchResultDto],
+    reranked: bool,
+    timings: &mut super::RetrievalSubTimingMetrics,
+) -> super::SufficiencyVerdict {
     let sufficiency_start = Instant::now();
-    let mut verdict = super::assess_sufficiency(
-        &search_response.results,
-        &plan,
-        tuning,
+    let verdict = super::assess_sufficiency(
+        results,
+        pass.plan,
+        pass.tuning,
         reranked,
-        kb_search_limit,
+        pass.kb_search_limit,
     );
     timings.kb_sufficiency_ms = super::elapsed_ms(sufficiency_start);
-    recorder.note(
+    turn.recorder.note(
         TurnStepKind::Sufficiency,
         "Judging whether that is enough",
         None,
         Some(sufficiency_line(&verdict)),
     );
     info!(
-        conversation_id = conversation_id,
+        conversation_id = turn.conversation_id,
         sufficient = verdict.sufficient,
         top_score = verdict.top_score,
         spread = verdict.spread,
         term_coverage = verdict.term_coverage,
         reranked = reranked,
-        result_count = search_response.results.len(),
+        result_count = results.len(),
         reasons = ?verdict.reasons,
         "retrieval: sufficiency verdict"
     );
-    // A first pass that errored outright failed in the search engine, not in the
-    // query. Replanning the words would not reach a vector index that is down.
-    let can_retry =
-        tuning.sufficiency_retry_enabled && kb_unavailable_reason.is_none() && !catalog.is_empty();
-    if !verdict.sufficient && can_retry {
-        let retry_start = Instant::now();
-        let corrective_step = recorder.begin_guarded(
-            TurnStepKind::CorrectiveSearch,
-            "Searching again with a different plan",
-            None,
-        );
-        let correction = super::corpus_plan::CorrectionRequest {
-            queries_already_tried: plan.queries.clone(),
-            top_result_titles: top_result_titles(&search_response.results),
-            why_insufficient: verdict.reasons.clone(),
-            more_titles_not_shown: 0,
-        };
-        let retry = corrective_pass(
-            container,
-            turn,
-            repository.as_ref(),
-            &catalog,
-            &scope,
-            &summaries.summaries,
-            &correction,
-            candidate_limit,
-            &mut planner_turn,
-            cancel,
-        )
-        .await;
-        if let Some((second_pass, retry_queries)) = retry {
-            let first_count = search_response.results.len();
-            let second_count = second_pass.results.len();
-            let first_results = std::mem::take(&mut search_response.results);
-            search_response.results = super::corpus_plan::fuse_passes(
-                container.library_search().as_ref(),
-                first_results,
-                second_pass.results,
-                candidate_limit,
-            );
-            search_response.total = search_response.results.len();
-            (search_response, reranked) = rerank_pass(
-                container,
-                &[plan.queries.clone(), retry_queries.clone()]
-                    .concat()
-                    .join(" "),
-                &interpretation,
-                search_response,
-                kb_search_limit,
-                tuning,
-                &mut timings,
-            )
-            .await;
-            // Judged against the original plan: the retry chose different
-            // wording, but what the turn owed the user has not changed.
-            verdict = super::assess_sufficiency(
-                &search_response.results,
-                &plan,
-                tuning,
-                reranked,
-                kb_search_limit,
-            );
-            timings.kb_corrective_retries = 1;
-            timings.kb_planner_skipped = false;
-            info!(
-                conversation_id = conversation_id,
-                first_pass_queries = ?plan.queries,
-                retry_queries = ?retry_queries,
-                first_pass_results = first_count,
-                retry_results = second_count,
-                fused_results = search_response.results.len(),
-                now_sufficient = verdict.sufficient,
-                top_score = verdict.top_score,
-                spread = verdict.spread,
-                term_coverage = verdict.term_coverage,
-                reasons = ?verdict.reasons,
-                "retrieval: corrective pass"
-            );
-            corrective_step.done(Some(format!(
-                "{} · {}",
-                passage_count_line(&search_response.results),
-                sufficiency_line(&verdict)
-            )));
-        } else {
-            // No planner, or a plan that only repeated what failed: the first pass's
-            // evidence stands.
-            corrective_step.done(Some("no better plan to try".to_string()));
-        }
-        timings.kb_corrective_retry_ms = super::elapsed_ms(retry_start);
-    }
-    timings.kb_sufficient = Some(verdict.sufficient);
-    // The first `kb_search_limit` passages are the hits, in rank order. Every
-    // hit's section neighbours follow them as context, which the prompt's
-    // evidence budget carries only in the room the hits leave: a neighbour
-    // never displaces a hit.
+    verdict
+}
+
+/// The first `kb_search_limit` passages are the hits, in rank order. Every
+/// hit's section neighbours follow them as context, which the prompt's
+/// evidence budget carries only in the room the hits leave: a neighbour
+/// never displaces a hit.
+async fn add_section_context(
+    search: KbSearch<'_>,
+    response: &mut SearchResponseDto,
+    kb_search_limit: usize,
+) {
     if let Err(error) = super::corpus_plan::append_context(
-        repository.as_ref(),
-        &mut search_response.results,
-        &scope.document_ids,
+        search.repository,
+        &mut response.results,
+        &search.scope.document_ids,
         kb_search_limit,
     )
     .await
     {
         warn!(%error, "Could not read the hits' section context");
     }
-    search_response.total = search_response.results.len();
+    response.total = response.results.len();
+}
+
+/// Cites the passages and reports the turn's search.
+async fn cite_and_report(
+    search: KbSearch<'_>,
+    interpretation: HyDEInterpretation,
+    mut found: Judged,
+    embedding_unavailable_reason: Option<String>,
+    kb_start: Instant,
+    mut timings: super::RetrievalSubTimingMetrics,
+) -> super::KbRetrievalOutcome {
     // RRF scores are ranks, not probabilities. A cosine cutoff must never be
     // applied to them or used to claim the documents are unavailable.
-    let low_confidence = search_response.results.is_empty();
+    let low_confidence = found.response.results.is_empty();
 
+    let sources = cite(search, &found.response.results, &mut timings).await;
+    if let Some(reason) = embedding_unavailable_reason {
+        if sources.is_empty() {
+            found.search_error.get_or_insert(reason);
+        }
+    }
+    timings.kb_total_ms = super::elapsed_ms(kb_start);
+
+    super::KbRetrievalOutcome {
+        interpretation,
+        search_response: found.response,
+        sources,
+        low_confidence,
+        kb_unavailable_reason: found.search_error,
+        timings,
+        // The exact set the hard filter allows. Reported to the UI verbatim so
+        // "Searched N documents" is a fact, not a corpus-sized guess.
+        searched_documents: search.scope.document_ids.len(),
+        scope_is_linked: scope::is_linked(search.scope),
+        sufficiency: Some(found.verdict),
+    }
+}
+
+/// Builds the passages' citations and records which documents the
+/// conversation drew on.
+async fn cite(
+    search: KbSearch<'_>,
+    results: &[SearchResultDto],
+    timings: &mut super::RetrievalSubTimingMetrics,
+) -> Vec<SourceDto> {
     let build_sources_start = Instant::now();
     let sources = {
         let raw =
-            super::build_source_citations(&search_response.results, container, highlight_terms)
+            super::build_source_citations(results, search.container, search.turn.highlight_terms)
                 .await;
         super::deduplicate_sources(raw)
     };
     timings.kb_build_sources_ms = super::elapsed_ms(build_sources_start);
 
-    if !search_response.results.is_empty() {
+    if !results.is_empty() {
         let persist_refs_start = Instant::now();
         if let Err(e) = super::persist_document_references(
-            conv_service,
-            conversation_id,
-            &search_response.results,
+            search.turn.conv_service,
+            search.turn.conversation_id,
+            results,
         )
         .await
         {
@@ -487,24 +391,7 @@ pub(super) async fn run_kb_retrieval(
         }
         timings.kb_persist_references_ms = super::elapsed_ms(persist_refs_start);
     }
-    if let Some(reason) = embedding_unavailable_reason {
-        if sources.is_empty() {
-            kb_unavailable_reason.get_or_insert(reason);
-        }
-    }
-    timings.kb_total_ms = super::elapsed_ms(kb_start);
-
-    super::KbRetrievalOutcome {
-        interpretation,
-        search_response,
-        sources,
-        low_confidence,
-        kb_unavailable_reason,
-        timings,
-        searched_documents,
-        scope_is_linked,
-        sufficiency: Some(verdict),
-    }
+    sources
 }
 
 /// Reranks a pass's pool, and says whether the cross-encoder's scores were
@@ -585,267 +472,24 @@ fn sufficiency_line(verdict: &super::SufficiencyVerdict) -> String {
     format!("not enough support: {}", reasons.join(", "))
 }
 
-/// Titles the first pass surfaced, deduplicated and best first, so the
-/// corrective planner can see what it already reached and steer somewhere
-/// else. All of them: the planner's prompt shows what its room holds and
-/// counts the rest.
-fn top_result_titles(results: &[SearchResultDto]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    results
-        .iter()
-        .filter(|result| seen.insert(result.title.as_str()))
-        .map(|result| result.title.clone())
-        .collect()
-}
-
-/// The planner's plan for the first pass, or the local plan when the planner
-/// should not be asked or does not answer.
-#[allow(clippy::too_many_arguments)]
-async fn planned(
-    container: &dyn ChatRuntime,
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    validated_message: &str,
-    tangent_focus: Option<&TangentFocus>,
-    utility: &dyn lattice_core::application::ports::LLMPort,
-    catalog: &[CorpusDocument],
-    scope: &super::SpaceDocumentScope,
-    summaries: &std::collections::HashMap<String, String>,
-    planner_turn: &mut super::corpus_plan::PlannerTurn<'_>,
-    cancel: &tokio_util::sync::CancellationToken,
-) -> super::corpus_plan::CorpusSearchPlan {
-    let history = super::build_hyde_context_window_for_conversation(
-        conv_service,
-        conversation_id,
-        validated_message,
-        utility,
-        Some(planner_turn.history_tokens(utility)),
-        tangent_focus,
-    )
-    .await;
-    super::corpus_plan::shortlist_candidates(
-        container.library_search().as_ref(),
-        utility,
-        validated_message,
-        history.as_deref(),
-        catalog,
-        summaries,
-        &scope.document_ids,
-        planner_turn,
-    )
-    .await;
-    super::corpus_plan::plan(
-        utility,
-        validated_message,
-        history.as_deref(),
-        catalog,
-        summaries,
-        planner_turn,
-        cancel,
-    )
-    .await
-    .unwrap_or_else(|error| {
-        warn!(%error, "Corpus planning failed; using local retrieval plan");
-        super::corpus_plan::fallback_with_catalog(validated_message, catalog)
-    })
-}
-
-/// The one replanned retry. Returns `None` whenever it cannot improve on the
-/// first pass — no planner, a plan that only repeats failed queries, or a
-/// failed search — so the caller keeps the evidence it already has.
-async fn corrective_pass(
-    container: &dyn ChatRuntime,
-    turn: ChatTurn<'_>,
-    repository: &dyn ChatRecords,
-    catalog: &[CorpusDocument],
-    scope: &super::SpaceDocumentScope,
-    summaries: &std::collections::HashMap<String, String>,
-    correction: &super::corpus_plan::CorrectionRequest,
-    limit: usize,
-    planner_turn: &mut super::corpus_plan::PlannerTurn<'_>,
-    cancel: &tokio_util::sync::CancellationToken,
-) -> Option<(SearchResponseDto, Vec<String>)> {
-    let validated_message = turn.message;
-    let Ok(Some(utility)) = (container.utility_llm_loader())().await else {
-        info!("Corrective retrieval skipped: no utility planner is available");
-        return None;
-    };
-    let history = super::build_hyde_context_window_for_conversation(
-        turn.conv_service,
-        turn.conversation_id,
-        validated_message,
-        utility.as_ref(),
-        Some(planner_turn.history_tokens(utility.as_ref())),
-        turn.tangent_focus,
-    )
-    .await;
-    // The shortlist benefits from summaries when escalating, while the correction prompt itself
-    // carries no summaries.
-    super::corpus_plan::shortlist_candidates(
-        container.library_search().as_ref(),
-        utility.as_ref(),
-        validated_message,
-        history.as_deref(),
-        catalog,
-        summaries,
-        &scope.document_ids,
-        planner_turn,
-    )
-    .await;
-    let retry_plan = match super::corpus_plan::plan_correction(
-        utility.as_ref(),
-        validated_message,
-        history.as_deref(),
-        catalog,
-        correction,
-        planner_turn,
-        cancel,
-    )
-    .await
-    {
-        Ok(plan) => plan,
-        Err(error) => {
-            warn!(%error, "Corrective retrieval planning failed; keeping first-pass evidence");
-            return None;
-        }
-    };
-    match super::corpus_plan::retrieve(
-        repository,
-        container.library_search().as_ref(),
-        validated_message,
-        &retry_plan,
-        scope,
-        limit,
-    )
-    .await
-    {
-        Ok(response) => Some((response, retry_plan.queries)),
-        Err(error) => {
-            warn!(%error, "Corrective retrieval search failed; keeping first-pass evidence");
-            None
-        }
-    }
-}
-
-/// Loads the utility planner when available, falling back to the local catalog
-/// plan when no utility model is configured.
-#[allow(clippy::too_many_arguments)]
-async fn planned_or_fallback(
-    container: &dyn ChatRuntime,
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    validated_message: &str,
-    tangent_focus: Option<&TangentFocus>,
-    catalog: &[CorpusDocument],
-    scope: &super::SpaceDocumentScope,
-    summaries: &std::collections::HashMap<String, String>,
-    planner_turn: &mut super::corpus_plan::PlannerTurn<'_>,
-    timings: &mut super::RetrievalSubTimingMetrics,
-    cancel: &tokio_util::sync::CancellationToken,
-) -> super::corpus_plan::CorpusSearchPlan {
-    if let Ok(Some(utility)) = (container.utility_llm_loader())().await {
-        timings.kb_planner_skipped = false;
-        planned(
-            container,
-            conv_service,
-            conversation_id,
-            validated_message,
-            tangent_focus,
-            utility.as_ref(),
-            catalog,
-            scope,
-            summaries,
-            planner_turn,
-            cancel,
-        )
-        .await
-    } else {
-        info!("Utility planner unavailable; using immediate local retrieval plan");
-        timings.kb_planner_skipped = true;
-        super::corpus_plan::fallback_with_catalog(validated_message, catalog)
-    }
-}
-
-/// Whether a non-first turn needs conversation-history planning upfront instead
-/// of optimistic single-turn Pass 1 retrieval. Clearly self-contained new topics
-/// (`!force_followup_mode`, no `standalone_question`, no follow-up/anaphoric cues)
-/// keep the zero-LLM Pass 1 fast path and escalate only if sufficiency fails.
-async fn needs_prior_turn_planning(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    search_flags: &super::SearchFlags,
-    standalone_question: Option<&str>,
-    validated_message: &str,
-) -> bool {
-    let may_need_prior_context = search_flags.force_followup_mode
-        || standalone_question.is_some()
-        || super::corpus_plan::looks_like_unanchored_followup(validated_message);
-    if !may_need_prior_context {
-        return false;
-    }
-    has_prior_turn(conv_service, conversation_id).await
-}
-
-/// Whether the conversation already has a completed assistant reply, meaning the
-/// current message has earlier turns available for follow-up resolution.
-async fn has_prior_turn(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-) -> bool {
-    conv_service
-        .get_conversation(conversation_id)
-        .await
-        .ok()
-        .flatten()
-        .is_some_and(|aggregate| {
-            aggregate.messages().iter().any(|message| {
-                message.role == lattice_core::domain::conversation::MessageRole::Assistant
-                    && message.is_completed()
-            })
-        })
-}
-
-/// The plan a skipped planner would have produced, when the message is short
-/// and still on the previous turn's topic.
-async fn planner_skip_plan(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    validated_message: &str,
-    tangent_focus: Option<&TangentFocus>,
-    catalog: &[CorpusDocument],
-) -> Option<(super::corpus_plan::CorpusSearchPlan, Vec<String>)> {
-    // Cheap test first: the anchor terms cost a conversation read, and a long
-    // message can never qualify.
-    if !super::corpus_plan::is_short_followup_message(validated_message) {
-        return None;
-    }
-    let anchors =
-        super::load_followup_turn_anchor_terms(conv_service, conversation_id, tangent_focus).await;
-    super::corpus_plan::followup_plan(validated_message, &anchors, catalog)
-}
-
 /// What a search that read nothing reports: no passages, low confidence, and
 /// the reason to give the user when there is one.
 fn searched_nothing(
     message: &str,
     kb_start: Instant,
     mut timings: super::RetrievalSubTimingMetrics,
-    kb_unavailable_reason: Option<String>,
-    scope_is_linked: bool,
+    nothing: NothingToSearch,
 ) -> super::KbRetrievalOutcome {
     timings.kb_total_ms = super::elapsed_ms(kb_start);
     super::KbRetrievalOutcome {
-        interpretation: lattice_core::domain::qa::hyde::HyDEInterpretation::raw_only(
-            message.to_string(),
-            QueryType::Question,
-        ),
+        interpretation: HyDEInterpretation::raw_only(message.to_string(), QueryType::Question),
         search_response: super::empty_search_response(),
         sources: Vec::new(),
         low_confidence: true,
-        kb_unavailable_reason,
+        kb_unavailable_reason: nothing.reason,
         timings,
         searched_documents: 0,
-        scope_is_linked,
+        scope_is_linked: nothing.scope_is_linked,
         sufficiency: None,
     }
 }
