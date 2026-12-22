@@ -3,16 +3,16 @@
  */
 
 import { Button, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
+import {
+  useSettingsQuery,
+  useUpdateSettingsMutation,
+} from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { BackupSection } from './BackupSection';
 import { SWITCH_CLASS } from './settingsStyles';
 import { usePickDirectoryDialog } from '../hooks/usePickDirectoryDialog';
-import {
-  useSettingsQuery,
-  useUpdateSettingsMutation,
-} from '../hooks/useSettingsQuery';
 
 export function VaultTab() {
   const { data: settings, isLoading } = useSettingsQuery();

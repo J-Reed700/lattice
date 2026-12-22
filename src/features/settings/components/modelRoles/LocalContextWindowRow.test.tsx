@@ -10,7 +10,7 @@ import { LocalContextWindowRow } from './LocalContextWindowRow';
 const mockUpdateSettings = vi.fn();
 let mockSettings = makeAppSettings();
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: mockSettings }),
   useUpdateSettingsMutation: () => ({
     mutateAsync: (...args: unknown[]) => mockUpdateSettings(...args),

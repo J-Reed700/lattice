@@ -4,14 +4,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronLeft } from 'lucide-react';
 
 import { Button, Checkbox, Switch } from '@/components/ui';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { JsonValue, LocalModelConfigDto } from '@/lib/bindings';
+import { ROLES } from '@/shared/settings/roleConfig';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 import { contextFitWarning, fittedLaunchWindow } from '@/utils/chatModelSelection';
 
 import { RoleButton } from './RoleButton';
-import { ROLES } from './roleConfig';
 import { HelpTooltip, MIN_CONTEXT_LENGTH, TokenLimitField } from './TokenLimitField';
 import { SWITCH_CLASS } from '../AITab/shared';
 import { normalizeNumericSetting, SettingsNumberField } from '../SettingControls';

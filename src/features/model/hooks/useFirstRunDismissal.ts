@@ -8,7 +8,7 @@
  * truth — nothing about the first run is kept in `localStorage`.
  */
 
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 
 export interface FirstRunDismissal {
   /** `undefined` until the settings document has been read. */

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { Button, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { SearchSettings as ApiSearchSettings } from '@/types/api/settings';
 
@@ -19,7 +20,6 @@ import {
   SettingsSelect,
 } from './SettingControls';
 import { SWITCH_CLASS } from './settingsStyles';
-import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 
 export { describeReranker, formatDownloadSize } from './rerankerStatus';
 

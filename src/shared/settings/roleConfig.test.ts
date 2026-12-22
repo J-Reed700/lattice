@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { roleDescriptor } from '@/features/settings/components/modelRoles/roleConfig';
 import type { ActiveModels } from '@/lib/bindings';
 import { makeAppSettings } from '@/tests/fixtures/appSettings';
 import type { DownloadedModel } from '@/types/downloadedModels';
+
+import { roleDescriptor } from './roleConfig';
 
 describe('role descriptors', () => {
   it('describes what the Verifier role checks concisely', () => {

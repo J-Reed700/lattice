@@ -2,12 +2,13 @@ import { useCallback } from 'react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { fetchMemberships } from '@/shared/conversations/memberships';
 import type {
   ConversationLinkedDocumentDto, ConversationWebSourceDto,
 } from '@/types';
 
 import { setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
-import { fetchLinkedDocuments, fetchMemberships, fetchWebSources } from '../api/conversationQueryData';
+import { fetchLinkedDocuments, fetchWebSources } from '../api/conversationQueryData';
 
 /** What a conversation draws on beyond its space: linked documents, web sources and space memberships. */
 export function useConversationSourceActions({

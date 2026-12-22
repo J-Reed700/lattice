@@ -14,9 +14,10 @@ import { useState } from 'react';
 import { Cloud, SlidersHorizontal } from 'lucide-react';
 
 import { IconButton } from '@/components/ui';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
 import type { ModelRef } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { CONNECTION_ROLES, roleDescriptor, type ConnectionRole } from '@/shared/settings/roleConfig';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import { CLOUD_PROVIDER_NAMES, sameModelRef } from '@/utils/chatModelSelection';
 
@@ -25,7 +26,6 @@ import { LearningWindowNotice } from './LearningWindowNotice';
 import { useModelRoles } from './ModelRolesContext';
 import { ModelWindowControls } from './ModelWindowControls';
 import { ActiveRoleBadge, RoleToggle } from './RoleButton';
-import { CONNECTION_ROLES, roleDescriptor, type ConnectionRole } from './roleConfig';
 import { ModelVisionDeclaration } from '../AITab/VisionDeclarationEditor';
 
 export function CloudMetaRow({ modelRef, roles }: { modelRef: Extract<ModelRef, { kind: 'cloud' }>; roles: string[] }) {

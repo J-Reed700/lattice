@@ -3,8 +3,8 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import { deferred } from '@/tests/deferred';
 
 import { ModelsTab } from './ModelsTab';

@@ -71,8 +71,10 @@ const makeSelection = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const createFlashcards = { run: vi.fn(), runningFor: null };
+
 const renderSidebar = (onCollapse = vi.fn()) => {
-  render(<TooltipProvider><ConversationSidebar onCollapse={onCollapse} /></TooltipProvider>);
+  render(<TooltipProvider><ConversationSidebar onCollapse={onCollapse} createFlashcards={createFlashcards} /></TooltipProvider>);
   return { onCollapse };
 };
 
@@ -99,7 +101,7 @@ describe('ConversationSidebar', () => {
 
   it('names the selected space with its icon', () => {
     h.store = makeStore({ selectedSpaceId: 's-hist', conversations: [{ id: 'c1' }] });
-    const first = render(<TooltipProvider><ConversationSidebar /></TooltipProvider>);
+    const first = render(<TooltipProvider><ConversationSidebar createFlashcards={createFlashcards} /></TooltipProvider>);
     expect(screen.getByRole('button', { name: 'Change scope' })).toHaveTextContent('🏛️ History');
     expect(screen.getByText('1 conversation')).toBeInTheDocument();
     first.unmount();
@@ -180,14 +182,14 @@ describe('ConversationSidebar', () => {
 
   it('maintains roving tabIndex across primary and overflow filter modes', () => {
     h.store = makeStore({ filterMode: 'saved' });
-    const first = render(<TooltipProvider><ConversationSidebar /></TooltipProvider>);
+    const first = render(<TooltipProvider><ConversationSidebar createFlashcards={createFlashcards} /></TooltipProvider>);
     expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('tabindex', '-1');
     expect(screen.getByRole('tab', { name: 'Starred' })).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('tab', { name: 'Pinned' })).toHaveAttribute('tabindex', '-1');
     first.unmount();
 
     h.store = makeStore({ filterMode: 'archived' });
-    const second = render(<TooltipProvider><ConversationSidebar /></TooltipProvider>);
+    const second = render(<TooltipProvider><ConversationSidebar createFlashcards={createFlashcards} /></TooltipProvider>);
     expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('tab', { name: 'Starred' })).toHaveAttribute('tabindex', '-1');
     expect(screen.getByRole('tab', { name: 'Pinned' })).toHaveAttribute('tabindex', '-1');

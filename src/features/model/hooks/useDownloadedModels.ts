@@ -11,13 +11,13 @@ import { TRANSCRIPTION_STATUS_QUERY_KEY } from '@/features/transcription/hooks/u
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import { ACTIVE_MODELS_QUERY_KEY, SETTINGS_QUERY_KEY } from '@/lib/queryClient';
 import { LEARNING_COURSE_INDEX_ROOT } from '@/shared/queryKeys/learningQueryKeys';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 import type { DownloadedModel } from '@/types/downloadedModels';
 import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
-export const DOWNLOADED_MODELS_QUERY_KEY = ['downloaded-models'] as const;
 
 /** Surface the backend's specific reason (`details.details`) when `ApiError.message` is only a generic category. */
 function apiErrorMessage(result: { error: string; details?: { details?: unknown } }): string {

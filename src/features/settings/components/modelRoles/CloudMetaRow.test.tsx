@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   toast: { error: vi.fn() },
 }));
 
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: h.settings }),
   useUpdateSettingsMutation: () => ({ mutateAsync: h.updateSettings }),
 }));

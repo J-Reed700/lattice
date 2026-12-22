@@ -3,10 +3,9 @@ import type { MessageDto } from '@/lib/bindings';
 import type { ConversationListParams } from '@/shared/conversations/conversationKeys';
 import type {
   ApiResult, ConversationLinkedDocumentDto,
-  ConversationWebSourceDto, DocumentSpaceMembershipDto,
+  ConversationWebSourceDto,
 } from '@/types';
 import type { Conversation, ConversationMessage, ConversationMessageBookmark } from '@/types/conversation';
-
 
 export const unwrap = <T,>(result: ApiResult<T>): T => {
   if (!result.ok) {
@@ -102,6 +101,3 @@ export const fetchLinkedDocuments = async (id: string, api: ApiClient = VaultAPI
 
 export const fetchWebSources = async (id: string, api: ApiClient = VaultAPI): Promise<ConversationWebSourceDto[]> =>
   unwrap(await api.listConversationWebSources(id));
-
-export const fetchMemberships = async (documentId: string, api: ApiClient = VaultAPI): Promise<DocumentSpaceMembershipDto[]> =>
-  unwrap(await api.listDocumentSpaceMemberships(documentId));

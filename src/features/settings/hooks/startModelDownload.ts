@@ -8,10 +8,10 @@
 
 import { type QueryClient } from '@tanstack/react-query';
 
-import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import { DOWNLOADS_QUERY_KEY } from '@/features/model/hooks/useDownloads';
 import { embeddingBlockReason } from '@/features/settings/components/ModelCatalog/catalogUtils';
 import { VaultAPI, type ApiClient } from '@/lib/api';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import { useToastStore } from '@/stores/toastStore';
 import type { ModelMetadata } from '@/types/modelCatalog';
 import { voidAsync } from '@/utils/promiseHandlers';

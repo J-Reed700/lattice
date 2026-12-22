@@ -1,11 +1,11 @@
 import { Cpu, TriangleAlert } from 'lucide-react';
 
+import { useAdoptChatModel } from '@/features/model/hooks/useAdoptChatModel';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
-import { learningModelState } from '@/features/settings/components/modelRoles/LearningModelBanner';
-import { useAdoptChatModel } from '@/features/settings/hooks/useAdoptChatModel';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { MODEL_SETTINGS_PATH } from '@/lib/settingsLinks';
+import { learningModelState } from '@/shared/settings/learningModelState';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 
 const ACTION_CLASS =
   'pressable inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control transition-[background-color,border-color,color,scale] duration-fast hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';

@@ -12,10 +12,10 @@
  */
 
 import { PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 
 import { SWITCH_CLASS } from './settingsStyles';
-import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 
 const DEFAULT_PRIVACY = {
   telemetryEnabled: false,

@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
-import { DOWNLOADED_MODELS_QUERY_KEY, reportWarmupFailure } from '@/features/model/hooks/useDownloadedModels';
+import { reportWarmupFailure } from '@/features/model/hooks/useDownloadedModels';
 import { VaultAPI } from '@/lib/api';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
 import { useToastStore } from '@/stores/toastStore';
 import { makeAppSettings } from '@/tests/fixtures/appSettings';
 

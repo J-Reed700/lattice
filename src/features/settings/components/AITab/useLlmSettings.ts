@@ -14,9 +14,10 @@ import { createContext, useContext, useCallback, useEffect, useMemo, useRef } fr
 import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { NO_REMOTE_AUTH, REMOTE_AUTH_STATUS_QUERY_KEY, useRemoteAuthStatus } from '@/features/settings/hooks/useRemoteAuthStatus';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
+import { NO_REMOTE_AUTH, useRemoteAuthStatus } from '@/features/settings/hooks/useRemoteAuthStatus';
 import type { JsonValue, RemoteAuthStatusDto, RemoteServer } from '@/lib/bindings';
+import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/shared/queryKeys/modelKeys';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { LLMSettings as ApiLLMSettings } from '@/types/api/settings';
 

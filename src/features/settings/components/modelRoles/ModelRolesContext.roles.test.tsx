@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
   },
   toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: h.settings }),
   useUpdateSettingsMutation: () => ({ mutateAsync: h.updateSettings }),
 }));

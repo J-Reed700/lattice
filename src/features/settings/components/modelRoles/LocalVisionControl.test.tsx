@@ -25,7 +25,7 @@ vi.mock('@/features/model/hooks/useDownloads', () => ({
   useDownloadActions: () => ({ startVisionProjectorDownload: hooks.start, resumeDownload: hooks.resume }),
 }));
 vi.mock('./ModelRolesContext', () => ({ useModelRoles: () => ({ refresh: hooks.refresh, modelsFetchedAfterMount: hooks.modelsFetched }) }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: hooks.settings }),
   useUpdateSettingsMutation: () => ({ mutateAsync: hooks.update, isPending: false }),
 }));

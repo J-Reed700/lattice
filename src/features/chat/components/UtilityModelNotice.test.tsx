@@ -7,7 +7,7 @@ import { UtilityModelNotice } from '@/features/chat/components/UtilityModelNotic
 import type { ModelRef } from '@/lib/bindings';
 
 const mocks = vi.hoisted(() => ({ models: vi.fn(), downloaded: vi.fn(), settings: vi.fn() }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: mocks.settings }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: mocks.settings }));
 vi.mock('@/features/model/hooks/useDownloadedModels', () => ({ useDownloadedModels: mocks.models }));
 vi.mock('@/lib/api', () => ({ default: { isModelDownloaded: mocks.downloaded } }));
 

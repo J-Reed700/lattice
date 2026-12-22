@@ -2,9 +2,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { downloadedModelsQueryOptions } from '@/features/model/hooks/useDownloadedModels';
-import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import type { ActiveModels } from '@/lib/bindings';
 import { ACTIVE_MODELS_QUERY_KEY } from '@/lib/queryClient';
+import { useSettingsQuery } from '@/shared/settings/useSettingsQuery';
 
 /**
  * What a chat on the Settings default and utility work run on, as the backend

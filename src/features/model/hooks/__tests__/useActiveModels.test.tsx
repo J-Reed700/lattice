@@ -5,8 +5,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
-import { SETTINGS_QUERY_KEY } from '@/features/settings/hooks/useSettingsQuery';
 import type { ActiveModels } from '@/lib/bindings';
+import { SETTINGS_QUERY_KEY } from '@/shared/settings/useSettingsQuery';
 import { makeAppSettings } from '@/tests/fixtures/appSettings';
 
 import { useActiveModels } from '../useActiveModels';

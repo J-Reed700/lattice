@@ -5,9 +5,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useCloudApiKeyMutation } from '@/features/settings/hooks/useSettingsQuery';
 import { VaultAPI } from '@/lib/api';
 import { LEARNING_COURSE_INDEX_ROOT } from '@/shared/queryKeys/learningQueryKeys';
+import { useCloudApiKeyMutation } from '@/shared/settings/useSettingsQuery';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { useDownloadedModels } from '../useDownloadedModels';

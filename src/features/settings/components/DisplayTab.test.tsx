@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   commands: [] as PaletteCommand[],
 }));
 
-vi.mock('../hooks/useSettingsQuery', () => ({
+vi.mock('@/shared/settings/useSettingsQuery', () => ({
   useSettingsQuery: () => h.settings,
   useUpdateSettingsMutation: () => h.update,
 }));

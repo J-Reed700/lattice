@@ -16,9 +16,9 @@ import { useIrisStore } from '@/features/iris/stores/irisStore';
 import { cn } from '@/lib/utils';
 import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
+import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
 
 import { SWITCH_CLASS } from './settingsStyles';
-import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 import {
   useCheckForUpdatesMutation,
   useVersionInfoQuery,

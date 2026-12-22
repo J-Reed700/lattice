@@ -48,7 +48,7 @@ vi.mock('@/shared/conversations/conversationsStore', async (importOriginal) => (
   ...(await importOriginal<typeof import('@/shared/conversations/conversationsStore')>()),
   useConversationsStore: (selector: (state: Record<string, unknown>) => unknown) => selector(h.store),
 }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: h.settings }) }));
 vi.mock('@/features/model/hooks/useActiveModels', () => ({ useActiveModels: () => ({ activeModels: null }) }));
 vi.mock('@/features/model/hooks/useDownloadedModels', () => ({ useDownloadedModels: () => ({ downloadedModels: h.downloadedModels }) }));
 vi.mock('@/features/model/hooks/useLoadedModels', () => ({

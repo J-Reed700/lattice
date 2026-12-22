@@ -184,7 +184,7 @@ Kinds today: `learning.lesson_preparation`; `batch.file_import` and
 `explorer.folder_index` (keyed by the index root, one build at a time);
 `chat.deep_research` (one per conversation, resuming from its last finished
 round); and `journal.synthesis`. The renderer reads all of them through one
-jobs module (`src/features/jobs`: `list_jobs` plus one `jobs://status`
+jobs module (`src/shared/jobs`: `list_jobs` plus one `jobs://status`
 listener).
 
 The renderer's Iris card (`features/iris`, fed by `features/activity` and

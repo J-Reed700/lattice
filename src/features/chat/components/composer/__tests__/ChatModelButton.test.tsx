@@ -10,7 +10,7 @@ import type { ChatModelOption } from '@/utils/chatModelSelection';
 vi.mock('@/features/model/hooks/useActiveModels', () => ({ useActiveModels: () => ({ activeModels: null }) }));
 vi.mock('@/features/model/hooks/useDownloadedModels', () => ({ useDownloadedModels: () => ({ downloadedModels: [] }) }));
 vi.mock('@/features/model/hooks/useLoadedModels', () => ({ useLoadedModels: () => [], degradedReasonFor: () => null }));
-vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
+vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => ({ data: undefined }) }));
 
 const option = (label: string, overrides: Partial<ChatModelOption> = {}): ChatModelOption => ({
   id: label, ref: { kind: 'local', model_id: label }, label, triggerLabel: label, subtitle: null,

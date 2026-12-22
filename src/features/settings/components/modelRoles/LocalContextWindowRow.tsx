@@ -4,7 +4,7 @@ import { Checkbox, SettingsRow } from '@/components/ui';
 import {
   useSettingsQuery,
   useUpdateSettingsMutation,
-} from '@/features/settings/hooks/useSettingsQuery';
+} from '@/shared/settings/useSettingsQuery';
 import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 

@@ -19,7 +19,7 @@ import { RootLayout } from './components/RootLayout';
 const Dashboard = lazy(() => import('./features/dashboard').then((m) => ({ default: m.Dashboard })));
 const SearchInterface = lazy(() => import('./features/search/components/SearchInterface').then((m) => ({ default: m.SearchInterface })));
 const FileTree = lazy(() => import('./features/files/components/FileTree').then((m) => ({ default: m.FileTree })));
-const ChatView = lazy(() => import('@/features/chat').then((m) => ({ default: m.ChatView })));
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const IngestHub = lazy(() => import('./features/files/components/IngestHub').then((m) => ({ default: m.IngestHub })));
 const JournalWorkspace = lazy(() => import('@/features/journal').then((m) => ({ default: m.JournalWorkspace })));
 const ReferenceInbox = lazy(() => import('@/features/references').then((m) => ({ default: m.ReferenceInbox })));
@@ -89,7 +89,7 @@ export const router = createBrowserRouter([
             path: 'files',
             element: <Page id="files" boundary={FilesSectionErrorBoundary}><FileTree /></Page>,
           },
-          { path: 'chat', element: <Page id="chat" boundary={QASectionErrorBoundary}><ChatView /></Page> },
+          { path: 'chat', element: <Page id="chat" boundary={QASectionErrorBoundary}><ChatPage /></Page> },
           { path: 'ingest', element: <Page id="ingest"><IngestHub /></Page> },
           { path: 'journals', element: <Page id="journals"><JournalWorkspace /></Page> },
           { path: 'daily', element: <Navigate to="/journals" replace /> },
