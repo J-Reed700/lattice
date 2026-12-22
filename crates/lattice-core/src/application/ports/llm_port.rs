@@ -463,6 +463,17 @@ pub fn is_qwen35_model(model_name: &str) -> bool {
     lower.contains("qwen3.5") || lower.contains("qwen3_5") || lower.contains("qwen-3.5")
 }
 
+/// Default per-round thinking token cap for intermediate tool-calling rounds
+/// when [`ThinkingPolicy::InterleavedTools`] is active.
+///
+/// Rationale: empirical multi-seed debugging evals showed verbose local
+/// reasoning models (e.g. Qwen 3.8 27B at ~8K chars/turn and Mistral 5 Nano at
+/// ~13K chars/turn) stalling in runaway thinking loops on intermediate search
+/// rounds, whereas concise models (e.g. Glimmer 1.5 at ~700 chars/turn) stay
+/// far below 3,072 tokens. Applied only while tools can still be called; final
+/// answer rounds remain uncapped unless the caller sets an explicit budget.
+pub const INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS: u32 = 3072;
+
 impl ThinkingPolicy {
     /// This policy, unless it leaves the choice to each request; then `fallback`.
     pub fn or(self, fallback: Self) -> Self {
@@ -496,6 +507,31 @@ impl ThinkingPolicy {
         } else {
             self.mode_for(request)
         }
+    }
+
+    /// The per-round hidden thinking token cap for `request` on `model_name`,
+    /// or `None` when thinking is off or unrestricted.
+    ///
+    /// An explicit positive [`CompletionRequest::reasoning_budget_tokens`]
+    /// always wins when thinking is enabled; otherwise [`Self::InterleavedTools`]
+    /// bounds intermediate tool-calling rounds to
+    /// [`INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS`] while leaving final
+    /// answer rounds uncapped.
+    pub fn reasoning_budget_for_model(
+        self,
+        model_name: &str,
+        request: &CompletionRequest,
+    ) -> Option<u32> {
+        if self.mode_for_model(model_name, request) != ThinkingMode::On {
+            return None;
+        }
+        if let Some(budget) = request.reasoning_budget_tokens.filter(|&b| b > 0) {
+            return Some(budget);
+        }
+        if matches!(self, Self::InterleavedTools) && request.may_call_tools() {
+            return Some(INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS);
+        }
+        None
     }
 }
 

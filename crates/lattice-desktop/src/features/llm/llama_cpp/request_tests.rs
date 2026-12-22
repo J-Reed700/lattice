@@ -175,15 +175,24 @@ fn a_round_that_can_call_tools_never_thinks_but_a_withdrawn_one_may() {
     );
 
     // Explicit `InterleavedTools` allows tool-round thinking on non-Qwen-3.5
-    // models, while still holding all Qwen 3.5 sizes off.
+    // models with a bounded thinking budget, while leaving final rounds
+    // uncapped and holding all Qwen 3.5 sizes off.
     let interleaved = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::Auto);
     let body = body_of(&interleaved, &request).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+    assert_eq!(
+        body["reasoning_budget_tokens"],
+        lattice_core::application::ports::llm_port::INTERLEAVED_TOOL_ROUND_REASONING_BUDGET_TOKENS
+    );
+    let final_body = body_of(&interleaved, &withdrawn).unwrap();
+    assert_eq!(final_body["chat_template_kwargs"]["enable_thinking"], true);
+    assert!(final_body.get("reasoning_budget_tokens").is_none());
 
     let mut qwen35 = local_client(ThinkingPolicy::InterleavedTools, ThinkingOverrideDto::Auto);
     qwen35.config.model = "Qwen3.5-27B-Q4_K_M.gguf".into();
     let body = body_of(&qwen35, &request).unwrap();
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+    assert!(body.get("reasoning_budget_tokens").is_none());
 }
 
 #[test]

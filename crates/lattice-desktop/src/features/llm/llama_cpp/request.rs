@@ -96,6 +96,16 @@ impl LlamaCppLlm {
         {
             body.insert("reasoning_effort".into(), json!(effort));
         }
+        if thinks {
+            let policy = self
+                .config
+                .generation
+                .thinking_override
+                .or(self.config.model_thinking);
+            if let Some(budget) = policy.reasoning_budget_for_model(&self.config.model, request) {
+                body.insert("reasoning_budget_tokens".into(), json!(budget));
+            }
+        }
         if !request.tools().is_empty() {
             body.insert("tools".into(), tool_specs(request.tools()));
             // llama-server lets a reply hold one call unless asked for more,
