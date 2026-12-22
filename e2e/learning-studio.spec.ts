@@ -2590,6 +2590,9 @@ async function runExtendedStudioJourney(page: Page, width: number, height: numbe
 }
 
 test("Learning Studio assessment, curriculum, runtime-unavailable lab, source, recall, and pack workflows on desktop", async ({ page }) => {
+  // The longest journey here: 40-50 s on an ordinary CI runner in WebKit, so the
+  // default 60 s leaves a slow runner no room to finish it.
+  test.slow();
   await runExtendedStudioJourney(page, 1440, 1000);
 });
 
