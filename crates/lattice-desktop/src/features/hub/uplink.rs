@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{
-    JobContext, JobHandler, JobKindConfig, JobKindRegistration, JobOutcome, JobRuntime, NewJob,
-    RecoveryPolicy,
+    JobContext, JobHandler, JobKindConfig, JobKindRegistration, JobOutcome, JobRecord, JobRuntime,
+    JobStatus, NewJob, RecoveryPolicy,
 };
 use lattice_hub::domain::{ContentDigest, ImportFilename, ImportMeta, InstanceId, VaultId};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use url::Url;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// Durable job kind identifier registered on `JobRuntime`.
@@ -210,7 +211,7 @@ impl JobHandler for HubUplinkJobHandler {
             return Ok(JobOutcome::Failed {
                 code: "hub_changed".to_owned(),
                 message:
-                    "The Hub address changed after this uplink was queued. Send the document again."
+                    "The Hub address changed after this document was queued, so it was not sent."
                         .to_owned(),
             });
         }
@@ -304,6 +305,10 @@ fn map_spoke_err(err: SpokeError) -> AppError {
     }
 }
 
+fn ended_unsent(status: JobStatus) -> bool {
+    status.is_finished() && status != JobStatus::Completed
+}
+
 /// Helper for enqueueing manual or automatic `hub.uplink` jobs onto `JobRuntime`.
 #[derive(Clone)]
 pub struct HubUplinkService {
@@ -351,10 +356,11 @@ impl HubUplinkService {
     }
 
     /// Explicitly enqueues a `hub.uplink` job (used by manual "Send to hub").
+    /// Returns the job already there for this Hub and vault if the document is
+    /// queued or was sent, and tries again if it was not.
     ///
-    /// Refuses a Restricted document before queueing it: a finished job keeps its
-    /// operation id, so one that failed for this would stop the document from
-    /// being sent after its space's level is lowered.
+    /// Refuses a Restricted document before queueing it, so the user learns why
+    /// at once instead of from a failed job.
     pub async fn enqueue_document(
         &self,
         document_id: &str,
@@ -363,21 +369,24 @@ impl HubUplinkService {
         if self.is_restricted(document_id).await? {
             return Err(AppError::InvalidInput(RESTRICTED_DOCUMENT.to_owned()));
         }
-        let settings = spoke_store::load_spoke_settings(&self.database).await?;
+        let hub_url = spoke_store::load_spoke_settings(&self.database)
+            .await?
+            .hub_url
+            .ok_or_else(|| AppError::InvalidInput("Connect to a Hub before sending".into()))?;
+        // The Hub is part of the id: sent to another one, it is another upload.
+        let operation_id = format!(
+            "hub.uplink:{hub_url}:{document_id}:{}",
+            target_vault.unwrap_or("default")
+        );
         let payload = UplinkJobPayload {
             document_id: document_id.to_owned(),
             target_vault: target_vault.map(str::to_owned),
-            hub_url: settings.hub_url,
+            hub_url: Some(hub_url),
         };
         let requested = serde_json::to_value(&payload).map_err(|err| {
             AppError::InternalError(format!("Failed to encode uplink job: {err}"))
         })?;
         let payload_hash = hex::encode(Sha256::digest(requested.to_string().as_bytes()));
-        let operation_id = format!(
-            "hub.uplink:{}:{}",
-            document_id,
-            target_vault.unwrap_or("default")
-        );
         let record = self
             .jobs
             .submit(&NewJob {
@@ -390,6 +399,35 @@ impl HubUplinkService {
                 message: "Queued for uplink to Memory Hub".to_owned(),
             })
             .await?;
-        Ok(record.id)
+        self.retry_if_unsent(document_id, record).await
+    }
+
+    /// Queues a new attempt when the newest one ended without sending. A finished
+    /// job keeps its operation id, so submitting it again only finds it.
+    async fn retry_if_unsent(&self, document_id: &str, submitted: JobRecord) -> Result<String> {
+        if !ended_unsent(submitted.status) {
+            return Ok(submitted.id);
+        }
+        let jobs = self
+            .jobs
+            .store()
+            .list_for_subject(HUB_UPLINK_JOB_KIND, document_id)
+            .await?;
+        // Only the newest attempt of a chain can be tried again.
+        let mut newest = &submitted;
+        while let Some(next) = jobs
+            .iter()
+            .find(|job| job.retry_of_job_id.as_deref() == Some(newest.id.as_str()))
+        {
+            newest = next;
+        }
+        if !ended_unsent(newest.status) {
+            return Ok(newest.id.clone());
+        }
+        let retry = self
+            .jobs
+            .retry(&newest.id, &Uuid::new_v4().to_string())
+            .await?;
+        Ok(retry.id)
     }
 }

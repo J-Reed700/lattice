@@ -63,6 +63,14 @@ async fn connected_device() -> (Database, SqlitePool, Arc<JobRuntime>) {
     (db, pool, jobs)
 }
 
+async fn connect_to(db: &Database, hub_url: &str) {
+    let mut settings = spoke_store::load_spoke_settings(db).await.unwrap();
+    settings.hub_url = Some(hub_url.into());
+    spoke_store::save_spoke_settings(db, &settings)
+        .await
+        .unwrap();
+}
+
 async fn insert_space(pool: &SqlitePool, id: &str, sensitivity: &str) {
     sqlx::query("INSERT INTO conversation_spaces (id, name, sensitivity) VALUES (?, ?, ?)")
         .bind(id)
@@ -218,6 +226,49 @@ async fn a_document_that_became_restricted_while_queued_is_not_sent() {
 }
 
 #[tokio::test]
+async fn a_document_that_was_not_sent_can_be_sent_again_and_to_another_hub() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_document(&pool, "report", &[]).await;
+    let service = HubUplinkService::new(db.clone(), Arc::clone(&jobs));
+    let send = || async { service.enqueue_document("report", None).await.unwrap() };
+    connect_to(&db, "https://first.example.com").await;
+
+    let mut attempts = vec![send().await];
+    for _ in 0..2 {
+        let unsent = attempts.last().unwrap();
+        jobs.cancel(unsent).await.unwrap();
+        let again = send().await;
+        assert!(!attempts.contains(&again));
+        assert_eq!(
+            send().await,
+            again,
+            "one that is still queued is not doubled"
+        );
+        attempts.push(again);
+    }
+
+    connect_to(&db, "https://second.example.com").await;
+    let elsewhere = send().await;
+    assert!(!attempts.contains(&elsewhere));
+    let job = jobs.store().get(&elsewhere).await.unwrap();
+    assert_eq!(job.requested["hub_url"], "https://second.example.com");
+}
+
+#[tokio::test]
+async fn a_memory_remembered_again_goes_to_the_hub_connected_now() {
+    let (db, _pool, jobs) = connected_device().await;
+    let service = HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs));
+    connect_to(&db, "https://first.example.com").await;
+    let first = service.enqueue("fact").await.unwrap();
+    assert_eq!(service.enqueue("fact").await.unwrap(), first);
+
+    connect_to(&db, "https://second.example.com").await;
+    let second = service.enqueue("fact").await.unwrap();
+    let job = jobs.store().get(&second).await.unwrap();
+    assert_eq!(job.requested["hub_url"], "https://second.example.com");
+}
+
+#[tokio::test]
 async fn automatic_sending_cannot_be_switched_on_for_a_restricted_space() {
     let (db, pool, _jobs) = connected_device().await;
     insert_space(&pool, "secret", "restricted").await;
@@ -270,6 +321,38 @@ async fn a_memory_of_a_restricted_space_is_not_sent_whoever_may_read_it() {
             assert!(report.contains("kept on this device"), "{report}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_correction_only_its_chat_can_read_is_not_sent() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "open", "personal").await;
+    insert_memory(&pool, "private", "open", ("conversation", None)).await;
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        db.clone(),
+        InstanceId::new("device").unwrap(),
+        Arc::new(AnyToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+
+    let correct = RevisionAction::Correct {
+        statement: "private text".into(),
+    };
+    let job = HubMemoryForwardingService::new(db, Arc::clone(&jobs))
+        .enqueue_revise("private", "remote", correct)
+        .await
+        .unwrap();
+
+    let (status, report) = ended(&jobs, &job).await;
+    assert_eq!(status, JobStatus::Completed, "{report}");
+    assert!(report.contains("not shared with hub"), "{report}");
 }
 
 /// Pulls one memory from a Hub and returns its local copy.
@@ -386,6 +469,11 @@ async fn the_hub_is_asked_to_forget_only_what_is_still_forgotten() {
         .await
         .unwrap();
     restore(&db, &undone).await.unwrap();
+    // The same for one the Hub's owner had not answered yet.
+    let undone_pending_job = service
+        .enqueue_revise_pending(&undone, &undone, "proposal", RevisionAction::Forget)
+        .await
+        .unwrap();
 
     let handler = Arc::new(HubMemoryForwardJobHandler::new(
         db,
@@ -401,8 +489,10 @@ async fn the_hub_is_asked_to_forget_only_what_is_still_forgotten() {
     .await
     .unwrap();
 
-    let (status, report) = ended(&jobs, &undone_job).await;
-    assert_eq!(status, JobStatus::Completed, "{report}");
+    for job in [&undone_job, &undone_pending_job] {
+        let (status, report) = ended(&jobs, job).await;
+        assert_eq!(status, JobStatus::Completed, "{report}");
+    }
     let asked = |remote: &'static str| {
         sqlx::query_scalar::<_, bool>(
             "SELECT forget_requested_here FROM hub_pulled_memories WHERE remote_memory_id = ?",

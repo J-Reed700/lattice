@@ -478,7 +478,8 @@ describe('MemoryHubTab', () => {
     ...restrictedVault,
     vaults: restrictedVault.vaults.map((vault) => ({ ...vault, autoPushEnabled: true })),
   };
-  const resumes = 'Auto-push is still on for this space, so sending to the Hub resumes.';
+  const resumes =
+    'Auto-push is still on for this space: documents you add from now on are sent to the Hub.';
 
   it('shows auto-push off and unavailable for a Restricted space, and says why', async () => {
     renderHubTab({
@@ -495,6 +496,7 @@ describe('MemoryHubTab', () => {
 
   it('says sending resumes when lowering a Restricted space that still has auto-push on', async () => {
     renderHubTab({
+      hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: spokeStatus }),
       hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
       hubPreviewSensitivityChange: vi.fn().mockResolvedValue({ ok: true, data: lowering }),
     });
@@ -504,8 +506,19 @@ describe('MemoryHubTab', () => {
       .toHaveTextContent(resumes);
   });
 
+  it('does not speak of sending on a device that is not connected to a Hub', async () => {
+    renderHubTab({
+      hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
+      hubPreviewSensitivityChange: vi.fn().mockResolvedValue({ ok: true, data: lowering }),
+    });
+    openTab(/Vaults/);
+    await choose('Sensitivity for Health', 'Personal');
+    expect(await screen.findByText(/grant read access to: Builder\./)).not.toHaveTextContent('Auto-push');
+  });
+
   it('says sending resumes when the change needs no confirming', async () => {
     renderHubTab({
+      hubGetSpokeStatus: vi.fn().mockResolvedValue({ ok: true, data: spokeStatus }),
       hubListVaults: vi.fn().mockResolvedValue({ ok: true, data: restrictedPushing }),
       hubPreviewSensitivityChange: vi.fn().mockResolvedValue({
         ok: true,

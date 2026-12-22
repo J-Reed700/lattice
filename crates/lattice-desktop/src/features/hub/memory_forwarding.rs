@@ -1,7 +1,9 @@
 //! Durable `hub.memory_forward` job handler and enqueue service on `JobRuntime`
 //! (design §10: spoke `MemoryForwarding = Off | ProposeToHub`).
 
-use crate::features::hub::repository::spoke_store::{self, MemoryForwarding, SpokeRole};
+use crate::features::hub::repository::spoke_store::{
+    self, MemoryForwardRow, MemoryForwarding, SpokeRole,
+};
 use crate::features::hub::scope::parse_timestamp;
 use crate::features::hub::spoke_client::{is_same_hub, SpokeError, SpokeHttpClient};
 use crate::features::hub::uplink::SpokeTokenProvider;
@@ -154,16 +156,7 @@ impl HubMemoryForwardJobHandler {
             return Ok(kept_on_this_device(item.id));
         }
 
-        let is_plain_space_chat =
-            item.explorer_root.is_none() && item.program_id.is_none() && item.review_id.is_none();
-        let shareable = effective_shareable_scope(
-            item.scope_kind.as_deref(),
-            item.scope_key.as_deref(),
-            &item.kind,
-            &item.conv_space_id,
-            is_plain_space_chat,
-        );
-        let scope = match shareable {
+        let scope = match shareable_scope(&item) {
             Some(ShareableMemoryScope::Personal) => FactScope::Personal,
             Some(ShareableMemoryScope::Space(local_space_id)) => {
                 let mapped =
@@ -172,12 +165,7 @@ impl HubMemoryForwardJobHandler {
                     .map_err(|err| AppError::InvalidInput(format!("Invalid vault id: {err}")))?;
                 FactScope::Space(vault)
             }
-            None => {
-                return Ok(JobOutcome::Completed {
-                    result_ref: item.id,
-                    message: "Skipped private memory (not shared with hub)".to_owned(),
-                });
-            }
+            None => return Ok(private_to_this_device(item.id)),
         };
 
         let kind = FactKind::from_str(&item.kind)
@@ -288,13 +276,13 @@ impl HubMemoryForwardJobHandler {
             (RevisionAction::Correct { .. }, Some(item)) if item.is_restricted => {
                 return Ok(kept_on_this_device(item.id));
             }
-            (RevisionAction::Forget, Some(item)) if !item.forgotten && item.state == "active" => {
-                return Ok(JobOutcome::Completed {
-                    result_ref: item.id,
-                    message:
-                        "Skipped: the memory was restored before the Hub was asked to forget it"
-                            .to_owned(),
-                });
+            // The Hub has the earlier text, from before the memory was narrowed
+            // to its chat, folder or course.
+            (RevisionAction::Correct { .. }, Some(item)) if shareable_scope(&item).is_none() => {
+                return Ok(private_to_this_device(item.id));
+            }
+            (RevisionAction::Forget, Some(item)) if is_in_use(&item) => {
+                return Ok(restored_here(item.id));
             }
             (RevisionAction::Forget, Some(item)) => {
                 // Before sending, so a sync that sees the Hub's answer first
@@ -368,6 +356,14 @@ impl HubMemoryForwardJobHandler {
         revision: RevisionAction,
         revision_nonce: Option<&str>,
     ) -> Result<JobOutcome> {
+        if matches!(revision, RevisionAction::Forget) {
+            let local =
+                spoke_store::load_memory_item_for_forwarding(&self.database, memory_item_id)
+                    .await?;
+            if let Some(item) = local.filter(is_in_use) {
+                return Ok(restored_here(item.id));
+            }
+        }
         let Some(result) = context
             .until_cancelled(client.withdraw_proposal(&proposal_id))
             .await
@@ -534,6 +530,39 @@ fn kept_on_this_device(memory_item_id: String) -> JobOutcome {
         result_ref: memory_item_id,
         message: "Skipped restricted memory (kept on this device)".to_owned(),
     }
+}
+
+/// A memory only its own chat, folder or course reads is not the Hub's to have.
+fn private_to_this_device(memory_item_id: String) -> JobOutcome {
+    JobOutcome::Completed {
+        result_ref: memory_item_id,
+        message: "Skipped private memory (not shared with hub)".to_owned(),
+    }
+}
+
+fn restored_here(memory_item_id: String) -> JobOutcome {
+    JobOutcome::Completed {
+        result_ref: memory_item_id,
+        message: "Skipped: the memory was restored before the Hub was asked to forget it"
+            .to_owned(),
+    }
+}
+
+fn is_in_use(item: &MemoryForwardRow) -> bool {
+    !item.forgotten && item.state == "active"
+}
+
+/// Who may read `item` beyond the chat, folder or course it was learned in.
+fn shareable_scope(item: &MemoryForwardRow) -> Option<ShareableMemoryScope<'_>> {
+    let is_plain_space_chat =
+        item.explorer_root.is_none() && item.program_id.is_none() && item.review_id.is_none();
+    effective_shareable_scope(
+        item.scope_kind.as_deref(),
+        item.scope_key.as_deref(),
+        &item.kind,
+        &item.conv_space_id,
+        is_plain_space_chat,
+    )
 }
 
 fn deterministic_operation_id(
@@ -758,6 +787,11 @@ impl HubMemoryForwardingService {
                 .await?
                 .hub_url;
         }
+        // The Hub is part of the id: told to another one, it is another job.
+        let operation_id = match payload.hub_url.as_deref() {
+            Some(hub_url) => format!("{operation_id}@{hub_url}"),
+            None => operation_id.to_owned(),
+        };
         let requested = serde_json::to_value(&payload).map_err(|err| {
             AppError::InternalError(format!("Failed to encode memory forward job: {err}"))
         })?;
@@ -767,7 +801,7 @@ impl HubMemoryForwardingService {
             .submit(&NewJob {
                 kind: HUB_MEMORY_FORWARD_JOB_KIND.to_owned(),
                 subject_id: Some(subject_id.to_owned()),
-                operation_id: operation_id.to_owned(),
+                operation_id,
                 payload_hash,
                 requested,
                 progress_total: 1,

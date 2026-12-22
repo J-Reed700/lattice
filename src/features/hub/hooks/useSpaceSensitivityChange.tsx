@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useApi } from '@/contexts/ApiContext';
-import { useHubControlMutations } from '@/features/hub/api/queries';
+import { useHubControlMutations, useHubSpokeStatusQuery } from '@/features/hub/api/queries';
 import type { HubSensitivityImpactDto } from '@/lib/bindings';
 import { normalizeSensitivity, SENSITIVITY_META } from '@/shared/memory/formatters';
 import type { SensitivityLevel } from '@/shared/memory/formatters';
@@ -28,12 +28,6 @@ interface SpaceSensitivityChange {
 
 const levelName = (raw: string) => SENSITIVITY_META[normalizeSensitivity(raw)].label;
 
-/** A saved auto-push waits while a space is Restricted: what to say when that ends. */
-const pushNote = (space: SpaceRef, next: SensitivityLevel) =>
-  space.sensitivity === 'restricted' && next !== 'restricted' && space.autoPushEnabled
-    ? 'Auto-push is still on for this space, so sending to the Hub resumes.'
-    : undefined;
-
 function reportFailure(error: unknown) {
   toast.error('Sensitivity not changed', {
     message: error instanceof Error ? error.message : String(error),
@@ -47,8 +41,18 @@ function reportFailure(error: unknown) {
 export function useSpaceSensitivityChange(): SpaceSensitivityChange {
   const api = useApi();
   const { setSpaceSensitivity } = useHubControlMutations();
+  const isSpoke = useHubSpokeStatusQuery().data?.role === 'spoke';
   const [isChecking, setIsChecking] = useState(false);
   const [pending, setPending] = useState<PendingChange | null>(null);
+
+  /**
+   * A saved auto-push waits while a space is Restricted: what to say when that
+   * ends. Only a Spoke sends, and only documents as they are added.
+   */
+  const pushNote = (space: SpaceRef, next: SensitivityLevel) =>
+    isSpoke && space.sensitivity === 'restricted' && next !== 'restricted' && space.autoPushEnabled
+      ? 'Auto-push is still on for this space: documents you add from now on are sent to the Hub.'
+      : undefined;
 
   const apply = async (
     spaceId: string,
