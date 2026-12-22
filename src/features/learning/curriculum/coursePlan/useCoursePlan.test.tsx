@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningCoursePlanKey } from '@/features/learning/api/learningQueryKeys';
 import { emptyPlan, entry, ok, planView, topics } from '@/features/learning/curriculum/coursePlan/coursePlanFixtures';
 import {
   useChangeCoursePlanEntries,
@@ -13,6 +12,7 @@ import {
   usePlanCourse,
   useUndoCoursePlanEntry,
 } from '@/features/learning/curriculum/coursePlan/useCoursePlan';
+import { learningCoursePlanKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), plan: vi.fn(), edit: vi.fn(), change: vi.fn(), undo: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: {

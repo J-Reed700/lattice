@@ -4,6 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerLearningAffected } from '@/features/learning/edits/affected';
+import { useResolveLearningClaim } from '@/features/learning/lessons/review/useLessonClaimReview';
+import { refreshAffected } from '@/shared/edits/affected';
+import { originLabel } from '@/shared/edits/origins';
 import {
   LEARNING_MEMORY_ROOT,
   LEARNING_PRACTICE_DUE_ROOT,
@@ -17,11 +21,7 @@ import {
   learningPlanKey,
   learningProgramKey,
   learningQuizOverviewKey,
-} from '@/features/learning/api/learningQueryKeys';
-import { registerLearningAffected } from '@/features/learning/edits/affected';
-import { useResolveLearningClaim } from '@/features/learning/lessons/review/useLessonClaimReview';
-import { refreshAffected } from '@/shared/edits/affected';
-import { originLabel } from '@/shared/edits/origins';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({ resolveLearningClaim: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: { resolveLearningClaim: api.resolveLearningClaim } }));

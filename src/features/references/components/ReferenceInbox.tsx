@@ -3,14 +3,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Bookmark, Copy, PanelLeft, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { PassageReader } from '@/features/references/components/PassageReader';
 import { ReferenceList } from '@/features/references/components/ReferenceList';
 import { ReferenceReader } from '@/features/references/components/ReferenceReader';
 import { useReferenceInbox } from '@/features/references/hooks/useReferenceInbox';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { locatorFromSource } from '@/shared/sources/passageLocator';
 import { toast } from '@/stores/toastStore';
 import type { ConversationMessageBookmarkDto } from '@/types';

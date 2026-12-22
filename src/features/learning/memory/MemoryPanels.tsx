@@ -13,7 +13,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/contexts/ApiContext';
 import { createNoteSaveQueue } from '@/features/journal/api/noteSaveQueue';
 import { WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
-import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import { HandwrittenSynthesisTools } from '@/features/learning/memory/HandwrittenSynthesisTools';
 import { editedNote, noteEditState, type NoteText, type NotebookDrafts } from '@/features/learning/memory/notebookDrafts';
 import { recallGenerationKey, useRecallGenerationStore } from '@/features/learning/memory/recallGenerationStore';
@@ -27,6 +26,7 @@ import type { LearningCardDraftDto, LearningCardOriginDto, LearningMemoryDto, Le
 import { flushPendingSaves, registerPendingSave } from '@/lib/pendingSaves';
 import { Editable } from '@/shared/edits/Editable';
 import { openEditor } from '@/shared/edits/editorStore';
+import { learningMemoryKey } from '@/shared/queryKeys/learningQueryKeys';
 
 function safeHref(value?: string | null) {
   if (!value) return undefined;

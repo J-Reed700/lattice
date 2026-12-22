@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningClaimReviewKey, learningPlanKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { registerLearningAffected } from '@/features/learning/edits/affected';
 import type {
   ClaimActionRequestDto,
@@ -14,6 +13,7 @@ import type {
 } from '@/lib/bindings';
 import { failureToError } from '@/lib/errorHandling';
 import { refreshAffected } from '@/shared/edits/affected';
+import { learningClaimReviewKey, learningPlanKey, learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
 function unwrap<T>(result: ApiResult<T>): T {

@@ -4,9 +4,9 @@ import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-q
 
 import { useApi } from '@/contexts/ApiContext';
 import { invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
-import { learningSectionDeepDiveKey } from '@/features/learning/api/learningQueryKeys';
 import type { DeepenLearningSectionResultDto } from '@/lib/bindings';
 import { failureToError } from '@/lib/errorHandling';
+import { learningSectionDeepDiveKey } from '@/shared/queryKeys/learningQueryKeys';
 
 /**
  * Writes and saves a deep dive for one section of a course's lesson. The

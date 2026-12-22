@@ -5,7 +5,6 @@ import { Play, Users } from 'lucide-react';
 
 import { TiptapViewer } from '@/components/TiptapEditor';
 import { useApi } from '@/contexts/ApiContext';
-import { learningPracticalWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
 import { AnswerTimer } from '@/features/learning/practice/practical/AnswerTimer';
 import { questionLabel } from '@/features/learning/practice/practical/practicalWorkbenchHelpers';
 import { PracticeThread, type ThreadMessage } from '@/features/learning/practice/shared/PracticeThread';
@@ -22,6 +21,7 @@ import type {
   StartLearningSimulationRequestDto,
 } from '@/lib/bindings';
 import { readDraft, setDraft } from '@/shared/drafts/drafts';
+import { learningPracticalWorkspaceKey } from '@/shared/queryKeys/learningQueryKeys';
 
 type Operation = 'start' | 'turn' | 'finish';
 

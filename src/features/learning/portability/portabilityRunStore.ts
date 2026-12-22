@@ -2,7 +2,6 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 
 import { refreshLearningProgramAfterImport } from '@/features/learning/api/learningInvalidation';
-import { LEARNING_PORTABILITY_ROOT, learningPortabilityKey } from '@/features/learning/api/learningQueryKeys';
 import { DEFAULT_CONFLICT_POLICY } from '@/features/learning/portability/conflictPolicies';
 import { MOVE_EXPORT_DEFAULTS, packOptionsRequest, type PackExportOptionsValue } from '@/features/learning/portability/PackExportOptions';
 import { failureMessage, nextRetryEntry, type RetryEntry } from '@/features/learning/portability/requestRetry';
@@ -18,6 +17,7 @@ import type {
   PreviewLearningPackImportRequestDto,
 } from '@/lib/bindings';
 import { flushPendingSaves } from '@/lib/pendingSaves';
+import { LEARNING_PORTABILITY_ROOT, learningPortabilityKey } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 import type { QueryClient } from '@tanstack/react-query';

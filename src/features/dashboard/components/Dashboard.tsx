@@ -21,13 +21,13 @@ import { openDocumentFile } from '@/features/files/hooks/useLibraryDocumentActio
 import { describeWeekCandidates } from '@/features/journal/components/SynthesizePopover';
 import { useWeeklySynthesisCandidatesQuery } from '@/features/journal/hooks/useWeeklySynthesisCandidatesQuery';
 import { weekPageTitle } from '@/features/journal/model/synthesisTargets';
-import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { fromRecentDocument } from '@/features/reading/model/sourceAdapter';
 import { useSpacesQuery } from '@/features/spaces/api/queries';
 import { openSpacesInOrder } from '@/features/spaces/model/spaces';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
+import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
 import type { RecentDocument } from '@/types';
 import type { ConversationMessageBookmarkDto } from '@/types/api/conversation';
 import type { SourceWithMetadata } from '@/types/conversation';

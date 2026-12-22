@@ -4,12 +4,12 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { Check, ChevronDown, ChevronUp, Clock3, LoaderCircle, X } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningClaimReviewKey } from '@/features/learning/api/learningQueryKeys';
 import { claimsNeedYou } from '@/features/learning/lessons/review/claimReviewCopy';
 import { isWaitingForYou } from '@/features/learning/lessons/review/claimReviewPresentation';
 import type { LessonClaimReviewDto } from '@/lib/bindings';
 import { queryClient } from '@/lib/queryClient';
 import { dismissStudyActivity, EMPTY_STUDY_ACTIVITY, STUDY_ACTIVITY_KEY, type StudyActivity, type StudyDestination } from '@/lib/studyActivity';
+import { learningClaimReviewKey } from '@/shared/queryKeys/learningQueryKeys';
 
 function duration(milliseconds: number) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));

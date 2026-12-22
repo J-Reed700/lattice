@@ -10,7 +10,6 @@ import {
 
 import { Button } from '@/components/ui/button';
 import { useApi } from '@/contexts/ApiContext';
-import { studyDeckKey } from '@/features/learning/api/learningQueryKeys';
 import { isCardActive, supportsQuiz } from '@/features/learning/recall/flashcards/cardForm';
 import {
   FlashcardSession,
@@ -18,6 +17,7 @@ import {
 } from '@/features/learning/recall/flashcards/FlashcardSession';
 import type { StudyCardDto, StudyDeckDto, StudyDeckSummaryDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
+import { studyDeckKey } from '@/shared/queryKeys/learningQueryKeys';
 
 export interface InterleavedStudyPanelProps {
   decks: StudyDeckSummaryDto[];

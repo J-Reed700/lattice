@@ -5,10 +5,10 @@ import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
-import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
 import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import type { ApiClient } from '@/lib/api';
 import type { CourseIndexStatusDto } from '@/lib/bindings';
+import { learningCourseIndexStatusKey } from '@/shared/queryKeys/learningQueryKeys';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { useCourseIndexOpen, useCourseIndexStatus, useCourseIndexStatusEvents } from '../useCourseIndexStatus';

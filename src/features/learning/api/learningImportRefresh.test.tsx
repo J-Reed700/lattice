@@ -2,6 +2,9 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { resetPortabilityRunStore, usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
+import type { LearningPackImportPreviewDto } from '@/lib/bindings';
+import { registerPendingSave } from '@/lib/pendingSaves';
 import {
   LEARNING_ALL_TANGENTS_KEY,
   LEARNING_PRACTICE_SESSION_ROOT,
@@ -27,10 +30,7 @@ import {
   learningSourceTrustKey,
   learningVerifierAuditKey,
   tutorChatsKey,
-} from '@/features/learning/api/learningQueryKeys';
-import { resetPortabilityRunStore, usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
-import type { LearningPackImportPreviewDto } from '@/lib/bindings';
-import { registerPendingSave } from '@/lib/pendingSaves';
+} from '@/shared/queryKeys/learningQueryKeys';
 import { createTestApi } from '@/tests/apiClient';
 import { deferred } from '@/tests/deferred';
 import { ok } from '@/tests/learningStudioFixtures';

@@ -5,9 +5,9 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LEARNING_PORTABILITY_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { ExportAllCourses } from '@/features/learning/portability/ExportAllCourses';
 import { resetPortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
+import { LEARNING_PORTABILITY_ROOT } from '@/shared/queryKeys/learningQueryKeys';
 import { deferred } from '@/tests/deferred';
 
 const mocks = vi.hoisted(() => ({ exportAll: vi.fn(), showInFolder: vi.fn() }));

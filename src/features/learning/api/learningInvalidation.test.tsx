@@ -6,6 +6,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { useLearningLessonEvidence, useLearningOutlineEvidence } from '@/features/learning/api/evidenceQueries';
 import { invalidateCourseTurnEffects, invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
+import { useDeleteLearningSourceV2, useReimportLearningSource } from '@/features/learning/portability/useLearningPortability';
+import { useAddLearningTextSource, useAdoptLearningSourceVersion, useRefreshLearningSource } from '@/features/learning/sources/useLearningSources';
+import type { AddLearningTextSourceRequestDto, AdoptLearningSourceVersionRequestDto, DeleteLearningSourceRequestDto, RefreshLearningSourceRequestDto, ReimportLearningSourceRequestDto } from '@/lib/bindings';
 import {
   learningCourseIndexStatusKey,
   learningLessonEvidenceKey,
@@ -21,10 +24,7 @@ import {
   learningSourcesKey,
   LEARNING_PROGRAMS_KEY,
   STUDY_DECK_ROOT,
-} from '@/features/learning/api/learningQueryKeys';
-import { useDeleteLearningSourceV2, useReimportLearningSource } from '@/features/learning/portability/useLearningPortability';
-import { useAddLearningTextSource, useAdoptLearningSourceVersion, useRefreshLearningSource } from '@/features/learning/sources/useLearningSources';
-import type { AddLearningTextSourceRequestDto, AdoptLearningSourceVersionRequestDto, DeleteLearningSourceRequestDto, RefreshLearningSourceRequestDto, ReimportLearningSourceRequestDto } from '@/lib/bindings';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({ lesson: vi.fn(), outline: vi.fn(), source: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: {

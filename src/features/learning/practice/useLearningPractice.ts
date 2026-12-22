@@ -1,13 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import {
-  LEARNING_PRACTICE_SESSION_ROOT,
-  learningPracticeDueKey,
-  learningPracticeFitKey,
-  learningPracticeSessionKey,
-  learningPracticeWorkspaceKey,
-} from '@/features/learning/api/learningQueryKeys';
 import { unwrap } from '@/lib/api';
 import type VaultAPI from '@/lib/api';
 import type {
@@ -22,6 +15,13 @@ import type {
   StartLearningPracticeSessionRequestDto,
   SubmitLearningPracticeAttemptRequestDto,
 } from '@/lib/bindings';
+import {
+  LEARNING_PRACTICE_SESSION_ROOT,
+  learningPracticeDueKey,
+  learningPracticeFitKey,
+  learningPracticeSessionKey,
+  learningPracticeWorkspaceKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 
 export function useLearningPracticeWorkspace(programId: string) {
   const api = useApi();

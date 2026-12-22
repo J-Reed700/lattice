@@ -84,7 +84,7 @@ vi.mock('@/features/chat/hooks/useComposer', () => ({
 }));
 vi.mock('@/features/chat/hooks/useChatSwitchActions', () => ({ useChatSwitchActions: () => h.switchActions }));
 vi.mock('@/features/spaces/components/SpacePickerPopover', () => ({ useOpenSpaces: () => h.openSpaces }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({
   useRegisterPaletteCommands: (commands: unknown[]) => { h.registered = commands; },
 }));
 vi.mock('@/features/chat/components/chatPaletteCommands', () => ({

@@ -6,11 +6,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '@/contexts/ApiContext';
-import { learningProgramKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { DeepenActions, LessonDeepDive } from '@/features/learning/lessons/LessonDeepDive';
 import { LessonDeepDiveScope, useSectionDeepDive } from '@/features/learning/lessons/LessonDeepDiveScope';
 import { SectionFooter } from '@/features/learning/lessons/SectionFooter';
 import type { LearningDeepDiveDto } from '@/lib/bindings';
+import { learningProgramKey, learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 import { deferred } from '@/tests/deferred';
 import { apiWrapper, renderWithApi } from '@/tests/renderWithApi';
 

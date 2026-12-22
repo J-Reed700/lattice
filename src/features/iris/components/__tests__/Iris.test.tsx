@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type { ActivityEntryDto } from '@/lib/bindings';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 
 import { readIris, type IrisInputs } from '../../model/irisReading';
 import { useIrisStore } from '../../stores/irisStore';

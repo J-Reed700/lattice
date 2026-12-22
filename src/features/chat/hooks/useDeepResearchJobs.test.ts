@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { jobFixture } from '@/tests/fixtures/jobs';
 
-import { DEEP_RESEARCH_JOB, researchToRefresh } from './research';
+import { DEEP_RESEARCH_JOB, researchToRefresh } from './useDeepResearchJobs';
 
 const research = (status: 'running' | 'completed' | 'failed' | 'cancelled') =>
   jobFixture({ kind: DEEP_RESEARCH_JOB, subjectId: 'conversation-1', status, finishedAt: status === 'running' ? null : 2 });

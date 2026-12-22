@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 import { deferred } from '@/tests/deferred';
 
 import { useConversationSynthesis } from './useConversationSynthesis';
@@ -23,7 +23,7 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
 }));
 vi.mock('@/features/journal/synthesis/runSynthesis', () => ({ runSynthesis: h.runSynthesis }));
 vi.mock('@/features/journal/synthesis/synthesisPanel', () => ({ useActiveSynthesis: () => h.activeSynthesis }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({
   useRegisterPaletteCommands: (commands: PaletteCommand[]) => { h.commands = commands; },
 }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));

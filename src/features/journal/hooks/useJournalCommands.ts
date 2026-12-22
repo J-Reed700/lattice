@@ -5,8 +5,8 @@ import { Combine, FilePlus2, Plus } from 'lucide-react';
 import { useRestoreLockoutStore } from '@/features/backup/restoreLockoutStore';
 import type { SynthesisScope } from '@/features/journal/components/SynthesizePopover';
 import type { JournalEntrySummary } from '@/features/journal/hooks/useJournalEntries';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import type { ConversationJournalDto } from '@/types/api/conversation';
 
 /** The journal's entries in the command palette. */

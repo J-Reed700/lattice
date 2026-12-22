@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey, learningMemoryKey, tutorChatsKey } from '@/features/learning/api/learningQueryKeys';
 import { useCourseTurnEndListener } from '@/features/learning/api/useCourseTurnEndListener';
 import { useLearningMemory } from '@/features/learning/memory/useLearningMemory';
 import type { LearningMemoryDto, LearningTangentDto } from '@/lib/bindings';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey, learningMemoryKey, tutorChatsKey } from '@/shared/queryKeys/learningQueryKeys';
 import { createTestApi } from '@/tests/apiClient';
 import { ok } from '@/tests/learningStudioFixtures';
 import type { Conversation } from '@/types/conversation';

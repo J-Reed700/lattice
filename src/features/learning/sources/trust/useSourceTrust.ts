@@ -1,14 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import {
-  LEARNING_CHECKER_ACCURACY_KEY,
-  LEARNING_SOURCE_TRUST_CALIBRATION_KEY,
-  LEARNING_SOURCE_TRUST_OVERRIDES_KEY,
-  LEARNING_CLAIM_REVIEW_ROOT,
-  LEARNING_SOURCE_TRUST_ROOT,
-  learningSourceTrustKey,
-} from '@/features/learning/api/learningQueryKeys';
 import type {
   CheckerAccuracyDto,
   ExportedProvenanceEvalExamplesDto,
@@ -23,6 +15,14 @@ import type {
   ReassessLearningSourceTrustRequestDto,
   ReprofileLearningClaimRequestDto,
 } from '@/lib/bindings';
+import {
+  LEARNING_CHECKER_ACCURACY_KEY,
+  LEARNING_SOURCE_TRUST_CALIBRATION_KEY,
+  LEARNING_SOURCE_TRUST_OVERRIDES_KEY,
+  LEARNING_CLAIM_REVIEW_ROOT,
+  LEARNING_SOURCE_TRUST_ROOT,
+  learningSourceTrustKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiResult } from '@/types';
 
 function unwrap<T>(result: ApiResult<T>): T {

@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
-import { JOB_STATUS_EVENT, useJobs, type JobDto } from '@/features/jobs/api';
+import { JOB_STATUS_EVENT, useJobs, type JobDto } from '@/shared/jobs/jobs';
 import { folderBuildFixture } from '@/tests/fixtures/jobs';
 
 import {

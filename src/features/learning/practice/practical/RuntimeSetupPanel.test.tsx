@@ -5,12 +5,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { learningPracticalWorkspaceKey } from "@/features/learning/api/learningQueryKeys";
 import { RuntimeSetupPanel } from "@/features/learning/practice/practical/RuntimeSetupPanel";
 import type {
   LearningPracticalWorkspaceDto,
   LearningRuntimePresetDto,
 } from "@/lib/bindings";
+import { learningPracticalWorkspaceKey } from "@/shared/queryKeys/learningQueryKeys";
 
 
 const mocks = vi.hoisted(() => ({

@@ -3,10 +3,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { auditLine } from '@/features/learning/lessons/review/LessonAudit';
 import { VerifierAuditSwitch } from '@/features/learning/lessons/review/VerifierAuditSwitch';
 import type { LearningVerifierAuditDto } from '@/lib/bindings';
+import { learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: { getLearningProgramVerifierAudit: api.get, setLearningProgramVerifierAudit: api.set } }));

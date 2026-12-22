@@ -13,9 +13,9 @@ import { Check, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 
 import { Button, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
 import { useIrisStore } from '@/features/iris/stores/irisStore';
-import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
 import { cn } from '@/lib/utils';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
+import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 
 import { SWITCH_CLASS } from './settingsStyles';
 import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';

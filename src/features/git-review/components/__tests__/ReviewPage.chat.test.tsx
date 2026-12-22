@@ -8,9 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
 import { conversationUiStore, revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat';
-import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import type * as Wire from '@/lib/bindings';
+import { usePaletteCommandsStore } from '@/shared/commands/paletteCommandsStore';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
 import { renderWithApi } from '@/tests/renderWithApi';
 

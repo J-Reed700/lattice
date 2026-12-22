@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApiProvider } from '@/contexts/ApiContext';
 import { learningApi } from '@/features/learning/api/client';
-import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/features/learning/api/learningQueryKeys';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { CourseTangentsSection } from '@/features/learning/tangents/CourseTangentsSection';
 import {
@@ -15,6 +14,7 @@ import {
   ProgramTangentsTrigger,
 } from '@/features/learning/tangents/ProgramTangents';
 import type { LearningProgramDto, LearningTangentDto } from '@/lib/bindings';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/shared/queryKeys/learningQueryKeys';
 import { createTestApi } from '@/tests/apiClient';
 
 const mockNavigate = vi.fn();

@@ -1,1 +1,1 @@
-export { learningQuizFormKey, learningQuizOverviewKey } from '@/features/learning/api/learningQueryKeys';
+export { learningQuizFormKey, learningQuizOverviewKey } from '@/shared/queryKeys/learningQueryKeys';

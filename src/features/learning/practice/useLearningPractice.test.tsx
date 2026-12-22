@@ -5,14 +5,14 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
+import { useSubmitLearningPracticeAttempt } from '@/features/learning/practice/useLearningPractice';
+import type { LearningPracticeWorkspaceDto } from '@/lib/bindings';
 import {
   LEARNING_PRACTICE_SESSION_ROOT,
   learningPracticeDueKey,
   learningPracticeFitKey,
   learningPracticeWorkspaceKey,
-} from '@/features/learning/api/learningQueryKeys';
-import { useSubmitLearningPracticeAttempt } from '@/features/learning/practice/useLearningPractice';
-import type { LearningPracticeWorkspaceDto } from '@/lib/bindings';
+} from '@/shared/queryKeys/learningQueryKeys';
 
 describe('usePracticeMutation invalidations', () => {
   it('updates workspace cache and invalidates sessions, due, and fit queries for the mutated program', async () => {

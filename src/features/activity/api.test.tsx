@@ -25,7 +25,7 @@ vi.mock('@tauri-apps/api/event', () => ({
     return Promise.resolve(events.unlisten);
   }),
 }));
-vi.mock('@/features/jobs/api', () => ({
+vi.mock('@/shared/jobs/jobs', () => ({
   onJobStatus: (subscriber: () => void) => {
     events.jobSubscriber = subscriber;
     return events.stopJobs;

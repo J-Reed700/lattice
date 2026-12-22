@@ -5,8 +5,8 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningExerciseSessionsKey } from '@/features/learning/api/learningQueryKeys';
 import type { JobDto } from '@/lib/bindings';
+import { learningExerciseSessionsKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import { sessionApi } from '../../../session/sessionApi';
 import { resetCodingBuildStore } from '../codingBuildStore';
@@ -23,7 +23,7 @@ vi.mock('../programApi', () => ({ programApi: { startBuild: vi.fn() } }));
 vi.mock('../../../session/sessionApi', () => ({ sessionApi: { startSession: vi.fn() } }));
 
 const subscribers = new Set<(job: JobDto) => void>();
-vi.mock('@/features/jobs/api', () => ({
+vi.mock('@/shared/jobs/jobs', () => ({
   useJobStatus: (subscriber: (job: JobDto) => void) => {
     subscribers.add(subscriber);
   },

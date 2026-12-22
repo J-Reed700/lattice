@@ -5,11 +5,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningCoursePlanKey } from '@/features/learning/api/learningQueryKeys';
 import { emptyPlan, entry, ok, planView, topics } from '@/features/learning/curriculum/coursePlan/coursePlanFixtures';
 import { ProgramWorkspace } from '@/features/learning/curriculum/ProgramWorkspace';
 import { quizOverview } from '@/features/learning/quizzes/quizTestData';
 import type { LearningGenerationJob, LearningLessonDto, LearningProgramDto } from '@/lib/bindings';
+import { learningCoursePlanKey } from '@/shared/queryKeys/learningQueryKeys';
 
 vi.mock('@/features/learning/tangents/ProgramTangents', () => ({
   ProgramTangents: ({ children }: { children: ReactNode }) => children,

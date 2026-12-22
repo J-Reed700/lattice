@@ -1,13 +1,13 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 import type { DocumentMetadata } from '@/types/fileBrowser';
 
 import { useLibraryPaletteCommands } from './useLibraryPaletteCommands';
 
 const h = vi.hoisted(() => ({ commands: [] as PaletteCommand[] }));
-vi.mock('@/features/palette/hooks/useRegisterPaletteCommands', () => ({
+vi.mock('@/shared/commands/useRegisterPaletteCommands', () => ({
   useRegisterPaletteCommands: (commands: PaletteCommand[]) => { h.commands = commands; },
 }));
 

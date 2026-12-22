@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/contexts/ApiContext';
 import { JOURNALS_QUERY_KEY, WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
 import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
-import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   EnsureLearningLessonNoteRequestDto,
   LearningCardDraftActionRequestDto,
@@ -11,6 +10,7 @@ import type {
   ReviewStudyCardRequestDto,
   SaveLearningCardDraftRequestDto,
 } from '@/lib/bindings';
+import { learningMemoryKey } from '@/shared/queryKeys/learningQueryKeys';
 
 function unwrap<T>(result: { ok: true; data: T } | { ok: false; error: string }): T {
   if (!result.ok) throw new Error(result.error);

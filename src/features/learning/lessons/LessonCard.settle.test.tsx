@@ -6,11 +6,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { learningClaimReviewPrefix, learningLessonEvidencePrefix, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { claimItem, review } from '@/features/learning/lessons/review/claimReviewTestData';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import type { LearningClaimEvidenceDto, LearningLessonDto, LearningLessonEvidenceDto, LearningProgramDto } from '@/lib/bindings';
+import { learningClaimReviewPrefix, learningLessonEvidencePrefix, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import { block, lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 // The learner settles a published lesson's unverified statements from the note under their section

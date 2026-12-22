@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 import { useApi } from '@/contexts/ApiContext';
-import { useJobStatus } from '@/features/jobs/api';
 import type { FileIndexingOptionsDto } from '@/lib/bindings';
+import { useJobStatus } from '@/shared/jobs/jobs';
 import type { ApiResult, BatchJobItem, BatchJobStatus } from '@/types';
 import { listAllBatchJobs } from '@/utils/batchHistory';
 

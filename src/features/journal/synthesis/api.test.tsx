@@ -4,8 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { JobDto } from '@/features/jobs/api';
 import type { JournalSynthesisDto } from '@/lib/bindings';
+import type { JobDto } from '@/shared/jobs/jobs';
 import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { JOURNAL_SYNTHESIS_JOB, mergeSyntheses, rememberSynthesis, synthesisKeys, useJournalSyntheses } from './api';

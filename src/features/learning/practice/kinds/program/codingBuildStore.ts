@@ -1,10 +1,10 @@
 import { create } from 'zustand';
 
-import { onJobStatus } from '@/features/jobs/api';
 import { newId } from '@/lib/api';
 import type * as Wire from '@/lib/bindings';
 import { getErrorMessage } from '@/lib/errorUtils';
 import { apiCall } from '@/shared/ipc/transport';
+import { onJobStatus } from '@/shared/jobs/jobs';
 
 import { programApi } from './programApi';
 import { sessionApi } from '../../session/sessionApi';
@@ -91,7 +91,7 @@ function ensureGlobalJobListener() {
       useCodingBuildStore.getState().receiveJobStatus(job);
     });
   } catch {
-    // Tests that partially mock '@/features/jobs/api' only provide useJobStatus.
+    // Tests that partially mock '@/shared/jobs/jobs' only provide useJobStatus.
   }
 }
 

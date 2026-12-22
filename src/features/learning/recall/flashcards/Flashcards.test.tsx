@@ -5,7 +5,6 @@ import { Link, MemoryRouter, Route, Routes, useSearchParams } from 'react-router
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
-import { LEARNING_MEMORY_ROOT, LEARNING_PRACTICE_DUE_ROOT, LEARNING_RECALL_ROOT, STUDY_DECK_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { registerLearningAffected } from '@/features/learning/edits/affected';
 import { FlashcardDeckView } from '@/features/learning/recall/flashcards/FlashcardDeckView';
 import { FlashcardSession } from '@/features/learning/recall/flashcards/FlashcardSession';
@@ -17,6 +16,7 @@ import { queryClient } from '@/lib/queryClient';
 import * as affected from '@/shared/edits/affected';
 import { useEditMode } from '@/shared/edits/editMode';
 import { useEditorStore } from '@/shared/edits/editorStore';
+import { LEARNING_MEMORY_ROOT, LEARNING_PRACTICE_DUE_ROOT, LEARNING_RECALL_ROOT, STUDY_DECK_ROOT } from '@/shared/queryKeys/learningQueryKeys';
 
 const mocks = vi.hoisted(() => ({
   review: vi.fn(),

@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { resetBatchFileImportWorkflow } from '@/features/files/hooks/batchFileImportWatcher';
-import { JOB_STATUS_EVENT } from '@/features/jobs/api';
+import { JOB_STATUS_EVENT } from '@/shared/jobs/jobs';
 
 import { BatchFileImport } from './BatchFileImport';
 

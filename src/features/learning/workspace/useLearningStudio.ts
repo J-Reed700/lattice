@@ -3,16 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { type QueryClient, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import {
-  LEARNING_GENERATE_OUTLINE_KEY,
-  LEARNING_OUTLINE_RUNS_KEY,
-  LEARNING_PROGRAM_ROOT,
-  LEARNING_PROGRAMS_KEY,
-  learningCoursePlanKey,
-  learningPlanKey,
-  learningProgramKey,
-  learningRepairOutlineKey,
-} from '@/features/learning/api/learningQueryKeys';
 import type VaultAPI from '@/lib/api';
 import type {
   ApiError,
@@ -33,11 +23,21 @@ import type {
   CompleteLearningLessonRequestDto,
 } from '@/lib/bindings';
 import { failureToError } from '@/lib/errorHandling';
+import {
+  LEARNING_GENERATE_OUTLINE_KEY,
+  LEARNING_OUTLINE_RUNS_KEY,
+  LEARNING_PROGRAM_ROOT,
+  LEARNING_PROGRAMS_KEY,
+  learningCoursePlanKey,
+  learningPlanKey,
+  learningProgramKey,
+  learningRepairOutlineKey,
+} from '@/shared/queryKeys/learningQueryKeys';
 import type { ApiFailure } from '@/types/api/result';
 
 import { acknowledgedOutcomes, idleOutlineOperation, type OutlineOperationState } from './outlineOperationState';
 
-export { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
+export { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 
 function unwrap<T>(result: { ok: true; data: T } | ApiFailure): T {
   if (!result.ok) throw failureToError(result);

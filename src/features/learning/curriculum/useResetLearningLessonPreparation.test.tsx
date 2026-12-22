@@ -5,9 +5,9 @@ import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
-import { learningClaimReviewKey } from '@/features/learning/api/learningQueryKeys';
 import { useResetLearningLessonPreparation } from '@/features/learning/curriculum/useLearningPlan';
 import type { ResetLearningLessonPreparationResultDto } from '@/lib/bindings';
+import { learningClaimReviewKey } from '@/shared/queryKeys/learningQueryKeys';
 import { createTestApi } from '@/tests/apiClient';
 import { ok } from '@/tests/learningStudioFixtures';
 
