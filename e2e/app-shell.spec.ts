@@ -1220,7 +1220,7 @@ test('Models & Roles only lists configured connections and remembers a saved loc
   await openSettingsSection(page, 'Models & AI', 'Connections');
   await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' }).click();
   await page.getByRole('button', { name: 'Test connection', exact: true }).click();
-  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('llama3.2:latest');
+  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText('llama3.2:latest');
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   await expect(page.getByText('Server connection saved')).toBeVisible();
   await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local, then self-hosted');
@@ -1254,7 +1254,7 @@ test('unifies self-hosted servers in Connections while keeping OpenAI-compatible
         localStorage.setItem('test:settings', JSON.stringify(settings));
         return settings;
       },
-      test_llama_cpp_connection: () => ({ endpoint: '/v1/chat/completions', models: ['test-model.gguf'] }),
+      test_llama_cpp_connection: () => ({ endpoint: '/v1/models', models: ['test-model.gguf'] }),
       list_downloaded_models: () => [],
       get_active_chat_model: () => null,
       get_active_embedding_model: () => null,
@@ -1266,7 +1266,7 @@ test('unifies self-hosted servers in Connections while keeping OpenAI-compatible
   await expect(page.getByRole('heading', { name: 'Self-hosted server' })).toBeVisible();
   await page.getByLabel('Server URL').fill('https://llama.example.com');
   await page.getByRole('button', { name: 'Test connection', exact: true }).click();
-  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('test-model.gguf');
+  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText('test-model.gguf');
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' }).click();
   await expect(page.getByLabel('Server URL')).toHaveValue('http://localhost:11434');
