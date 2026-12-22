@@ -34,7 +34,7 @@ vi.mock('@/lib/api', () => ({ default: {
   getLearningLessonClaimReview: api.review,
   getLearningLessonEvidence: api.evidence,
   courseIndexStatus: api.index,
-  getLearningRecallV2: api.recall,
+  getLearningRecallWorkspace: api.recall,
 } }));
 vi.mock('@/features/learning/tangents/StudyTangentSelection', () => ({
   StudyTangentSelection: ({ children }: { children: ReactNode }) => children,
@@ -76,7 +76,7 @@ describe('Lesson card edit mode', () => {
     api.plan.mockResolvedValue({ ok: true, data: { jobs: [] } });
     api.review.mockResolvedValue({ ok: true, data: null });
     api.evidence.mockResolvedValue({ ok: true, data: null });
-    api.recall.mockResolvedValue({ ok: true, data: { cards: [] } });
+    api.recall.mockResolvedValue({ ok: true, data: { programId: 'active', cards: [], duplicates: [], dueCount: 0, schedulerDisclosure: '' } });
   });
 
   afterEach(() => {

@@ -61,6 +61,19 @@ export function ScopedConversationProvider({
   );
   const scopedQueryError = messagesQuery.error ?? detailQuery.error ?? bookmarksQuery.error;
   const [dismissedQueryError, setDismissedQueryError] = useState<unknown>(null);
+  const [scopedComposerDraft, setScopedComposerDraft] = useState<{ conversationId: string; value: string } | null>(null);
+  const composerDraft = scopedComposerDraft?.conversationId === id ? scopedComposerDraft.value : null;
+  const setComposerDraft = useCallback(
+    (value: string | null) => {
+      if (value === null) {
+        setScopedComposerDraft((current) => (current?.conversationId === id ? null : current));
+        return;
+      }
+      setDraft(conversationDraftKey(id), value);
+      setScopedComposerDraft({ conversationId: id, value });
+    },
+    [id],
+  );
   const visibleScopedQueryError =
     scopedQueryError && scopedQueryError !== dismissedQueryError ? scopedQueryError : null;
   const clearScopedError = useCallback(() => {
@@ -100,8 +113,8 @@ export function ScopedConversationProvider({
       messageTurn: metadata.turn,
       messageBookmarks: bookmarks,
       messageBookmarkMap: bookmarkMap,
-      composerDraft: null,
-      setComposerDraft: (value: string | null) => setDraft(draftKey, value ?? ''),
+      composerDraft,
+      setComposerDraft,
       regenerateResponse: async (conversationId: string, options?: RegenerateOptions) => {
         const outcome = await parent.regenerateResponse(conversationId, options);
         if (outcome === 'failed') {
@@ -119,6 +132,7 @@ export function ScopedConversationProvider({
     bookmarkMap,
     bookmarks,
     clearScopedError,
+    composerDraft,
     conversations,
     id,
     metadata,
@@ -126,6 +140,7 @@ export function ScopedConversationProvider({
     persisted,
     queryClient,
     scopedOptimisticMessages,
+    setComposerDraft,
     visibleScopedQueryError?.message,
   ]);
 

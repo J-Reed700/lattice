@@ -89,7 +89,7 @@ export function ModelSetupModal({
   const embeddingBytes = status?.embedding_model?.estimated_size_bytes ?? 0;
   const totalSize = selected
     ? selected.downloadBytes + embeddingBytes
-    : status?.total_estimated_size_bytes ?? 0;
+    : status?.total_estimated_size_bytes ?? embeddingBytes;
 
   // The choice of model is what the dialog opens for, so focus belongs on it.
   // It arrives after the dialog does; until then the dialog itself holds focus. Coming back from the key form, whose
@@ -232,7 +232,13 @@ export function ModelSetupModal({
             </div>
           )}
 
-          {!loading && status.embedding_model && status.chat_model && (
+          {!loading && !status.chat_model && !error && (
+            <p className="rounded-lg border border-border-subtle bg-[hsl(var(--text-primary)/0.025)] px-3.5 py-3 text-sm text-text-secondary">
+              No local chat model fits this computer&apos;s memory. You can still install the embedding model for local search and connect a cloud API key or remote server for chat.
+            </p>
+          )}
+
+          {!loading && status.embedding_model && (
             <div className="rounded-lg border border-border-subtle bg-[hsl(var(--text-primary)/0.025)] px-3.5">
               <BundleRow
                 label="Embedding"

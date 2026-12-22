@@ -1508,7 +1508,7 @@ test('creates a subject-agnostic flashcard deck in Studio, reviews, quizzes, ope
         return deck;
       },
       generate_study_deck: async (args) => {
-        const request = (args as { request: { title: string; focus: string; studyGoal: string; documentIds: string[] } }).request;
+        const { request } = args;
         if (request.documentIds.join(',') !== 'biology') throw new Error('Incorrect source scope');
         Object.assign(original, { title: request.title, focus: request.focus, studyGoal: request.studyGoal });
         await new Promise<void>(resolve => window.addEventListener('test:finish-generation', () => resolve(), { once: true }));

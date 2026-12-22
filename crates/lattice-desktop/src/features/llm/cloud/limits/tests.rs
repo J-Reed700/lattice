@@ -53,6 +53,32 @@ async fn google_reports_them_under_its_own_names() {
     assert_eq!(reported.max_output_tokens, Some(65_536));
 }
 
+#[tokio::test]
+async fn google_strips_leading_models_prefix_without_double_prefixing() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1beta/models/gemini-2.5-pro"))
+        .and(header("x-goog-api-key", "secret"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "models/gemini-2.5-pro",
+            "inputTokenLimit": 1_048_576,
+            "outputTokenLimit": 65_536,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let reported = report_from(
+        CloudProvider::Google,
+        &server.uri(),
+        "models/gemini-2.5-pro",
+        "secret",
+    )
+    .await
+    .unwrap();
+    assert_eq!(reported.context_window, Some(1_048_576));
+    assert_eq!(reported.max_output_tokens, Some(65_536));
+}
+
 /// OpenAI's model object has no limits to ask for, so nothing is asked.
 #[tokio::test]
 async fn openai_is_not_asked() {

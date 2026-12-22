@@ -272,12 +272,12 @@ pub async fn get_today_note_impl(container: &Container) -> Result<DailyNoteCompa
         return Ok(workspace_note_to_compat(note));
     }
 
+    let journal_id = repository.capture_journal_id().await?;
     let created = create_workspace_note_impl(
         container,
         CreateWorkspaceNoteRequestDto {
             title: Some(today_daily_title()),
-            // The daily note is not a journal's page.
-            journal_id: None,
+            journal_id,
         },
     )
     .await?;

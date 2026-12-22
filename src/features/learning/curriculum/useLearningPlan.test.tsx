@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 
-import { LEARNING_PROGRAMS_KEY, learningPlanKey, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_PROGRAMS_KEY, learningCoursePlanKey, learningPlanKey, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useAcceptLearningCurriculumRevision, useLearningPlan } from '@/features/learning/curriculum/useLearningPlan';
 import { useCompleteLearningLesson, useLearningProgram, usePrepareLearningLesson } from '@/features/learning/workspace/useLearningStudio';
 import VaultAPI from '@/lib/api';
@@ -102,13 +102,15 @@ it('refreshes published lesson content without depending on the visible progress
   client.clear();
 });
 
-it('invalidates inactive program readers after curriculum acceptance', async () => {
+it('invalidates inactive program readers and course plan after curriculum acceptance', async () => {
   vi.mocked(VaultAPI.acceptLearningCurriculumRevision).mockResolvedValue(ok({ ...plan, programRevision: 10 }));
   const { client, wrapper } = setup();
+  client.setQueryData(learningCoursePlanKey('program'), { state: 'planned' });
   const { result } = renderHook(useAcceptLearningCurriculumRevision, { wrapper });
   await act(async () => { await result.current.mutateAsync({ operationId: 'accept', programId: 'program', revisionId: 'draft', expectedRevision: 9 }); });
   expect(client.getQueryState(learningProgramKey('program'))?.isInvalidated).toBe(true);
   expect(client.getQueryState(LEARNING_PROGRAMS_KEY)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(learningCoursePlanKey('program'))?.isInvalidated).toBe(true);
   client.clear();
 });
 

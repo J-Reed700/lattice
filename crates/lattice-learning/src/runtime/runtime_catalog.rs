@@ -163,20 +163,39 @@ fn preset_by_id(id: LearningRuntimePresetId) -> Option<LearningRuntimePresetDto>
         .find(|preset| preset.id == id)
 }
 
+fn is_lowercase_sha256_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn validate_resolved_image_id(value: &str) -> Result<()> {
     let digest = value.strip_prefix("sha256:").ok_or_else(|| {
         AppError::InvalidData("Container engine returned an unpinned image ID.".into())
     })?;
-    if digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !is_lowercase_sha256_hex(digest) {
         return Err(AppError::InvalidData(
             "Container engine returned an invalid SHA-256 image ID.".into(),
         ));
     }
     Ok(())
+}
+
+/// Normalizes `<engine> image inspect --format {{.Id}}` output to `sha256:<hex>`.
+/// Podman returns a bare 64-character lowercase hex digest without `sha256:`.
+fn normalize_resolved_image_id(engine: LearningContainerEngine, value: &str) -> Result<String> {
+    let trimmed = value.trim();
+    let normalized = if engine == LearningContainerEngine::Podman
+        && !trimmed.starts_with("sha256:")
+        && is_lowercase_sha256_hex(trimmed)
+    {
+        format!("sha256:{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    validate_resolved_image_id(&normalized)?;
+    Ok(normalized)
 }
 
 async fn bounded_read<R: AsyncRead + Unpin>(
@@ -281,8 +300,8 @@ async fn resolve_existing_image(
     if !output.success {
         return Ok(None);
     }
-    let image_id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    validate_resolved_image_id(&image_id)?;
+    let raw_id = String::from_utf8_lossy(&output.stdout);
+    let image_id = normalize_resolved_image_id(engine, &raw_id)?;
     Ok(Some(image_id))
 }
 
@@ -401,12 +420,16 @@ pub async fn prepare_container_preset(
     })?;
     let capability = run_engine_command(
         engine,
-        &["version", "--format", "{{.Server.Version}}"],
+        &["version", "--format", engine.version_format()],
         ENGINE_TIMEOUT,
         "preparing a runtime",
     )
     .await?;
-    if !capability.success {
+    if !capability.success
+        || String::from_utf8_lossy(&capability.stdout)
+            .trim()
+            .is_empty()
+    {
         let reason = output_hint(&capability.stderr);
         return Err(AppError::ServiceNotAvailable(if reason.is_empty() {
             format!(
@@ -481,10 +504,35 @@ mod tests {
 
     #[test]
     fn resolved_image_id_parser_accepts_only_immutable_sha256_ids() {
-        assert!(validate_resolved_image_id(&format!("sha256:{}", "a".repeat(64))).is_ok());
+        let hex = "a".repeat(64);
+        let prefixed = format!("sha256:{hex}");
+        assert!(validate_resolved_image_id(&prefixed).is_ok());
         assert!(validate_resolved_image_id("python:3.13-slim").is_err());
         assert!(validate_resolved_image_id("sha256:abcd").is_err());
         assert!(validate_resolved_image_id(&format!("sha256:{}g", "a".repeat(63))).is_err());
+
+        // Podman emits bare 64-lowercase-hex digests without the `sha256:` prefix.
+        assert_eq!(
+            normalize_resolved_image_id(LearningContainerEngine::Podman, &format!("  {hex}\n"))
+                .unwrap(),
+            prefixed
+        );
+        assert_eq!(
+            normalize_resolved_image_id(LearningContainerEngine::Podman, &prefixed).unwrap(),
+            prefixed
+        );
+        assert_eq!(
+            normalize_resolved_image_id(LearningContainerEngine::Docker, &prefixed).unwrap(),
+            prefixed
+        );
+        assert!(normalize_resolved_image_id(LearningContainerEngine::Docker, &hex).is_err());
+        assert!(
+            normalize_resolved_image_id(LearningContainerEngine::Podman, "python:3.13-slim")
+                .is_err()
+        );
+        assert!(
+            normalize_resolved_image_id(LearningContainerEngine::Podman, &"A".repeat(64)).is_err()
+        );
     }
 
     fn smoke_fixture(

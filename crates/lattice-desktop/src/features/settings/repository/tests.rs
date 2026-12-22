@@ -870,3 +870,122 @@ async fn a_value_cleared_after_a_failed_migration_stays_cleared_at_the_next_star
         .unwrap();
     assert!(!on_disk.contains("legacy-llama-secret"), "{on_disk}");
 }
+
+#[tokio::test]
+async fn deleting_llm_map_entries_removes_them_while_structured_subobjects_still_merge() {
+    let (repo, dir) = create_test_repository().await;
+
+    // Seed all three map-valued LLM collections plus a structured sub-object.
+    let seeded = repo
+        .update(
+            Some(SettingsCategory::Llm),
+            HashMap::from([
+                (
+                    "localModelConfigs".into(),
+                    serde_json::json!({
+                        "model-a": { "contextLength": 8192, "kvCacheQuantization": true },
+                        "model-b": { "seed": 42 }
+                    }),
+                ),
+                (
+                    "modelWindows".into(),
+                    serde_json::json!({
+                        "ollama:llama3": { "contextWindow": 32768 },
+                        "cloud:openai/gpt-4o": { "maxOutputTokens": 4096 }
+                    }),
+                ),
+                (
+                    "visionDeclarations".into(),
+                    serde_json::json!({
+                        "ollama:llava": {
+                            "enabled": true,
+                            "geometry": { "kind": "fixed", "side": 336, "tokens": 576 }
+                        },
+                        "ollama:qwen-vl": {
+                            "enabled": true,
+                            "geometry": { "kind": "fixed", "side": 448, "tokens": 256 }
+                        }
+                    }),
+                ),
+                (
+                    "llamaCpp".into(),
+                    serde_json::json!({
+                        "url": "http://localhost:9090",
+                        "model": "initial.gguf"
+                    }),
+                ),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(seeded.llm.local_model_configs.len(), 2);
+    assert_eq!(seeded.llm.model_windows.len(), 2);
+    assert_eq!(seeded.llm.vision_declarations.len(), 2);
+    assert_eq!(seeded.llm.llama_cpp.url, "http://localhost:9090");
+
+    // Remove one entry from each map via category update, and partial-patch `llamaCpp`.
+    let trimmed = repo
+        .update(
+            Some(SettingsCategory::Llm),
+            HashMap::from([
+                (
+                    "localModelConfigs".into(),
+                    serde_json::json!({ "model-b": { "seed": 42 } }),
+                ),
+                (
+                    "modelWindows".into(),
+                    serde_json::json!({ "cloud:openai/gpt-4o": { "maxOutputTokens": 4096 } }),
+                ),
+                ("visionDeclarations".into(), serde_json::json!({})),
+                (
+                    "llamaCpp".into(),
+                    serde_json::json!({ "model": "updated.gguf" }),
+                ),
+            ]),
+        )
+        .await
+        .unwrap();
+
+    assert!(!trimmed.llm.local_model_configs.contains_key("model-a"));
+    assert!(trimmed.llm.local_model_configs.contains_key("model-b"));
+    assert!(!trimmed.llm.model_windows.contains_key("ollama:llama3"));
+    assert!(trimmed
+        .llm
+        .model_windows
+        .contains_key("cloud:openai/gpt-4o"));
+    assert!(trimmed.llm.vision_declarations.is_empty());
+    // Structured sub-objects must still partial-merge.
+    assert_eq!(trimmed.llm.llama_cpp.url, "http://localhost:9090");
+    assert_eq!(trimmed.llm.llama_cpp.model, "updated.gguf");
+
+    // Global (`category: None`) updates must also clear map entries while preserving sub-object merge.
+    let cleared = repo
+        .update(
+            None,
+            HashMap::from([(
+                "llm".into(),
+                serde_json::json!({
+                    "localModelConfigs": {},
+                    "modelWindows": {},
+                    "thinkingSampling": { "temperature": 0.5 }
+                }),
+            )]),
+        )
+        .await
+        .unwrap();
+    assert!(cleared.llm.local_model_configs.is_empty());
+    assert!(cleared.llm.model_windows.is_empty());
+    assert_eq!(cleared.llm.thinking_sampling.temperature, 0.5);
+    assert_eq!(cleared.llm.thinking_sampling.top_p, 0.95);
+
+    // Confirm deletion survives reload from disk.
+    let reopened = SettingsRepository::new(dir.path().to_path_buf())
+        .await
+        .unwrap();
+    let loaded = reopened.get_all().await.unwrap();
+    assert!(loaded.llm.local_model_configs.is_empty());
+    assert!(loaded.llm.model_windows.is_empty());
+    assert!(loaded.llm.vision_declarations.is_empty());
+    assert_eq!(loaded.llm.llama_cpp.url, "http://localhost:9090");
+    assert_eq!(loaded.llm.llama_cpp.model, "updated.gguf");
+}

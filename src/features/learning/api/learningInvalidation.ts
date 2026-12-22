@@ -6,9 +6,11 @@ import {
   STUDY_DECK_ROOT,
   learningCanvasKey,
   learningClaimReviewPrefix,
+  learningCourseIndexStatusKey,
   learningCoursePlanKey,
   learningCourseTangentsKey,
   learningExerciseSessionsKey,
+  learningLessonAuditPrefix,
   learningLessonEvidencePrefix,
   learningMemoryKey,
   learningOutlineEvidencePrefix,
@@ -23,8 +25,10 @@ import {
   learningRecallKey,
   learningSemanticSourcesPrefix,
   learningSourceSearchPrefix,
+  learningSourceTrustPrefix,
   learningSourceVersionPrefix,
   learningSourcesKey,
+  learningVerifierAuditKey,
   tutorChatsKey,
 } from '@/features/learning/api/learningQueryKeys';
 import { refreshRecallReaders, registerLearningAffected } from '@/features/learning/edits/affected';
@@ -47,6 +51,8 @@ export async function invalidateLearningSourceDependents(client: QueryClient, pr
     learningSourceVersionPrefix(programId),
     learningSourceSearchPrefix(programId),
     learningSemanticSourcesPrefix(programId),
+    learningSourceTrustPrefix(programId),
+    learningCourseIndexStatusKey(programId),
   ].map((queryKey) => client.invalidateQueries({ queryKey })));
 }
 
@@ -132,6 +138,8 @@ export async function refreshLearningProgramAfterImport(client: QueryClient, pro
     learningPracticeDueKey(programId),
     learningExerciseSessionsKey(programId),
     learningQuizOverviewKey(programId),
+    learningVerifierAuditKey(programId),
+    learningLessonAuditPrefix(programId),
   ];
   const details = {
     predicate: (query: { queryKey: readonly unknown[]; state: { data: unknown } }) => {

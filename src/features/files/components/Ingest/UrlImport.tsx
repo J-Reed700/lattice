@@ -9,7 +9,7 @@ import type { UrlPreview } from '@/types/api/web';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 interface UrlImportProps {
-  onImport: (_url: string) => void;
+  onImport?: (_url: string) => void;
   onImportComplete?: (_success: boolean, _url: string) => void;
 }
 
@@ -124,7 +124,7 @@ export const UrlImport: React.FC<UrlImportProps> = ({ onImport, onImportComplete
         }
 
         // Notify parent components
-        onImport(resolvedUrl);
+        onImport?.(resolvedUrl);
         onImportComplete?.(true, resolvedUrl);
 
         // Clear the form

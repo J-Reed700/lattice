@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { PASSAGE_REFERENCES_QUERY_KEY } from '@/features/reading/hooks/usePassageReferencesQuery';
+import { resolveVaultDocumentId } from '@/features/reading/model/sourceAdapter';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import { toast } from '@/stores/toastStore';
@@ -43,10 +44,12 @@ export function usePassageCapture({
       if (source.corpusRef) return;
       const trimmed = captureLocator(text);
       if (!trimmed) return;
+      const chunkId = initialLocator?.chunkId ?? source.chunkId ?? null;
+      const filePath = source.filePath.trim() || source.webSnapshot?.url?.trim() || source.documentId;
       const result = await api.createPassageReference({
-        documentId: source.documentId,
-        chunkId: initialLocator?.chunkId ?? source.chunkId,
-        filePath: source.filePath,
+        documentId: resolveVaultDocumentId(source) ?? source.documentId,
+        chunkId,
+        filePath,
         fileName: source.fileName,
         locator: resolvedLabel ?? formatSourceLocation(source) ?? null,
         text: trimmed,
@@ -90,7 +93,11 @@ export function usePassageCapture({
       const trimmed = captureLocator(text);
       if (!trimmed) return;
       onClose();
-      navigate(`/chat?new=1&documentId=${encodeURIComponent(source.documentId)}`, {
+      const vaultDocumentId = resolveVaultDocumentId(source);
+      const destination = vaultDocumentId
+        ? `/chat?new=1&documentId=${encodeURIComponent(vaultDocumentId)}`
+        : '/chat?new=1';
+      navigate(destination, {
         state: { quote: trimmed },
       });
     },

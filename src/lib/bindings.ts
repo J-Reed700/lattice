@@ -2799,7 +2799,7 @@ async lastLearningWindowShortfall() : Promise<Result<LearningWindowShortfallDto 
 /**
  * Detects hardware capabilities (RAM, CPU, GPU/VRAM, and free disk space).
  */
-async detectSystemCapabilities() : Promise<Result<SystemCapabilitiesResponse, AppError>> {
+async detectSystemCapabilities() : Promise<Result<SystemCapabilitiesResponse, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|detect_system_capabilities") };
 } catch (e) {
@@ -2811,7 +2811,7 @@ async detectSystemCapabilities() : Promise<Result<SystemCapabilitiesResponse, Ap
  * The chat models recommended for this computer, best first, each with its fit, the device it was
  * judged against and the labels it earned.
  */
-async recommendChatModels() : Promise<Result<RecommendationDto[], AppError>> {
+async recommendChatModels() : Promise<Result<RecommendationDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|recommend_chat_models") };
 } catch (e) {
@@ -2824,7 +2824,7 @@ async recommendChatModels() : Promise<Result<RecommendationDto[], AppError>> {
  * known is read (by range request, once: the answer is kept on disk); `null` means the header
  * could not be read.
  */
-async readModelFits(files: ModelFileRefDto[]) : Promise<Result<(FitVerdictDto | null)[], AppError>> {
+async readModelFits(files: ModelFileRefDto[]) : Promise<Result<(FitVerdictDto | null)[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|read_model_fits", { files }) };
 } catch (e) {
@@ -2837,7 +2837,7 @@ async readModelFits(files: ModelFileRefDto[]) : Promise<Result<(FitVerdictDto | 
  * for chat models, whether each fits this computer. Chat models come in the recommender's order,
  * the others in the catalog's.
  */
-async getCompatibleModels(category: string) : Promise<Result<ModelRecommendationDto[], AppError>> {
+async getCompatibleModels(category: string) : Promise<Result<ModelRecommendationDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|get_compatible_models", { category }) };
 } catch (e) {
@@ -2848,7 +2848,7 @@ async getCompatibleModels(category: string) : Promise<Result<ModelRecommendation
 /**
  * Get all the catalog's models across all categories.
  */
-async getAllRecommendedModels() : Promise<Result<ModelRecommendationDto[], AppError>> {
+async getAllRecommendedModels() : Promise<Result<ModelRecommendationDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|get_all_recommended_models") };
 } catch (e) {
@@ -2869,7 +2869,7 @@ async getAllRecommendedModels() : Promise<Result<ModelRecommendationDto[], AppEr
  * - Caches results for 1 hour (TTL)
  * - Graceful degradation on API errors
  */
-async searchModelCatalog(request: SearchModelCatalogRequest) : Promise<Result<ModelSearchResultDto[], AppError>> {
+async searchModelCatalog(request: SearchModelCatalogRequest) : Promise<Result<ModelSearchResultDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|search_model_catalog", { request }) };
 } catch (e) {
@@ -2881,7 +2881,7 @@ async searchModelCatalog(request: SearchModelCatalogRequest) : Promise<Result<Mo
  * List the actual standalone GGUF files published in a Hugging Face repository.
  * Sizes come from the repository; each file carries its fit once its header is known.
  */
-async getModelVariants(repoId: string) : Promise<Result<ModelMetadataDto[], AppError>> {
+async getModelVariants(repoId: string) : Promise<Result<ModelMetadataDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|get_model_variants", { repoId }) };
 } catch (e) {
@@ -2894,7 +2894,7 @@ async getModelVariants(repoId: string) : Promise<Result<ModelMetadataDto[], AppE
  *
  * Clears the catalog cache to force fresh API calls on next search.
  */
-async refreshModelCatalog() : Promise<Result<null, AppError>> {
+async refreshModelCatalog() : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|refresh_model_catalog") };
 } catch (e) {
@@ -2907,7 +2907,7 @@ async refreshModelCatalog() : Promise<Result<null, AppError>> {
  *
  * Removes all cached catalog entries, forcing fresh API calls.
  */
-async clearModelCatalogCache() : Promise<Result<number, AppError>> {
+async clearModelCatalogCache() : Promise<Result<number, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|clear_model_catalog_cache") };
 } catch (e) {
@@ -2920,7 +2920,7 @@ async clearModelCatalogCache() : Promise<Result<number, AppError>> {
  *
  * Returns metrics about cache usage and effectiveness.
  */
-async getModelCatalogStats() : Promise<Result<ModelCatalogStats, AppError>> {
+async getModelCatalogStats() : Promise<Result<ModelCatalogStats, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:model|get_model_catalog_stats") };
 } catch (e) {
@@ -3022,7 +3022,7 @@ async hybridSearch(args: HybridSearchArgs) : Promise<Result<SearchResultDto[], A
  * 5. Take top N results after filtering
  * 6. Enrich with metadata
  */
-async findSimilar(chunkId: string, limit: number | null) : Promise<Result<SearchResultDto[], AppError>> {
+async findSimilar(chunkId: string, limit: number | null) : Promise<Result<SearchResultDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:search|find_similar", { chunkId, limit }) };
 } catch (e) {
@@ -3037,7 +3037,7 @@ async findSimilar(chunkId: string, limit: number | null) : Promise<Result<Search
  * document's chunk ids, so the whole round trip lives here: pick a
  * representative chunk, search, collapse the hits to one row per document.
  */
-async findSimilarDocuments(documentId: string, limit: number | null) : Promise<Result<SimilarDocumentDto[], AppError>> {
+async findSimilarDocuments(documentId: string, limit: number | null) : Promise<Result<SimilarDocumentDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:search|find_similar_documents", { documentId, limit }) };
 } catch (e) {
@@ -3080,7 +3080,7 @@ async findSimilarDocuments(documentId: string, limit: number | null) : Promise<R
  * - `max_age_days` must be positive (> 0)
  * - Empty validation errors return `AppError::InvalidInput`
  */
-async searchWithRecency(options: RecencySearchOptions) : Promise<Result<SearchResultDto[], AppError>> {
+async searchWithRecency(options: RecencySearchOptions) : Promise<Result<SearchResultDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:search|search_with_recency", { options }) };
 } catch (e) {
@@ -3100,7 +3100,7 @@ async searchWithRecency(options: RecencySearchOptions) : Promise<Result<SearchRe
  *
  * - Each query validated individually
  */
-async batchSearch(queries: string[], limit: number | null, searchMode: string | null) : Promise<Result<SearchResultDto[][], AppError>> {
+async batchSearch(queries: string[], limit: number | null, searchMode: string | null) : Promise<Result<SearchResultDto[][], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:search|batch_search", { queries, limit, searchMode }) };
 } catch (e) {
@@ -3409,7 +3409,7 @@ async setCloudApiKey(provider: string, key: string) : Promise<Result<null, ApiEr
  * For web articles (detected by article.md + page.html), returns internal rendering info instead.
  * Uses platform-specific APIs to prevent command injection vulnerabilities.
  */
-async openFile(path: string) : Promise<Result<OpenFileResponseDto, AppError>> {
+async openFile(path: string) : Promise<Result<OpenFileResponseDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|open_file", { path }) };
 } catch (e) {
@@ -3420,7 +3420,7 @@ async openFile(path: string) : Promise<Result<OpenFileResponseDto, AppError>> {
 /**
  * Legacy Tauri shim - Opens a file by database ID in the system's default application or returns internal rendering info
  */
-async openFileById(fileId: string) : Promise<Result<OpenFileResponseDto, AppError>> {
+async openFileById(fileId: string) : Promise<Result<OpenFileResponseDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|open_file_by_id", { fileId }) };
 } catch (e) {
@@ -3431,7 +3431,7 @@ async openFileById(fileId: string) : Promise<Result<OpenFileResponseDto, AppErro
 /**
  * Legacy Tauri shim - Reads the content of a file for preview purposes
  */
-async readFileContent(path: string) : Promise<Result<string, AppError>> {
+async readFileContent(path: string) : Promise<Result<string, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|read_file_content", { path }) };
 } catch (e) {
@@ -3442,7 +3442,7 @@ async readFileContent(path: string) : Promise<Result<string, AppError>> {
 /**
  * Legacy Tauri shim - Reads the content of a file as raw binary bytes over Tauri IPC.
  */
-async readFileBytes(path: string) : Promise<Result<ArrayBuffer, AppError>> {
+async readFileBytes(path: string) : Promise<Result<ArrayBuffer, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|read_file_bytes", { path }) };
 } catch (e) {
@@ -3453,7 +3453,7 @@ async readFileBytes(path: string) : Promise<Result<ArrayBuffer, AppError>> {
 /**
  * Legacy Tauri shim - Reveals a file in the system file explorer
  */
-async showInFolder(path: string) : Promise<Result<null, AppError>> {
+async showInFolder(path: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|show_in_folder", { path }) };
 } catch (e) {
@@ -3464,7 +3464,7 @@ async showInFolder(path: string) : Promise<Result<null, AppError>> {
 /**
  * Legacy Tauri shim - Get document metadata by ID
  */
-async getDocument(documentId: string) : Promise<Result<DocumentMetadataDto, AppError>> {
+async getDocument(documentId: string) : Promise<Result<DocumentMetadataDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|get_document", { documentId }) };
 } catch (e) {
@@ -3531,7 +3531,7 @@ async indexDirectory(path: string, recursive: boolean, spaceId: string | null) :
 /**
  * Legacy Tauri shim - Retrieves file metadata (size and modification time) for a given path
  */
-async getFileMetadata(path: string) : Promise<Result<FileMetadataDto, AppError>> {
+async getFileMetadata(path: string) : Promise<Result<FileMetadataDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|get_file_metadata", { path }) };
 } catch (e) {
@@ -3802,7 +3802,7 @@ async isFavorite(documentId: string) : Promise<Result<boolean, ApiError>> {
  * This is a convenience alias for `clear_search_cache`. Both commands perform
  * the same operation. Use whichever name is more convenient for your use case.
  */
-async clearCache() : Promise<Result<null, AppError>> {
+async clearCache() : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:cache|clear_cache") };
 } catch (e) {
@@ -3813,7 +3813,7 @@ async clearCache() : Promise<Result<null, AppError>> {
 /**
  * Returns current size, capacity, hit/miss counts, and hit rate for the search cache.
  */
-async getCacheStats() : Promise<Result<SearchCacheStats, AppError>> {
+async getCacheStats() : Promise<Result<SearchCacheStats, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:cache|get_cache_stats") };
 } catch (e) {
@@ -3844,7 +3844,7 @@ async getCacheStats() : Promise<Result<SearchCacheStats, AppError>> {
  *
  * Reads the metrics of the app's query cache, which the container holds
  */
-async getCacheMetrics() : Promise<Result<CacheMetrics, AppError>> {
+async getCacheMetrics() : Promise<Result<CacheMetrics, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:cache|get_cache_metrics") };
 } catch (e) {
@@ -3855,7 +3855,7 @@ async getCacheMetrics() : Promise<Result<CacheMetrics, AppError>> {
 /**
  * Clears all entries from the in-memory search query cache.
  */
-async clearSearchCache() : Promise<Result<null, AppError>> {
+async clearSearchCache() : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:cache|clear_search_cache") };
 } catch (e) {
@@ -5300,7 +5300,7 @@ async listConversationsCitingDocument(documentId: string, limit: number | null) 
     else return { status: "error", error: e  as any };
 }
 },
-async listCustomCollections() : Promise<Result<CustomCollectionDto[], string>> {
+async listCustomCollections() : Promise<Result<CustomCollectionDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|list_custom_collections") };
 } catch (e) {
@@ -5308,7 +5308,7 @@ async listCustomCollections() : Promise<Result<CustomCollectionDto[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async createCustomCollection(request: CreateCustomCollectionRequest) : Promise<Result<string, string>> {
+async createCustomCollection(request: CreateCustomCollectionRequest) : Promise<Result<string, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|create_custom_collection", { request }) };
 } catch (e) {
@@ -5316,7 +5316,7 @@ async createCustomCollection(request: CreateCustomCollectionRequest) : Promise<R
     else return { status: "error", error: e  as any };
 }
 },
-async renameCustomCollection(collectionId: string, name: string) : Promise<Result<null, string>> {
+async renameCustomCollection(collectionId: string, name: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|rename_custom_collection", { collectionId, name }) };
 } catch (e) {
@@ -5324,7 +5324,7 @@ async renameCustomCollection(collectionId: string, name: string) : Promise<Resul
     else return { status: "error", error: e  as any };
 }
 },
-async moveCustomCollection(collectionId: string, parentId: string | null) : Promise<Result<null, string>> {
+async moveCustomCollection(collectionId: string, parentId: string | null) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|move_custom_collection", { collectionId, parentId }) };
 } catch (e) {
@@ -5332,7 +5332,7 @@ async moveCustomCollection(collectionId: string, parentId: string | null) : Prom
     else return { status: "error", error: e  as any };
 }
 },
-async deleteCustomCollection(collectionId: string) : Promise<Result<null, string>> {
+async deleteCustomCollection(collectionId: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|delete_custom_collection", { collectionId }) };
 } catch (e) {
@@ -5340,7 +5340,7 @@ async deleteCustomCollection(collectionId: string) : Promise<Result<null, string
     else return { status: "error", error: e  as any };
 }
 },
-async addDocumentsToCustomCollection(collectionId: string, documentIds: string[]) : Promise<Result<null, string>> {
+async addDocumentsToCustomCollection(collectionId: string, documentIds: string[]) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|add_documents_to_custom_collection", { collectionId, documentIds }) };
 } catch (e) {
@@ -5348,7 +5348,7 @@ async addDocumentsToCustomCollection(collectionId: string, documentIds: string[]
     else return { status: "error", error: e  as any };
 }
 },
-async removeDocumentsFromCustomCollection(collectionId: string, documentIds: string[]) : Promise<Result<null, string>> {
+async removeDocumentsFromCustomCollection(collectionId: string, documentIds: string[]) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|remove_documents_from_custom_collection", { collectionId, documentIds }) };
 } catch (e) {
@@ -5356,7 +5356,7 @@ async removeDocumentsFromCustomCollection(collectionId: string, documentIds: str
     else return { status: "error", error: e  as any };
 }
 },
-async clusterVaultRun() : Promise<Result<ClusterRunDto, AppError>> {
+async clusterVaultRun() : Promise<Result<ClusterRunDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:corpus-shape|cluster_vault_run") };
 } catch (e) {
@@ -5364,7 +5364,7 @@ async clusterVaultRun() : Promise<Result<ClusterRunDto, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async listClusters() : Promise<Result<ClusterDto[], AppError>> {
+async listClusters() : Promise<Result<ClusterDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:corpus-shape|list_clusters") };
 } catch (e) {
@@ -5625,293 +5625,6 @@ message: string;
  * Optional additional details (sanitized for security)
  */
 details?: string | null }
-/**
- * Main error type for the Lattice application.
- *
- * Provides user-friendly error messages and automatic conversion
- * from common error types.
- */
-export type AppError =
-/**
- * I/O errors (file not found, permission denied, etc.)
- * Stores error message and kind as strings for serializability
- */
-{ Io: { message: string; kind: string } } |
-/**
- * JSON serialization/deserialization errors
- * Stores error message and location for serializability
- */
-{ Json: { message: string; line: number; column: number } } |
-/**
- * Database errors
- */
-{ Database: string } |
-/**
- * Another connection kept the work out of the database; a later attempt
- * gets the lock.
- */
-{ DatabaseBusy: string } |
-/**
- * Configuration file errors
- */
-{ InvalidConfig: string } |
-/**
- * The configured context window cannot hold what the work needs.
- */
-{ WindowTooSmall: string } |
-/**
- * The work was stopped on request.
- */
-{ Cancelled: string } |
-/**
- * A lesson was held back for review; the text says why.
- */
-{ LessonHeld: string } |
-/**
- * No Learning model is set; the text says where to choose one
- */
-{ LearningModelNotSet: string } |
-/**
- * The bundled model server cannot run at all (binary missing or blocked,
- * a library missing, exiting at once); reinstalling or another model fixes
- * it, waiting does not. The text is what the learner reads.
- */
-{ ModelServerCannotStart: string } |
-/**
- * Resource not found
- */
-{ NotFound: string } |
-/**
- * Permission denied
- */
-{ PermissionDenied: string } |
-/**
- * Invalid input from user
- */
-{ InvalidInput: string } |
-/**
- * The request got no answer: DNS, connect, TLS, a reset or a timeout.
- */
-{ Network: string } |
-/**
- * A web server answered with an error status instead of what was asked
- * for; the connection worked. `message` says what it answered.
- */
-{ HttpStatus: { status: number; message: string } } |
-/**
- * File too large to process
- */
-{ FileTooLarge: { path: string; size_bytes: number; max_size_bytes: number } } |
-/**
- * File storage errors
- */
-{ FileStorage: string } |
-/**
- * File not found (specific path)
- */
-{ FileNotFound: { path: string } } |
-/**
- * File read error
- */
-{ FileRead: { path: string; reason: string } } |
-/**
- * Embedding generation failed
- */
-{ EmbeddingFailed: { reason: string } } |
-/**
- * Unsupported file type
- */
-{ UnsupportedFileType: { path: string; detected_type: string } } |
-/**
- * Content extraction failed
- */
-{ ContentExtraction: { path: string; reason: string } } |
-/**
- * Tokenization error
- */
-{ TokenizationError: { reason: string } } |
-/**
- * Rate limit exceeded
- */
-{ RateLimitExceeded: string } |
-/**
- * Invalid or corrupted data
- */
-{ InvalidData: string } |
-/**
- * File system operation failed
- */
-{ FileSystem: string } |
-/**
- * Invalid URL provided
- */
-{ InvalidUrl: string } |
-/**
- * Invalid application state
- */
-{ InvalidState: string } |
-/**
- * Storage backend error
- */
-{ Storage: string } |
-/**
- * Required service is not available
- */
-{ ServiceNotAvailable: string } |
-/**
- * A model server refused a request in a way that retrying cannot change:
- * it rejected the request itself, or failed the same request the same way
- * twice. The text carries the server's own words, sanitized, and the
- * request's size against the configured context window.
- */
-{ ModelRejected: string } |
-/**
- * A model answered, but the answer could not be used even when it was
- * asked for once more: it did not parse, or broke a rule the caller
- * checks. The text says what was wrong with the answer.
- */
-{ ModelAnswerUnusable: string } |
-/**
- * A model's answer ended before it was complete and was not asked for again;
- * the same work may succeed in smaller parts.
- */
-{ AnswerCutOff: string } |
-/**
- * A model exceeded the response-size / output-token budget enforced by its backend.
- */
-{ AnswerOverBudget: string } |
-/**
- * Free host memory is currently too low to admit a local model or workload.
- */
-{ InsufficientMemory: string } |
-/**
- * A request whose prompt alone fills the configured context window, so
- * it leaves no room for an answer and was never sent. The numbers let a
- * caller send less and ask again: `prompt_tokens` is the prompt as the
- * backend's tokenizer counted it when `counted_exactly`, otherwise as
- * estimated, and `window` is the configured window. `message` is what
- * the user is told.
- */
-{ PromptExceedsWindow: { prompt_tokens: number; window: number; counted_exactly: boolean; message: string } } |
-/**
- * Serialization error
- */
-{ Serialization: string } |
-/**
- * Security violation or check failed
- */
-{ Security: string } |
-/**
- * Keyring/credential storage error
- */
-{ KeyringError: string } |
-/**
- * Validation failed
- */
-{ ValidationFailed: string } |
-/**
- * Internal application error
- */
-{ InternalError: string } |
-/**
- * Parsing error
- */
-{ Parsing: string } |
-/**
- * Deserialization error
- */
-{ Deserialization: string } |
-/**
- * Backup creation failed
- */
-{ BackupCreationFailed: string } |
-/**
- * Backup restore failed
- */
-{ BackupRestoreFailed: string } |
-/**
- * Backup file is corrupted
- */
-{ BackupCorrupted: string } |
-/**
- * Database migration failed
- */
-{ Migration: string } |
-/**
- * AI models not installed
- */
-{ AiModelsNotInstalled: string } |
-/**
- * Model loading failed
- */
-{ ModelLoadFailed: string } |
-/**
- * SECURITY FIX (CWE-367): Concurrent modification detected
- * Prevents TOCTOU race conditions in multi-step operations
- */
-{ ConcurrentModification: { resource: string; details: string } } |
-/**
- * Conflict error (e.g. revision mismatch)
- */
-{ Conflict: string } |
-/**
- * Domain layer error - business rule violations
- * BOXED to prevent stack overflow (DomainError is ~160 variants)
- */
-{ Domain: DomainError } |
-/**
- * Application layer error - use case orchestration failures
- */
-{ Application: ApplicationError } |
-/**
- * Generic error with custom message
- */
-{ Other: string }
-/**
- * Application errors for use cases, DTOs, and orchestration logic.
- *
- * These errors represent failures in application-level operations such as
- * configuration, serialization, service availability, and use case execution.
- */
-export type ApplicationError =
-/**
- * Domain error (business logic violation).
- *
- * Wraps domain-level errors from aggregates, entities, and domain services.
- */
-{ Domain: DomainError } |
-/**
- * Invalid configuration.
- */
-{ InvalidConfig: { details: string } } |
-/**
- * Required service is not available.
- */
-{ ServiceNotAvailable: { service: string; reason: string } } |
-/**
- * Serialization failed.
- */
-{ SerializationFailed: { context: string; reason: string } } |
-/**
- * Deserialization failed.
- */
-{ DeserializationFailed: { context: string; reason: string } } |
-/**
- * JSON parsing error with location.
- */
-{ JsonError: { message: string; line: number; column: number } } |
-/**
- * Generic parsing error.
- */
-{ ParsingError: { context: string; reason: string } } |
-/**
- * Use case execution failed.
- */
-{ UseCaseFailed: { use_case: string; reason: string } } |
-/**
- * DTO mapping failed.
- */
-{ MappingError: { context: string; reason: string } }
 export type ApplyLearningPackImportRequestDto = { operationId: string; previewId: string; expectedRootSha256: string }
 /**
  * Request to apply multiple tags to a document.
@@ -8138,41 +7851,6 @@ export type DocumentRefDto = { documentId: string; filePath: string; title: stri
  */
 export type DocumentSourceDto = { kind: "file"; path: string } | { kind: "library"; documentId: string; title: string }
 export type DocumentSpaceMembershipDto = { spaceId: string; spaceName: string; isArchived: boolean; createdAt: string | null }
-/**
- * Domain errors representing business rule violations and entity state problems.
- *
- * These errors are thrown by domain entities, aggregates, and services when
- * business invariants are violated or invalid operations are attempted.
- */
-export type DomainError =
-/**
- * Entity not found in the system.
- */
-{ EntityNotFound: { entity_type: string; identifier: string } } |
-/**
- * Entity or aggregate is in an invalid state for the requested operation.
- */
-{ InvalidState: { details: string } } |
-/**
- * Field validation failed.
- */
-{ ValidationFailed: { field: string; reason: string } } |
-/**
- * File type is not supported for indexing or processing.
- */
-{ UnsupportedFileType: { path: string; detected_type: string | null } } |
-/**
- * File size exceeds maximum allowed size.
- */
-{ FileTooLarge: { path: string; size_bytes: number; max_size_bytes: number } } |
-/**
- * Concurrent modification detected (optimistic locking failure).
- */
-{ ConcurrentModification: { resource: string; details: string } } |
-/**
- * Domain constraint or business rule violated.
- */
-{ ConstraintViolation: { constraint: string } }
 export type DownloadModelResponse = { download_id: string; status: string }
 export type DownloadStatusResponse = { id: string; url: string; destination: string; state: string; bytes_downloaded: number; total_bytes: number | null; bytes_per_second: number; percentage: number | null; eta_seconds: number | null; error_message: string | null; retry_count: number; created_at: string; started_at: string | null; completed_at: string | null; model_name: string | null; model_id: string | null }
 /**
@@ -8203,7 +7881,7 @@ fits_context_length_with_kv_quantization?: number | null;
 /**
  * The catalog's vision projector for this model, when it has one.
  */
-vision?: DownloadedVisionDto | null }
+vision?: DownloadedVisionDto | null; metadata?: JsonValue | null }
 /**
  * A downloaded model's vision projector: whether it is on disk, whether the
  * user lets the model see, and what it costs to fetch.
@@ -9656,6 +9334,7 @@ paused: boolean;
  * All failed files recorded for the active run, newest first, cleared on each new run.
  */
 failures: IndexingFailure[] }
+export type IndexStatus = "idle" | "scanning" | "processing" | "complete" | "error" | "cancelled"
 export type IndexedFolder = { path: string; recursive: boolean; enabled: boolean; lastScan: string | null; documentCount: number; createdAt: string }
 export type IndexingActivity = { id: string; action: string; filePath: string; status: string; timestamp: string; details: string | null }
 /**
@@ -9682,6 +9361,7 @@ reason: string;
  * RFC3339 timestamp.
  */
 failedAt: string }
+export type IndexingProgressEventDto = { totalFiles: number; processed: number; failed: number; currentFile: string | null; status: IndexStatus; percentage: number; estimatedRemainingMs: number | null }
 /**
  * Indexing settings.
  */
@@ -12788,7 +12468,7 @@ export type RetrievalTraceDto = { searchedDocuments: number; passages: number; f
  * Web pages carried into the answer, counted apart from `files`, which means
  * vault documents only.
  */
-webPages: number;
+webPages?: number;
 /**
  * "vault" | "linked"
  */
@@ -14744,7 +14424,7 @@ export type UndoCoursePlanEntryRequestDto = { programId: string; outlineRevision
 export type UnitKindDto = "block" | "question" | "answer_key"
 export type UnverifiedReasonDto = "unchecked" | "unsupported" | "contradicted"
 export type UpdateConversationJournalRequestDto = { journalId: string; name: string | null; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null; isArchived: boolean | null; sortOrder: number | null }
-export type UpdateConversationSpaceRequestDto = { spaceId: string; name: string | null; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null; isArchived: boolean | null; sortOrder: number | null }
+export type UpdateConversationSpaceRequestDto = { spaceId: string; name: string | null; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null; isArchived: boolean | null; sortOrder: number | null; clearDescription?: boolean; clearIcon?: boolean; clearAccentColor?: boolean; clearSpacePrompt?: boolean }
 export type UpdateDailyNoteContentRequestDto = { noteId: string; content: string }
 export type UpdateInfoDto = { available: boolean; currentVersion: string; latestVersion: string | null; downloadUrl: string | null; releaseNotes: string | null }
 export type UpdateLearningQuizSettingsRequestDto = { operationId: string; programId: string; settings: LearningQuizSettingsDto }
@@ -15100,11 +14780,11 @@ journalId: string | null; content: string; linkedDocumentIds: string[]; linkedCo
 /**
  * Source metadata backing inline citations in this note.
  */
-sources: SourceDto[];
+sources?: SourceDto[];
 /**
  * Relation and excerpt anchors for each entry in `sources`, in order.
  */
-citations: WorkspaceNoteCitationDto[]; createdAt: string; updatedAt: string }
+citations?: WorkspaceNoteCitationDto[]; createdAt: string; updatedAt: string }
 
 /** tauri-specta globals **/
 

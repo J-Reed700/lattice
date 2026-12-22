@@ -32,11 +32,6 @@ impl HuggingFaceAdapter {
         Ok(Self { client })
     }
 
-    /// The Hub HTTP client, with the adapter's timeout, for other Hub requests to share.
-    pub fn client(&self) -> &Client {
-        &self.client
-    }
-
     pub(super) fn search_url(query: &str, limit: usize) -> String {
         if let Some(filter) = query.strip_prefix("filter:") {
             format!(

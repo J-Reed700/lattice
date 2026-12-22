@@ -36,7 +36,7 @@ import { useReaderRoom } from '@/features/reading/hooks/useReaderRoom';
 import { useStopSpeechOnChange } from '@/features/speech/hooks/useSpeech';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { flushPendingSaves } from '@/lib/pendingSaves';
-import type { StudyDestination, StudyTab } from '@/lib/studyActivity';
+import type { StudyDestination } from '@/lib/studyActivity';
 
 import './learningStudio.css';
 
@@ -57,13 +57,14 @@ export function LearningStudioPage() {
     } catch (error) { setNavigationError(message(error)); }
   };
   // `?course=` (with `&lesson=`), as the activity view links, opens that
-  // course or lesson like a task does.
+  // course or lesson like a task does; `&tab=tutor` opens its tutor chats.
   const [searchParams, setSearchParams] = useSearchParams();
   // A review link (`&review=claims`) stays in the address: the review screen
   // reads it, so the browser's Back leaves the screen.
   const reviewLink = searchParams.get('review') === 'claims';
   const requestedCourse = reviewLink ? null : searchParams.get('course');
   const requestedLesson = searchParams.get('lesson');
+  const requestedTutor = searchParams.get('tab') === 'tutor';
   const latestOpenTask = useRef(openTask);
   latestOpenTask.current = openTask;
   useEffect(() => {
@@ -72,12 +73,15 @@ export function LearningStudioPage() {
       const next = new URLSearchParams(current);
       next.delete('course');
       next.delete('lesson');
+      next.delete('tab');
       return next;
     }, { replace: true });
-    void latestOpenTask.current(requestedLesson
-      ? { programId: requestedCourse, lessonId: requestedLesson, tab: 'lessons' }
-      : { programId: requestedCourse });
-  }, [requestedCourse, requestedLesson, setSearchParams]);
+    const place: StudyDestination = { programId: requestedCourse };
+    if (requestedLesson) place.lessonId = requestedLesson;
+    if (requestedTutor) place.tab = 'tutor';
+    else if (requestedLesson) place.tab = 'lessons';
+    void latestOpenTask.current(place);
+  }, [requestedCourse, requestedLesson, requestedTutor, setSearchParams]);
   return <div className="learning-studio flex h-full min-h-0 flex-col">
     <StudyActivityPanel onOpen={next => void openTask(next)} />
     {navigationError && <p role="alert" className="px-6 py-3 text-sm text-danger-fg">Could not save before opening this task: {navigationError}</p>}
@@ -332,16 +336,18 @@ function LearningStudioContent({ destination, onOpenDestination }: { destination
       flashcardsRef.current?.scrollIntoView({ block: 'start' });
       return;
     }
-    if (!programs.data?.length) return;
-    const targetProgram = programs.data.find((p) => p.status === 'active') ?? programs.data[0];
-    const tabMap: Record<Exclude<FrameworkAction, 'interleaving'>, StudyTab> = {
-      'recall-dump': 'recall',
-      'spaced-repetition': 'recall',
-      feynman: 'workbench',
-      'dual-coding': 'canvas',
-      'handwritten-notes': 'notebook',
+    const activePrograms = programs.data?.filter((p) => p.status === 'active') ?? [];
+    if (!activePrograms.length) return;
+    const last = readLastCourse();
+    const targetProgram = activePrograms.find((p) => p.id === last) ?? activePrograms[0];
+    const destinationMap: Record<Exclude<FrameworkAction, 'interleaving'>, StudyDestination> = {
+      'recall-dump': { programId: targetProgram.id, tab: 'recall', recallView: 'brain-dump' },
+      'spaced-repetition': { programId: targetProgram.id, tab: 'recall', recallView: 'evolution' },
+      feynman: { programId: targetProgram.id, tab: 'workbench', attemptMode: 'feynman' },
+      'dual-coding': { programId: targetProgram.id, tab: 'canvas' },
+      'handwritten-notes': { programId: targetProgram.id, tab: 'notebook' },
     };
-    handleSelectDestination({ programId: targetProgram.id, tab: tabMap[action] });
+    handleSelectDestination(destinationMap[action]);
   };
 
   if (flashcardRoute && !selectedId && activeScreen === 'programs') return <FlashcardDeckView />;

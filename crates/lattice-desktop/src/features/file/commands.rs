@@ -5,6 +5,7 @@ use crate::features::file::dto::{
 };
 use crate::interfaces::di::Container;
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::ipc::ApiError;
 use tauri::State;
 
 use lattice_core::application::contracts::file_library::{IndexedFolder, IndexingActivity};
@@ -38,8 +39,10 @@ pub async fn open_file_impl(
 pub async fn open_file(
     path: String,
     container: State<'_, Container>,
-) -> Result<OpenFileResponseDto, AppError> {
-    open_file_impl(&container, path).await
+) -> Result<OpenFileResponseDto, ApiError> {
+    open_file_impl(&container, path)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Core implementation - Opens a file by database ID in the system's default application or returns internal rendering info
@@ -68,8 +71,10 @@ pub async fn open_file_by_id_impl(
 pub async fn open_file_by_id(
     file_id: String,
     container: State<'_, Container>,
-) -> Result<OpenFileResponseDto, AppError> {
-    open_file_by_id_impl(&container, file_id).await
+) -> Result<OpenFileResponseDto, ApiError> {
+    open_file_by_id_impl(&container, file_id)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Retrieves the absolute file path for a file by its database ID
@@ -181,8 +186,10 @@ pub async fn read_file_bytes_impl(
 pub async fn read_file_content(
     path: String,
     container: State<'_, Container>,
-) -> Result<String, AppError> {
-    read_file_content_impl(&container, path).await
+) -> Result<String, ApiError> {
+    read_file_content_impl(&container, path)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Binary Tauri IPC response (raw bytes without JSON number-array encoding)
@@ -213,8 +220,10 @@ impl specta::Type for BinaryIpcResponse {
 pub async fn read_file_bytes(
     path: String,
     container: State<'_, Container>,
-) -> Result<BinaryIpcResponse, AppError> {
-    let bytes = read_file_bytes_impl(&container, path).await?;
+) -> Result<BinaryIpcResponse, ApiError> {
+    let bytes = read_file_bytes_impl(&container, path)
+        .await
+        .map_err(ApiError::from)?;
     Ok(BinaryIpcResponse::new(bytes))
 }
 
@@ -240,8 +249,10 @@ pub async fn get_file_metadata_impl(
 pub async fn get_file_metadata(
     path: String,
     container: State<'_, Container>,
-) -> Result<FileMetadataDto, AppError> {
-    get_file_metadata_impl(&container, path).await
+) -> Result<FileMetadataDto, ApiError> {
+    get_file_metadata_impl(&container, path)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Core implementation - Reveals a file in the system file explorer
@@ -260,8 +271,10 @@ pub async fn show_in_folder_impl(container: &Container, path: String) -> Result<
 /// Legacy Tauri shim - Reveals a file in the system file explorer
 #[tauri::command]
 #[specta::specta]
-pub async fn show_in_folder(path: String, container: State<'_, Container>) -> Result<(), AppError> {
-    show_in_folder_impl(&container, path).await
+pub async fn show_in_folder(path: String, container: State<'_, Container>) -> Result<(), ApiError> {
+    show_in_folder_impl(&container, path)
+        .await
+        .map_err(ApiError::from)
 }
 
 #[cfg(test)]

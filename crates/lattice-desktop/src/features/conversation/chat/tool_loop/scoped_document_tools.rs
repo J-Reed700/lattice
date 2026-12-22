@@ -3,8 +3,8 @@ use crate::features::conversation::chat::focus::FocusScope;
 use crate::features::conversation::chat::ports::ChatRuntime;
 use lattice_core::application::contracts::search::{SearchModeDto, SearchRequestDto};
 use lattice_core::application::contracts::tools::{
-    AttachmentItem, DocumentResult, FunctionCall, FunctionResult, ListAttachmentsOutput,
-    SearchMode, SemanticSearchInput, SemanticSearchOutput,
+    normalize_date_filters, AttachmentItem, DocumentResult, FunctionCall, FunctionResult,
+    ListAttachmentsOutput, SearchMode, SemanticSearchInput, SemanticSearchOutput,
 };
 use lattice_core::shared::error::{AppError, Result};
 
@@ -17,6 +17,16 @@ pub(super) fn reads_the_vault(name: &str) -> bool {
         name,
         "semantic_search" | "get_document" | "list_documents" | "list_attachments"
     )
+}
+
+/// A search is answered here instead of by the executor, which would have
+/// normalized its dates.
+fn search_input(arguments: &serde_json::Value) -> Result<SemanticSearchInput> {
+    let mut arguments = arguments.clone();
+    if let Some(object) = arguments.as_object_mut() {
+        normalize_date_filters(object);
+    }
+    Ok(serde_json::from_value(arguments)?)
 }
 
 pub(super) async fn execute(
@@ -68,7 +78,7 @@ pub(super) async fn execute(
         ensure_allowed_document(id, &allowed)?;
         return container.tools().execute(call).await;
     }
-    let input: SemanticSearchInput = serde_json::from_value(call.arguments.clone())?;
+    let input = search_input(&call.arguments)?;
     container.tools().record_call(&call.name);
     // A page of at most 50; `offset` reaches the pages after it.
     let limit = input.offset.saturating_add(input.limit.clamp(1, 50));
@@ -385,6 +395,21 @@ mod tests {
 
         assert!(ids_in(&confined).is_empty());
         assert_eq!(confined.data.as_ref().unwrap()["total"], 0);
+    }
+
+    #[test]
+    fn a_search_reads_the_bare_dates_models_send() {
+        let input = search_input(&serde_json::json!({
+            "query": "architecture",
+            "date_from": "2026-01-01",
+            "date_to": ""
+        }))
+        .unwrap();
+        assert_eq!(
+            input.date_from.unwrap().to_rfc3339(),
+            "2026-01-01T00:00:00+00:00"
+        );
+        assert!(input.date_to.is_none());
     }
 
     /// A result shaped differently — an error, or a future schema change — must

@@ -44,7 +44,8 @@ impl IndexDirectoryUseCase {
         }
     }
 
-    /// Execute directory indexing.
+    /// Execute directory indexing, skipping what `exclude_patterns`
+    /// (`settings.indexing.exclude_patterns`) match.
     ///
     /// # Errors
     ///
@@ -58,6 +59,7 @@ impl IndexDirectoryUseCase {
     pub async fn execute(
         &self,
         request: IndexDirectoryRequestDto,
+        exclude_patterns: Vec<String>,
     ) -> Result<IndexDirectoryResponseDto> {
         let directory_path = PathBuf::from(&request.path);
 
@@ -70,7 +72,12 @@ impl IndexDirectoryUseCase {
         let recursive = request.recursive;
         let include_extensions = request.include_extensions.clone();
         let files = tokio::task::spawn_blocking(move || {
-            discover_files(&directory_path, recursive, include_extensions.as_ref())
+            discover_files(
+                &directory_path,
+                recursive,
+                include_extensions.as_ref(),
+                &exclude_patterns,
+            )
         })
         .await
         .map_err(|error| AppError::Other(format!("Directory scan task failed: {error}")))??;
@@ -168,6 +175,103 @@ fn is_skipped_name(name: &str) -> bool {
     name.starts_with('.') || SKIPPED_FOLDERS.contains(&name)
 }
 
+/// Whether all of `text` matches `pattern`, where `*` is any run of characters
+/// and `?` any one.
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut at, mut read) = (0, 0);
+    // The last `*`, and where the text after what it covers begins.
+    let mut star: Option<(usize, usize)> = None;
+
+    while let Some(&letter) = text.get(read) {
+        match pattern.get(at) {
+            Some('*') => {
+                star = Some((at, read));
+                at += 1;
+            }
+            Some(&wanted) if wanted == '?' || wanted == letter => {
+                at += 1;
+                read += 1;
+            }
+            _ => {
+                let Some((star_at, covered)) = star else {
+                    return false;
+                };
+                // Let the `*` cover one more character and try again.
+                star = Some((star_at, covered + 1));
+                at = star_at + 1;
+                read = covered + 1;
+            }
+        }
+    }
+    pattern.iter().skip(at).all(|rest| *rest == '*')
+}
+
+/// One exclude pattern as the user wrote it. One with a `/` before its end is
+/// matched against the path inside the imported folder, any other against a file
+/// or folder name at any depth.
+struct ExcludePattern {
+    text: String,
+    whole_path: bool,
+    /// Written with a `/` at the end, which names folders and never a file.
+    folders_only: bool,
+}
+
+impl ExcludePattern {
+    fn parse(raw: &str) -> Option<Self> {
+        // Windows spells paths with `\`, and people write patterns the same way.
+        let written = raw.trim().replace('\\', "/");
+        let named = written.trim_end_matches('/');
+        // `./x` and `/x` both mean `x` at the top of the imported folder.
+        let text = named.strip_prefix("./").unwrap_or(named);
+        let text = text.trim_start_matches('/');
+        if text.is_empty() {
+            return None;
+        }
+        Some(Self {
+            text: text.to_owned(),
+            whole_path: named.contains('/'),
+            folders_only: written.ends_with('/'),
+        })
+    }
+
+    fn matches(&self, rel_path: &str, name: &str, is_folder: bool) -> bool {
+        if self.folders_only && !is_folder {
+            return false;
+        }
+        if !self.whole_path {
+            return wildcard_match(&self.text, name);
+        }
+        // `**/` covers any number of folders, none included.
+        wildcard_match(&self.text, rel_path)
+            || self
+                .text
+                .strip_prefix("**/")
+                .is_some_and(|rest| wildcard_match(rest, rel_path))
+    }
+}
+
+fn is_excluded(root: &Path, entry: &walkdir::DirEntry, patterns: &[ExcludePattern]) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
+    let (Ok(rel_path), Some(name)) = (entry.path().strip_prefix(root), entry.file_name().to_str())
+    else {
+        return false;
+    };
+    let rel_path = rel_path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    // repository-barrier-allow: enumerating user-selected import resources, not persisted state.
+    let is_folder = entry.file_type().is_dir();
+    patterns
+        .iter()
+        .any(|pattern| pattern.matches(&rel_path, name, is_folder))
+}
+
 /// Discover the files to index under `path`.
 ///
 /// Symlinks are not followed, so a link back to a parent folder cannot loop
@@ -177,6 +281,7 @@ fn discover_files(
     path: &Path,
     recursive: bool,
     include_extensions: Option<&Vec<String>>,
+    exclude_patterns: &[String],
 ) -> Result<Vec<PathBuf>> {
     // repository-barrier-allow: indexing walks the user-provided directory resource.
     if !path.is_dir() {
@@ -186,12 +291,18 @@ fn discover_files(
         )));
     }
 
+    let excluded: Vec<ExcludePattern> = exclude_patterns
+        .iter()
+        .filter_map(|raw| ExcludePattern::parse(raw))
+        .collect();
     let walker = walkdir::WalkDir::new(path)
         .follow_links(false)
         .max_depth(if recursive { usize::MAX } else { 1 })
         .into_iter()
         .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().to_str().is_some_and(is_skipped_name)
+            entry.depth() == 0
+                || (!entry.file_name().to_str().is_some_and(is_skipped_name)
+                    && !is_excluded(path, entry, &excluded))
         });
 
     let mut files = Vec::new();
@@ -243,6 +354,51 @@ mod tests {
     }
 
     #[test]
+    fn exclude_patterns_match_however_the_path_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["Drafts", "notes/Drafts", "notes/old"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in [
+            "top.md",
+            "Drafts/a.md",
+            "notes/Drafts/b.md",
+            "notes/old/c.md",
+            "notes/top.md",
+        ] {
+            std::fs::write(root.join(file), "text").unwrap();
+        }
+        let kept = |pattern: &str| {
+            let files = discover_files(root, true, None, &[pattern.to_string()]).unwrap();
+            names(&files, root)
+                .iter()
+                .map(|name| name.to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+
+        for one_folder in ["notes/old", "notes\\old", "./notes/old", "/notes/old"] {
+            assert_eq!(
+                kept(one_folder),
+                ["Drafts/a.md", "notes/Drafts/b.md", "notes/top.md", "top.md"],
+                "{one_folder}"
+            );
+        }
+        assert_eq!(
+            kept("**/top.md"),
+            ["Drafts/a.md", "notes/Drafts/b.md", "notes/old/c.md"]
+        );
+        assert_eq!(
+            kept("Drafts/"),
+            ["notes/old/c.md", "notes/top.md", "top.md"]
+        );
+
+        // `Drafts/` names a folder: a file of that name stays.
+        std::fs::write(root.join("notes/old/Drafts"), "text").unwrap();
+        assert!(kept("Drafts/").contains(&"notes/old/Drafts".to_string()));
+    }
+
+    #[test]
     #[cfg(unix)]
     fn an_unreadable_subfolder_is_skipped_not_fatal() {
         let dir = tempfile::tempdir().unwrap();
@@ -253,7 +409,7 @@ mod tests {
         std::fs::write(locked.join("hidden.txt"), "b").unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = discover_files(root, true, None);
+        let result = discover_files(root, true, None, &[]);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert_eq!(
@@ -272,7 +428,7 @@ mod tests {
             return;
         }
 
-        let files = discover_files(root, true, None).unwrap();
+        let files = discover_files(root, true, None, &[]).unwrap();
 
         assert_eq!(
             names(&files, root),
@@ -302,11 +458,51 @@ mod tests {
         }
         std::fs::write(root.join(".DS_Store"), "x").unwrap();
 
-        let files = discover_files(root, true, None).unwrap();
+        let files = discover_files(root, true, None, &[]).unwrap();
 
         assert_eq!(
             names(&files, root),
             vec![PathBuf::from("docs").join("file.md")]
         );
+    }
+
+    #[test]
+    fn wildcards_match_whole_names() {
+        for (pattern, name) in [
+            ("*.tmp", "a.b.tmp"),
+            ("a*b*c", "aXbYbZc"),
+            ("no?e", "note"),
+            ("*", ""),
+            ("é*", "été"),
+            ("*b", "*ab"),
+        ] {
+            assert!(wildcard_match(pattern, name), "{pattern} matches {name}");
+        }
+        for (pattern, name) in [("*.tmp", "a.tmpx"), ("no?e", "noe"), ("", "a"), ("ab", "a")] {
+            assert!(
+                !wildcard_match(pattern, name),
+                "{pattern} does not match {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn exclude_patterns_skip_matching_files_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("build")).unwrap();
+        std::fs::write(root.join("build").join("artifact.txt"), "x").unwrap();
+        std::fs::write(root.join("scratch.tmp"), "x").unwrap();
+        std::fs::write(root.join("debug.log"), "x").unwrap();
+        std::fs::write(root.join("notes.md"), "keep").unwrap();
+
+        let patterns = vec![
+            "*.tmp".to_string(),
+            "*.log".to_string(),
+            "build".to_string(),
+        ];
+        let files = discover_files(root, true, None, &patterns).unwrap();
+
+        assert_eq!(names(&files, root), vec![PathBuf::from("notes.md")]);
     }
 }

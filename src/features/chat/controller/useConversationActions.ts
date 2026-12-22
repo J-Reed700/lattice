@@ -5,6 +5,7 @@ import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { useCompactionStore } from '@/features/chat/stores/compactionStore';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { migrateStagedFiles, useStagedFilesStore } from '@/features/chat/stores/stagedFilesStore';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { spacesQueryOptions } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { VaultAPI } from '@/lib/api';
@@ -163,7 +164,10 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
       return false;
     }
     patchRenamedConversationCaches(queryClient, id, nextTitle);
-    await queryClient.invalidateQueries({ queryKey: conversationKeys.allBookmarks });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: conversationKeys.allBookmarks }),
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+    ]);
     return true;
   }, [api, queryClient]);
 

@@ -66,6 +66,8 @@ export interface ReaderOpenOptions {
 export interface ReaderState {
   session: ReaderSession | null;
   width: number;
+  /** Number of mounted `<ReaderPane />` hosts currently able to display `session`. */
+  mountedPanes: number;
   /**
    * Where a citation turned out to be, once a viewer resolved it (a PDF page,
    * a heading). Keyed by chunk id, so every answer citing that chunk says the
@@ -84,6 +86,7 @@ export interface ReaderState {
   release: (_ownerKey: string) => void;
   setWidth: (_px: number) => void;
   rememberResolvedLocation: (_chunkId: string, _label: string) => void;
+  registerPane: () => () => void;
 }
 
 const clampWidth = (px: number): number =>
@@ -109,6 +112,7 @@ function writeStoredWidth(px: number): void {
 export const useReaderStore = create<ReaderState>((set, get) => ({
   session: null,
   width: readStoredWidth(),
+  mountedPanes: 0,
   resolvedLocations: new Map(),
 
   open: (ownerKey, citations, index, occurrence = null, options = {}) => {
@@ -173,5 +177,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       resolvedLocations.set(chunkId, label);
       return { resolvedLocations };
     });
+  },
+
+  registerPane: () => {
+    set((state) => ({ mountedPanes: state.mountedPanes + 1 }));
+    return () => {
+      set((state) => ({ mountedPanes: Math.max(0, state.mountedPanes - 1) }));
+    };
   },
 }));

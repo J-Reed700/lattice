@@ -29,11 +29,9 @@ export function CommandPalette() {
         <Suspense fallback={null}>
           <CommandPaletteDialog
             isOpen={palette.isOpen}
-            searchMode={palette.searchMode}
             recentSearches={palette.recentSearches}
             recentDocuments={palette.recentDocuments}
             close={palette.close}
-            enterSearchMode={palette.enterSearchMode}
             addRecentSearch={palette.addRecentSearch}
             addRecentDocument={palette.addRecentDocument}
             clearRecentSearches={palette.clearRecentSearches}

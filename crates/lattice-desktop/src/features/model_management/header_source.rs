@@ -1,21 +1,29 @@
 //! Reads a GGUF file's header from Hugging Face with the runtime's reader over a lazy HTTP range
 //! reader, and keeps what it read on disk by repository, file and revision so a file is read once.
 
-use super::huggingface_adapter::{HuggingFaceAdapter, HUB_USER_AGENT};
+use super::huggingface_adapter::HUB_USER_AGENT;
 use super::recommend::{GgufFacts, GgufHeaderSource};
 use crate::features::llm::engine::gguf_metadata::read_model_info_from;
 use async_trait::async_trait;
+use futures::StreamExt;
 use lattice_core::shared::error::AppError;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::runtime::Handle;
 
 /// The first block asked for; each block after it is twice the last.
 pub(crate) const FIRST_BLOCK_BYTES: u64 = 16 << 20;
+
+/// Connection, chunk-idle, and per-block total timeouts for 16–32 MiB GGUF
+/// header range requests. Avoids inheriting the Hub API's 10s metadata timeout.
+const HEADER_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const HEADER_CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const HEADER_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The most of a file a header read may ask for: a header read previews a file the user has not
 /// chosen to download. Four times the largest header among the curated files, which is
@@ -41,8 +49,14 @@ impl HuggingFaceHeaderSource {
         base_url: impl Into<String>,
         limit_bytes: u64,
     ) -> Result<Self, AppError> {
+        let client = lattice_core::shared::http::reqwest_client_builder()
+            .user_agent(HUB_USER_AGENT)
+            .connect_timeout(HEADER_CONNECT_TIMEOUT)
+            .timeout(HEADER_REQUEST_TIMEOUT)
+            .build()
+            .map_err(|e| AppError::Network(format!("Failed to create header HTTP client: {e}")))?;
         Ok(Self {
-            client: HuggingFaceAdapter::new()?.client().clone(),
+            client,
             cache_dir,
             base_url: base_url.into(),
             limit_bytes,
@@ -126,26 +140,70 @@ impl HuggingFaceHeaderSource {
     }
 }
 
+/// Parses an RFC 9110 §14.4 `Content-Range: bytes <start>-<end>/<total>` header
+/// and returns `(start, end, total)`.
+fn parse_content_range(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64, u64)> {
+    let value = headers
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?
+        .trim();
+    let (unit, rest) = value.split_once(char::is_whitespace)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (span, total_str) = rest.trim_start().split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    let total = total_str.trim().parse::<u64>().ok()?;
+    if start > end || end >= total {
+        return None;
+    }
+    Some((start, end, total))
+}
+
 /// Bytes `from..=last` of the file at `url`, and the file's total length from `Content-Range`.
+/// Requires HTTP `206 Partial Content` with a matching `Content-Range` start offset, takes
+/// no byte past the end that range states, and fails when the body stops before it. It
+/// streams with a hard byte cap of `(last - from + 1)` so a misbehaving server cannot OOM
+/// or corrupt offsets on `from > 0`.
 async fn fetch_range(client: &Client, url: &str, from: u64, last: u64) -> Option<(Vec<u8>, u64)> {
+    if last < from {
+        return None;
+    }
     let response = client
         .get(url)
         .header("User-Agent", HUB_USER_AGENT)
         .header("Range", format!("bytes={from}-{last}"))
         .send()
         .await
-        .ok()?
-        .error_for_status()
         .ok()?;
-    let total = response
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit('/').next())
-        .and_then(|total| total.parse::<u64>().ok())
-        .or_else(|| response.content_length())?;
-    let bytes = response.bytes().await.ok()?;
-    Some((bytes.to_vec(), total))
+    if response.status() != StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let (range_start, range_end, total) = parse_content_range(response.headers())?;
+    if range_start != from {
+        return None;
+    }
+    // A server may answer with less than was asked for, never with more.
+    let stated_bytes =
+        usize::try_from(range_end.min(last).checked_sub(from)?.checked_add(1)?).ok()?;
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::with_capacity(stated_bytes.min(1024 * 1024));
+    while bytes.len() < stated_bytes {
+        let next = tokio::time::timeout(HEADER_CHUNK_IDLE_TIMEOUT, stream.next())
+            .await
+            .ok()?;
+        let Some(chunk) = next else { break };
+        let chunk = chunk.ok()?;
+        let remaining = stated_bytes - bytes.len();
+        let take = chunk.len().min(remaining);
+        if let Some(slice) = chunk.get(..take) {
+            bytes.extend_from_slice(slice);
+        }
+    }
+    (bytes.len() == stated_bytes).then_some((bytes, total))
 }
 
 /// A `Read + Seek` over a remote file that fetches a block only when the parser reaches it, each
@@ -480,5 +538,66 @@ mod tests {
         let asked = ranges(&server).await;
         assert!(!asked.is_empty());
         assert!(asked.iter().all(|(_, last)| *last < limit), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn fetch_range_rejects_200_ok_and_mismatched_content_range_and_caps_oversized_206() {
+        let server = wiremock::MockServer::start().await;
+
+        // 1. Server ignoring Range with 200 OK is rejected instead of buffering whole file.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/full-200"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![0xAAu8; 4096]))
+            .mount(&server)
+            .await;
+
+        // 2. 206 with mismatched Content-Range start (bytes 0-... for from=50) is rejected.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/bad-offset"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 0-99/1000")
+                    .set_body_bytes(vec![0xBBu8; 100]),
+            )
+            .mount(&server)
+            .await;
+
+        // 3. 206 sending more bytes than requested is truncated to (last - from + 1).
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/oversized-206"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 0-9/1000")
+                    .set_body_bytes(vec![0xCCu8; 4096]),
+            )
+            .mount(&server)
+            .await;
+
+        let (src, _dir) = source(&server, MAX_HEADER_BYTES);
+        assert!(
+            fetch_range(&src.client, &format!("{}/full-200", server.uri()), 0, 99)
+                .await
+                .is_none()
+        );
+        assert!(
+            fetch_range(&src.client, &format!("{}/full-200", server.uri()), 50, 99)
+                .await
+                .is_none()
+        );
+        assert!(
+            fetch_range(&src.client, &format!("{}/bad-offset", server.uri()), 50, 99)
+                .await
+                .is_none()
+        );
+        let (bytes, total) = fetch_range(
+            &src.client,
+            &format!("{}/oversized-206", server.uri()),
+            0,
+            9,
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, 1000);
+        assert_eq!(bytes.len(), 10);
     }
 }

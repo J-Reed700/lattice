@@ -258,13 +258,13 @@ describe('useJournalSelection', () => {
       act(() => result.current.setIsSelectionMode(true));
       act(() => result.current.setBulkSpaceIdDraft('j3'));
       act(() => result.current.openSelectedJournalNotebook());
-      expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j3&panel=entries&entryId=c2');
+      expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j3&entryId=c2');
     });
 
     it('falls back to the first journal with no destination chosen', () => {
       const { result } = renderHook(() => useJournalSelection());
       act(() => result.current.openSelectedJournalNotebook());
-      expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j1&panel=entries');
+      expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j1');
     });
 
     it('stays put when there is no journal', () => {

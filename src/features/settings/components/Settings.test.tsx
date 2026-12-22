@@ -36,8 +36,6 @@ vi.mock('@/lib/api', () => ({
   VaultAPI: {
     getSettings: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
     getModelDownloadPath: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
-    getConfig: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
-    saveConfig: vi.fn().mockResolvedValue({ ok: true, data: null }),
     updateSettings: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
     exportSettings: mockExportSettings,
     importSettings: mockImportSettings,
@@ -48,8 +46,6 @@ vi.mock('@/lib/api', () => ({
   default: {
     getSettings: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
     getModelDownloadPath: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
-    getConfig: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
-    saveConfig: vi.fn().mockResolvedValue({ ok: true, data: null }),
     updateSettings: vi.fn().mockResolvedValue({ ok: false, error: 'not mocked' }),
     exportSettings: mockExportSettings,
     importSettings: mockImportSettings,

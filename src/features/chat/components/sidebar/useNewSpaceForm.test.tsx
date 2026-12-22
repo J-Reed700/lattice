@@ -76,7 +76,7 @@ describe('useNewSpaceForm', () => {
     expect(h.createJournal.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ name: 'travel log 2', description: null }));
     expect(h.setSelectedSpace).toHaveBeenCalledWith(null);
     expect(h.loadConversations).toHaveBeenCalledWith({ spaceId: null });
-    expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j%202&panel=entries');
+    expect(h.navigate).toHaveBeenCalledWith('/journals?journalSpaceId=j%202');
     expect(h.toast.success).toHaveBeenCalledWith('Journal created', { message: 'travel log 2' });
     expect(result.current.isCreateSpaceOpen).toBe(false);
     expect(result.current.newSpaceKindDraft).toBe('standard');

@@ -6,7 +6,22 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { useLearningLessonEvidence, useLearningOutlineEvidence } from '@/features/learning/api/evidenceQueries';
 import { invalidateCourseTurnEffects, invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
-import { learningLessonEvidenceKey, learningMemoryKey, learningOutlineEvidenceKey, learningPlanKey, learningPracticeDueKey, learningProgramKey, learningRecallKey, learningSourceSearchPrefix, learningSourcesKey, LEARNING_PROGRAMS_KEY, STUDY_DECK_ROOT } from '@/features/learning/api/learningQueryKeys';
+import {
+  learningCourseIndexStatusKey,
+  learningLessonEvidenceKey,
+  learningMemoryKey,
+  learningOutlineEvidenceKey,
+  learningPlanKey,
+  learningPortabilityKey,
+  learningPracticeDueKey,
+  learningProgramKey,
+  learningRecallKey,
+  learningSourceSearchPrefix,
+  learningSourceTrustKey,
+  learningSourcesKey,
+  LEARNING_PROGRAMS_KEY,
+  STUDY_DECK_ROOT,
+} from '@/features/learning/api/learningQueryKeys';
 import { useDeleteLearningSourceV2, useReimportLearningSource } from '@/features/learning/portability/useLearningPortability';
 import { useAddLearningTextSource, useAdoptLearningSourceVersion, useRefreshLearningSource } from '@/features/learning/sources/useLearningSources';
 import type { AddLearningTextSourceRequestDto, AdoptLearningSourceVersionRequestDto, DeleteLearningSourceRequestDto, RefreshLearningSourceRequestDto, ReimportLearningSourceRequestDto } from '@/lib/bindings';
@@ -93,10 +108,51 @@ it('invalidates exactly the views a course turn can change', async () => {
 });
 
 it('invalidates the program and every source view when sources may have been added', async () => {
-  const touched = [learningProgramKey('course'), LEARNING_PROGRAMS_KEY, learningPlanKey('course'), learningSourcesKey('course'), learningSourceSearchPrefix('course')];
-  const untouched = [learningProgramKey('other'), learningSourcesKey('other'), learningMemoryKey('course')];
+  const courseTrust = learningSourceTrustKey({ programId: 'course', sourceIds: ['s1'], claim: null, includeImpact: false });
+  const otherTrust = learningSourceTrustKey({ programId: 'other', sourceIds: ['s1'], claim: null, includeImpact: false });
+  const touched = [
+    learningProgramKey('course'),
+    LEARNING_PROGRAMS_KEY,
+    learningPlanKey('course'),
+    learningSourcesKey('course'),
+    learningSourceSearchPrefix('course'),
+    courseTrust,
+    learningCourseIndexStatusKey('course'),
+  ];
+  const untouched = [
+    learningProgramKey('other'),
+    learningSourcesKey('other'),
+    learningMemoryKey('course'),
+    otherTrust,
+    learningCourseIndexStatusKey('other'),
+  ];
   const { client, invalidated } = seeded([...touched, ...untouched]);
   await invalidateLearningSourcesAdded(client, 'course');
   expect(invalidated()).toEqual(touched);
+  client.clear();
+});
+
+it('invalidates learningPortabilityKey, source trust, and course index status on useAddLearningTextSource', async () => {
+  const { result, client, unmount } = setup();
+  const courseTrust = learningSourceTrustKey({ programId: 'course', sourceIds: ['s1'], claim: null, includeImpact: false });
+  const otherTrust = learningSourceTrustKey({ programId: 'other', sourceIds: ['s1'], claim: null, includeImpact: false });
+  client.setQueryData(learningPortabilityKey('course'), {});
+  client.setQueryData(learningPortabilityKey('other'), {});
+  client.setQueryData(courseTrust, {});
+  client.setQueryData(otherTrust, {});
+  client.setQueryData(learningCourseIndexStatusKey('course'), {});
+  client.setQueryData(learningCourseIndexStatusKey('other'), {});
+
+  await act(async () => {
+    await result.current.add.mutateAsync({} as AddLearningTextSourceRequestDto);
+  });
+
+  expect(client.getQueryState(learningPortabilityKey('course'))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(learningPortabilityKey('other'))?.isInvalidated).toBe(false);
+  expect(client.getQueryState(courseTrust)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherTrust)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(learningCourseIndexStatusKey('course'))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(learningCourseIndexStatusKey('other'))?.isInvalidated).toBe(false);
+  unmount();
   client.clear();
 });

@@ -55,6 +55,7 @@ export function useFollowNoteIdParam(options: {
       setRequestedNoteId(requestedNoteIdParam);
       const next = new URLSearchParams(searchParams);
       next.delete('noteId');
+      next.delete('snapshotId');
       if (owningJournalId && owningJournalId !== next.get('journalSpaceId')) {
         next.set('journalSpaceId', owningJournalId);
         next.delete('entryId');
@@ -67,6 +68,13 @@ export function useFollowNoteIdParam(options: {
       cancelled = true;
     };
   }, [requestedNoteIdParam, searchParams, setSearchParams, setRequestedNoteId, api]);
+
+  useEffect(() => {
+    if (requestedNoteIdParam || !searchParams.has('snapshotId')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('snapshotId');
+    setSearchParams(next, { replace: true });
+  }, [requestedNoteIdParam, searchParams, setSearchParams]);
 }
 
 /**

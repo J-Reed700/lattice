@@ -14,6 +14,14 @@ pub(super) struct PlannedFile {
     pub checksum: Option<String>,
 }
 
+/// Percent-encodes each `/`-delimited path segment of a Hugging Face repo or filename.
+pub(super) fn encode_hf_path_segments(path: &str) -> String {
+    path.split('/')
+        .map(|segment| urlencoding::encode(segment).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// The files to fetch: the catalog's list, or the one default file.
 pub(super) fn planned_files(
     model_id: &str,
@@ -55,7 +63,11 @@ pub(super) fn planned_files(
     };
 
     let url = if download_url.contains("huggingface.co") {
-        format!("{}/resolve/main/{}", download_url, filename)
+        format!(
+            "{}/resolve/main/{}",
+            download_url.trim_end_matches('/'),
+            encode_hf_path_segments(filename)
+        )
     } else {
         download_url.clone()
     };
@@ -151,6 +163,28 @@ mod tests {
         .unwrap();
 
         assert_eq!(plan[0].url, "https://example.com/w.gguf");
+    }
+
+    #[test]
+    fn hugging_face_urls_percent_encode_segments_without_double_encoding() {
+        let encoded_repo = format!(
+            "https://huggingface.co/{}",
+            encode_hf_path_segments("org/my repo#1")
+        );
+        let plan = planned_files(
+            "m",
+            &meta(
+                vec![],
+                Some("sub dir/model #2?v=1%.gguf"),
+                Some(&encoded_repo),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            plan[0].url,
+            "https://huggingface.co/org/my%20repo%231/resolve/main/sub%20dir/model%20%232%3Fv%3D1%25.gguf"
+        );
     }
 
     #[test]

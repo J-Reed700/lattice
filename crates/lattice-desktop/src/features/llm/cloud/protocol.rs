@@ -52,14 +52,8 @@ pub(super) trait EventDecoder: Send {
     ) -> Result<()>;
     /// Whether the terminal event has arrived.
     fn is_complete(&self) -> bool;
-    /// Whether an event of this `kind` says the stream failed.
-    fn is_failure(&self, kind: &str) -> bool;
-    /// Whether `event` indicates a stream failure. Defaults to [`Self::is_failure`];
-    /// protocols whose error frames carry no `type` (such as Google Gemini's
-    /// `{"error": {...}}`) inspect the JSON object directly.
-    fn is_failure_event(&self, kind: &str, _event: &Value) -> bool {
-        self.is_failure(kind)
-    }
+    /// Whether this event says the stream failed.
+    fn is_failure(&self, kind: &str, event: &Value) -> bool;
     /// Whether a tool call has started streaming its arguments, which counts
     /// as the answer having started, as text does.
     fn has_tool_output(&self) -> bool;

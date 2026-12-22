@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router';
 
 import { SplitHandle } from '@/components/ui/SplitHandle';
 import { useApi } from '@/contexts/ApiContext';
+import { useRequestedTangentHost } from '@/features/chat';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import {
   explorerFoldersQueryOptions,
@@ -117,6 +118,7 @@ export function ExplorerPage() {
   // A tangent on this folder's code hangs from the thread the chat beside it shows.
   const activeThreadId = threads.activeId;
   useCodeTangentSurface(root ? { root: root.root, reviewId: null, threadId: () => activeThreadId } : null);
+  useRequestedTangentHost({ threads });
   const askInChat = () => chatRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]')?.focus();
 
   // The chat column needs what Chat loads on mount: spaces and models.

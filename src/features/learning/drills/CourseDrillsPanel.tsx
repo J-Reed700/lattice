@@ -15,15 +15,37 @@ import { DrillReveal } from './reveal/DrillReveal';
 import { useCodeReviewDrill } from './useCodeReviewDrill';
 
 /** A course's review drills, from the choice of a lesson to the reveal of what was planted in it. */
-export function CourseDrillsPanel({ programId, attemptId = null }: { programId: string; attemptId?: string | null }) {
+export function CourseDrillsPanel({
+  programId,
+  attemptId = null,
+  openNonce,
+}: {
+  programId: string;
+  attemptId?: string | null;
+  openNonce?: number;
+}) {
   const drill = useCodeReviewDrill(programId);
-  const opened = useRef<string | null>(null);
+  const drillRef = useRef(drill);
+  drillRef.current = drill;
+  const openedAttempt = useRef<string | null>(null);
+  const openedNonce = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (attemptId && attemptId !== opened.current) {
-      opened.current = attemptId;
-      drill.restore(attemptId);
+    if (openNonce !== undefined) {
+      if (openNonce === openedNonce.current) return;
+      openedNonce.current = openNonce;
+      openedAttempt.current = attemptId;
+      if (attemptId) {
+        drillRef.current.restore(attemptId);
+      } else if (openNonce > 0 && drillRef.current.stage !== 'choose') {
+        drillRef.current.toChoices();
+      }
+      return;
     }
-  }, [attemptId, drill]);
+    if (attemptId && attemptId !== openedAttempt.current) {
+      openedAttempt.current = attemptId;
+      drillRef.current.restore(attemptId);
+    }
+  }, [attemptId, openNonce]);
   const { stage, failure, result, session } = drill;
   const back = (
     <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={drill.toChoices}>

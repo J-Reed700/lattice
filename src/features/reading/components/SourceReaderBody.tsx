@@ -374,15 +374,14 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
       // If backend chooses internal rendering, open the resolved content path externally.
       if (byId.data.action === 'render_internal') {
         const htmlOpen = await openSourcePath(byId.data.contentPath, api);
-        if (!htmlOpen.ok) {
-          if (openableUrl) {
-            const opened = await openExternalUrl(openableUrl);
-            if (!opened) {
-              toast.error("Couldn't open archive", { message: htmlOpen.error });
-            }
-          } else {
-            toast.error("Couldn't open archive", { message: htmlOpen.error });
-          }
+        // An article saved without its page is answered the same way again, and
+        // nothing opened: its address is what is left to show.
+        if (htmlOpen.ok && htmlOpen.data.action !== 'render_internal') return;
+        const opened = openableUrl ? await openExternalUrl(openableUrl) : false;
+        if (!opened) {
+          toast.error("Couldn't open archive", {
+            message: htmlOpen.ok ? 'It has no saved page to open.' : htmlOpen.error,
+          });
         }
       }
       return;

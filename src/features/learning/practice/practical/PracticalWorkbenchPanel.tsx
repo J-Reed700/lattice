@@ -48,11 +48,13 @@ export function PracticalWorkbenchPanel({
   program,
   lesson,
   activityId = null,
+  openNonce,
   composer = null,
 }: {
   program: LearningProgramDto;
   lesson: LearningLessonDto | null;
   activityId?: string | null;
+  openNonce?: number;
   composer?: ComposerRequest | null;
 }) {
   const api = useApi();
@@ -89,16 +91,18 @@ export function PracticalWorkbenchPanel({
   const startingRunRef = useRef(false);
   const [simulation, setSimulation] =
     useState<LearningSimulationSessionDto | { newAttemptFor: string } | null>(null);
-  const [seenActivityId, setSeenActivityId] = useState(activityId);
+  const openKey = openNonce !== undefined ? `${openNonce}:${activityId ?? ''}` : activityId;
+  const [seenActivityKey, setSeenActivityKey] = useState(openKey);
   const explicitOpenGenerationRef = useRef<string | null>(
     activityId && generation?.status === 'succeeded' && generation.lessonId === lesson?.id && generation.activityId !== activityId
       ? generation.activityId
       : null,
   );
-  if (activityId !== seenActivityId) {
-    setSeenActivityId(activityId);
+  if (openKey !== seenActivityKey) {
+    setSeenActivityKey(openKey);
     if (activityId) {
       setSelectedId(activityId);
+      setSelectedFilePath(null);
       setSelectedRunId(null);
       setSimulation(null);
       if (generation?.status === 'succeeded' && generation.lessonId === lesson?.id && generation.activityId !== activityId) {

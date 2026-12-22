@@ -30,12 +30,19 @@ vi.mock('@tauri-apps/api/event', () => ({
     return () => set.delete(handler);
   }),
 }));
-vi.mock('@/lib/bindings', () => ({
-  commands: {
-    getWebPageSnapshot: mocks.getWebPageSnapshot,
-    captureWebPageSnapshot: mocks.captureWebPageSnapshot,
-    listWebPageSnapshots: mocks.listWebPageSnapshots,
-  },
+vi.mock('@/shared/ipc/transport', () => ({
+  apiCall: vi.fn((command: string, args: Record<string, unknown>) => {
+    if (command === 'get_web_page_snapshot') {
+      return mocks.getWebPageSnapshot(args.conversationId, args.url);
+    }
+    if (command === 'capture_web_page_snapshot') {
+      return mocks.captureWebPageSnapshot(args.conversationId, args.url);
+    }
+    if (command === 'list_web_page_snapshots') {
+      return mocks.listWebPageSnapshots(args.conversationId);
+    }
+    return Promise.resolve({ ok: false, error: `Unexpected command: ${command}` });
+  }),
 }));
 vi.mock('@/utils/openExternalUrl', () => ({ openExternalUrl: mocks.openExternalUrl }));
 
@@ -69,7 +76,7 @@ function dto(overrides: Partial<WebPageSnapshotDto> = {}): WebPageSnapshotDto {
   };
 }
 
-const ok = <T,>(data: T) => ({ status: 'ok', data });
+const ok = <T,>(data: T) => ({ ok: true as const, data });
 
 function fire(name: string, payload: unknown) {
   act(() => {

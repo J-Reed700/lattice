@@ -4,6 +4,7 @@ import { PanelRight, PanelRightClose } from 'lucide-react';
 
 import { TiptapEditor, type SelectionAction } from '@/components/TiptapEditor';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui';
+import { useApi } from '@/contexts/ApiContext';
 import { EntryActionRail } from '@/features/journal/components/EntryActionRail';
 import { EntryFromConversation } from '@/features/journal/components/EntryFromConversation';
 import { EntryHeader } from '@/features/journal/components/EntryHeader';
@@ -17,7 +18,9 @@ import { journalCitationMap, toJournalCitationSource } from '@/features/journal/
 import { CitationHoverCard, type CitationHover } from '@/features/reading/components/CitationHoverCard';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { SourceCitations } from '@/features/reading/components/SourceCitations';
+import { fromDocumentMetadata } from '@/features/reading/model/sourceAdapter';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
+import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/utils';
 import { locatorFromSource } from '@/shared/sources/passageLocator';
@@ -49,6 +52,8 @@ interface EntryEditorProps {
   /** A page that was just made: put the caret in its title. */
   autoFocusTitle?: boolean;
   onRenamePage: (title: string) => void;
+  /** Opens another page of this journal. */
+  onOpenPage: (noteId: string) => void;
   selectedEntry: JournalEntrySummary | null;
   selectedEntryMessages: SnapshotMessage[];
   selectedEntryLoading: boolean;
@@ -116,6 +121,7 @@ export function EntryEditor({
   isDefaultPage,
   autoFocusTitle = false,
   onRenamePage,
+  onOpenPage,
   selectedEntry,
   selectedEntryMessages,
   selectedEntryLoading,
@@ -130,6 +136,8 @@ export function EntryEditor({
   onNotify,
   openContextRequest = 0,
 }: EntryEditorProps) {
+  const api = useApi();
+  const navigate = useAppNavigate();
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const [tiptapEditor, setTiptapEditor] = useState<Editor | null>(null);
   const isCompactLayout = useMediaQuery('(max-width: 1023px)');
@@ -187,6 +195,62 @@ export function EntryEditor({
   const handleCitationLeave = useCallback(() => {
     setHover(null);
   }, []);
+  // The page on screen, so a slow lookup does not act on one the reader left.
+  const shownNoteId = useRef<string | null>(null);
+  useEffect(() => {
+    shownNoteId.current = activeNote?.id ?? null;
+    return () => {
+      shownNoteId.current = null;
+    };
+  }, [activeNote?.id]);
+  // The link clicked last: a slower lookup for one clicked before it gives way.
+  const latestWikilink = useRef(0);
+  const handleWikilinkClick = useCallback((rawTitle: string) => {
+    const target = rawTitle.split('|')[0]?.split('#')[0]?.trim() ?? '';
+    if (!target || !activeNote) return;
+    const needle = target.toLowerCase();
+    const click = ++latestWikilink.current;
+    const left = () => shownNoteId.current !== activeNote.id || latestWikilink.current !== click;
+
+    void (async () => {
+      const notesResult = await api.listWorkspaceNotes();
+      if (left()) return;
+      if (notesResult.ok) {
+        const named = notesResult.data.notes.filter((note) => note.title.trim().toLowerCase() === needle);
+        // Journals can hold pages of the same name: this one's own comes first.
+        const matchedNote = named.find((note) => note.journalId === activeNote.journalId) ?? named[0];
+        if (matchedNote) {
+          if (matchedNote.journalId === activeNote.journalId) {
+            onOpenPage(matchedNote.id);
+            return;
+          }
+          const params = new URLSearchParams({ noteId: matchedNote.id });
+          if (matchedNote.journalId) {
+            params.set('journalSpaceId', matchedNote.journalId);
+          }
+          navigate(`/journals?${params.toString()}`);
+          return;
+        }
+      }
+
+      const docsResult = await api.listAllDocuments();
+      if (left()) return;
+      if (docsResult.ok) {
+        const matchedDoc = docsResult.data.find((doc) => {
+          const name = doc.fileName.trim().toLowerCase();
+          const stem = name.replace(/\.[^.]+$/, '');
+          return name === needle || stem === needle;
+        });
+        if (matchedDoc) {
+          const { source } = fromDocumentMetadata(matchedDoc);
+          openReader(`journal:${activeNote.id}`, [source], 0, null, { citing: false });
+          return;
+        }
+      }
+
+      onNotify('info', `No note or document named “${target}” was found.`);
+    })();
+  }, [activeNote, api, navigate, onNotify, onOpenPage, openReader]);
   const openJournalSource = useCallback((clickedSource: SourceWithMetadata, _occurrence?: number | null, chunkId?: string) => {
     if (!activeNote) return;
     const source = noteSources.find((candidate) => candidate.citationId === clickedSource.citationId) ?? clickedSource;
@@ -355,6 +419,7 @@ export function EntryEditor({
                     onCitationClick={openJournalCitation}
                     onCitationHover={handleCitationHover}
                     onCitationLeave={handleCitationLeave}
+                    onWikilinkClick={handleWikilinkClick}
                   />
                 </div>
                 <CitationHoverCard hover={hover} source={hover ? citationMap.get(hover.number) ?? null : null} />

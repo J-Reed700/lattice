@@ -313,6 +313,7 @@ export function JournalWorkspace() {
         onRenamePage={(title) => {
           if (activeNote) void handleRenamePage(activeNote.id, title);
         }}
+        onOpenPage={handleSelectPage}
         selectedEntry={selectedEntry}
         selectedEntryMessages={selectedEntryMessages}
         selectedEntryLoading={selectedEntryLoading}

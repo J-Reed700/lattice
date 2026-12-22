@@ -68,6 +68,14 @@ pub struct UpdateConversationSpaceRequestDto {
     pub tool_preferences_json: Option<String>,
     pub is_archived: Option<bool>,
     pub sort_order: Option<i64>,
+    #[serde(default)]
+    pub clear_description: bool,
+    #[serde(default)]
+    pub clear_icon: bool,
+    #[serde(default)]
+    pub clear_accent_color: bool,
+    #[serde(default)]
+    pub clear_space_prompt: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

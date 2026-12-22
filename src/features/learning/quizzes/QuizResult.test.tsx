@@ -5,6 +5,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  STUDY_DECKS_KEY,
+  learningMemoryKey,
+  learningPracticeDueKey,
+  learningRecallKey,
+} from '@/features/learning/api/learningQueryKeys';
 import { QuizResult, type LessonCompletion } from '@/features/learning/quizzes/QuizResult';
 import { resetQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
 import { criterion, formItem, itemResult, quizForm, rationale, reveal, submission } from '@/features/learning/quizzes/quizTestData';
@@ -31,7 +37,7 @@ const written = formItem('explanation', { id: 'written', prompt: 'Explain uncomp
 function show(form: LearningAssessmentFormDto, completion?: LessonCompletion) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  return render(<QuizResult form={form} sources={[]} programRevision={3} onBack={vi.fn()} onRetake={vi.fn()} retakePending={false} completion={completion} />, { wrapper });
+  return { ...render(<QuizResult form={form} sources={[]} programRevision={3} onBack={vi.fn()} onRetake={vi.fn()} retakePending={false} completion={completion} />, { wrapper }), client };
 }
 
 const submitted = (overrides: Partial<LearningAssessmentFormDto['submission'] & object>) => quizForm({ status: 'submitted', submittedAt: Date.UTC(2026, 9, 23), items: [choice, written], submission: submission(overrides) });
@@ -92,16 +98,24 @@ describe('quiz result', () => {
   it('explains a lost point and adds the missed question to Recall', async () => {
     const user = userEvent.setup();
     api.misses.mockResolvedValue(ok({ cardsCreated: 2, deckId: 'deck' }));
-    show(submitted({ passed: false, score: 0.4, itemResults: [
+    const { client } = show(submitted({ passed: false, score: 0.4, itemResults: [
       itemResult({ itemId: 'choice', pointsEarned: 0 }),
       itemResult({ itemId: 'written', gradeStatus: 'provisional', pointsEarned: 2, pointsPossible: 4, rationale: rationale({ criteria: [criterion({ verdict: 'missed', points: 0, whatWasMissing: 'No example given.' })] }) }),
     ] }));
+    client.setQueryData(STUDY_DECKS_KEY, []);
+    client.setQueryData(learningRecallKey('program-1'), {});
+    client.setQueryData(learningMemoryKey('program-1'), {});
+    client.setQueryData(learningPracticeDueKey('program-1'), {});
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Not passed yet');
     expect(screen.getByText('Not correct')).toBeVisible();
     expect(screen.getByText('Why this lost points').closest('details')).toHaveAttribute('open');
     await user.click(screen.getByRole('button', { name: 'Add 2 missed questions to Recall' }));
     await waitFor(() => expect(api.misses).toHaveBeenCalledWith(expect.objectContaining({ itemIds: ['choice', 'written'] })));
     expect(await screen.findByText('Added 2 cards to Recall. You can edit them there.')).toBeVisible();
+    expect(client.getQueryState(STUDY_DECKS_KEY)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(learningRecallKey('program-1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(learningMemoryKey('program-1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(learningPracticeDueKey('program-1'))?.isInvalidated).toBe(true);
   });
 
   it('allows an override only after an upheld regrade, and labels it everywhere', async () => {

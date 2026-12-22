@@ -100,7 +100,13 @@ export function useExplorerFolderMutations() {
         ...list,
         folders: list.folders.filter((folder) => folder.root !== root),
       });
-      if (deleted > 0) void client.invalidateQueries({ queryKey: conversationKeys.lists });
+      if (deleted > 0) {
+        void Promise.all([
+          client.invalidateQueries({ queryKey: conversationKeys.lists }),
+          client.invalidateQueries({ queryKey: conversationKeys.codeTangents }),
+          client.invalidateQueries({ queryKey: conversationKeys.allTangents }),
+        ]);
+      }
     },
     onSettled: refreshFolders,
   });

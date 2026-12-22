@@ -207,10 +207,11 @@ pub(super) async fn upsert_from_vault_if_unqueued(
     sha256_hex: &str,
 ) -> Result<bool> {
     let mut tx = db.begin_write().await?;
+    let journal_id = DailyNotesRepository::capture_journal_id_in(&mut tx).await?;
     let result = sqlx::query(
         r#"
-        INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?
+        INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at, journal_id)
+        SELECT ?, ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM vault_write_outbox WHERE note_id = ? AND mirror_complete = 0)
         ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
@@ -224,6 +225,7 @@ pub(super) async fn upsert_from_vault_if_unqueued(
     .bind(note.content)
     .bind(note.created_at)
     .bind(note.updated_at)
+    .bind(journal_id)
     .bind(note.id)
     .bind(note.id)
     .execute(&mut *tx)
@@ -321,10 +323,11 @@ pub(super) async fn reconcile_external_note_and_mark_mirrored(
             conflict = Some(recorded);
         }
     }
+    let journal_id = DailyNotesRepository::capture_journal_id_in(&mut tx).await?;
     sqlx::query(
         r#"
-        INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at, journal_id)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             content = excluded.content,
@@ -336,6 +339,7 @@ pub(super) async fn reconcile_external_note_and_mark_mirrored(
     .bind(note.content)
     .bind(note.created_at)
     .bind(note.updated_at)
+    .bind(journal_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| {
@@ -806,5 +810,74 @@ mod tests {
                 .unwrap();
         assert_eq!(count, 520);
         finish_rescan(&db, &run_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn vault_import_assigns_capture_journal_on_insert_and_preserves_on_update() {
+        let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+            .await
+            .unwrap();
+        let db = Database::new(pool.clone());
+        let repo = DailyNotesRepository::new(db.clone());
+
+        sqlx::query(
+            "INSERT INTO journals (id, name, sort_order, is_archived, created_at, updated_at) \
+             VALUES ('journal-default', 'Default', 0, 0, '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let expected_journal = repo.capture_journal_id().await.unwrap();
+        assert_eq!(expected_journal.as_deref(), Some("journal-default"));
+
+        let imported = upsert_from_vault_if_unqueued(
+            &db,
+            VaultNoteUpsert {
+                id: "vault-owned-note",
+                title: "Imported Note",
+                content: "hello",
+                created_at: "2026-11-19T00:00:00Z",
+                updated_at: "2026-11-19T00:01:00Z",
+            },
+            "sha-1",
+        )
+        .await
+        .unwrap();
+        assert!(imported);
+
+        let stored = repo.get("vault-owned-note").await.unwrap();
+        assert_eq!(stored.journal_id, expected_journal);
+
+        // Create a second journal and move the note there; a subsequent vault
+        // update must preserve its assigned journal_id rather than overwriting it.
+        sqlx::query(
+            "INSERT INTO journals (id, name, sort_order, is_archived, created_at, updated_at) \
+             VALUES ('journal-custom', 'Custom', 99, 0, '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE daily_notes_workspace SET journal_id = 'journal-custom' WHERE id = 'vault-owned-note'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let updated = upsert_from_vault_if_unqueued(
+            &db,
+            VaultNoteUpsert {
+                id: "vault-owned-note",
+                title: "Imported Note v2",
+                content: "updated",
+                created_at: "2026-11-19T00:00:00Z",
+                updated_at: "2026-11-19T00:02:00Z",
+            },
+            "sha-2",
+        )
+        .await
+        .unwrap();
+        assert!(updated);
+        let after_update = repo.get("vault-owned-note").await.unwrap();
+        assert_eq!(after_update.journal_id.as_deref(), Some("journal-custom"));
     }
 }

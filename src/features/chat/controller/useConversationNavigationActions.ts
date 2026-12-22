@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { spacesQueryOptions } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import { isBoundChat } from '@/shared/conversations/boundChats';
@@ -20,7 +21,10 @@ export function useConversationNavigationActions({
   const api = useApi();
 
   const invalidateLists = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: conversationKeys.lists });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: conversationKeys.lists }),
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+    ]);
   }, [queryClient]);
 
   const loadSpaces = useCallback(async () => {

@@ -3,7 +3,8 @@ import { useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningPlanKey, learningRecallKey } from '@/features/learning/api/learningQueryKeys';
+import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
+import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import { learningQuizFormKey, learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import { useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
@@ -203,9 +204,7 @@ export function useAddQuizMissesToRecall() {
   return useMutation({
     retry: false,
     mutationFn: async (request: AddLearningQuizMissesToRecallRequestDto) => unwrap(await api.addLearningQuizMissesToRecall(request)),
-    onSuccess: async (_result, request) => {
-      await client.invalidateQueries({ queryKey: learningRecallKey(request.programId) });
-    },
+    onSuccess: () => invalidateRecallChanged(client),
   });
 }
 

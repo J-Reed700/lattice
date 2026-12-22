@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { WaitingClaimsCheck } from '@/features/learning/api/client';
 import { invalidateLearningSourceDependents } from '@/features/learning/api/learningInvalidation';
-import { learningSourceSearchKey, learningSourceVersionKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
+import { learningPortabilityKey, learningSourceSearchKey, learningSourceVersionKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   AddLearningDocumentSourceRequestDto,
   AddLearningTextSourceRequestDto,
@@ -68,7 +68,10 @@ function useSourceMutation<TRequest>(
     mutationFn: async (request: TRequest) => unwrap(await mutation(request)),
     onSuccess: async (workspace) => {
       client.setQueryData(learningSourcesKey(workspace.programId), workspace);
-      await invalidateLearningSourceDependents(client, workspace.programId);
+      await Promise.all([
+        invalidateLearningSourceDependents(client, workspace.programId),
+        client.invalidateQueries({ queryKey: learningPortabilityKey(workspace.programId) }),
+      ]);
     },
   });
 }

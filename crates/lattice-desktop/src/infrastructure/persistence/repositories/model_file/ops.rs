@@ -1,7 +1,8 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::model_file::ModelFile;
 use lattice_core::domain::value_objects::model_status::FileStatus;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::SqliteConnection;
 use std::str::FromStr;
@@ -14,12 +15,12 @@ struct ModelFileRow {
     model_id: String,
     file_name: String,
     file_path: String,
-    relative_path: String,
+    relative_path: Option<String>,
     size_bytes: i64,
-    downloaded_bytes: i64,
+    downloaded_bytes: Option<i64>,
     status: String,
     checksum_sha256: Option<String>,
-    download_url: String,
+    download_url: Option<String>,
     downloaded_at: Option<String>,
     created_at: String,
     updated_at: String,
@@ -31,6 +32,8 @@ pub async fn create(tx: &mut WriteTx, model_file: &ModelFile) -> Result<()> {
     let created_at_str = model_file.created_at.to_rfc3339();
     let updated_at_str = model_file.updated_at.to_rfc3339();
 
+    // `checksum` is the column older versions wrote, read when `checksum_sha256`
+    // is empty: left behind, it would be taken for the new file's.
     let result = sqlx::query(
         r#"
         INSERT INTO model_files (
@@ -45,6 +48,7 @@ pub async fn create(tx: &mut WriteTx, model_file: &ModelFile) -> Result<()> {
             size_bytes = excluded.size_bytes,
             downloaded_bytes = excluded.downloaded_bytes,
             checksum_sha256 = excluded.checksum_sha256,
+            checksum = NULL,
             download_url = excluded.download_url,
             status = excluded.status,
             updated_at = excluded.updated_at,
@@ -91,7 +95,8 @@ pub async fn find_by_id(conn: &mut SqliteConnection, file_id: &str) -> Result<Op
     let record = sqlx::query_as::<_, ModelFileRow>(
         r#"
         SELECT id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
-               status, checksum_sha256, download_url, downloaded_at, created_at, updated_at
+               status, COALESCE(checksum_sha256, checksum) AS checksum_sha256, download_url,
+               downloaded_at, created_at, updated_at
         FROM model_files
         WHERE id = ?
         "#,
@@ -117,7 +122,8 @@ pub async fn find_by_model_id(
     let records = sqlx::query_as::<_, ModelFileRow>(
         r#"
         SELECT id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
-               status, checksum_sha256, download_url, downloaded_at, created_at, updated_at
+               status, COALESCE(checksum_sha256, checksum) AS checksum_sha256, download_url,
+               downloaded_at, created_at, updated_at
         FROM model_files
         WHERE model_id = ?
         ORDER BY created_at ASC
@@ -311,11 +317,11 @@ fn parse_model_file_from_row(row: ModelFileRow) -> Result<ModelFile> {
         model_id: row.model_id,
         file_name: row.file_name,
         file_path: row.file_path,
-        relative_path: row.relative_path,
+        relative_path: row.relative_path.unwrap_or_default(),
         size_bytes: row.size_bytes,
-        downloaded_bytes: row.downloaded_bytes,
+        downloaded_bytes: row.downloaded_bytes.unwrap_or(0),
         checksum_sha256: row.checksum_sha256,
-        download_url: row.download_url,
+        download_url: row.download_url.unwrap_or_default(),
         status: status_enum,
         created_at: created_at_dt,
         updated_at: updated_at_dt,
@@ -325,7 +331,7 @@ fn parse_model_file_from_row(row: ModelFileRow) -> Result<ModelFile> {
 
 fn parse_required_db_timestamp(value: &str, field_name: &str) -> Result<DateTime<Utc>> {
     parse_db_timestamp(value)
-        .ok_or_else(|| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
+        .map_err(|_| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
 }
 
 fn parse_optional_db_timestamp(
@@ -338,23 +344,12 @@ fn parse_optional_db_timestamp(
             if trimmed.is_empty() {
                 return Ok(None);
             }
-            parse_db_timestamp(trimmed).map(Some).ok_or_else(|| {
+            parse_db_timestamp(trimmed).map(Some).map_err(|_| {
                 AppError::InvalidData(format!("Invalid {} timestamp format", field_name))
             })
         }
         None => Ok(None),
     }
-}
-
-fn parse_db_timestamp(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-                .ok()
-                .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
-        })
 }
 
 #[cfg(test)]

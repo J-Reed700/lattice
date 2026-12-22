@@ -5,6 +5,7 @@ import { Check, ChevronDown, Maximize2, MessageSquarePlus, Minimize2, MoreHorizo
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { cn } from '@/lib/utils';
 import type { Conversation } from '@/types/conversation';
 
@@ -70,10 +71,18 @@ export function BoundChatColumn({
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const active = threads.threads.find((thread) => thread.id === threads.activeId);
+  const requestedTangent = conversationUiStore((state) => state.requestedTangent);
 
   useEffect(() => {
     setRenamingActive(false);
   }, [threads.activeId]);
+
+  useEffect(() => {
+    if (!requestedTangent) return;
+    if (threads.activeId === requestedTangent.parentId) return;
+    if (!threads.threads.some((thread) => thread.id === requestedTangent.parentId)) return;
+    threads.select(requestedTangent.parentId);
+  }, [requestedTangent, threads]);
 
   return (
     <div ref={ref} className="flex h-full min-h-0 min-w-0 flex-col">

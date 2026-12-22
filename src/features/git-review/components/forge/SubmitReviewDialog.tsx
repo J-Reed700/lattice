@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Check, ExternalLink, RefreshCw, TriangleAlert } from 'lucide-react';
 
@@ -124,6 +124,17 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
   const [asFile, setAsFile] = useState<string[]>([]);
   /** What the review held when it was sent, so the result can name what posted after the list has moved on. */
   const [sent, setSent] = useState<PendingEntry[] | null>(null);
+  const { reset: resetSubmit } = submit;
+  const previousSnapshotId = useRef(review.snapshot.id);
+
+  // When the review advances to a new round (from Refresh here or outside),
+  // clear any stale CONCURRENT_MODIFICATION error and pre-refresh snapshot list.
+  useEffect(() => {
+    if (previousSnapshotId.current === review.snapshot.id) return;
+    previousSnapshotId.current = review.snapshot.id;
+    resetSubmit();
+    setSent(null);
+  }, [resetSubmit, review.snapshot.id]);
 
   const waiting = useMemo(() => queuedEntries(discussions.data ?? []), [discussions.data]);
   if (!linked?.capabilities) return null;
@@ -160,7 +171,17 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
     if (!submit.isPending) onClose();
   };
 
-  const refreshNow = () => refresh.mutate({ reviewId: review.id }, { onSuccess: () => void sync?.syncNow() });
+  const refreshNow = () =>
+    refresh.mutate(
+      { reviewId: review.id },
+      {
+        onSuccess: () => {
+          resetSubmit();
+          setSent(null);
+          void sync?.syncNow();
+        },
+      },
+    );
 
   const toggleAsFile = (entry: PendingEntry) =>
     setAsFile((chosen) =>

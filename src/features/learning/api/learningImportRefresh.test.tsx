@@ -9,9 +9,11 @@ import {
   LEARNING_QUIZ_FORM_ROOT,
   STUDY_DECKS_KEY,
   learningCanvasKey,
+  learningCourseIndexStatusKey,
   learningCoursePlanKey,
   learningCourseTangentsKey,
   learningExerciseSessionsKey,
+  learningLessonAuditKey,
   learningLessonEvidenceKey,
   learningMemoryKey,
   learningPortabilityKey,
@@ -22,6 +24,8 @@ import {
   learningPracticeWorkspaceKey,
   learningQuizOverviewKey,
   learningRecallKey,
+  learningSourceTrustKey,
+  learningVerifierAuditKey,
   tutorChatsKey,
 } from '@/features/learning/api/learningQueryKeys';
 import { resetPortabilityRunStore, usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
@@ -58,6 +62,7 @@ const workspaceKeys = [
   learningPracticeDueKey,
   learningExerciseSessionsKey,
   learningQuizOverviewKey,
+  learningVerifierAuditKey,
 ];
 
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -122,17 +127,31 @@ it.each([['practice-session', LEARNING_PRACTICE_SESSION_ROOT], ['quiz-form', LEA
 it('targets the imported copy, leaving the original course intact', async () => {
   const client = newClient();
   applyLearningPackImport.mockResolvedValue(imported('copy'));
+  const copyTrust = learningSourceTrustKey({ programId: 'copy', sourceIds: ['s1'], claim: null, includeImpact: false });
+  const courseTrust = learningSourceTrustKey({ programId: 'course', sourceIds: ['s1'], claim: null, includeImpact: false });
   client.setQueryData(learningMemoryKey('course'), 'original');
   client.setQueryData(learningMemoryKey('copy'), 'stale copy');
   client.setQueryData(learningLessonEvidenceKey('copy', 'copied-lesson', 1), { sourcesCurrent: true });
+  client.setQueryData(learningLessonAuditKey('copy', 'copied-lesson'), { status: 'stale' });
+  client.setQueryData(learningLessonAuditKey('course', 'lesson-1'), { status: 'original' });
+  client.setQueryData(copyTrust, { level: 'stale' });
+  client.setQueryData(courseTrust, { level: 'original' });
+  client.setQueryData(learningCourseIndexStatusKey('copy'), { state: 'stale' });
+  client.setQueryData(learningCourseIndexStatusKey('course'), { state: 'original' });
   client.setQueryData(LEARNING_PROGRAMS_KEY, []);
 
   await applyImport(client);
 
   expect(client.getQueryData(learningMemoryKey('copy'))).toBeUndefined();
   expect(client.getQueryData(learningMemoryKey('course'))).toBe('original');
+  expect(client.getQueryData(learningLessonAuditKey('copy', 'copied-lesson'))).toBeUndefined();
+  expect(client.getQueryData(learningLessonAuditKey('course', 'lesson-1'))).toEqual({ status: 'original' });
   expect(client.getQueryData(learningPortabilityKey('copy'))).toEqual({ programId: 'copy', exports: [], importPreviews: [] });
   expect(client.getQueryState(learningLessonEvidenceKey('copy', 'copied-lesson', 1))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(copyTrust)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(courseTrust)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(learningCourseIndexStatusKey('copy'))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(learningCourseIndexStatusKey('course'))?.isInvalidated).toBe(false);
   expect(client.getQueryState(LEARNING_PROGRAMS_KEY)?.isInvalidated).toBe(true);
   client.clear();
 });

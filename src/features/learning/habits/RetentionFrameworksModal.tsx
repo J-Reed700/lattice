@@ -113,6 +113,8 @@ export interface RetentionFrameworksModalProps {
   onOpenChange: (open: boolean) => void;
   onSelectFramework?: (action: FrameworkAction) => void;
   initialTab?: 'frameworks' | 'habits';
+  /** Whether an active course is available to open course-scoped tools in. Defaults to true. */
+  hasActiveCourse?: boolean;
 }
 
 export function RetentionFrameworksModal({
@@ -120,6 +122,7 @@ export function RetentionFrameworksModal({
   onOpenChange,
   onSelectFramework,
   initialTab = 'frameworks',
+  hasActiveCourse = true,
 }: RetentionFrameworksModalProps) {
   const [selectedTab, setSelectedTab] = useState<'frameworks' | 'habits'>(initialTab);
   const { checklist, completedCount, resetAll, toggleItem, totalCount } = useHabitChecklist();
@@ -200,14 +203,20 @@ export function RetentionFrameworksModal({
                         {framework.inLattice}
                       </p>
                     </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full mt-2 text-xs font-medium justify-center border-border-subtle hover:border-border-default hover:bg-surface-raised text-text-primary"
-                      onClick={() => handleAction(framework.id)}
-                    >
-                      {framework.actionLabel}
-                    </Button>
+                    <div className="mt-2 space-y-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!hasActiveCourse && framework.id !== 'interleaving'}
+                        className="w-full text-xs font-medium justify-center border-border-subtle hover:border-border-default hover:bg-surface-raised text-text-primary"
+                        onClick={() => handleAction(framework.id)}
+                      >
+                        {framework.actionLabel}
+                      </Button>
+                      {!hasActiveCourse && framework.id !== 'interleaving' && (
+                        <p className="text-center text-[11px] text-text-muted">Start a course to open this tool.</p>
+                      )}
+                    </div>
                   </CardContent>
                 </Card>
               ))}

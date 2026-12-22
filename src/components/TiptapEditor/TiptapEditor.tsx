@@ -60,6 +60,8 @@ export function TiptapEditor({
   onEditorReadyRef.current = onEditorReady;
   const citationNumbersRef = useRef<readonly number[]>(citationNumbers);
   citationNumbersRef.current = citationNumbers;
+  const onWikilinkClickRef = useRef(onWikilinkClick);
+  onWikilinkClickRef.current = onWikilinkClick;
   const onCitationClickRef = useRef(onCitationClick);
   onCitationClickRef.current = onCitationClick;
   const onCitationHoverRef = useRef(onCitationHover);
@@ -88,7 +90,9 @@ export function TiptapEditor({
     extensions: [
       ...createExtensions({
         placeholder,
-        onWikilinkClick,
+        // The plugin keeps the handler it is built with, so it gets one that
+        // reads the latest. Without any, links are not made clickable.
+        onWikilinkClick: onWikilinkClick ? (title) => onWikilinkClickRef.current?.(title) : undefined,
         slashMenu: {
           onStateChange: (state) => slashHandlers.current.onStateChange(state),
           onKeyDown: (key) => slashHandlers.current.onKeyDown(key),

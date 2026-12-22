@@ -15,31 +15,13 @@ use lattice_core::shared::persistence::timestamps::now_db_timestamp;
 use lattice_core::shared::persistence::Page;
 use uuid::Uuid;
 
-/// Chunk ids are uuid-shaped; a longer one is not an id, and is refused
-/// rather than shortened into a different one.
-const MAX_ID_CHARS: usize = 200;
-
 /// Trims and collapses empty to `None`. Never shortens: a title or locator is
 /// kept as given, and a long one is clipped where it is displayed, not cut
-/// where it is stored.
+/// where it is stored. So is a chunk id, which for a web page holds its URL.
 fn optional_field(value: Option<String>) -> Option<String> {
     value
         .map(|raw| raw.trim().to_string())
         .filter(|trimmed| !trimmed.is_empty())
-}
-
-/// An optional id, refused when it is longer than an id can be.
-fn optional_id(value: Option<String>, field: &str) -> Result<Option<String>> {
-    let id = optional_field(value);
-    if id
-        .as_ref()
-        .is_some_and(|id| id.chars().count() > MAX_ID_CHARS)
-    {
-        return Err(AppError::InvalidInput(format!(
-            "{field} is longer than {MAX_ID_CHARS} characters, which no id is"
-        )));
-    }
-    Ok(id)
 }
 
 /// Trims and collapses empty to `None`; never shortens. A note is the user's
@@ -92,7 +74,7 @@ pub(super) fn build_create_record(
     Ok(PassageReferenceRecord {
         id: format!("pref_{}", Uuid::new_v4()),
         document_id,
-        chunk_id: optional_id(request.chunk_id, "chunkId")?,
+        chunk_id: optional_field(request.chunk_id),
         file_path,
         file_name,
         locator: optional_field(request.locator),

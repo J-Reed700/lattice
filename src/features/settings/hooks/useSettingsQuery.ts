@@ -8,6 +8,7 @@ import {
 import { useApi } from '@/contexts/ApiContext';
 import { LEARNING_CLAIM_REVIEW_ROOT, LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { CLOUD_MODELS_QUERY_KEY } from '@/features/model/hooks/useCloudModels';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/features/settings/hooks/useRemoteAuthStatus';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { UpdateSettingsRequest } from '@/lib/bindings';
@@ -51,12 +52,15 @@ export function useUpdateSettingsMutation() {
     onSuccess: (data) => {
       const previous = queryClient.getQueryData<AppSettings>(SETTINGS_QUERY_KEY);
       const checkerChanged = JSON.stringify(previous?.llm.learningModel) !== JSON.stringify(data.llm.learningModel);
+      const externalDirsChanged =
+        JSON.stringify(previous?.llm.externalModelDirectories) !== JSON.stringify(data.llm.externalModelDirectories);
       // The command answers with the whole persisted document, so seed the
       // cache with it for an immediate render, then invalidate so the next
       // read is the repository's own answer rather than this response.
       queryClient.setQueryData(SETTINGS_QUERY_KEY, data);
       void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
       if (checkerChanged) void queryClient.invalidateQueries({ queryKey: LEARNING_CLAIM_REVIEW_ROOT });
+      if (externalDirsChanged) void queryClient.invalidateQueries({ queryKey: DOWNLOADED_MODELS_QUERY_KEY });
     },
   });
 }

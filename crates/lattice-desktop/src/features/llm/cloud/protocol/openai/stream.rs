@@ -12,7 +12,9 @@ pub(super) struct Events {
     completed: Option<Value>,
     reasoning: ReasoningParts,
     begun: bool,
+    has_tool_output: bool,
     token_events: usize,
+    tool_calls: usize,
 }
 
 impl EventDecoder for Events {
@@ -24,7 +26,22 @@ impl EventDecoder for Events {
         on_reasoning: Callback<'_>,
     ) -> Result<()> {
         match kind {
-            "response.output_item.added" => self.begun = true,
+            "response.output_item.added" => {
+                self.begun = true;
+                if field(field(event, "item"), "type").as_str() == Some("function_call") {
+                    self.tool_calls = self.tool_calls.saturating_add(1);
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                self.begun = true;
+                self.has_tool_output = true;
+                if field(event, "delta")
+                    .as_str()
+                    .is_some_and(|delta| !delta.is_empty())
+                {
+                    self.token_events = self.token_events.saturating_add(1);
+                }
+            }
             "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(text) = field(event, "delta")
                     .as_str()
@@ -67,12 +84,12 @@ impl EventDecoder for Events {
         self.completed.is_some()
     }
 
-    fn is_failure(&self, kind: &str) -> bool {
+    fn is_failure(&self, kind: &str, _event: &Value) -> bool {
         matches!(kind, "error" | "response.failed")
     }
 
     fn has_tool_output(&self) -> bool {
-        false
+        self.has_tool_output
     }
 
     fn answer_begun(&self) -> bool {
@@ -84,7 +101,7 @@ impl EventDecoder for Events {
     }
 
     fn tool_call_count(&self) -> usize {
-        0
+        self.tool_calls
     }
 
     fn finish(self: Box<Self>) -> Result<Option<Value>> {

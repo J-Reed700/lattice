@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
 import { conversationUiStore, revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat';
 import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
+import { useReaderStore } from '@/features/reading/stores/readerStore';
 import type * as Wire from '@/lib/bindings';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
 import { renderWithApi } from '@/tests/renderWithApi';
@@ -124,7 +125,7 @@ function renderPage(api: Api = {}, review = reviewFixture()) {
     gitReviewListRefs: vi.fn().mockResolvedValue(ok([])),
     ...api,
   };
-  renderWithApi(
+  const rendered = renderWithApi(
     <TooltipProvider delayDuration={0}>
       <MemoryRouter initialEntries={['/review?review=r1']}>
         <ReviewPage />
@@ -132,7 +133,7 @@ function renderPage(api: Api = {}, review = reviewFixture()) {
     </TooltipProvider>,
     backend,
   );
-  return { ...backend, user: userEvent.setup() };
+  return { ...backend, unmount: rendered.unmount, user: userEvent.setup() };
 }
 
 beforeEach(() => {
@@ -217,8 +218,10 @@ describe('the chat column', () => {
     await waitFor(() => expect(mocks.threadOptions).toHaveBeenLastCalledWith(expect.objectContaining({ autoCreate: false })));
   });
 
-  it('opens for a tangent of one of its threads put in the panel, and for no other thread’s', async () => {
-    mocks.threads.threads = [{ id: 'c1' }];
+  it('opens for a tangent of one of its threads put in the panel, selects an inactive thread, and clears cross-surface requests', async () => {
+    mocks.threads.threads = [{ id: 'c1' }, { id: 'c2' }];
+    mocks.threads.activeId = 'c1';
+    mocks.threads.select.mockReset();
     renderPage();
     await screen.findByTestId('strip');
     press('j', mod);
@@ -226,10 +229,25 @@ describe('the chat column', () => {
 
     act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'another-review-thread', tangentId: 't9' } }));
     expect(view().chatOpen).toBe(false);
-    act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'c1', tangentId: 't1' } }));
+    expect(conversationUiStore.getState().requestedTangent).toBeNull();
+
+    act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'c2', tangentId: 't2' } }));
     expect(view().chatOpen).toBe(true);
+    expect(mocks.threads.select).toHaveBeenCalledWith('c2');
+    // Still parked until the selected thread's ConversationTangents mounts and consumes it.
+    expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'c2', tangentId: 't2' });
+
     act(() => conversationUiStore.setState({ requestedTangent: null }));
     mocks.threads.threads = [];
+  });
+
+  it('mounts ReaderPane so citations opened from Review chat have a live host', async () => {
+    const before = useReaderStore.getState().mountedPanes;
+    const { unmount } = renderPage();
+    await screen.findByTestId('strip');
+    expect(useReaderStore.getState().mountedPanes).toBe(before + 1);
+    unmount();
+    expect(useReaderStore.getState().mountedPanes).toBe(before);
   });
 
   it('starts none for a review that has not loaded', () => {

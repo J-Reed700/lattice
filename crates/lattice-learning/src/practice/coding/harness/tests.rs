@@ -152,6 +152,43 @@ fn program_output_drops_only_the_harness_lines() {
 }
 
 #[test]
+fn unnewlined_output_before_nonce_parses_cases_and_redacts_without_blank_lines() {
+    let harness = PythonHarness::new();
+    let hidden_frame = line(
+        "floats",
+        "error",
+        None,
+        "secret print",
+        Some("ValueError: secret"),
+    );
+    let truncated_hidden = format!("{NONCE}{{\"caseId\":\"floats\",\"error\":\"leaked");
+    let stdout = format!("partial{}next\n{truncated_hidden}", hidden_frame);
+    let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
+    assert_eq!(results[2].status, CaseStatus::Error);
+    assert_eq!(results[2].error.as_deref(), Some("ValueError: secret"));
+
+    let visible = harness.program_output(&stdout, NONCE);
+    assert_eq!(visible, "partialnext\n");
+    assert!(!visible.contains(NONCE));
+    assert!(!visible.contains("secret"));
+    assert!(!visible.contains("leaked"));
+}
+
+#[test]
+fn harness_line_containing_nonce_inside_json_value_still_parses() {
+    let harness = PythonHarness::new();
+    let frame = line("exact", "failed", Some(&format!("'{NONCE}'")), "", None);
+    let stdout = format!("raw{frame}");
+    let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
+    assert_eq!(results[0].status, CaseStatus::Failed);
+    assert_eq!(
+        results[0].actual.as_deref(),
+        Some(format!("'{NONCE}'").as_str())
+    );
+    assert_eq!(harness.program_output(&stdout, NONCE), "raw");
+}
+
+#[test]
 fn lines_of_unknown_cases_are_ignored() {
     let stdout = line("somebody else", "passed", Some("1"), "", None);
     let results = PythonHarness::new().results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
@@ -820,6 +857,181 @@ mod real_python {
         );
         assert_eq!(results[0].printed, "hello");
         assert_eq!(results[1].error.as_deref(), Some("math"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unordered_compare_tells_text_and_dicts_from_collections_and_looks_inside_nested_dicts(
+    ) -> Result<()> {
+        let code = "def add(a, b):\n    return a\n";
+        let cases = vec![
+            ProblemCase {
+                compare: CaseCompare::Unordered,
+                ..case("str_vs_list", ["'ab'", "0"], Some("['a', 'b']"), false)
+            },
+            ProblemCase {
+                compare: CaseCompare::Unordered,
+                ..case(
+                    "dict_vs_list",
+                    ["{'a': 1, 'b': 2}", "0"],
+                    Some("['a', 'b']"),
+                    false,
+                )
+            },
+            ProblemCase {
+                compare: CaseCompare::Unordered,
+                ..case("tuple_vs_list", ["(2, 1)", "0"], Some("[1, 2]"), false)
+            },
+            ProblemCase {
+                compare: CaseCompare::Unordered,
+                ..case(
+                    "dicts_reordered",
+                    ["[{'b': 2, 'a': 1}, {'d': 4, 'c': 3}]", "0"],
+                    Some("[{'c': 3, 'd': 4}, {'a': 1, 'b': 2}]"),
+                    false,
+                )
+            },
+        ];
+        let (_, results) = run(code, &cases).await?;
+        let statuses: Vec<CaseStatus> = results.iter().map(|r| r.status).collect();
+        assert_eq!(
+            statuses,
+            [
+                CaseStatus::Failed,
+                CaseStatus::Failed,
+                CaseStatus::Passed,
+                CaseStatus::Passed,
+            ]
+        );
+        Ok(())
+    }
+
+    /// Problems saved before `canonical` looked inside nested dicts keep the
+    /// digest they were proved with; a right answer must still match it.
+    #[tokio::test]
+    async fn a_digest_saved_by_an_older_harness_still_passes() -> Result<()> {
+        // sha256 of repr(sorted(map(repr, [{'b': 1, 'a': 2}, (3, 1)])))
+        let saved = "57f303d20553929e4329b9096679b326fc419d2e752c9829032f8ed9dbf41ead";
+        let code = "def add(a, b):\n    return [(3, 1), {'b': 1, 'a': 2}]\n";
+        let old = ProblemCase {
+            scale: true,
+            compare: CaseCompare::Unordered,
+            digest: Some(saved.into()),
+            ..case("old", ["1", "2"], None, true)
+        };
+        let (_, results) = run(code, std::slice::from_ref(&old)).await?;
+        assert_eq!(results[0].status, CaseStatus::Passed);
+
+        let wrong = "def add(a, b):\n    return [(3, 1), {'b': 1, 'a': 9}]\n";
+        let (_, results) = run(wrong, &[old]).await?;
+        assert_eq!(results[0].status, CaseStatus::Failed);
+        Ok(())
+    }
+
+    /// That older form took a text or a dict apart, so another one with the same
+    /// letters or keys has its digest too.
+    #[tokio::test]
+    async fn an_older_digest_does_not_pass_other_text_or_another_dict() -> Result<()> {
+        // sha256 of repr(sorted(map(repr, 'ab'))) and of the same for {'a': 1}
+        for (saved, wrong) in [
+            (
+                "66b1ce938239a5f57dee53b79f5ad7d72e41642d568e1490dcde4426030359ef",
+                "'ba'",
+            ),
+            (
+                "01da6274e2d598b8a5945e6682ceef1cb869f4ed4af7e0725f1736f0ea432382",
+                "{'a': 2}",
+            ),
+        ] {
+            let old = ProblemCase {
+                scale: true,
+                compare: CaseCompare::Unordered,
+                digest: Some(saved.into()),
+                ..case("old", ["1", "2"], None, true)
+            };
+            let code = format!("def add(a, b):\n    return {wrong}\n");
+            let (_, results) = run(&code, &[old]).await?;
+            assert_eq!(results[0].status, CaseStatus::Failed, "{wrong}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_flood_on_stderr_does_not_push_the_reports_out() -> Result<()> {
+        let code = "import sys\n\nsys.__stderr__.write('x' * 600000)\n\ndef add(a, b):\n    return a + b\n";
+        let (_, results) = run(code, &[case("one", ["1", "2"], Some("3"), false)]).await?;
+        assert_eq!(results[0].status, CaseStatus::Passed);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn verbose_output_is_capped_so_later_cases_still_run_and_report() -> Result<()> {
+        // Each é takes two bytes printed and six in a report, so counting
+        // characters would still overflow what the runner keeps.
+        let code = "print('é' * 300000)\n\ndef add(a, b):\n    print('é' * 300000)\n    if a == 1:\n        return 'é' * 300000\n    return a + b\n";
+        let cases = vec![
+            case("huge", ["1", "0"], Some("'expected'"), false),
+            case("after", ["2", "3"], Some("5"), false),
+        ];
+        let (_, results) = run(code, &cases).await?;
+        assert_eq!(results[0].status, CaseStatus::Failed);
+        assert!(results[0].printed.ends_with("... [truncated]"));
+        assert!(results[0]
+            .actual
+            .as_deref()
+            .is_some_and(|a| a.ends_with("... [truncated]")));
+        assert_eq!(results[1].status, CaseStatus::Passed);
+        assert_eq!(results[1].actual.as_deref(), Some("5"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unnewlined_writes_and_stderr_flush_work_in_lattice_check_and_checks() -> Result<()> {
+        let nonce = new_nonce();
+        let harness = PythonHarness::new();
+
+        // lattice_check with unnewlined print before case + unnewlined stderr before fail exit
+        let checks = "import sys, lattice_check\nprint('before', end='')\nwith lattice_check.case('passes'):\n    assert True\nwith lattice_check.case('fails'):\n    sys.stderr.write('buffered-stderr')\n    assert False, 'boom'\n";
+        let files = vec![
+            LearningLabFile {
+                path: "checks.py".into(),
+                content: checks.into(),
+            },
+            lattice_check_file(&nonce),
+        ];
+        let (outcome, stdout) = runner()?
+            .run_capturing(&files, &["checks.py".to_owned()], CancellationToken::new())
+            .await?;
+        let cases = vec![
+            case("passes", ["0", "0"], None, false),
+            case("fails", ["0", "0"], None, false),
+        ];
+        let results = harness.results(&cases, &stdout, &nonce, RunEnd::Finished);
+        assert_eq!(results[0].status, CaseStatus::Passed);
+        assert_eq!(results[1].status, CaseStatus::Failed);
+        assert_eq!(harness.program_output(&stdout, &nonce), "before");
+        assert!(
+            matches!(outcome, RunOutcome::Failed { ref output } if output.contains("buffered-stderr")),
+            "expected flushed stderr in outcome: {outcome:?}"
+        );
+
+        // checks.py with direct fd-1 write inside hidden case
+        let hidden_cases = vec![case("secret_case", ["2", "3"], Some("999"), true)];
+        let mut eval_files = harness.evaluator(&sample_spec(), &hidden_cases, &nonce)?;
+        let ro: Vec<String> = eval_files.iter().map(|f| f.path.clone()).collect();
+        eval_files.push(LearningLabFile {
+            path: "solution.py".into(),
+            content: "import os\ndef add(a, b):\n    os.write(1, b'raw')\n    return 5\n".into(),
+        });
+        let (_, eval_stdout) = runner()?
+            .run_capturing(&eval_files, &ro, CancellationToken::new())
+            .await?;
+        let eval_results = harness.results(&hidden_cases, &eval_stdout, &nonce, RunEnd::Finished);
+        assert_eq!(eval_results[0].status, CaseStatus::Failed);
+        let visible = harness.program_output(&eval_stdout, &nonce);
+        assert_eq!(visible, "raw");
+        assert!(!visible.contains(&nonce));
+        assert!(!visible.contains("secret_case"));
         Ok(())
     }
 }

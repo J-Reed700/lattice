@@ -82,6 +82,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeo
   getLearningLessonEvidence: async () => ({ ok: true, data: null }),
   getLearningOutlineEvidence: async () => ({ ok: true, data: null }),
   getLearningMemory: async () => ({ ok: true, data: { dueCount: 0 } }),
+  getLearningPracticeWorkspace: async (programId: string) => ({ ok: true, data: { programId, sessions: [] } }),
   getLearningQuizOverview: async () => ({ ok: true, data: quizOverview({ quizzesPassed: 1 }) }),
   getLearningRecallWorkspace: async () => ({ ok: true, data: { programId: 'program-1', cards: [], duplicates: [], schedulerDisclosure: '' } }),
   getLearningSourceWorkspace: async () => ({ ok: true, data: { programId: 'program-1', sources: [] } }),
@@ -403,7 +404,8 @@ describe('Course page', () => {
     const timerTrigger = screen.getByRole('button', { name: 'Focus timer and study habits' });
     await user.click(timerTrigger);
     expect(await screen.findByRole('button', { name: 'Start focus timer' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Focus guard' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Habits/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Focus guard' })).not.toBeInTheDocument();
     await user.keyboard('{Escape}');
 
     const more = screen.getByRole('button', { name: 'More' });
@@ -862,5 +864,81 @@ describe('The course progress line', () => {
       expect(await screen.findByRole('button', { name: 'Start this course' })).toBeVisible();
       expect(onLessonOpened).not.toHaveBeenCalled();
     });
+  });
+
+  it('opens destination sub-views (attemptMode feynman and recallView brain-dump) on active courses', async () => {
+    api.plan.mockResolvedValue({ ok: true, data: { programId: 'program-1', jobs: [] } });
+    api.review.mockResolvedValue({ ok: true, data: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = render(
+      <QueryClientProvider client={client}>
+        <ProgramWorkspace
+          program={program('Circulation')}
+          destination={{ programId: 'program-1', tab: 'workbench', attemptMode: 'feynman' }}
+          onBack={vi.fn()}
+          onOpenProgram={vi.fn()}
+          acceptance={{ onAccept: vi.fn(), pending: false }}
+          preparation={{ onPrepare: vi.fn(), pending: false }}
+          completion={{ onComplete: vi.fn(), pending: false }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/The Feynman Technique · Teach a Beginner/i)).toBeVisible();
+    first.unmount();
+
+    render(
+      <QueryClientProvider client={client}>
+        <ProgramWorkspace
+          program={program('Circulation')}
+          destination={{ programId: 'program-1', tab: 'recall', recallView: 'brain-dump' }}
+          onBack={vi.fn()}
+          onOpenProgram={vi.fn()}
+          acceptance={{ onAccept: vi.fn(), pending: false }}
+          preparation={{ onPrepare: vi.fn(), pending: false }}
+          completion={{ onComplete: vi.fn(), pending: false }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('button', { name: /Brain Dump/i })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('clamps hidden destination tabs to Lessons on a draft course and resyncs draft title when program.summary.title updates', async () => {
+    api.plan.mockResolvedValue({ ok: true, data: { programId: 'program-1', jobs: [] } });
+    api.review.mockResolvedValue({ ok: true, data: null });
+    const draft = program('Initial draft title');
+    draft.summary.status = 'draft';
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ProgramWorkspace
+          program={draft}
+          destination={{ programId: 'program-1', tab: 'workbench', attemptMode: 'feynman' }}
+          onBack={vi.fn()}
+          onOpenProgram={vi.fn()}
+          acceptance={{ onAccept: vi.fn(), pending: false }}
+          preparation={{ onPrepare: vi.fn(), pending: false }}
+          completion={{ onComplete: vi.fn(), pending: false }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('tab', { name: 'Lessons' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('textbox', { name: 'Program title' })).toHaveValue('Initial draft title');
+
+    const updatedDraft = program('Updated draft title');
+    updatedDraft.summary.status = 'draft';
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <ProgramWorkspace
+          program={updatedDraft}
+          destination={{ programId: 'program-1', tab: 'workbench', attemptMode: 'feynman' }}
+          onBack={vi.fn()}
+          onOpenProgram={vi.fn()}
+          acceptance={{ onAccept: vi.fn(), pending: false }}
+          preparation={{ onPrepare: vi.fn(), pending: false }}
+          completion={{ onComplete: vi.fn(), pending: false }}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Program title' })).toHaveValue('Updated draft title'));
   });
 });

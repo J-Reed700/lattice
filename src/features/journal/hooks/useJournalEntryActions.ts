@@ -48,6 +48,9 @@ export function useJournalEntryActions(options: {
         notify('error', `Failed to attach entry to journal: ${linkResult.error}`);
         return;
       }
+      if (queryClient) {
+        await queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      }
       // A conversation is something you have in Chat. Filing an empty one here
       // and stopping left a row that could be neither read nor written in.
       if (!(await saveNow())) return;
@@ -58,7 +61,7 @@ export function useJournalEntryActions(options: {
         error instanceof Error ? error.message : 'Failed to start a conversation.',
       );
     }
-  }, [api, createConversationViaStore, navigate, notify, requestedJournalSpaceId, saveNow]);
+  }, [api, createConversationViaStore, navigate, notify, queryClient, requestedJournalSpaceId, saveNow]);
 
   const handleRenameEntry = useCallback(
     async (entryId: string, title: string) => {

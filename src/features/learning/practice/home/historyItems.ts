@@ -6,7 +6,7 @@ import type { CardId } from './practiceChoices';
 export type HistoryTarget =
   | { kind: 'coding'; sessionId: string }
   | { kind: 'coding-activity'; activityId: string }
-  | { kind: 'activity'; activityId: string }
+  | { kind: 'activity'; activityId: string; lessonId: string | null }
   | { kind: 'attempt'; sessionId: string; lessonId: string; mode: 'practice' }
   | { kind: 'drill'; attemptId: string };
 
@@ -135,7 +135,7 @@ export function buildHistory(sources: HistorySources): HistoryItem[] {
       result: !simulation ? 'Not started' : simulation.status === 'active' ? 'In progress' : simulation.status === 'submitted' ? 'Finished' : 'Stopped',
       resumable: simulation?.status === 'active',
       stoppedAt: simulation?.status === 'active' ? `${simulation.turns.length} turns in` : null,
-      target: { kind: 'activity', activityId: activity.id },
+      target: { kind: 'activity', activityId: activity.id, lessonId: activity.lessonId ?? null },
     });
   }
 

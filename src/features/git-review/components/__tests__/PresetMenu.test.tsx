@@ -19,22 +19,22 @@ const QUIET = presetFixture({ id: 'p1', name: 'Quiet', root: null, filter: { ...
 const MINE = presetFixture({ id: 'p2', name: 'Only here', root: ROOT, filter: { ...EMPTY_FILTER, hideViewed: true }, position: 1 });
 
 /** The menu with its dialogs, kept where the toolbar keeps them. */
-function Harness({ filter, onApply }: { filter: Filter; onApply: (preset: Wire.PresetDto) => void }) {
+function Harness({ filter, onApply, root = ROOT }: { filter: Filter; onApply: (preset: Wire.PresetDto) => void; root?: string | null }) {
   const [dialog, setDialog] = useState<PresetDialog | null>(null);
   return (
     <>
-      <PresetMenu root={ROOT} filter={filter} onApply={onApply} onOpen={setDialog} />
-      <PresetMenuDialogs root={ROOT} repositoryName="lattice" filter={filter} dialog={dialog} onClose={() => setDialog(null)} />
+      <PresetMenu root={root} filter={filter} onApply={onApply} onOpen={setDialog} />
+      <PresetMenuDialogs root={root} repositoryName="lattice" filter={filter} dialog={dialog} onClose={() => setDialog(null)} />
     </>
   );
 }
 
-function renderMenu(options: { filter?: Filter; presets?: Wire.PresetDto[]; api?: Parameters<typeof renderWithApi>[1] } = {}) {
+function renderMenu(options: { filter?: Filter; presets?: Wire.PresetDto[]; root?: string | null; api?: Parameters<typeof renderWithApi>[1] } = {}) {
   const onApply = vi.fn();
   const gitReviewPresets = vi.fn().mockResolvedValue(ok(options.presets ?? [QUIET, MINE]));
   renderWithApi(
     <TooltipProvider delayDuration={0}>
-      <Harness filter={options.filter ?? EMPTY_FILTER} onApply={onApply} />
+      <Harness filter={options.filter ?? EMPTY_FILTER} onApply={onApply} root={options.root} />
     </TooltipProvider>,
     { gitReviewPresets, ...options.api },
   );
@@ -109,6 +109,14 @@ describe('saving the filter in force', () => {
     await user.click(within(again).getByRole('checkbox', { name: /Only for lattice/ }));
     await user.click(within(again).getByRole('button', { name: 'Save' }));
     expect(gitReviewSavePreset).toHaveBeenLastCalledWith({ id: null, root: ROOT, name: 'Local', filter });
+  });
+
+  it('omits the repository-only checkbox for forge-only reviews where root is null', async () => {
+    const filter = { ...EMPTY_FILTER, hideViewed: true };
+    const { user } = renderMenu({ filter, root: null });
+    await user.click(await within(await openMenu(user)).findByRole('button', { name: 'Save as…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save filter as a preset' });
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
   it('wants a name that is new to the list', async () => {

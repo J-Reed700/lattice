@@ -1,10 +1,18 @@
 //! The HTTP side: one `POST /v1/embeddings` per batch, and what its answers
 //! and failures mean.
 
+use std::time::Duration;
+
 use lattice_core::shared::error::{AppError, WithCauses};
 use serde::Deserialize;
 
 use crate::infrastructure::llama_server::RunningLlamaServer;
+
+/// Bounded per-request timeout for `POST /v1/embeddings`. Generous enough for
+/// CPU-only indexing of a full `BATCH_SIZE` batch (tens of seconds) while
+/// preventing a wedged `llama-server` from holding a `slots` semaphore permit
+/// indefinitely.
+pub(super) const EMBED_REQUEST_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// Vectors for every input, in input order, and the tokens the server
 /// counted across them.
@@ -55,10 +63,20 @@ pub(super) async fn embed(
     server: &RunningLlamaServer,
     inputs: &[String],
 ) -> lattice_core::shared::error::Result<Embedded> {
+    embed_with_timeout(http, server, inputs, EMBED_REQUEST_TIMEOUT).await
+}
+
+pub(super) async fn embed_with_timeout(
+    http: &reqwest::Client,
+    server: &RunningLlamaServer,
+    inputs: &[String],
+    timeout: Duration,
+) -> lattice_core::shared::error::Result<Embedded> {
     let _in_flight = server.request();
     let response = http
         .post(format!("{}/v1/embeddings", server.endpoint()))
         .bearer_auth(server.api_token())
+        .timeout(timeout)
         .json(&serde_json::json!({ "input": inputs }))
         .send()
         .await

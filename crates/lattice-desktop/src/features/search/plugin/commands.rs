@@ -7,8 +7,3 @@ pub use crate::features::search::commands::{
     batch_search, find_similar, hybrid_search, search_documents, search_fast, search_with_recency,
     semantic_search,
 };
-
-// Compatibility aliases for older frontend call sites.
-pub use find_similar as search_by_tags;
-pub use search_fast as keyword_search;
-pub use search_with_recency as get_search_suggestions;

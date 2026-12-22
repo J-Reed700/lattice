@@ -323,3 +323,114 @@ async fn huggingface_token_is_loaded_for_hf_urls_even_when_requires_auth_is_fals
 async fn use_case_with_empty_keychain() -> (DownloadModelUseCase, SqlitePool) {
     use_case().await
 }
+
+#[tokio::test]
+async fn download_planned_forwards_planned_expected_size_to_download_requests() {
+    struct CapturingDownloads(Arc<std::sync::Mutex<Vec<DownloadRequest>>>);
+
+    #[async_trait]
+    impl DownloadManager for CapturingDownloads {
+        async fn start_download(&self, _request: DownloadRequest) -> Result<String, DownloadError> {
+            Ok("id".into())
+        }
+        async fn enqueue_download(
+            &self,
+            _request: DownloadRequest,
+        ) -> Result<String, DownloadError> {
+            Ok("id".into())
+        }
+        async fn start_download_batch(
+            &self,
+            items: Vec<DownloadBatchItem>,
+        ) -> Result<Vec<String>, DownloadError> {
+            let mut guard = self.0.lock().unwrap();
+            let mut ids = Vec::new();
+            for item in items {
+                for req in item.requests {
+                    guard.push(req);
+                    ids.push(format!("dl-{}", guard.len()));
+                }
+            }
+            Ok(ids)
+        }
+        async fn pause_download(&self, _id: &str) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        async fn resume_download(&self, _id: &str) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        async fn cancel_download(&self, _id: &str) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        async fn get_download_status(
+            &self,
+            _id: &str,
+        ) -> Result<Option<DownloadSession>, DownloadError> {
+            Ok(None)
+        }
+        async fn list_downloads(&self) -> Result<Vec<DownloadSession>, DownloadError> {
+            Ok(Vec::new())
+        }
+        async fn list_active_downloads(&self) -> Result<Vec<DownloadSession>, DownloadError> {
+            Ok(Vec::new())
+        }
+        async fn retry_download(&self, _id: &str) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        async fn delete_download(&self, _id: &str) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        async fn clear_completed_downloads(&self) -> Result<usize, DownloadError> {
+            Ok(0)
+        }
+        async fn delete_pending_by_model(&self, _model_id: &str) -> Result<u64, DownloadError> {
+            Ok(0)
+        }
+        async fn process_pending_queue(&self) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        fn subscribe_to_events(&self) -> Arc<RwLock<Option<mpsc::Receiver<DownloadEvent>>>> {
+            let (_tx, rx) = mpsc::channel(1);
+            Arc::new(RwLock::new(Some(rx)))
+        }
+    }
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let use_case = DownloadModelUseCase::new(
+        Arc::new(HardcodedModelCatalog::new()),
+        Arc::new(DownloadedModelRepository::new(db.clone())),
+        Arc::new(CapturingDownloads(Arc::clone(&captured))),
+        Arc::new(FileSystemAdapter::new()),
+        Arc::new(EmptyKeychain),
+        Arc::new(TokioChecksumAdapter),
+        Arc::new(TokioFileSystemAdapter),
+        db,
+    );
+
+    let id = "expected-size-forwarding";
+    let paths = ModelPaths::new(id).unwrap();
+    let files = vec![
+        ModelFileMetadata::new(
+            "model.safetensors".into(),
+            "https://example.com/w".into(),
+            1234,
+        ),
+        ModelFileMetadata::new("tokenizer.json".into(), "https://example.com/t".into(), 0),
+    ];
+    let meta = curated(files);
+    let plan = planned_files(id, &meta).unwrap();
+
+    use_case
+        .download_planned(id, &meta, paths.unified_path(), &paths, &plan)
+        .await
+        .unwrap();
+
+    let requests = captured.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].expected_bytes, Some(1234));
+    assert_eq!(requests[1].expected_bytes, None);
+}

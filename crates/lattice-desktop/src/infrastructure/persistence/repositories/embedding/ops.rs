@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::Embedding as DomainEmbedding;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::bind_limit::rows_per_statement;
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::SqliteConnection;
 
@@ -22,6 +23,10 @@ struct EmbeddingRow {
     model_name: String,
     dimension: i64,
     created_at: String,
+}
+
+fn parse_embedding_timestamp(value: &str) -> Result<DateTime<Utc>> {
+    parse_db_timestamp(value).map_err(AppError::Parsing)
 }
 
 fn validate_persisted_vector(vector: &[f32], dimension: i64) -> Result<()> {
@@ -193,9 +198,7 @@ pub async fn find_by_chunk_id(
                 )?;
             validate_persisted_vector(&vector, rec.dimension)?;
 
-            let computed_at = DateTime::parse_from_rfc3339(&rec.created_at)
-                .map_err(|e| AppError::Parsing(e.to_string()))?
-                .with_timezone(&Utc);
+            let computed_at = parse_embedding_timestamp(&rec.created_at)?;
 
             let dto = EmbeddingDTO {
                 chunk_id: rec.chunk_id,
@@ -239,9 +242,7 @@ pub async fn find_by_document_id(
             )?;
         validate_persisted_vector(&vector, rec.dimension)?;
 
-        let computed_at = DateTime::parse_from_rfc3339(&rec.created_at)
-            .map_err(|e| AppError::Parsing(e.to_string()))?
-            .with_timezone(&Utc);
+        let computed_at = parse_embedding_timestamp(&rec.created_at)?;
 
         let dto = EmbeddingDTO {
             chunk_id: rec.chunk_id,
@@ -321,4 +322,23 @@ pub async fn count(conn: &mut SqliteConnection) -> Result<i64> {
         .fetch_one(conn)
         .await
         .map_err(|e| AppError::Database(format!("Failed to count embeddings: {}", e)))
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::*;
+
+    #[test]
+    fn parse_embedding_timestamp_accepts_rfc3339_and_sqlite_format() {
+        let rfc = parse_embedding_timestamp("2026-03-04T19:53:19Z").unwrap();
+        assert_eq!(rfc.to_rfc3339(), "2026-03-04T19:53:19+00:00");
+
+        let sqlite = parse_embedding_timestamp("2026-03-04 19:53:19").unwrap();
+        assert_eq!(sqlite.to_rfc3339(), "2026-03-04T19:53:19+00:00");
+
+        assert!(matches!(
+            parse_embedding_timestamp("not-a-timestamp"),
+            Err(AppError::Parsing(_))
+        ));
+    }
 }

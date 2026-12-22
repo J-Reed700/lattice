@@ -199,7 +199,6 @@ export function useJournalSelection() {
 
     const params = new URLSearchParams({
       journalSpaceId: targetJournalId,
-      panel: 'entries',
     });
     if (activeConversationId) {
       params.set('entryId', activeConversationId);

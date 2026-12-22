@@ -234,9 +234,16 @@ export function useRetryIndexedFileMutation() {
       await clearFailureQuietly(path, api);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['chat-empty-state-stats'] }),
+        queryClient.invalidateQueries({ queryKey: ['search'] }),
+      ]);
     },
   });
 }
@@ -255,9 +262,16 @@ export function useRemoveIndexedFileMutation() {
       await clearFailureQuietly(path, api);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['chat-empty-state-stats'] }),
+        queryClient.invalidateQueries({ queryKey: ['search'] }),
+      ]);
     },
   });
 }

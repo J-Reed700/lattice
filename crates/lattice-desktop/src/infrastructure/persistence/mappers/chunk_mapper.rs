@@ -47,10 +47,10 @@ pub struct ChunkModel {
     pub end_char: Option<i64>,
     // Extended metadata
     // SQLite types: TEXT, INTEGER (i64)
-    pub language: String,
-    pub token_count: i64, // SQLite INTEGER = i64
-    pub word_count: i64,
-    pub has_code: i64, // SQLite BOOLEAN = INTEGER (0/1)
+    pub language: Option<String>,
+    pub token_count: Option<i64>, // SQLite INTEGER = i64
+    pub word_count: Option<i64>,
+    pub has_code: Option<i64>, // SQLite BOOLEAN = INTEGER (0/1)
     pub section: Option<String>,
     #[sqlx(default)]
     pub page_number: Option<i64>,
@@ -92,10 +92,10 @@ impl ChunkMapper {
                 .map(|v| to_sqlite_integer(v, "end_char"))
                 .transpose()?,
             // Rich metadata fields (convert to SQLite types)
-            language: entity.language().to_string(),
-            token_count: entity.token_count() as i64, // Convert i32 -> i64 for SQLite
-            word_count: to_sqlite_integer(entity.word_count(), "word_count")?,
-            has_code: if entity.has_code() { 1 } else { 0 },
+            language: Some(entity.language().to_string()),
+            token_count: Some(entity.token_count() as i64), // Convert i32 -> i64 for SQLite
+            word_count: Some(to_sqlite_integer(entity.word_count(), "word_count")?),
+            has_code: Some(if entity.has_code() { 1 } else { 0 }),
             section: entity.section().map(|s| s.to_string()),
             page_number: entity.page_number().map(i64::from),
             from_ocr: entity.from_ocr(),
@@ -126,10 +126,11 @@ impl ChunkMapper {
                 model.chunk_index
             ))
         })?;
-        let token_count = i32::try_from(model.token_count).map_err(|_| {
+        let raw_token_count = model.token_count.unwrap_or(0);
+        let token_count = i32::try_from(raw_token_count).map_err(|_| {
             AppError::InvalidData(format!(
                 "Chunk token count is out of range: {}",
-                model.token_count
+                raw_token_count
             ))
         })?;
         if token_count < 0 {
@@ -137,13 +138,14 @@ impl ChunkMapper {
                 "Chunk token count cannot be negative: {token_count}"
             )));
         }
-        let word_count = usize::try_from(model.word_count).map_err(|_| {
+        let raw_word_count = model.word_count.unwrap_or(0);
+        let word_count = usize::try_from(raw_word_count).map_err(|_| {
             AppError::InvalidData(format!(
                 "Chunk word count is out of range: {}",
-                model.word_count
+                raw_word_count
             ))
         })?;
-        let has_code = match model.has_code {
+        let has_code = match model.has_code.unwrap_or(0) {
             0 => false,
             1 => true,
             value => {
@@ -170,7 +172,8 @@ impl ChunkMapper {
 
         let language = model
             .language
-            .parse::<Language>()
+            .as_deref()
+            .and_then(|value| value.parse::<Language>().ok())
             .unwrap_or(Language::Unknown);
 
         // Create domain entity (convert SQLite types back to domain types)
@@ -221,21 +224,21 @@ mod tests {
     #[test]
     fn rejects_out_of_range_database_numbers_instead_of_wrapping() {
         let mut model = valid_model();
-        model.token_count = i64::from(i32::MAX) + 1;
+        model.token_count = Some(i64::from(i32::MAX) + 1);
         assert!(matches!(
             ChunkMapper::to_entity(&model),
             Err(AppError::InvalidData(_))
         ));
 
         let mut model = valid_model();
-        model.token_count = -1;
+        model.token_count = Some(-1);
         assert!(matches!(
             ChunkMapper::to_entity(&model),
             Err(AppError::InvalidData(_))
         ));
 
         let mut model = valid_model();
-        model.word_count = -1;
+        model.word_count = Some(-1);
         assert!(matches!(
             ChunkMapper::to_entity(&model),
             Err(AppError::InvalidData(_))
@@ -256,11 +259,25 @@ mod tests {
         ));
 
         let mut model = valid_model();
-        model.has_code = 2;
+        model.has_code = Some(2);
         assert!(matches!(
             ChunkMapper::to_entity(&model),
             Err(AppError::InvalidData(_))
         ));
+    }
+
+    #[test]
+    fn nullable_metadata_columns_default_cleanly() {
+        let mut model = valid_model();
+        model.language = None;
+        model.token_count = None;
+        model.word_count = None;
+        model.has_code = None;
+        let entity = ChunkMapper::to_entity(&model).unwrap();
+        assert_eq!(*entity.language(), Language::Unknown);
+        assert_eq!(entity.token_count(), 0);
+        assert_eq!(entity.word_count(), 0);
+        assert!(!entity.has_code());
     }
 
     #[test]

@@ -4,10 +4,18 @@ import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
 import { SplitHandle } from '@/components/ui/SplitHandle';
-import { conversationUiStore } from '@/features/chat';
+import { useRequestedTangentHost } from '@/features/chat';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
 import { registerEditorFlush } from '@/features/file-edit';
+import { READER_FOCUSED_CHAT_WIDTH, ReaderPane } from '@/features/reading/components/ReaderPane';
+import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
+import {
+  READER_MAX_WIDTH,
+  READER_MIN_CHAT_WIDTH,
+  READER_MIN_WIDTH,
+  useReaderStore,
+} from '@/features/reading/stores/readerStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
@@ -174,13 +182,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const { actions: chatActions, focusRequest } = useReviewChat({ review: review.data, filter: filter ?? EMPTY_FILTER, threads });
   // A tangent asked under the lines hangs from this chat's thread, and "Open in panel" needs the chat on screen to open it in.
   useCodeTangentSurface(root === null ? null : { root, reviewId, threadId: threads.ensureActive });
-  // "Open in panel" on a tangent opens this chat only for a tangent of one of this review's threads: another review's,
-  // or a folder's in Explorer, is none of this page's to open.
-  const requestedTangent = conversationUiStore((state) => state.requestedTangent);
-  const requestedHere = requestedTangent !== null && threads.threads.some((thread) => thread.id === requestedTangent.parentId);
-  useEffect(() => {
-    if (requestedHere) setChatOpen(true);
-  }, [requestedHere, setChatOpen]);
+  const openChatForTangent = useCallback(() => setChatOpen(true), [setChatOpen]);
+  useRequestedTangentHost({ threads, onOpenChat: openChatForTangent });
   const changeRequestUrl = useLinkedReview()?.changeRequest?.webUrl ?? null;
   /** A chat reference to a version the strip has no column for, shown read-only beside it. */
   const [reference, setReference] = useState<ReferenceRequest | null>(null);
@@ -282,6 +285,14 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     if (crowded) setChatOpen(false);
     if (!fileRailOpen) toggleFileRail();
   }, [crowded, fileListInView, fileRailOpen, setChatOpen, toggleFileRail]);
+  const [readerFocused, setReaderFocused] = useState(false);
+  const readerSession = useReaderStore((state) => state.session);
+  const readerWidth = useReaderStore((state) => state.width);
+  const showCitations = useCitationDisplayStore((state) => state.visible);
+  const readerOpen = Boolean(
+    readerSession?.citations[readerSession.index] &&
+      (!readerSession.citing || showCitations),
+  );
 
   // Opening a review opens its repository's folder index, so the chat can search the code by meaning.
   const index = useExplorerIndexCommands();
@@ -347,6 +358,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
 
   const stale = review.data?.staleness.stale === true;
   const linked = (review.data?.changeRequest ?? null) !== null;
+  const clearActiveFilter = useCallback(() => setEdited(EMPTY_FILTER), []);
   // Arriving from Explorer's switch: the file it was showing, at the line it was at.
   useOpenAtFile({
     // A round with no files is ready too: the file asked for is then said to have no changes, not waited for forever.
@@ -356,6 +368,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     refreshing,
     refresh: refreshNow,
     files: shown,
+    hiddenCount: list ? Math.max(0, list.total - shown.length) : 0,
+    onClearFilter: clearActiveFilter,
     strip: stripRef,
   });
   const toggleOverview = useCallback(() => {
@@ -511,9 +525,30 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     );
   }
 
-  // The chat yields to the columns in a narrow window, and is dragged no wider than the row leaves them.
+  // The chat yields to the columns in a narrow window, and to the docked reader when a citation is open. Neither takes
+  // what the columns need, which is more with the file list beside them.
   const columnsMin = fileListShown ? FILE_RAIL_PX + STRIP_READABLE_PX : STRIP_MIN_PX;
-  const chatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - columnsMin)) : MAX_CHAT_PX;
+  const readerAvailableWidth = !chatOpen || wideChat ? rowWidth : Math.max(0, rowWidth - columnsMin);
+  const readerCanDock = readerOpen && readerAvailableWidth >= READER_MIN_CHAT_WIDTH + READER_MIN_WIDTH;
+  const dockedReaderWidth = readerCanDock
+    ? Math.min(
+        readerWidth,
+        Math.max(
+          READER_MIN_WIDTH,
+          Math.min(READER_MAX_WIDTH, rowWidth * 0.6, readerAvailableWidth - READER_MIN_CHAT_WIDTH),
+        ),
+      )
+    : 0;
+  const activeReaderWidth = readerCanDock && readerFocused
+    ? Math.max(dockedReaderWidth, readerAvailableWidth - READER_FOCUSED_CHAT_WIDTH)
+    : dockedReaderWidth;
+  const dockedChatFloor = readerCanDock && readerFocused
+    ? Math.min(MIN_CHAT_PX, READER_FOCUSED_CHAT_WIDTH)
+    : MIN_CHAT_PX;
+  const baseChatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - columnsMin)) : MAX_CHAT_PX;
+  const chatMax = readerCanDock
+    ? Math.max(dockedChatFloor, Math.min(baseChatMax, readerAvailableWidth - activeReaderWidth))
+    : baseChatMax;
   const chatPx = Math.min(chatWidth, chatMax);
   const chatColumn = chatOpen && (
     <>
@@ -521,7 +556,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         <SplitHandle
           label="Resize chat"
           width={chatPx}
-          min={MIN_CHAT_PX}
+          min={dockedChatFloor}
           max={chatMax}
           side={-1}
           onResize={setChatWidth}
@@ -552,7 +587,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         <SplitHandle
           label="Resize chat"
           width={chatPx}
-          min={MIN_CHAT_PX}
+          min={dockedChatFloor}
           max={chatMax}
           side={1}
           onResize={setChatWidth}
@@ -622,6 +657,12 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
             )}
           </div>
           {chatSide === 'right' && chatColumn}
+          <ReaderPane
+            rowWidth={rowWidth}
+            availableWidth={readerAvailableWidth}
+            resetKey={`${reviewId}:${threads.activeId ?? ''}`}
+            onFocusChange={setReaderFocused}
+          />
         </div>
         <ReviewFooter
           review={review.data}

@@ -196,14 +196,22 @@ describe("a read-only column's text", () => {
     expect(gitReviewFileAt).toHaveBeenCalledTimes(1);
   });
 
-  it('is a file as the folder holds it', async () => {
-    const explorerReadFile = vi.fn().mockResolvedValue(
-      ok({ root: '/code/lattice', path: 'a.rs', text: 'on disk\n', lineCount: 1, sizeBytes: 8, language: 'rust', binary: false, tooLarge: false }),
-    );
+  it('is a file as the folder holds it, cached under folderFileKey so saveFile invalidates it', async () => {
+    const explorerReadFile = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ok({ root: '/code/lattice', path: 'a.rs', text: 'on disk\n', lineCount: 1, sizeBytes: 8, language: 'rust', binary: false, tooLarge: false }),
+      )
+      .mockResolvedValueOnce(
+        ok({ root: '/code/lattice', path: 'a.rs', text: 'updated\n', lineCount: 1, sizeBytes: 8, language: 'rust', binary: false, tooLarge: false }),
+      );
     api = createTestApi({ explorerReadFile });
     const { result } = renderHook(() => useReferenceText({ kind: 'disk', path: 'a.rs' }, scope), { wrapper });
     await waitFor(() => expect(result.current).toEqual({ status: 'ready', text: 'on disk\n', message: null }));
     expect(explorerReadFile).toHaveBeenCalledWith('/code/lattice', 'a.rs');
+
+    await client.invalidateQueries({ queryKey: ['explorer', 'file', '/code/lattice', 'a.rs'] });
+    await waitFor(() => expect(result.current).toEqual({ status: 'ready', text: 'updated\n', message: null }));
   });
 
   it('has no disk to read for a review with no folder, and does not try', () => {

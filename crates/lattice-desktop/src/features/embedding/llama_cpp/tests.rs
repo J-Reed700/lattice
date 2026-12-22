@@ -737,3 +737,40 @@ async fn a_count_from_a_dead_server_that_cannot_be_restarted_is_a_network_error(
 
     assert!(matches!(&counted, Err(AppError::Network(_))), "{counted:?}");
 }
+
+#[tokio::test]
+async fn embedding_request_has_generous_bounded_timeout_and_aborts_wedged_server() {
+    use std::time::Duration;
+
+    assert!(
+        client::EMBED_REQUEST_TIMEOUT >= Duration::from_secs(180)
+            && client::EMBED_REQUEST_TIMEOUT <= Duration::from_secs(300),
+        "EMBED_REQUEST_TIMEOUT={:?} should stay generous for CPU-only batches while still bounded",
+        client::EMBED_REQUEST_TIMEOUT
+    );
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(5))
+                .set_body_json(serde_json::json!({"data": []})),
+        )
+        .mount(&server)
+        .await;
+
+    let http = lattice_core::shared::http::loopback_client_builder()
+        .build()
+        .unwrap();
+    let running_server = running(&server.uri(), true);
+    let err = client::embed_with_timeout(
+        &http,
+        &running_server,
+        &["hello".to_string()],
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, AppError::EmbeddingFailed { .. }), "{err:?}");
+}

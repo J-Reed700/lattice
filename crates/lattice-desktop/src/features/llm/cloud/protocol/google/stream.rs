@@ -12,6 +12,7 @@ use crate::features::llm::cloud::{field, set_field};
 #[derive(Default)]
 pub(super) struct Events {
     tool_calls: BTreeMap<u64, ToolCallDraft>,
+    last_tool_index: Option<u64>,
     text: String,
     reasoning_text: String,
     finish_reason: Option<String>,
@@ -54,7 +55,10 @@ impl EventDecoder for Events {
         };
         let mut emitted_token = false;
         for choice in choices {
-            if let Some(reason) = field(choice, "finish_reason").as_str() {
+            if let Some(reason) = field(choice, "finish_reason")
+                .as_str()
+                .filter(|reason| !reason.is_empty())
+            {
                 self.finish_reason = Some(reason.to_string());
             }
             let delta = field(choice, "delta");
@@ -81,13 +85,53 @@ impl EventDecoder for Events {
             }
             if let Some(tool_calls) = field(delta, "tool_calls").as_array() {
                 self.begun |= !tool_calls.is_empty();
-                for call in tool_calls {
-                    let index = field(call, "index").as_u64().unwrap_or(0);
-                    let draft = self.tool_calls.entry(index).or_default();
-                    if let Some(id) = field(call, "id").as_str() {
-                        draft.id.push_str(id);
-                    }
+                for (pos, call) in tool_calls.iter().enumerate() {
+                    let incoming_id = field(call, "id").as_str().filter(|id| !id.is_empty());
                     let function = field(call, "function");
+                    let incoming_name = field(function, "name")
+                        .as_str()
+                        .filter(|name| !name.is_empty());
+                    let index = if let Some(explicit) = field(call, "index").as_u64() {
+                        explicit
+                    } else if let Some((&existing_idx, _)) = incoming_id
+                        .and_then(|id| self.tool_calls.iter().find(|(_, draft)| draft.id == id))
+                    {
+                        existing_idx
+                    } else if let Some(active_idx) = self.last_tool_index {
+                        let start_new = match self.tool_calls.get(&active_idx) {
+                            Some(active) => {
+                                let new_id = incoming_id.is_some()
+                                    && (!active.id.is_empty()
+                                        || !active.name.is_empty()
+                                        || !active.arguments.is_empty());
+                                let new_unindexed_in_chunk = pos > 0;
+                                let new_separate_call = incoming_id.is_none()
+                                    && incoming_name.is_some()
+                                    && !active.name.is_empty()
+                                    && !active.arguments.is_empty();
+                                new_id || new_unindexed_in_chunk || new_separate_call
+                            }
+                            None => true,
+                        };
+                        if start_new {
+                            self.tool_calls
+                                .keys()
+                                .next_back()
+                                .map_or(0, |k| k.saturating_add(1))
+                        } else {
+                            active_idx
+                        }
+                    } else {
+                        self.tool_calls
+                            .keys()
+                            .next_back()
+                            .map_or(0, |k| k.saturating_add(1))
+                    };
+                    self.last_tool_index = Some(index);
+                    let draft = self.tool_calls.entry(index).or_default();
+                    if let Some(id) = incoming_id {
+                        draft.id = id.to_owned();
+                    }
                     if let Some(name) = field(function, "name").as_str() {
                         if !name.is_empty() {
                             emitted_token = true;
@@ -117,13 +161,11 @@ impl EventDecoder for Events {
         false
     }
 
-    /// Chunks carry no `type`, so failure is signaled by a top-level `error` object.
-    fn is_failure(&self, _kind: &str) -> bool {
-        false
-    }
-
-    fn is_failure_event(&self, _kind: &str, event: &Value) -> bool {
-        event.get("error").is_some_and(|value| !value.is_null())
+    /// Gemini's OpenAI-compatible stream sends in-stream `{"error": ...}`
+    /// (sometimes wrapped in a single-element array, unwrapped by the caller)
+    /// without a `type` field.
+    fn is_failure(&self, kind: &str, event: &Value) -> bool {
+        kind == "error" || event.get("error").is_some_and(|error| !error.is_null())
     }
 
     fn has_tool_output(&self) -> bool {
@@ -143,9 +185,9 @@ impl EventDecoder for Events {
     }
 
     fn finish(mut self: Box<Self>) -> Result<Option<Value>> {
-        if self.finish_reason.is_none() && self.text.is_empty() && self.tool_calls.is_empty() {
+        let Some(finish_reason) = self.finish_reason.take() else {
             return Ok(None);
-        }
+        };
         let mut tool_calls_json = Vec::new();
         for (_idx, draft) in std::mem::take(&mut self.tool_calls) {
             let mut call = json!({
@@ -179,13 +221,6 @@ impl EventDecoder for Events {
         if !tool_calls_json.is_empty() {
             set_field(&mut message, "tool_calls", json!(tool_calls_json))?;
         }
-        let finish_reason = self.finish_reason.take().unwrap_or_else(|| {
-            if !tool_calls_json.is_empty() {
-                "tool_calls".to_string()
-            } else {
-                "stop".to_string()
-            }
-        });
         let mut completed = json!({
             "choices": [
                 {
@@ -219,8 +254,8 @@ mod tests {
                 "status": "RESOURCE_EXHAUSTED"
             }
         });
-        assert!(decoder.is_failure_event("", &error_frame));
-        assert!(!decoder.is_failure_event("", &json!({"choices": []})));
-        assert!(!decoder.is_failure_event("", &json!({"error": null})));
+        assert!(decoder.is_failure("", &error_frame));
+        assert!(!decoder.is_failure("", &json!({"choices": []})));
+        assert!(!decoder.is_failure("", &json!({"error": null})));
     }
 }

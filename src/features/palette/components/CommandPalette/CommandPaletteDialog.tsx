@@ -57,11 +57,9 @@ const isSearchable = (query: string) => query.length >= 2 && query.trim().length
 
 export interface CommandPaletteDialogProps {
   isOpen: boolean
-  searchMode: boolean
   recentSearches: RecentItem[]
   recentDocuments: RecentItem[]
   close: () => void
-  enterSearchMode: () => void
   addRecentSearch: (search: string) => void
   addRecentDocument: (id: string, label: string) => void
   clearRecentSearches: () => void
@@ -70,11 +68,9 @@ export interface CommandPaletteDialogProps {
 
 export function CommandPaletteDialog({
   isOpen,
-  searchMode,
   recentSearches,
   recentDocuments,
   close,
-  enterSearchMode,
   addRecentSearch,
   addRecentDocument,
   clearRecentSearches,
@@ -137,7 +133,7 @@ export function CommandPaletteDialog({
         } catch {
           // Preference only.
         }
-        navigate('/ingest')
+        navigate(`/ingest?tab=${tab}`)
       }),
     [navigate, run],
   )
@@ -204,11 +200,10 @@ export function CommandPaletteDialog({
     (search: string) => {
       run(() => {
         addRecentSearch(search)
-        enterSearchMode()
         navigate(`/search?q=${encodeURIComponent(search)}`)
       })
     },
-    [addRecentSearch, enterSearchMode, navigate, run],
+    [addRecentSearch, navigate, run],
   )
 
   const handleRecentDocument = useCallback(
@@ -259,7 +254,7 @@ export function CommandPaletteDialog({
 
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC')
   const cmd = isMac ? '⌘' : 'Ctrl+'
-  const showCommands = !searchMode && searchQuery.length < 2
+  const showCommands = searchQuery.length < 2
 
   const renderRegisteredGroup = (group: (typeof registeredGroups)[number]) => (
     <Command.Group key={group.heading} heading={group.heading} className="command-group">
@@ -297,7 +292,7 @@ export function CommandPaletteDialog({
           <div className="command-input-wrapper group">
             <Search className="command-input-icon transition-colors group-focus-within:text-accent" strokeWidth={1.75} />
             <Command.Input
-              placeholder={searchMode ? 'Search documents' : 'Search, or type a command'}
+              placeholder="Search, or type a command"
               className="command-input"
               autoFocus
               value={searchQuery}

@@ -14,7 +14,13 @@ const reviewCard = vi.hoisted(() => vi.fn());
 vi.mock('@/features/learning/practice/shared/SaveAsReviewCard', () => ({
   SaveAsReviewCard: (props: Record<string, unknown>) => {
     reviewCard(props);
-    return <div data-testid="review-card" />;
+    return (
+      <div data-testid="review-card">
+        <button type="button" onClick={() => (props.onSaved as (() => void) | undefined)?.()}>
+          Confirm save card
+        </button>
+      </div>
+    );
   },
 }));
 
@@ -260,6 +266,47 @@ describe('FeynmanTechniquePanel UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Explain it again from memory/i }));
     expect(screen.queryByText(/termination condition known as the base case/)).not.toBeInTheDocument();
     expect(explanationInput).not.toHaveAttribute('readonly');
+  });
+
+  it('marks a gap as added to recall cards only after SaveAsReviewCard calls onSaved', () => {
+    const twoBlockLesson: LearningLessonDto = {
+      ...mockLesson,
+      blocks: [
+        ...mockLesson.blocks,
+        {
+          kind: 'worked_example',
+          title: 'Inductive Step',
+          body: 'Each call reduces the problem toward the base case.',
+          sourceIds: [],
+        },
+      ],
+    };
+    const twoBlockModule: LearningModuleDto = { ...mockModule, lessons: [twoBlockLesson] };
+    const twoBlockProgram: LearningProgramDto = { ...mockProgram, modules: [twoBlockModule] };
+
+    render(<FeynmanTechniquePanel program={twoBlockProgram} lesson={twoBlockLesson} module={twoBlockModule} />);
+    fireEvent.change(screen.getByLabelText(/Your plain-language explanation/i), { target: { value: 'It calls itself.' } });
+    fireEvent.click(screen.getByRole('button', { name: /Compare with the lesson/i }));
+
+    // Open the form on gap 0, then switch to gap 1 without saving: gap 0 must stay enabled.
+    const initialButtons = screen.getAllByRole('button', { name: /Make a recall card/i });
+    expect(initialButtons).toHaveLength(2);
+    fireEvent.click(initialButtons[0]!);
+    expect(screen.getByTestId('review-card')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Make a recall card/i }));
+    const afterSwitchButtons = screen.getAllByRole('button', { name: /Make a recall card/i });
+    expect(afterSwitchButtons).toHaveLength(1);
+    expect(afterSwitchButtons[0]).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Added to recall cards/i })).not.toBeInTheDocument();
+
+    // Now save gap 1 via onSaved and switch back to gap 0: gap 1 is disabled as "Added to recall cards".
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm save card' }));
+    // Confirmation stays mounted until the user switches points.
+    expect(screen.getByTestId('review-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Make a recall card/i }));
+    const addedButton = screen.getByRole('button', { name: /Added to recall cards/i });
+    expect(addedButton).toBeDisabled();
   });
 
   it('closes the comparison when another concept is chosen', async () => {

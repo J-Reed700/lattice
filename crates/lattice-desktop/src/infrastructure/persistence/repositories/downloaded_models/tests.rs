@@ -366,6 +366,10 @@ async fn set_and_get_active_utility_model_roundtrip() {
     let active = active.expect("expected active utility model");
     assert_eq!(active.model_id(), "__ollama_server__");
     assert!(active.is_active_for_utility());
+    assert!(matches!(
+        repo.delete_if_not_active(active.id()).await,
+        Err(AppError::InvalidInput(_))
+    ));
 
     repo.clear_active_utility_model()
         .await

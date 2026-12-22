@@ -1,8 +1,9 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::model::Model;
 use lattice_core::domain::entities::model_file::ModelFile;
 use lattice_core::domain::value_objects::model_status::{FileStatus, ModelStatus};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::SqliteConnection;
 use std::str::FromStr;
@@ -14,10 +15,12 @@ struct ModelRow {
     id: String,
     model_id: String,
     model_name: String,
-    base_path: String,
+    description: Option<String>,
+    base_path: Option<String>,
     total_size_bytes: i64,
     status: String,
     model_type: String,
+    architecture: String,
     downloaded_at: Option<String>,
     last_used_at: Option<String>,
     use_count: i64,
@@ -34,10 +37,12 @@ struct ModelFileSimpleRow {
     model_id: String,
     file_name: String,
     file_path: String,
-    relative_path: String,
+    relative_path: Option<String>,
     size_bytes: i64,
+    downloaded_bytes: Option<i64>,
     status: String,
-    checksum: Option<String>,
+    checksum_sha256: Option<String>,
+    download_url: Option<String>,
     downloaded_at: Option<String>,
     created_at: String,
     updated_at: String,
@@ -49,9 +54,9 @@ pub async fn find_by_model_id(
 ) -> Result<Option<Model>> {
     let record = sqlx::query_as::<_, ModelRow>(
         r#"
-        SELECT id, model_id, model_name, base_path, total_size_bytes, status, model_type,
-               downloaded_at, last_used_at, use_count, is_active_for_chat, is_active_for_embedding,
-               metadata, created_at, updated_at
+        SELECT id, model_id, model_name, description, base_path, total_size_bytes, status,
+               model_type, architecture, downloaded_at, last_used_at, use_count,
+               is_active_for_chat, is_active_for_embedding, metadata, created_at, updated_at
         FROM models
         WHERE model_id = ?
         "#,
@@ -76,8 +81,9 @@ pub async fn get_model_files(
 ) -> Result<Vec<ModelFile>> {
     let records = sqlx::query_as::<_, ModelFileSimpleRow>(
         r#"
-        SELECT id, model_id, file_name, file_path, relative_path, size_bytes, status,
-               checksum, downloaded_at, created_at, updated_at
+        SELECT id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
+               status, COALESCE(checksum_sha256, checksum) AS checksum_sha256, download_url,
+               downloaded_at, created_at, updated_at
         FROM model_files
         WHERE model_id = ?
         ORDER BY created_at ASC
@@ -185,41 +191,50 @@ pub async fn upsert_model_file(tx: &mut WriteTx, file: &ModelFile) -> Result<()>
     let file_path = &file.file_path;
     let relative_path = &file.relative_path;
     let size_bytes = file.size_bytes;
+    let downloaded_bytes = file.downloaded_bytes;
     let file_status = file.status.to_string();
-    let checksum = file.checksum_sha256.as_deref();
+    let checksum_sha256 = file.checksum_sha256.as_deref();
+    let download_url = &file.download_url;
     let file_downloaded_at = file.downloaded_at.map(|dt| dt.to_rfc3339());
     let file_created_at = file.created_at.to_rfc3339();
     let file_updated_at = file.updated_at.to_rfc3339();
 
-    sqlx::query!(
+    // `checksum` is the column older versions wrote, read when `checksum_sha256`
+    // is empty: left behind, it would be taken for the new file's.
+    sqlx::query(
         r#"
         INSERT INTO model_files (
-            id, model_id, file_name, file_path, relative_path, size_bytes, status,
-            checksum, downloaded_at, created_at, updated_at
+            id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
+            status, checksum_sha256, download_url, downloaded_at, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
         ON CONFLICT(id) DO UPDATE SET
             file_name = excluded.file_name,
             file_path = excluded.file_path,
             relative_path = excluded.relative_path,
             size_bytes = excluded.size_bytes,
+            downloaded_bytes = excluded.downloaded_bytes,
             status = excluded.status,
-            checksum = excluded.checksum,
+            checksum_sha256 = excluded.checksum_sha256,
+            checksum = NULL,
+            download_url = excluded.download_url,
             downloaded_at = excluded.downloaded_at,
             updated_at = excluded.updated_at
         "#,
-        file_id,
-        file_model_id,
-        file_name,
-        file_path,
-        relative_path,
-        size_bytes,
-        file_status,
-        checksum,
-        file_downloaded_at,
-        file_created_at,
-        file_updated_at
     )
+    .bind(file_id)
+    .bind(file_model_id)
+    .bind(file_name)
+    .bind(file_path)
+    .bind(relative_path)
+    .bind(size_bytes)
+    .bind(downloaded_bytes)
+    .bind(file_status)
+    .bind(checksum_sha256)
+    .bind(download_url)
+    .bind(file_downloaded_at)
+    .bind(file_created_at)
+    .bind(file_updated_at)
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -310,9 +325,9 @@ pub async fn activate_chat_model(tx: &mut WriteTx, model_id: &str) -> Result<()>
 pub async fn list_all(conn: &mut SqliteConnection) -> Result<Vec<Model>> {
     let records = sqlx::query_as::<_, ModelRow>(
         r#"
-        SELECT id, model_id, model_name, base_path, total_size_bytes, status, model_type,
-               downloaded_at, last_used_at, use_count, is_active_for_chat, is_active_for_embedding,
-               metadata, created_at, updated_at
+        SELECT id, model_id, model_name, description, base_path, total_size_bytes, status,
+               model_type, architecture, downloaded_at, last_used_at, use_count,
+               is_active_for_chat, is_active_for_embedding, metadata, created_at, updated_at
         FROM models
         ORDER BY created_at DESC
         "#,
@@ -341,9 +356,9 @@ pub async fn list_all(conn: &mut SqliteConnection) -> Result<Vec<Model>> {
 pub async fn get_active_chat_model(conn: &mut SqliteConnection) -> Result<Option<Model>> {
     let record = sqlx::query_as::<_, ModelRow>(
         r#"
-        SELECT id, model_id, model_name, base_path, total_size_bytes, status, model_type,
-               downloaded_at, last_used_at, use_count, is_active_for_chat, is_active_for_embedding,
-               metadata, created_at, updated_at
+        SELECT id, model_id, model_name, description, base_path, total_size_bytes, status,
+               model_type, architecture, downloaded_at, last_used_at, use_count,
+               is_active_for_chat, is_active_for_embedding, metadata, created_at, updated_at
         FROM models
         WHERE is_active_for_chat = 1
         LIMIT 1
@@ -365,9 +380,9 @@ pub async fn get_active_chat_model(conn: &mut SqliteConnection) -> Result<Option
 pub async fn get_active_embedding_model(conn: &mut SqliteConnection) -> Result<Option<Model>> {
     let record = sqlx::query_as::<_, ModelRow>(
         r#"
-        SELECT id, model_id, model_name, base_path, total_size_bytes, status, model_type,
-               downloaded_at, last_used_at, use_count, is_active_for_chat, is_active_for_embedding,
-               metadata, created_at, updated_at
+        SELECT id, model_id, model_name, description, base_path, total_size_bytes, status,
+               model_type, architecture, downloaded_at, last_used_at, use_count,
+               is_active_for_chat, is_active_for_embedding, metadata, created_at, updated_at
         FROM models
         WHERE is_active_for_embedding = 1
         LIMIT 1
@@ -423,15 +438,16 @@ pub async fn clear_active_embedding_model(tx: &mut WriteTx) -> Result<()> {
 }
 
 pub async fn delete_if_not_active(tx: &mut WriteTx, model_id: &str) -> Result<()> {
-    let result = sqlx::query!(
+    let result = sqlx::query(
         r#"
         DELETE FROM models
         WHERE model_id = ?1
           AND is_active_for_chat = 0
           AND is_active_for_embedding = 0
+          AND is_active_for_utility = 0
         "#,
-        model_id
     )
+    .bind(model_id)
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -528,10 +544,10 @@ impl TryFrom<ModelRow> for Model {
             id: row.id,
             model_id: row.model_id,
             name: row.model_name,
-            description: None,
-            base_path: row.base_path,
+            description: row.description,
+            base_path: row.base_path.unwrap_or_default(),
             total_size_bytes: row.total_size_bytes,
-            architecture: "unknown".to_string(),
+            architecture: row.architecture,
             model_type: row.model_type,
             status: status_enum,
             files: vec![],
@@ -563,11 +579,11 @@ impl TryFrom<ModelFileSimpleRow> for ModelFile {
             model_id: row.model_id,
             file_name: row.file_name,
             file_path: row.file_path,
-            relative_path: row.relative_path,
+            relative_path: row.relative_path.unwrap_or_default(),
             size_bytes: row.size_bytes,
-            downloaded_bytes: 0,
-            checksum_sha256: row.checksum,
-            download_url: String::new(),
+            downloaded_bytes: row.downloaded_bytes.unwrap_or(0),
+            checksum_sha256: row.checksum_sha256,
+            download_url: row.download_url.unwrap_or_default(),
             status: status_enum,
             created_at: created_at_dt,
             updated_at: updated_at_dt,
@@ -578,25 +594,14 @@ impl TryFrom<ModelFileSimpleRow> for ModelFile {
 
 fn parse_required_db_timestamp(value: &str, field_name: &str) -> Result<DateTime<Utc>> {
     parse_db_timestamp(value)
-        .ok_or_else(|| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
+        .map_err(|_| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
 }
 
 fn parse_optional_db_timestamp(value: Option<&str>) -> Result<Option<DateTime<Utc>>> {
     match value {
         Some(v) => parse_db_timestamp(v)
             .map(Some)
-            .ok_or_else(|| AppError::InvalidData("Invalid timestamp format".to_string())),
+            .map_err(|_| AppError::InvalidData("Invalid timestamp format".to_string())),
         None => Ok(None),
     }
-}
-
-fn parse_db_timestamp(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-                .ok()
-                .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
-        })
 }
