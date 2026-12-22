@@ -2,8 +2,6 @@
  * Daily Notes and Workspace Note API Types.
  */
 
-export type DailyNote = import('../../lib/bindings').DailyNoteCompatDto;
-
 export type NoteHighlight = import('../../lib/bindings').NoteHighlightDto;
 
 export type SnapshotMessage = import('../../lib/bindings').SnapshotMessageDto;

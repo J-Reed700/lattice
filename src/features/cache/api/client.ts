@@ -1,36 +1,8 @@
-import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
-import type { ApiResult, CacheMetrics } from '@/types';
+import type { ApiResult } from '@/types';
 
 export const cacheApi = {
-  /**
-   * Clears the search results cache.
-   * Forces fresh results on next search instead of using cached data.
-   *
-   * @returns Void on success
-   */
-  clearSearchCache: async (): Promise<ApiResult<null>> =>
-    apiCall('clear_search_cache'),
-
   /** Clears all in-memory caches (search results, embeddings, etc.). */
   clearCache: async (): Promise<ApiResult<null>> =>
     apiCall('clear_cache'),
-
-  /**
-   * Retrieves cache statistics.
-   * Includes hit rate, size, and entry count for all caches.
-   *
-   * @returns Cache statistics object
-   */
-  getCacheStats: async (): Promise<ApiResult<Wire.SearchCacheStats>> =>
-    apiCall('get_cache_stats'),
-
-  /**
-   * Gets detailed cache performance metrics.
-   * Returns metrics for monitoring and optimization.
-   *
-   * @returns Cache metrics object with detailed statistics
-   */
-  getCacheMetrics: async (): Promise<ApiResult<CacheMetrics>> =>
-    apiCall('get_cache_metrics'),
 };

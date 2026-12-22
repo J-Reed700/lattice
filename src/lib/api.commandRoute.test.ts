@@ -12,7 +12,7 @@ beforeEach(() => {
 
 it('returns a backend "not found" error as the answer', async () => {
   vi.mocked(invoke).mockRejectedValueOnce('Space not found: x');
-  const result = await VaultAPI.searchSemantic('q');
+  const result = await VaultAPI.searchDocuments({ query: 'q' });
   expect(result).toMatchObject({ ok: false, error: 'Space not found: x' });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(diagnostics.getSnapshot()).toHaveLength(1);
@@ -26,7 +26,7 @@ it('invokes each command through the plugin the generator says registers it', as
 
 it('reports a Tauri unknown-command rejection as the failure, with no second route', async () => {
   vi.mocked(invoke).mockRejectedValueOnce('plugin search not found');
-  const result = await VaultAPI.searchSemantic('q');
+  const result = await VaultAPI.searchDocuments({ query: 'q' });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(result).toMatchObject({ ok: false, error: 'plugin search not found', details: { code: 'UNKNOWN' } });
   expect(diagnostics.getSnapshot()).toHaveLength(1);

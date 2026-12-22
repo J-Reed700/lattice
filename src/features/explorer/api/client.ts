@@ -85,11 +85,6 @@ export const explorerApi = {
   explorerIndexClose: (): Promise<ApiResult<null>> =>
     apiCall('explorer_index_close'),
 
-  explorerIndexStatus: (
-    root: string,
-  ): Promise<ApiResult<Wire.FolderIndexStatusDto>> =>
-    apiCall('explorer_index_status', { root }),
-
   /** Wipes the folder's index and builds it again. */
   explorerIndexRebuild: (
     root: string,

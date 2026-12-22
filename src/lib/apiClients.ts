@@ -6,12 +6,8 @@ import { compareApi } from '@/features/compare/api/client';
 import { corpusVaultClient } from '@/features/corpus/api/client';
 import { corpusShapeApi } from '@/features/corpus-shape/api/client';
 import { downloadApi } from '@/features/download/api/client';
-import { embeddingsApi } from '@/features/embeddings/api/client';
 import { explorerApi } from '@/features/explorer/api/client';
-import { extractionApi } from '@/features/extraction/api/client';
-import { favoritesApi } from '@/features/favorites/api/client';
 import { filesApi } from '@/features/files/api/client';
-import { functionsApi } from '@/features/functions/api/client';
 import { gitReviewApi } from '@/features/git-review/api/client';
 import { healthApi } from '@/features/health/api/client';
 import { hubVaultClient } from '@/features/hub/api/client';
@@ -26,7 +22,6 @@ import { searchApi } from '@/features/search/api/client';
 import { settingsApi } from '@/features/settings/api/client';
 import { speechApi } from '@/features/speech/api/client';
 import { studyApi } from '@/features/study/api/client';
-import { tagsApi } from '@/features/tags/api/client';
 import { transcriptionApi } from '@/features/transcription/api/client';
 import { updatesApi } from '@/features/updates/api/client';
 import { vaultApi } from '@/features/vault/api/client';
@@ -42,7 +37,6 @@ export const vaultClients = {
   ...settingsApi,
   ...webApi,
   ...journalApi,
-  ...tagsApi,
   ...qaApi,
   ...referencesApi,
   ...studyApi,
@@ -50,7 +44,6 @@ export const vaultClients = {
   ...gitReviewApi,
   ...learningApi,
   ...compareApi,
-  ...favoritesApi,
   ...cacheApi,
   ...updatesApi,
   ...huggingfaceApi,
@@ -59,10 +52,7 @@ export const vaultClients = {
   ...mentionApi,
   ...corpusVaultClient,
   ...corpusShapeApi,
-  ...embeddingsApi,
-  ...extractionApi,
   ...chatApi,
-  ...functionsApi,
   ...downloadApi,
   ...modelApi,
   ...vaultApi,

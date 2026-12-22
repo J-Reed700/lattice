@@ -11,7 +11,6 @@ const h = vi.hoisted(() => ({
     listCustomCollections: vi.fn(),
     createCustomCollection: vi.fn(),
     renameCustomCollection: vi.fn(),
-    moveCustomCollection: vi.fn(),
     deleteCustomCollection: vi.fn(),
     addDocumentsToCustomCollection: vi.fn(),
     removeDocumentsFromCustomCollection: vi.fn(),
@@ -56,19 +55,17 @@ describe('custom collections', () => {
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: CUSTOM_COLLECTIONS_QUERY_KEY });
   });
 
-  it('adds, removes, moves and deletes', async () => {
+  it('adds, removes and deletes', async () => {
     const { result } = renderHook(() => useCustomCollectionActions(), { wrapper });
     await act(async () => {
       await result.current.addDocuments('k1', ['d1']);
       await result.current.removeDocuments('k1', ['d1']);
-      await result.current.move('k2', 'k1');
       await result.current.deleteCollection('k2');
     });
     expect(h.api.addDocumentsToCustomCollection).toHaveBeenCalledWith('k1', ['d1']);
     expect(h.api.removeDocumentsFromCustomCollection).toHaveBeenCalledWith('k1', ['d1']);
-    expect(h.api.moveCustomCollection).toHaveBeenCalledWith('k2', 'k1');
     expect(h.api.deleteCustomCollection).toHaveBeenCalledWith('k2');
-    expect(client.invalidateQueries).toHaveBeenCalledTimes(4);
+    expect(client.invalidateQueries).toHaveBeenCalledTimes(3);
   });
 
   it('renames, refusing a blank name', async () => {

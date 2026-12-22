@@ -8,8 +8,6 @@ import type { QuoteDto } from '@/lib/bindings';
 import { reply } from '@/tests/replyFixtures';
 import type { SourceWithMetadata } from '@/types/conversation';
 
-vi.mock('@/lib/api', () => ({ default: { readWebPage: vi.fn() } }));
-
 const messageVerification = new Map();
 let conversations: unknown[] = [];
 vi.mock('@/shared/conversations/conversationsStore', () => ({

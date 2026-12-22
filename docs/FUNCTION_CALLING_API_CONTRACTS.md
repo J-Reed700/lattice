@@ -47,8 +47,7 @@ The registry and executor are built once in the DI container
 | `execute_function(call: FunctionCall)` | `FunctionResult` |
 | `get_function_stats` | `RegistryStats` |
 
-All three return `Result<_, ApiError>`. Frontend wrappers are in `src/lib/api.ts`
-(`executeFunction`, `listAvailableFunctions`, `getFunctionStats`).
+All three return `Result<_, ApiError>`. The frontend has no wrappers for them.
 `RegistryStats.call_counts` is currently always empty: nothing outside tests
 calls `FunctionRegistry::record_call`.
 
