@@ -336,6 +336,8 @@ struct KbRetrievalOutcome {
     sources: Vec<SourceDto>,
     low_confidence: bool,
     kb_unavailable_reason: Option<String>,
+    /// Whether a search ran to its end, so that no passages means none matched.
+    searched: bool,
     timings: RetrievalSubTimingMetrics,
     /// How many documents the space scope allowed us to search.
     searched_documents: usize,

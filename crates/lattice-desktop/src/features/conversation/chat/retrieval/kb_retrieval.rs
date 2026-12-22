@@ -340,6 +340,7 @@ async fn cite_and_report(
     let low_confidence = found.response.results.is_empty();
 
     let sources = cite(search, &found.response.results, &mut timings).await;
+    let searched = found.search_error.is_none();
     if let Some(reason) = embedding_unavailable_reason {
         if sources.is_empty() {
             found.search_error.get_or_insert(reason);
@@ -353,6 +354,7 @@ async fn cite_and_report(
         sources,
         low_confidence,
         kb_unavailable_reason: found.search_error,
+        searched,
         timings,
         // The exact set the hard filter allows. Reported to the UI verbatim so
         // "Searched N documents" is a fact, not a corpus-sized guess.
@@ -487,6 +489,7 @@ fn searched_nothing(
         sources: Vec::new(),
         low_confidence: true,
         kb_unavailable_reason: nothing.reason,
+        searched: false,
         timings,
         searched_documents: 0,
         scope_is_linked: nothing.scope_is_linked,

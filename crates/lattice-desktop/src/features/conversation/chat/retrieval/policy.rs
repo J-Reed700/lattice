@@ -65,6 +65,9 @@ pub(super) fn kb_can_run_alongside_external(search_flags: SearchFlags) -> bool {
 pub(super) enum WebSearchReason {
     /// The user's web-search toggle or the query turn mode asked for it.
     Requested,
+    /// The intent step wanted the web, and the vault could not be searched: it
+    /// has no documents this chat can reach, or the search failed.
+    VaultUnsearched,
     /// The intent step wanted the web, and the vault found nothing.
     VaultEmpty,
     /// The intent step wanted the web, and the sufficiency check judged the
@@ -78,6 +81,9 @@ impl WebSearchReason {
     pub(super) fn step_label(self) -> &'static str {
         match self {
             Self::Requested => "Searching the web, as you asked",
+            Self::VaultUnsearched => {
+                "Searching the web, since your documents could not be searched"
+            }
             Self::VaultEmpty => "Searching the web, since your documents had nothing on this",
             Self::VaultInsufficient => "Searching the web, since your documents fell short",
         }
@@ -86,10 +92,11 @@ impl WebSearchReason {
 
 /// Whether a web search the intent step guessed at may run, decided once the
 /// vault has answered, and why; `None` keeps the question on the machine. It
-/// runs only when the vault was searched and found nothing or was judged
-/// insufficient.
+/// runs only once the vault was tried and could not be searched, found nothing
+/// or was judged insufficient.
 pub(super) fn intent_web_fallback(
     kb_attempted: bool,
+    kb_searched: bool,
     kb_has_results: bool,
     kb_sufficient: Option<bool>,
 ) -> Option<WebSearchReason> {
@@ -97,7 +104,11 @@ pub(super) fn intent_web_fallback(
         return None;
     }
     if !kb_has_results {
-        return Some(WebSearchReason::VaultEmpty);
+        return Some(if kb_searched {
+            WebSearchReason::VaultEmpty
+        } else {
+            WebSearchReason::VaultUnsearched
+        });
     }
     (kb_sufficient == Some(false)).then_some(WebSearchReason::VaultInsufficient)
 }

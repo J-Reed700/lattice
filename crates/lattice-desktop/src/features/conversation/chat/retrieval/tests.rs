@@ -672,25 +672,30 @@ fn a_web_search_the_user_asked_for_still_runs_beside_the_vault() {
 #[test]
 fn an_intent_web_search_waits_for_the_vault_and_its_verdict() {
     // Never before the vault has been tried.
-    assert_eq!(intent_web_fallback(false, false, None), None);
-    assert_eq!(intent_web_fallback(false, true, Some(false)), None);
+    assert_eq!(intent_web_fallback(false, false, false, None), None);
+    assert_eq!(intent_web_fallback(false, false, true, Some(false)), None);
+    // Tried, but there was nothing to search or the search failed.
+    assert_eq!(
+        intent_web_fallback(true, false, false, None),
+        Some(WebSearchReason::VaultUnsearched)
+    );
     // Nothing came back.
     assert_eq!(
-        intent_web_fallback(true, false, None),
+        intent_web_fallback(true, true, false, None),
         Some(WebSearchReason::VaultEmpty)
     );
     assert_eq!(
-        intent_web_fallback(true, false, Some(false)),
+        intent_web_fallback(true, true, false, Some(false)),
         Some(WebSearchReason::VaultEmpty)
     );
     // Passages, judged too weak to answer from.
     assert_eq!(
-        intent_web_fallback(true, true, Some(false)),
+        intent_web_fallback(true, true, true, Some(false)),
         Some(WebSearchReason::VaultInsufficient)
     );
     // Passages that answer keep the question on the machine.
-    assert_eq!(intent_web_fallback(true, true, Some(true)), None);
-    assert_eq!(intent_web_fallback(true, true, None), None);
+    assert_eq!(intent_web_fallback(true, true, true, Some(true)), None);
+    assert_eq!(intent_web_fallback(true, true, true, None), None);
 }
 
 /// The turn record says why the question left the machine, in words a
@@ -701,10 +706,12 @@ fn a_web_search_step_says_why_it_ran() {
         WebSearchReason::Requested.step_label(),
         WebSearchReason::VaultEmpty.step_label(),
         WebSearchReason::VaultInsufficient.step_label(),
+        WebSearchReason::VaultUnsearched.step_label(),
     ];
     assert!(labels[0].contains("as you asked"));
     assert!(labels[1].contains("your documents had nothing"));
     assert!(labels[2].contains("your documents fell short"));
+    assert!(labels[3].contains("your documents could not be searched"));
     for label in labels {
         assert!(label.starts_with("Searching the web"), "{label}");
         assert_ne!(
