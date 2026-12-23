@@ -1,4 +1,5 @@
 use super::*;
+use lattice_core::application::services::grounded_generation::retrieval_depth;
 use std::collections::HashSet;
 
 mod lazy_loading;
@@ -753,16 +754,16 @@ fn an_explorer_turn_searches_the_library_only_when_a_toggle_asks() {
 fn retrieval_depth_follows_the_evidence_budget() {
     // 90k evidence tokens, 2,000-character passages at four characters a
     // token: 500 tokens a passage, 180 that fit.
-    assert_eq!(reading_depth(90_000, Some(2_000), 4.0), 180);
-    assert_eq!(reading_depth(20_000, Some(2_000), 4.0), 40);
+    assert_eq!(retrieval_depth(90_000, Some(2_000), 4.0), 180);
+    assert_eq!(retrieval_depth(20_000, Some(2_000), 4.0), 40);
     // A small window is not handed passages it would only throw away.
-    assert_eq!(reading_depth(3_000, Some(2_000), 4.0), 6);
+    assert_eq!(retrieval_depth(3_000, Some(2_000), 4.0), 6);
     // Rounded up, so the budget is filled rather than left short.
-    assert_eq!(reading_depth(3_001, Some(2_000), 4.0), 7);
+    assert_eq!(retrieval_depth(3_001, Some(2_000), 4.0), 7);
     // Always at least one.
-    assert_eq!(reading_depth(0, Some(2_000), 4.0), 1);
+    assert_eq!(retrieval_depth(0, Some(2_000), 4.0), 1);
     // A library that cannot be measured falls back to the chunker's target.
-    assert_eq!(reading_depth(4_800, None, 4.0), 10);
+    assert_eq!(retrieval_depth(4_800, None, 4.0), 10);
 }
 
 #[test]

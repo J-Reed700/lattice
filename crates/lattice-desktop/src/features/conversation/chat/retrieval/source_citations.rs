@@ -111,7 +111,9 @@ pub(in crate::features::conversation::chat) fn drop_unbudgeted_sources(
 }
 
 /// Map each chunk id to the citation number the model was given.
-pub(super) fn citation_ids_by_chunk(sources: &[SourceDto]) -> HashMap<String, u32> {
+pub(in crate::features::conversation::chat) fn citation_ids_by_chunk(
+    sources: &[SourceDto],
+) -> HashMap<String, u32> {
     sources
         .iter()
         .filter_map(|source| source.citation_id.map(|id| (source.chunk_id.clone(), id)))
@@ -123,7 +125,7 @@ pub(super) fn citation_ids_by_chunk(sources: &[SourceDto]) -> HashMap<String, u3
 /// source however often the turn reaches for it: a fetch upgrades the search
 /// snippet's entry in place and keeps its number. Two passages of one vault
 /// document stay two sources.
-pub(super) fn merge_tool_sources(
+pub(in crate::features::conversation::chat) fn merge_tool_sources(
     sources: &mut Vec<SourceDto>,
     incoming: Vec<SourceDto>,
 ) -> HashSet<String> {
@@ -168,7 +170,10 @@ fn is_web_document_id(document_id: &str) -> bool {
     document_id.starts_with("web:")
 }
 
-pub(super) fn deduplicate_sources(sources: Vec<SourceDto>) -> Vec<SourceDto> {
+/// Deduplicate repeated chunks while retaining distinct passages from each document.
+pub(in crate::features::conversation::chat) fn deduplicate_sources(
+    sources: Vec<SourceDto>,
+) -> Vec<SourceDto> {
     // Keep separate passages from the same file and preserve numbers already
     // exposed to the model when tool calls append evidence. A web page is one
     // source however many searches returned it: wiki and web results for the
@@ -187,6 +192,10 @@ pub(super) fn deduplicate_sources(sources: Vec<SourceDto>) -> Vec<SourceDto> {
         .collect()
 }
 
+/// Build source citations from search results with batched metadata lookups.
+///
+/// Fetches document and chunk metadata in batches, then constructs
+/// `SourceDto` entries with full citation metadata for frontend display.
 pub(super) async fn build_source_citations(
     results: &[SearchResultDto],
     container: &dyn ChatStorage,
@@ -313,7 +322,8 @@ pub(super) async fn build_source_citations(
     sources
 }
 
-pub(super) fn build_web_source_citations(
+/// Build source citations from web search results.
+pub(in crate::features::conversation::chat) fn build_web_source_citations(
     results: &[WebSearchResult],
     highlight_terms: &[String],
     excerpt_chars: usize,
@@ -459,7 +469,8 @@ pub(in crate::features::conversation::chat) fn build_document_part_citation(
     build_library_source_citations(std::slice::from_ref(&part), highlight_terms)
 }
 
-pub(super) fn infer_category(path: &str) -> String {
+/// Infer human-readable category from file path/extension.
+pub(in crate::features::conversation::chat) fn infer_category(path: &str) -> String {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|s| s.to_str())

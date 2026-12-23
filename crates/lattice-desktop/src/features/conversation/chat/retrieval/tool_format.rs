@@ -37,7 +37,7 @@ const MIN_RESULT_CHARS: usize = 2 * OMISSION_NOTE_CHARS;
 /// result shows and where it stopped, so the model never reads an id or an offset.
 /// Besides the text, it gives where in it each labelled source's own text is.
 /// Fails when a thing the result shows cannot be named.
-pub(super) fn format_tool_result(
+pub(in crate::features::conversation::chat) fn format_tool_result(
     tool_name: &str,
     result: &FunctionResult,
     settings: &ToolOutputSettingsDto,
