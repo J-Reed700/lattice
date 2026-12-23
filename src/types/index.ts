@@ -32,7 +32,6 @@ export type {
   ToolPreferences,
   CompactionRecord,
   SpaceDocument,
-  WebPage,
 } from './conversation';
 
 export * from './api';
@@ -43,4 +42,4 @@ export type { ModelRecommendation, ModelSearchResult, CacheStats as ModelCatalog
 export type { ChatStarter, ChatStarters } from './api/chatStarters';
 
 // Transcription
-export type { Transcript, TranscriptSegment, TranscriptionStatus } from './transcription';
+export type { TranscriptionStatus } from './transcription';

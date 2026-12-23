@@ -6,13 +6,13 @@ use crate::assessment_generation::{MaterialPassage, StoredItem};
 use crate::assessment_repository::{insert_bank_items_in, BankItem, LearningAssessmentRepository};
 use crate::curriculum_repository::lesson_rank_in;
 use crate::edits::keys;
+use crate::persistence::derived_uuid;
 use lattice_core::shared::edits::{ContentEdits, ContentRef, ReadMark};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::runtime::jobs::{JobStore, NewJob};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 
 /// What a lesson's bank stage reads of the lesson.
@@ -90,18 +90,6 @@ pub(super) async fn publish_lesson_bank(
     let written = insert_bank_items_in(&mut tx, program_id, items, author_model).await?;
     tx.commit().await?;
     Ok(Published::Written(written))
-}
-
-/// A UUID derived from text, so a repeated request finds the same job.
-fn derived_uuid(seed: &str) -> String {
-    let hash = Sha256::digest(seed.as_bytes());
-    let mut bytes = [0u8; 16];
-    for (slot, byte) in bytes.iter_mut().zip(hash.iter()) {
-        *slot = *byte;
-    }
-    uuid::Builder::from_random_bytes(bytes)
-        .into_uuid()
-        .to_string()
 }
 
 pub(super) async fn queue_in(

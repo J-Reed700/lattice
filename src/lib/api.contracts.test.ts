@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BatchJobStatusDto, IndexingActivity, TagDto } from './bindings';
+import type { BatchJobStatusDto, IndexingActivity } from './bindings';
 
 const { VaultAPI } = await vi.importActual<typeof import('./api')>('./api');
 const ipc = vi.mocked(invoke);
@@ -32,18 +32,6 @@ describe('generated IPC contracts and UI adapters', () => {
     expect(ipc).toHaveBeenCalledWith('plugin:batch|cancel_batch', { request: { jobId: 'batch-1' } });
   });
 
-  it('wraps the actual tag array for the document view', async () => {
-    const tags: TagDto[] = [{ id: 'tag-1', name: 'MPEP', color: null, description: null }];
-    ipc.mockResolvedValueOnce(tags);
-    expect(await VaultAPI.getDocumentTags({ documentId: 'doc-1' })).toEqual({ ok: true, data: { documentId: 'doc-1', tags } });
-  });
-
-  it('sends the exact nested Rust request keys when removing a tag', async () => {
-    ipc.mockResolvedValueOnce(null);
-    await VaultAPI.removeTagFromDocument({ documentId: 'doc-1', tagId: 'tag-1' });
-    expect(ipc).toHaveBeenCalledWith('plugin:tags|remove_tag_from_document', { request: { document_id: 'doc-1', tag_id: 'tag-1' } });
-  });
-
   it('retains camelCase file paths from indexing activity responses', async () => {
     const activity: IndexingActivity = { id: 'activity-1', action: 'index', filePath: '/manual.pdf', status: 'completed', timestamp: '2026-09-15', details: null };
     ipc.mockResolvedValueOnce([activity]);
@@ -57,21 +45,13 @@ describe('generated IPC contracts and UI adapters', () => {
     expect(ipc).toHaveBeenCalledTimes(1);
   });
 
-  it('sends the required tagged search mode to semantic search', async () => {
-    ipc.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-    await VaultAPI.searchSemantic('manual', 5);
-    expect(ipc).toHaveBeenNthCalledWith(1, 'plugin:search|semantic_search', {
-      request: { query: 'manual', limit: 5, threshold: null, mode: { type: 'vector' } },
-    });
-  });
-
-  it('reads the response semantic search returns directly and its rejection as an ApiError', async () => {
+  it('reads a search response envelope and its rejection as an ApiError', async () => {
     const hit = { id: 'chunk-1', title: 'manual.pdf', content: 'Torque specs', score: 0.9 };
     ipc.mockResolvedValueOnce({ results: [hit], total: 1, query_time_ms: 4 });
-    expect(await VaultAPI.searchSemantic('manual')).toMatchObject({ ok: true, data: [hit] });
+    expect(await VaultAPI.searchDocuments({ query: 'manual' })).toMatchObject({ ok: true, data: [hit] });
 
     ipc.mockRejectedValueOnce({ code: 'RATE_LIMIT_EXCEEDED', message: 'Rate limit exceeded', details: 'Try again in 5 seconds' });
-    expect(await VaultAPI.searchSemantic('manual')).toMatchObject({
+    expect(await VaultAPI.searchDocuments({ query: 'manual' })).toMatchObject({
       ok: false,
       error: 'Rate limit exceeded',
       details: { code: 'RATE_LIMIT_EXCEEDED', details: 'Try again in 5 seconds' },
@@ -80,7 +60,7 @@ describe('generated IPC contracts and UI adapters', () => {
 
   it.each([{ unexpectedResults: [] }, [{ document: 'stale schema' }]])('rejects malformed search responses instead of claiming no matches: %j', async response => {
     ipc.mockResolvedValueOnce(response);
-    expect(await VaultAPI.searchSemantic('manual')).toEqual({ ok: false, error: 'Semantic search failed: invalid search response' });
+    expect(await VaultAPI.searchDocuments({ query: 'manual' })).toEqual({ ok: false, error: 'Document search failed: invalid search response' });
     expect(ipc).toHaveBeenCalledTimes(1);
   });
 });

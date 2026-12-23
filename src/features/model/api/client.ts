@@ -97,15 +97,6 @@ export const modelApi = {
     apiCall('last_learning_window_shortfall'),
 
   /**
-   * Gets the currently active chat model.
-   * Returns null if no model is set as active.
-   *
-   * @returns Active chat model or null
-   */
-  getActiveChatModel: async (): Promise<ApiResult<DownloadedModel | null>> =>
-    apiCall('get_active_chat_model'),
-
-  /**
    * Sets the active embedding model.
    * Only one model can be active for embeddings at a time.
    *
@@ -134,17 +125,6 @@ export const modelApi = {
     apiCall('clear_active_utility_model'),
 
   /**
-   * Gets the currently active embedding model.
-   * Returns null if no model is set as active.
-   *
-   * @returns Active embedding model or null
-   */
-  getActiveEmbeddingModel: async (): Promise<
-    ApiResult<DownloadedModel | null>
-  > =>
-    apiCall('get_active_embedding_model'),
-
-  /**
    * Absolute path of the local models folder (created on first call).
    */
   getModelDownloadPath: async (): Promise<ApiResult<string>> =>
@@ -169,15 +149,6 @@ export const modelApi = {
     apiCall('delete_model', { modelId, deleteFile }),
 
   /**
-   * Gets system hardware capabilities for model selection.
-   * Detects GPU, RAM, CPU cores, and platform to recommend compatible models.
-   *
-   * @returns System capabilities including GPU availability and resources
-   */
-  getSystemCapabilities: async (): Promise<ApiResult<SystemCapabilities>> =>
-    apiCall('detect_system_capabilities'),
-
-  /**
    * Downloads a model from the catalog.
    * Starts a download job that can be tracked via download management.
    *
@@ -190,21 +161,7 @@ export const modelApi = {
     apiCall('download_model', { modelId }),
 
   /**
-   * Deletes a model file from disk.
-   * Removes the model file but may leave database record.
-   *
-   * @param modelId - Model identifier to delete
-   * @returns Void on success
-   */
-  deleteModel: async (
-    modelId: string,
-    deleteFile = true,
-  ): Promise<ApiResult<null>> =>
-    apiCall('delete_model', { modelId, deleteFile }),
-
-  /**
-   * Detects system capabilities for model compatibility.
-   * Similar to getSystemCapabilities but may include more detailed info.
+   * Detects system capabilities (GPU, RAM, CPU) for model compatibility.
    *
    * @returns Detailed system capabilities
    */

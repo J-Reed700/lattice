@@ -1,5 +1,6 @@
 //! Review findings refer to the proposed answer, never to neighboring source text.
-use super::{present, AnswerEvidence, AnswerStandard};
+use super::{AnswerEvidence, AnswerStandard};
+use crate::field_checks::require_not_blank;
 use crate::{
     dto::LearningSourceVersionDto,
     lessons::structured_call::{self, Asking, CallKind, ReasonFirst},
@@ -195,7 +196,7 @@ pub async fn independent_solution(
         prompt: independent.task().to_owned(),
     })?;
     structured_call::complete_checked_request(llm, &call, independent, None, None, |raw| {
-        present(raw, "Independent interview solution")?;
+        require_not_blank(raw, "Independent interview solution")?;
         Ok(raw.to_owned())
     })
     .await

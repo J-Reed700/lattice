@@ -17,6 +17,7 @@ use tracing::warn;
 
 use super::model::OcrModel;
 use super::server::{RunningServer, ServerLauncher, ServerProcess};
+use crate::infrastructure::security::auth::new_api_token;
 use lattice_core::application::ports::OcrError;
 use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::process::BoundCommand;
@@ -73,7 +74,7 @@ impl LlamaServerLauncher {
             Some(port) => port,
             None => free_port().map_err(|error| format!("no free port: {error}"))?,
         };
-        let api_key = new_api_key();
+        let api_key = new_api_token();
         let log = std::fs::File::create(&self.log_path)
             .map_err(|error| format!("cannot write {}: {error}", self.log_path.display()))?;
         let child = match BoundCommand::new(binary)
@@ -231,20 +232,6 @@ fn free_port() -> std::io::Result<u16> {
         .port())
 }
 
-/// 128 bits from the OS, hex-encoded, new for every process.
-fn new_api_key() -> String {
-    use std::fmt::Write;
-
-    let mut bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
-    bytes
-        .iter()
-        .fold(String::with_capacity(32), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
-}
-
 /// Bounded synchronous reap for a killed `llama-server` child so terminating
 /// it never leaves a `<defunct>` zombie behind.
 fn reap_sync(child: &mut tokio::process::Child) -> bool {
@@ -360,14 +347,6 @@ mod tests {
             OcrError::Unavailable { reason } => assert!(reason.contains("not found"), "{reason}"),
             other => panic!("expected Unavailable, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn api_keys_are_fresh_hex() {
-        let (a, b) = (new_api_key(), new_api_key());
-        assert_eq!(a.len(), 32);
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
     }
 
     #[cfg(unix)]

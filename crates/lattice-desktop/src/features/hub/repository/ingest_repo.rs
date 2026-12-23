@@ -52,14 +52,6 @@ pub struct AdoptDocumentResult {
     pub staged_deleted: bool,
 }
 
-const fn trust_as_str(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Owner => "owner",
-        Trust::Client => "client",
-        Trust::Untrusted => "untrusted",
-    }
-}
-
 /// Commits document metadata, optional vault membership, provenance, and
 /// consumed staged-blob cleanup inside **one** SQLite write transaction.
 ///
@@ -246,7 +238,7 @@ pub async fn adopt_document_tx(
         .bind(&params.document_id)
         .bind(params.origin_instance.as_str())
         .bind(params.client_id.as_str())
-        .bind(trust_as_str(params.trust))
+        .bind(params.trust.as_str())
         .bind(&now)
         .execute(&mut *tx)
         .await

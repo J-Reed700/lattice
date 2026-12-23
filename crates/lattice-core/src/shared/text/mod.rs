@@ -1,4 +1,5 @@
 mod claim_sentence;
+pub mod fts_query;
 mod ligatures;
 mod quotes;
 mod salience;
@@ -113,6 +114,55 @@ pub fn human_bytes(bytes: u64) -> String {
     }
 }
 
+/// Byte count in binary steps to one decimal place ("976.6 KB"), as the
+/// model-facing file tools list sizes. The UI shows [`human_bytes`].
+pub fn human_bytes_binary(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS.get(unit).copied().unwrap_or("GB"))
+    }
+}
+
+/// `text` with its first character in capitals and the rest as it is.
+pub fn capitalize_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// `value` trimmed, or `None` when it is absent or blank. It never shortens:
+/// what is left after trimming is kept as given.
+pub fn trimmed_non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|raw| raw.trim().to_string())
+        .filter(|trimmed| !trimmed.is_empty())
+}
+
+/// The body of a reply that starts with a ``` fence, without the fence, its
+/// language tag or the closing fence. Text that does not start with a fence is
+/// returned unchanged.
+pub fn strip_code_fence(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix("```") else {
+        return text;
+    };
+    // The opening fence's line may carry a language tag.
+    let body = rest
+        .split_once('\n')
+        .map_or("", |(_, body)| body)
+        .trim_end();
+    body.strip_suffix("```").unwrap_or(body).trim()
+}
+
 pub fn safe_truncate(input: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
@@ -136,6 +186,45 @@ pub fn fold_diacritics(text: &str) -> String {
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .nfc()
         .collect()
+}
+
+/// The runs of alphanumeric characters in `text`, in order, each lower-cased
+/// one character at a time (so a Greek capital sigma always becomes `σ`).
+/// Everything else separates words; nothing is deduplicated or dropped.
+///
+/// `char::is_alphanumeric` rather than `is_ascii_alphanumeric`, so a Cyrillic
+/// or Han run survives instead of being treated as punctuation.
+pub fn alphanumeric_terms(text: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            current.extend(ch.to_lowercase());
+        } else if !current.is_empty() {
+            terms.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        terms.push(current);
+    }
+    terms
+}
+
+/// The words of `text`, lowercased, in order: runs of letters and digits, so
+/// punctuation and hyphens only separate them. Nothing is stemmed or dropped.
+/// Each word is lower-cased as a whole, so unlike [`alphanumeric_terms`] a
+/// Greek final sigma stays final.
+pub fn lowercase_words(text: &str) -> Vec<String> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether `words` holds `run` as consecutive words. An empty run is never
+/// held.
+pub fn contains_run(words: &[String], run: &[String]) -> bool {
+    !run.is_empty() && words.windows(run.len()).any(|window| window == run)
 }
 
 /// Normalize whitespace by collapsing all runs of whitespace into single spaces.
@@ -363,6 +452,22 @@ pub fn floor_char_boundary(text: &str, index: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// The longest prefix of `text` that is at most `max_bytes` long and ends on a
+/// char boundary.
+pub fn byte_prefix(text: &str, max_bytes: usize) -> &str {
+    text.get(..floor_char_boundary(text, max_bytes))
+        .unwrap_or_default()
+}
+
+/// Cuts `text` in place to [`byte_prefix`] and says whether anything was cut.
+pub fn truncate_to_bytes(text: &mut String, max_bytes: usize) -> bool {
+    if text.len() <= max_bytes {
+        return false;
+    }
+    text.truncate(floor_char_boundary(text, max_bytes));
+    true
+}
+
 /// `text` in consecutive parts of at most `max_chars` characters that
 /// together are exactly `text`: for material too long for one model call,
 /// which is read in parts rather than cut. A part ends at a line break, or
@@ -456,6 +561,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_byte_clip_backs_off_to_a_char_boundary() {
+        assert_eq!(byte_prefix("hello", 10), "hello");
+        assert_eq!(byte_prefix("hello", 3), "hel");
+        // 'é' is two bytes; cutting inside it backs off to the boundary.
+        assert_eq!(byte_prefix("aé", 2), "a");
+        let mut owned = "aé".to_string();
+        assert!(!truncate_to_bytes(&mut owned, 3));
+        assert!(truncate_to_bytes(&mut owned, 2));
+        assert_eq!(owned, "a");
+    }
+
+    #[test]
     fn folding_takes_latin_marks_off_and_leaves_other_scripts_whole() {
         assert_eq!(fold_diacritics("Café Ñandú"), "Cafe Nandu");
         assert_eq!(fold_diacritics("한국어 日本語"), "한국어 日本語");
@@ -489,6 +606,69 @@ mod tests {
     fn test_redact_log_long() {
         let input = "this is a very long message for redaction";
         assert_eq!(redact_log(input), "this is a very long ...");
+    }
+
+    #[test]
+    fn alphanumeric_terms_split_on_everything_else_and_lowercase_each_character() {
+        assert_eq!(
+            alphanumeric_terms("ERR-4012, ΟΔΟΣ  日本語!"),
+            ["err", "4012", "οδοσ", "日本語"]
+        );
+        assert!(alphanumeric_terms(" -- ").is_empty());
+    }
+
+    #[test]
+    fn lowercase_words_keep_a_final_sigma_and_split_on_punctuation() {
+        assert_eq!(
+            lowercase_words("Sliding-window ΟΔΟΣ!"),
+            ["sliding", "window", "οδος"]
+        );
+        assert!(lowercase_words("...").is_empty());
+    }
+
+    #[test]
+    fn a_run_is_held_only_as_consecutive_words() {
+        let words = lowercase_words("two pointers from both ends");
+        assert!(contains_run(&words, &lowercase_words("pointers from")));
+        assert!(!contains_run(&words, &lowercase_words("two ends")));
+        assert!(!contains_run(&words, &[]));
+    }
+
+    #[test]
+    fn binary_sizes_step_by_1024() {
+        assert_eq!(human_bytes_binary(512), "512 B");
+        assert_eq!(human_bytes_binary(1023), "1023 B");
+        assert_eq!(human_bytes_binary(2048), "2.0 KB");
+        assert_eq!(human_bytes_binary(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(human_bytes_binary(1024), "1.0 KB");
+        assert_eq!(human_bytes_binary(1_000_000), "976.6 KB");
+        assert_eq!(human_bytes_binary(5 << 40), "5120.0 GB");
+    }
+
+    #[test]
+    fn capitalize_first_changes_only_the_first_character() {
+        assert_eq!(capitalize_first("hello"), "Hello");
+        assert_eq!(capitalize_first("HELLO"), "HELLO");
+        assert_eq!(capitalize_first("a_b"), "A_b");
+        assert_eq!(capitalize_first(""), "");
+    }
+
+    #[test]
+    fn blank_text_reads_as_absent() {
+        assert_eq!(
+            trimmed_non_empty(Some("  a b ".into())).as_deref(),
+            Some("a b")
+        );
+        assert_eq!(trimmed_non_empty(Some(" \n\t".into())), None);
+        assert_eq!(trimmed_non_empty(None), None);
+    }
+
+    #[test]
+    fn a_leading_code_fence_and_its_language_tag_come_off() {
+        assert_eq!(strip_code_fence("```json\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(strip_code_fence("```\nbody"), "body");
+        assert_eq!(strip_code_fence("```json"), "");
+        assert_eq!(strip_code_fence("no fence ```"), "no fence ```");
     }
 
     #[test]

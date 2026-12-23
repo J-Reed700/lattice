@@ -1,10 +1,10 @@
-use super::{lock, panic_text, JobRuntime};
+use super::{lock_unpoisoned, panic_text, JobRuntime};
 
 impl JobRuntime {
     /// Whether the runtime holds `id`'s last failure: only while it is
     /// deferred.
     pub(in super::super) fn remembers_failure(&self, id: &str) -> bool {
-        lock(&self.deferred).contains_key(id)
+        lock_unpoisoned(&self.deferred).contains_key(id)
     }
 }
 

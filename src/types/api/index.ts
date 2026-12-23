@@ -11,20 +11,8 @@ export * from './settings';
 // Daily Notes
 export * from './dailyNotes';
 
-// Tags
-export * from './tags';
-
-// Favorites
-export * from './favorites';
-
-// LLM/Q&A
-export * from './llm';
-
 // Cache (re-export specific types to avoid conflict with modelCatalog)
-export type { CacheMetrics, LLMCacheStats } from './cache';
-
-// Health
-export * from './health';
+export type { LLMCacheStats } from './cache';
 
 // Mentions
 export * from './mentions';
@@ -41,20 +29,11 @@ export * from './updates';
 // Metrics
 export * from './metrics';
 
-// Embeddings
-export * from './embeddings';
-
-// Extraction
-export * from './extraction';
-
 // Backup
 export * from './backup';
 
 // Web
 export * from './web';
-
-// Function Calling (Wave 2B)
-export * from './function_calling';
 
 // Batch Jobs (Wave 3)
 export * from './batch';

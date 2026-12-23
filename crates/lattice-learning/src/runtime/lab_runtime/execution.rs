@@ -1,5 +1,6 @@
 //! Materializing run workspaces and running, bounding and cleaning up containers.
 use super::*;
+use lattice_core::shared::text::truncate_to_bytes;
 
 pub(super) fn classify_engine_exit(success: bool, exit_code: Option<i32>) -> LearningLabRunStatus {
     if success {
@@ -56,18 +57,6 @@ pub fn materialize_workspace(root: &Path, spec: &LearningLabExecutionSpec) -> Re
     Ok(())
 }
 
-fn truncate_utf8_to_budget(output: &mut String, budget: usize) -> bool {
-    if output.len() <= budget {
-        return false;
-    }
-    let mut boundary = budget.min(output.len());
-    while !output.is_char_boundary(boundary) {
-        boundary = boundary.saturating_sub(1);
-    }
-    output.truncate(boundary);
-    true
-}
-
 /// Enforce one byte budget across both user-visible output streams, preferring
 /// stdout. Trimming occurs after lossy UTF-8 decoding so replacement characters
 /// count toward the same limit the DTO actually returns.
@@ -76,9 +65,9 @@ pub(super) fn bound_combined_output(
     stderr: &mut String,
     limit: usize,
 ) -> bool {
-    let mut truncated = truncate_utf8_to_budget(stdout, limit);
+    let mut truncated = truncate_to_bytes(stdout, limit);
     let stderr_budget = limit.saturating_sub(stdout.len());
-    truncated |= truncate_utf8_to_budget(stderr, stderr_budget);
+    truncated |= truncate_to_bytes(stderr, stderr_budget);
     truncated
 }
 

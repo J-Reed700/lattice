@@ -33,9 +33,20 @@ pub use reviews::*;
 
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::llm_port::ModelRequirements;
+use lattice_core::domain::git_review::CommentId;
+use lattice_core::shared::AppError;
 use std::sync::Arc;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
+
+/// The comment ids the page sent, or a refusal of the first that is none.
+fn parse_comments(values: &[String]) -> Result<Vec<CommentId>, AppError> {
+    values.iter().map(|value| parse_comment(value)).collect()
+}
+
+fn parse_comment(value: &str) -> Result<CommentId, AppError> {
+    Ok(CommentId::parse(value)?)
+}
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("git-review")

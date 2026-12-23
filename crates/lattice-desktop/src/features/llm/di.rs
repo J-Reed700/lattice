@@ -32,6 +32,7 @@ use lattice_core::domain::ports::file_access::{ChecksumService, FileSystemAccess
 use lattice_core::domain::repositories::downloaded_model_repository::DownloadedModelRepository as DownloadedModelRepositoryPort;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::runtime::until_cancelled;
 
 mod roles;
 
@@ -381,7 +382,7 @@ impl Container {
                 // startup already crossed the process boundary is still
                 // registered with SidecarRegistry, whose closed admission
                 // kills late registrations during shutdown.
-                let Some(outcome) = finish_or_cancel(&cancel, async {
+                let Some(outcome) = until_cancelled(&cancel, async {
                     match role {
                         WarmupRole::Chat => {
                             match container.llm_for(&ModelRequest::default_chat()).await {
@@ -470,60 +471,4 @@ async fn chat_model_choice(
         ChatModelChoice::from_column(conversation_id, choice.as_deref())?,
         title,
     ))
-}
-
-async fn finish_or_cancel<F: std::future::Future>(
-    cancel: &tokio_util::sync::CancellationToken,
-    work: F,
-) -> Option<F::Output> {
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => None,
-        result = work => Some(result),
-    }
-}
-
-#[cfg(test)]
-mod prewarm_tests {
-    use super::finish_or_cancel;
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
-    use tokio_util::sync::CancellationToken;
-
-    struct DropSignal(Arc<AtomicBool>);
-
-    impl Drop for DropSignal {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test]
-    async fn shutdown_cancels_an_in_flight_prewarm_loader() {
-        let cancel = CancellationToken::new();
-        let worker_cancel = cancel.clone();
-        let dropped = Arc::new(AtomicBool::new(false));
-        let worker_dropped = dropped.clone();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-
-        let worker = tokio::spawn(async move {
-            finish_or_cancel(&worker_cancel, async move {
-                let _drop_signal = DropSignal(worker_dropped);
-                let _ = started_tx.send(());
-                std::future::pending::<()>().await;
-            })
-            .await
-        });
-
-        started_rx.await.expect("loader should begin");
-        cancel.cancel();
-
-        assert_eq!(worker.await.expect("prewarm worker should join"), None);
-        assert!(
-            dropped.load(Ordering::SeqCst),
-            "cancel drops the loader future"
-        );
-    }
 }

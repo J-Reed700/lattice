@@ -121,7 +121,7 @@ pub(super) fn insufficient(
         ReasonCode::BelowBar,
         format!(
             "{} statement{about}: {}; needs {}",
-            capitalised(kind_name(kind)),
+            capitalize_first(kind_name(kind)),
             if have_levels.is_empty() {
                 "no support that can be counted".to_owned()
             } else {

@@ -151,13 +151,6 @@ pub(super) fn bounded(value: &str, label: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn present(value: &str, label: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(invalid(format!("{label} must not be blank.")));
-    }
-    Ok(())
-}
-
 /// What a learner may write to ask for an activity: non-empty, bounded by the physical IPC /
 /// in-memory OOM guard (`MAX_CHAT_MESSAGE_CHARS`).
 pub fn validate_request(learner_brief: &str) -> Result<()> {

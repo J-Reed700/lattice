@@ -1,6 +1,5 @@
 //! Hub-scoped SQLite FTS5 `TextSearchPort` and post-fusion passage hydration.
 
-use super::fts::{self, HubFtsIndex};
 use super::scope_sql::{
     default_owner_provenance, load_document_provenance_on, load_document_spaces_on,
     push_document_scope,
@@ -10,6 +9,7 @@ use lattice_core::application::contracts::search::SearchResultRecord;
 use lattice_core::application::ports::TextSearchPort;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::text::fts_query::{strict_tokenize, FtsIndex, HEADER_BM25_WEIGHT};
 use lattice_hub::domain::{
     DocumentRef, HubError, HubResult, InstanceId, Locator, Passage, PassageId, Sensitivity,
 };
@@ -54,7 +54,7 @@ impl TextSearchPort for HubScopedTextSearch {
         _space_id: Option<&str>,
         _allowed_document_ids: Option<&HashSet<String>>,
     ) -> Result<Vec<SearchResultRecord>> {
-        let Some(fts_query) = fts::strict_tokenize(query) else {
+        let Some(fts_query) = strict_tokenize(query) else {
             return Ok(Vec::new());
         };
         if top_k == 0 || self.scope.read_ceiling().is_none() {
@@ -62,24 +62,24 @@ impl TextSearchPort for HubScopedTextSearch {
         }
 
         let mut qb = match fts_query.index {
-            HubFtsIndex::Words => QueryBuilder::<Sqlite>::new(
+            FtsIndex::Words => QueryBuilder::<Sqlite>::new(
                 "SELECT c.id as chunk_id, c.document_id, c.content, \
                  bm25(chunks_fts, 0.0, 1.0, ",
             ),
-            HubFtsIndex::Trigram => QueryBuilder::<Sqlite>::new(
+            FtsIndex::Trigram => QueryBuilder::<Sqlite>::new(
                 "SELECT c.id as chunk_id, c.document_id, c.content, \
                  bm25(chunks_trigram, 0.0, 1.0, ",
             ),
         };
-        qb.push_bind(fts::HEADER_BM25_WEIGHT);
+        qb.push_bind(HEADER_BM25_WEIGHT);
         qb.push(match fts_query.index {
-            HubFtsIndex::Words => {
+            FtsIndex::Words => {
                 ") as score FROM chunks_fts \
                  JOIN text_chunks c ON chunks_fts.chunk_id = c.id \
                  JOIN documents d ON d.id = c.document_id \
                  WHERE chunks_fts MATCH "
             }
-            HubFtsIndex::Trigram => {
+            FtsIndex::Trigram => {
                 ") as score FROM chunks_trigram \
                  JOIN text_chunks c ON chunks_trigram.chunk_id = c.id \
                  JOIN documents d ON d.id = c.document_id \

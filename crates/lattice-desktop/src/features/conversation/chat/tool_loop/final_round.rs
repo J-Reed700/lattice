@@ -11,6 +11,7 @@ use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse, ThinkingMode, ToolChoice,
 };
 use lattice_core::application::services::model_contract::legacy;
+use lattice_core::shared::text::strip_code_fence;
 use serde_json::Value;
 
 /// Why a round is the last one. The model is told which, so the answer does
@@ -220,23 +221,11 @@ pub(super) fn written_call_start(text: &str) -> Option<usize> {
 /// A reply that is nothing but one call, or a list of them, in the JSON shapes
 /// models write when they have no native call format to use.
 fn is_json_call(text: &str) -> bool {
-    match serde_json::from_str::<Value>(without_code_fence(text.trim())) {
+    match serde_json::from_str::<Value>(strip_code_fence(text.trim())) {
         Ok(Value::Array(items)) => !items.is_empty() && items.iter().all(names_a_call),
         Ok(value) => names_a_call(&value),
         Err(_) => false,
     }
-}
-
-fn without_code_fence(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix("```") else {
-        return text;
-    };
-    // The opening fence's line may carry a language tag.
-    let body = rest
-        .split_once('\n')
-        .map_or("", |(_, body)| body)
-        .trim_end();
-    body.strip_suffix("```").unwrap_or(body).trim()
 }
 
 /// `{"name": …, "arguments": …}`, the same under `function`, or an OpenAI

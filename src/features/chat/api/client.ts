@@ -13,19 +13,14 @@ import type {
   DeleteConversationResponse,
   ConversationSpaceDto,
   ConversationJournalDto,
-  ConversationSpaceMemberDto,
   CreateConversationSpaceRequest,
   CreateConversationJournalRequest,
   UpdateConversationSpaceRequest,
   UpdateConversationJournalRequest,
   ArchiveConversationSpaceRequest,
-  ArchiveConversationJournalRequest,
   DeleteConversationJournalRequest,
   MoveConversationToSpaceRequest,
   AddConversationToJournalRequest,
-  RemoveConversationFromJournalRequest,
-  UpsertConversationSpaceMemberRequest,
-  RemoveConversationSpaceMemberRequest,
   SetConversationStateRequest,
   ListConversationsExplorerQuery,
   ListJournalConversationsQuery,
@@ -292,41 +287,6 @@ export const chatApi = {
     apiCall('list_journals'),
 
   /**
-   * Lists members for a specific conversation space.
-   */
-  listConversationSpaceMembers: async (
-    spaceId: string,
-  ): Promise<ApiResult<ConversationSpaceMemberDto[]>> =>
-    apiCall(
-      'list_conversation_space_members',
-      {
-        spaceId,
-      },
-    ),
-
-  /**
-   * Adds/updates a conversation space member and role.
-   */
-  upsertConversationSpaceMember: async (
-    request: UpsertConversationSpaceMemberRequest,
-  ): Promise<ApiResult<ConversationSpaceMemberDto>> =>
-    apiCall(
-      'upsert_conversation_space_member',
-      { request },
-    ),
-
-  /**
-   * Removes a member from a conversation space.
-   */
-  removeConversationSpaceMember: async (
-    request: RemoveConversationSpaceMemberRequest,
-  ): Promise<ApiResult<RenameConversationResponse>> =>
-    apiCall(
-      'remove_conversation_space_member',
-      { request },
-    ),
-
-  /**
    * Updates a conversation space.
    */
   updateConversationSpace: async (
@@ -360,14 +320,6 @@ export const chatApi = {
     apiCall('update_journal', { request }),
 
   /**
-   * Archives/unarchives a journal notebook.
-   */
-  archiveJournal: async (
-    request: ArchiveConversationJournalRequest,
-  ): Promise<ApiResult<RenameConversationResponse>> =>
-    apiCall('archive_journal', { request }),
-
-  /**
    * Permanently deletes a journal notebook.
    */
   deleteJournal: async (
@@ -394,17 +346,6 @@ export const chatApi = {
     apiCall('add_conversation_to_journal', {
       request,
     }),
-
-  /**
-   * Removes a conversation from a journal entry deck.
-   */
-  removeConversationFromJournal: async (
-    request: RemoveConversationFromJournalRequest,
-  ): Promise<ApiResult<RenameConversationResponse>> =>
-    apiCall(
-      'remove_conversation_from_journal',
-      { request },
-    ),
 
   /**
    * Sets the "saved" state for a conversation.

@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use tracing::warn;
 
 use lattice_core::application::contracts::search::{
-    CorpusDocument, ReciprocalRankFusion, WeightedRanking,
+    interleave_unique, CorpusDocument, ReciprocalRankFusion, WeightedRanking,
 };
 use lattice_core::shared::constants::{
     DEFAULT_KEYWORD_FUSION_WEIGHT, DEFAULT_RRF_K, DEFAULT_VECTOR_FUSION_WEIGHT,
@@ -64,7 +64,7 @@ pub(in super::super) async fn candidate_documents(
         }
         rankings.push(rank_documents(&found.branches, rows));
     }
-    interleave(rankings)
+    interleave_unique(rankings)
 }
 
 /// Up to `limit` documents, best first, fused at document granularity: each
@@ -93,22 +93,6 @@ fn documents_in_rank_order(results: &[SearchResultDto]) -> Vec<String> {
         .filter_map(|result| result.document_id.clone())
         .filter(|id| seen.insert(id.clone()))
         .collect()
-}
-
-fn interleave(rankings: Vec<Vec<String>>) -> Vec<String> {
-    let longest = rankings.iter().map(Vec::len).max().unwrap_or(0);
-    let mut seen = HashSet::new();
-    let mut merged = Vec::new();
-    for rank in 0..longest {
-        for ranking in &rankings {
-            if let Some(id) = ranking.get(rank) {
-                if seen.insert(id.as_str()) {
-                    merged.push(id.clone());
-                }
-            }
-        }
-    }
-    merged
 }
 
 /// What a document is read in sequence with: its book when it has one,

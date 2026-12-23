@@ -218,24 +218,6 @@ pub(super) fn refused_combination(output: &[String]) -> Option<AttemptError> {
         })
 }
 
-/// Mint a bearer token for one sidecar process.
-///
-/// 128 bits from the OS entropy source, hex-encoded so it can be spliced into
-/// an `Authorization` header and an environment variable without escaping. A new
-/// one per spawn means the window in which a leaked token is worth anything
-/// closes when the process does.
-pub(crate) fn new_api_token() -> String {
-    use std::fmt::Write;
-
-    let mut bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
-    bytes.iter().fold(String::with_capacity(32), |mut out, b| {
-        // Writing into a String cannot fail.
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
-
 /// Spawns the long-lived event-drain task for a sidecar. It reads every
 /// `ServerEvent` for the sidecar's life (the event channel is bounded, so an
 /// unread receiver would stop the output), logs each line

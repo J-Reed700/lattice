@@ -3,8 +3,6 @@ import type {
   ApiResult,
   WebIngestResponse,
   UrlPreview,
-  CleanArticle,
-  WebPage,
 } from '@/types';
 
 export const webApi = {
@@ -17,16 +15,6 @@ export const webApi = {
    */
   fetchUrlPreview: async (url: string): Promise<ApiResult<UrlPreview>> =>
     apiCall('fetch_url_preview', { url }),
-
-  /**
-   * Extracts article content (reader mode) from a URL.
-   * Returns clean text/HTML without ingesting.
-   *
-   * @param url - Web URL to extract
-   * @returns CleanArticle content
-   */
-  extractArticle: async (url: string): Promise<ApiResult<CleanArticle>> =>
-    apiCall('extract_article', { url }),
 
   /**
    * Ingests content from a web URL and adds it to the index.
@@ -46,12 +34,4 @@ export const webApi = {
 
       conversationId: options?.conversationId,
     }),
-
-  /**
-   * The article text of a web page a turn cited, from the page cache.
-   *
-   * Falls back to one validated fetch when the cache no longer holds it.
-   */
-  readWebPage: async (url: string): Promise<ApiResult<WebPage>> =>
-    apiCall('read_web_page', { url }),
 };

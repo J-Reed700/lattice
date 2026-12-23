@@ -105,22 +105,22 @@ describe('SettingControls', () => {
     render(
       <RangeStepperControl
         id="test-range"
-        label="Hybrid alpha"
+        label="Temperature"
         value={0.5}
         min={0}
         max={1}
         step={0.01}
-        minLabel="Keyword"
-        maxLabel="Vector"
+        minLabel="Precise"
+        maxLabel="Creative"
         onDraftChange={onDraftChange}
         onCommit={onCommit}
       />,
     );
 
-    expect(screen.getByText('Keyword')).toBeInTheDocument();
-    expect(screen.getByText('Vector')).toBeInTheDocument();
+    expect(screen.getByText('Precise')).toBeInTheDocument();
+    expect(screen.getByText('Creative')).toBeInTheDocument();
 
-    const slider = screen.getByLabelText('Hybrid alpha slider');
+    const slider = screen.getByLabelText('Temperature slider');
     fireEvent.change(slider, { target: { value: '0.8' } });
     expect(onDraftChange).toHaveBeenLastCalledWith(0.8);
     expect(onCommit).not.toHaveBeenCalled();

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};
 
-use super::{ChatTurn, SearchFlags};
+use super::{elapsed_ms, ChatTurn, SearchFlags};
 mod conversation_helpers;
 mod corpus_plan;
 pub(super) use corpus_plan::fused_search;
@@ -403,17 +403,12 @@ pub(in crate::features::conversation::chat) async fn run_retrieval_pipeline_with
     .await
 }
 
-fn elapsed_ms(start: Instant) -> u64 {
-    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
 async fn run_kb_retrieval(
     container: &dyn ChatRuntime,
     turn: ChatTurn<'_>,
     search_flags: SearchFlags,
     evidence_tokens: usize,
     chars_per_token: f64,
-    semantic_threshold: f32,
     tuning: &RetrievalTuningSettingsDto,
     cancel: &tokio_util::sync::CancellationToken,
     scope_snapshot: Option<&crate::features::conversation::chat::scope::ScopeSnapshot>,
@@ -424,7 +419,6 @@ async fn run_kb_retrieval(
         search_flags,
         evidence_tokens,
         chars_per_token,
-        semantic_threshold,
         tuning,
         cancel,
         scope_snapshot,

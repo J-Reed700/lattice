@@ -87,7 +87,7 @@ describe('SearchTab', () => {
     });
     fireEvent.click(advancedToggle);
 
-    const field = await screen.findByLabelText(/Doc shortlist doc min/i);
+    const field = await screen.findByLabelText(/Deep research depth/i);
     fireEvent.change(field, { target: { value: '12' } });
     fireEvent.blur(field);
 
@@ -97,7 +97,7 @@ describe('SearchTab', () => {
           category: 'search',
           updates: expect.objectContaining({
             retrievalTuning: expect.objectContaining({
-              docShortlistDocMin: 12,
+              deepResearchDepth: 12,
             }),
           }),
         })
@@ -154,33 +154,6 @@ describe('SearchTab', () => {
               // The remembered dims and precision ride along unchanged.
               dims: 512,
               quantization: 'i8',
-            }),
-          }),
-        })
-      );
-    });
-  });
-
-  it('normalizes paired bounds before persisting tuning', async () => {
-    renderSearchTab();
-
-    const advancedToggle = await screen.findByRole('button', {
-      name: /Advanced retrieval tuning/i,
-    });
-    fireEvent.click(advancedToggle);
-
-    const minField = await screen.findByLabelText(/Doc shortlist doc min/i);
-    fireEvent.change(minField, { target: { value: '120' } });
-    fireEvent.blur(minField);
-
-    await waitFor(() => {
-      expect(VaultAPI.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          category: 'search',
-          updates: expect.objectContaining({
-            retrievalTuning: expect.objectContaining({
-              docShortlistDocMin: 120,
-              docShortlistDocMax: 120,
             }),
           }),
         })

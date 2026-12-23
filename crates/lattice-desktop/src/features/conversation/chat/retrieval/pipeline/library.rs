@@ -59,7 +59,6 @@ impl TurnRetrieval<'_> {
             self.search_flags,
             evidence_tokens,
             self.turn.llm.chars_per_token(),
-            self.settings.search.similarity_threshold,
             &self.settings.search.retrieval_tuning,
             &self.cancellation.turn_token(self.turn.request_id),
             self.scope_snapshot,

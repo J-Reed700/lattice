@@ -25,8 +25,8 @@ use super::{GitlabForge, Me, DIGEST};
 use crate::cache::ContentKey;
 use crate::client::Pages;
 use crate::common::{
-    commit_id, digest_of, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
+    commit_id, digest_of, millis, parent_of, repo_path, reviewer_statuses, same_host, signature,
+    subject_of, unusable, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
@@ -731,11 +731,6 @@ fn paths_of(entry: &DiffEntry) -> (&str, &str) {
         &entry.old_path
     };
     (new.as_str(), old.as_str())
-}
-
-/// The directory a path is in; empty at the top.
-fn parent_of(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
 /// A mode GitLab wrote as an octal string. `0` is how it says that side of

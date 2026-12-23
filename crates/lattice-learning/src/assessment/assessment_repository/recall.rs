@@ -3,24 +3,12 @@
 use super::{assessment_operation, candidate_in, invalid, uuid, LearningAssessmentRepository};
 use crate::assessment_engine::{self as engine, LearningItemFormat};
 use crate::dto::*;
+use crate::persistence::derived_uuid;
 use crate::portability_dto::{
     LearningRecallCardFormat, LearningRecallContentDto, SaveLearningRecallCardRequestDto,
 };
 use crate::recall_repository::LearningRecallRepository;
 use lattice_core::shared::error::{AppError, Result};
-use sha2::{Digest, Sha256};
-
-/// A UUID derived from text, so a repeated request writes the same cards.
-fn derived_id(seed: &str) -> String {
-    let digest = Sha256::digest(seed.as_bytes());
-    let mut bytes = [0u8; 16];
-    for (slot, byte) in bytes.iter_mut().zip(digest.iter()) {
-        *slot = *byte;
-    }
-    uuid::Builder::from_random_bytes(bytes)
-        .into_uuid()
-        .to_string()
-}
 
 fn card_for(
     candidate: &engine::LearningAssessmentCandidate,
@@ -185,9 +173,9 @@ impl LearningAssessmentRepository {
             let seed = format!("{}:{item_id}", req.operation_id);
             recall
                 .save_card(&SaveLearningRecallCardRequestDto {
-                    operation_id: derived_id(&format!("op:{seed}")),
+                    operation_id: derived_uuid(&format!("op:{seed}")),
                     program_id: req.program_id.clone(),
-                    card_id: derived_id(&format!("card:{seed}")),
+                    card_id: derived_uuid(&format!("card:{seed}")),
                     expected_content_revision: None,
                     format,
                     content,

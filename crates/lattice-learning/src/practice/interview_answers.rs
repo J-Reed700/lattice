@@ -1,6 +1,7 @@
 //! Private, source-backed interview standards, authored before the learner responds.
 //! These are stored as hidden practical files and frozen into each attempt.
-use super::practical_generation::{invalid, present, with_snapshots};
+use super::practical_generation::{invalid, with_snapshots};
+use crate::field_checks::require_not_blank;
 use crate::{
     dto::{LearningPracticeCitationDto, LearningSourceVersionDto},
     practical_dto::{
@@ -144,7 +145,7 @@ fn text_list(values: &[String], label: &str, minimum: usize) -> Result<()> {
         )));
     }
     for value in values {
-        present(value, label)?;
+        require_not_blank(value, label)?;
     }
     Ok(())
 }
@@ -153,7 +154,7 @@ pub fn check_standard(
     standard: &AnswerStandard,
     sources: &[LearningSourceVersionDto],
 ) -> Result<()> {
-    present(&standard.reference_answer, "Interview reference answer")?;
+    require_not_blank(&standard.reference_answer, "Interview reference answer")?;
     if standard.key_points.is_empty() || standard.scoring_criteria.is_empty() {
         return Err(invalid(
             "Interview standards need key points and scoring criteria.",
@@ -164,7 +165,7 @@ pub fn check_standard(
         .iter()
         .all(|point| point.citations.is_empty());
     for (index, point) in standard.key_points.iter().enumerate() {
-        present(&point.point, "Expected point")?;
+        require_not_blank(&point.point, "Expected point")?;
         let valid_citations = match point.evidence {
             AnswerEvidence::Sourced => !point.citations.is_empty(),
             AnswerEvidence::Reasoning | AnswerEvidence::Unverified => point.citations.is_empty(),
@@ -189,9 +190,9 @@ pub fn check_standard(
         usize::from(needs_gap),
     )?;
     for criterion in &standard.scoring_criteria {
-        present(&criterion.criterion, "Answer criterion")?;
-        present(&criterion.full_credit, "Full-credit standard")?;
-        present(&criterion.partial_credit, "Partial-credit standard")?;
+        require_not_blank(&criterion.criterion, "Answer criterion")?;
+        require_not_blank(&criterion.full_credit, "Full-credit standard")?;
+        require_not_blank(&criterion.partial_credit, "Partial-credit standard")?;
         for level in [&criterion.full_credit, &criterion.partial_credit] {
             let level = level
                 .trim()

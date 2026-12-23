@@ -27,8 +27,8 @@ use super::{owner_and_repo, GithubForge};
 use crate::cache::ContentKey;
 use crate::client::Conditional;
 use crate::common::{
-    commit_id, ghost, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, web_address, LOOKUP_CONCURRENCY, PER_PAGE,
+    commit_id, ghost, millis, parent_of, repo_path, reviewer_statuses, same_host, signature,
+    subject_of, unusable, web_address, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
@@ -572,11 +572,6 @@ fn not_modified_unasked() -> AppError {
     AppError::InternalError(
         "GitHub answered 'not modified' to a request that asked nothing of the kind".into(),
     )
-}
-
-/// The directory a path is in; empty at the top.
-fn parent_of(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
 /// The path a changed file had at the base: its old name if it was renamed.

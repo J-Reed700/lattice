@@ -9,9 +9,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::shared::text::capitalize_first;
+
 use super::{
-    capitalised, day, describe, BarBasis, ClaimKind, LabelSource, OutcomeRecord, Policy, Posterior,
-    Prior, Reason, ReasonCode, StaticBars, TrustLevel, CALIBRATED_LEVELS,
+    day, describe, BarBasis, ClaimKind, LabelSource, OutcomeRecord, Policy, Posterior, Prior,
+    Reason, ReasonCode, StaticBars, TrustLevel, CALIBRATED_LEVELS,
 };
 
 /// One level of one kind's bar changing whether it is accepted alone.
@@ -185,7 +187,7 @@ fn explain(
     };
     format!(
         "{} sources on {} statements: {total} verdicts, {share:.0}% held; back to the static bar since {} (probability {:.2} that they hold at least the {:.0}% target)",
-        capitalised(level.as_str()),
+        capitalize_first(level.as_str()),
         kind.as_str().replace('_', "-"),
         day(at),
         reliable,

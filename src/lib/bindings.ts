@@ -9723,14 +9723,6 @@ export type IndexingSettingsDto = {
  */
 chunkSize: number;
 /**
- * Overlap between chunks
- */
-chunkOverlap: number;
-/**
- * Batch size for processing
- */
-batchSize: number;
-/**
  * Automatically index new files
  */
 autoIndexNewFiles: boolean;
@@ -12916,18 +12908,6 @@ focusedDocuments?: number | null }
  */
 export type RetrievalTuningSettingsDto = {
 /**
- * Min and max limits for document shortlist candidate collection
- */
-docShortlistCandidateMin: number; docShortlistCandidateMax: number;
-/**
- * Min and max document count kept in document shortlist
- */
-docShortlistDocMin: number; docShortlistDocMax: number;
-/**
- * Minimum shortlist confidence required before gating
- */
-shortlistGateMinCandidates: number; shortlistGateMinDocs: number;
-/**
  * How many results a wiki or web search asks for. Every result a search
  * returns reaches the turn with its whole snippet; how many the prompt
  * shows is the turn's budget's to decide.
@@ -12958,15 +12938,7 @@ rerankMaxCandidates: number; rerankQueryMaxChars: number;
  * The score floor is only read when a cross-encoder actually ran — RRF
  * ranks are not probabilities and must never be thresholded.
  */
-sufficiencyMinTopScore: number; sufficiencyMinTermCoverage: number; sufficiencyRetryEnabled: boolean;
-/**
- * Lexical overlap precision control
- */
-overlapMinHitsForMultiTerm: number;
-/**
- * Document support filter tuning
- */
-docSupportMultiHitRatioFactor: number; docSupportSingleHitRatioFactor: number; docSupportMultiHitRatioMin: number; docSupportMultiHitRatioMax: number; docSupportSingleHitRatioMin: number; docSupportSingleHitRatioMax: number }
+sufficiencyMinTopScore: number; sufficiencyMinTermCoverage: number; sufficiencyRetryEnabled: boolean }
 /**
  * Response from retrying failed items.
  */
@@ -13482,15 +13454,7 @@ export type SearchSettingsDto = {
  */
 maxResults: number;
 /**
- * Similarity threshold (0.0 - 1.0)
- */
-similarityThreshold: number;
-/**
- * Hybrid search alpha parameter (0.0 = vector, 1.0 = keyword)
- */
-hybridSearchAlpha: number;
-/**
- * Retrieval pipeline tuning knobs (overlap/rerank/shortlist/web+wiki shaping)
+ * Retrieval pipeline tuning knobs (web and wiki shaping, reranking, corrective retry)
  */
 retrievalTuning: RetrievalTuningSettingsDto;
 /**

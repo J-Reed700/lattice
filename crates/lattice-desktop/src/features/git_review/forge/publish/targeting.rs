@@ -14,11 +14,9 @@ use lattice_core::domain::git_review::forge_position::{
     position_for_anchor, DiffPosition, REANCHOR_OR_FILE_COMMENT,
 };
 use lattice_core::domain::git_review::{
-    line_count, Author, Comment, CommentId, DiffOptions, Discussion, FileChange, GitReviewError,
-    Origin, Side,
+    line_count, Author, Comment, DiffOptions, Discussion, FileChange, GitReviewError, Origin, Side,
 };
 use lattice_core::shared::{AppError, Result};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What a review's comments are placed from, read once for all of them: the
@@ -220,14 +218,4 @@ pub(super) fn message_of(error: &AppError) -> String {
         AppError::HttpStatus { message, .. } => message.clone(),
         other => other.to_string(),
     }
-}
-
-/// The comments named, each once, in the order given.
-pub(super) fn distinct(comments: &[CommentId]) -> Vec<CommentId> {
-    let mut seen = HashSet::new();
-    comments
-        .iter()
-        .filter(|comment| seen.insert(*comment))
-        .cloned()
-        .collect()
 }

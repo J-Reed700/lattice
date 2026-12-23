@@ -51,12 +51,17 @@ pub struct ArticleExtractorService {
     client: Client,
 }
 
-impl ArticleExtractorService {
-    /// Determine if a host is equal to or a subdomain of a base domain.
-    fn host_matches_domain(host: &str, base_domain: &str) -> bool {
-        host == base_domain || host.ends_with(&format!(".{}", base_domain))
-    }
+/// Determine if a host is equal to or a subdomain of a base domain.
+pub(super) fn host_matches_domain(host: &str, base_domain: &str) -> bool {
+    host == base_domain || host.ends_with(&format!(".{}", base_domain))
+}
 
+/// Reading time in minutes at 200 words per minute, never less than one.
+pub(super) fn reading_time_minutes(word_count: usize) -> i64 {
+    ((word_count as f64 / 200.0).ceil() as i64).max(1)
+}
+
+impl ArticleExtractorService {
     /// Check if a URL points to YouTube.
     fn is_youtube_url(&self, url: &str) -> bool {
         let parsed = match url::Url::parse(url) {
@@ -69,9 +74,9 @@ impl ArticleExtractorService {
             None => return false,
         };
 
-        Self::host_matches_domain(&host, "youtube.com")
-            || Self::host_matches_domain(&host, "youtu.be")
-            || Self::host_matches_domain(&host, "youtube-nocookie.com")
+        host_matches_domain(&host, "youtube.com")
+            || host_matches_domain(&host, "youtu.be")
+            || host_matches_domain(&host, "youtube-nocookie.com")
     }
 
     /// Read a meta/link content attribute from the first matching selector.
@@ -191,7 +196,7 @@ impl ArticleExtractorService {
         }
 
         let word_count = self.count_words(&text_content);
-        let reading_time_minutes = self.calculate_reading_time(word_count);
+        let reading_time_minutes = reading_time_minutes(word_count);
         let excerpt = self.generate_excerpt(&text_content);
 
         let mut content_parts = vec![format!("<h1>{}</h1>", escape_html(&title))];
@@ -332,11 +337,6 @@ impl ArticleExtractorService {
         text.split_whitespace().count()
     }
 
-    /// Calculate reading time in minutes (200 words per minute)
-    fn calculate_reading_time(&self, word_count: usize) -> i64 {
-        ((word_count as f64 / 200.0).ceil() as i64).max(1)
-    }
-
     /// Generate excerpt from text (first ~200 characters)
     fn generate_excerpt(&self, text: &str) -> Option<String> {
         if text.is_empty() {
@@ -382,7 +382,7 @@ impl ArticleExtractorServiceTrait for ArticleExtractorService {
                 let domain_lower = domain.to_ascii_lowercase();
                 if JAVASCRIPT_HEAVY_SITES
                     .iter()
-                    .any(|site| Self::host_matches_domain(&domain_lower, site))
+                    .any(|site| host_matches_domain(&domain_lower, site))
                 {
                     warn!(
                         url = fetch_url,
@@ -488,7 +488,7 @@ impl ArticleExtractorServiceTrait for ArticleExtractorService {
         }
 
         let word_count = self.count_words(&text_content);
-        let reading_time_minutes = self.calculate_reading_time(word_count);
+        let reading_time_minutes = reading_time_minutes(word_count);
 
         // Quality validation - reject garbage extractions
         if word_count < 100 {

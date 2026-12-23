@@ -10,7 +10,6 @@ vi.mock('@/lib/api', () => ({ default: {
   listCustomCollections: vi.fn(),
   createCustomCollection: vi.fn(),
   renameCustomCollection: vi.fn(),
-  moveCustomCollection: vi.fn(),
   deleteCustomCollection: vi.fn(),
   addDocumentsToCustomCollection: vi.fn(),
   removeDocumentsFromCustomCollection: vi.fn(),

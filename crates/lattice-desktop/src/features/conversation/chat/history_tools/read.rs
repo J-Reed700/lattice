@@ -1,13 +1,14 @@
 //! The `read_conversation_history` tool.
 use super::{
-    clip_to_bytes, floor_boundary, FunctionResult, HistoryToolMemo, HistoryToolScope, ReadArgs,
-    ReadCursor, MAX_READ_MESSAGES, MIN_RESPONSE_BYTES,
+    clip_to_bytes, FunctionResult, HistoryToolMemo, HistoryToolScope, ReadArgs, ReadCursor,
+    MAX_READ_MESSAGES, MIN_RESPONSE_BYTES,
 };
 use lattice_core::application::ports::conversation_memory::{
     ConversationMemoryReadPort, SourceReadLimits,
 };
 use lattice_core::domain::conversation::memory::SourceMessage;
 use lattice_core::shared::error::Result;
+use lattice_core::shared::text::floor_char_boundary;
 
 pub(super) async fn execute_read(
     port: &dyn ConversationMemoryReadPort,
@@ -153,7 +154,7 @@ pub(super) async fn execute_read(
             rendered_all = false;
             break;
         }
-        let from = floor_boundary(&message.content, offset);
+        let from = floor_char_boundary(&message.content, offset);
         offset = 0;
         let (text, clipped) = clip_to_bytes(&message.content[from..], remaining);
         let end = from + text.len();

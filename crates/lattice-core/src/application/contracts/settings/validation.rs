@@ -30,32 +30,11 @@ impl SettingsDto {
         if self.indexing.chunk_size == 0 {
             result.add_error("indexing", "chunk_size must be greater than 0".to_string());
         }
-        if self.indexing.chunk_overlap >= self.indexing.chunk_size {
-            result.add_error(
-                "indexing",
-                "chunk_overlap must be less than chunk_size".to_string(),
-            );
-        }
-        if self.indexing.batch_size == 0 {
-            result.add_error("indexing", "batch_size must be greater than 0".to_string());
-        }
     }
 
     fn validate_search(&self, result: &mut ValidationResult) {
         if self.search.max_results == 0 {
             result.add_error("search", "max_results must be greater than 0".to_string());
-        }
-        if !(0.0..=1.0).contains(&self.search.similarity_threshold) {
-            result.add_error(
-                "search",
-                "similarity_threshold must be between 0.0 and 1.0".to_string(),
-            );
-        }
-        if !(0.0..=1.0).contains(&self.search.hybrid_search_alpha) {
-            result.add_error(
-                "search",
-                "hybrid_search_alpha must be between 0.0 and 1.0".to_string(),
-            );
         }
         // Only checked when truncation is on: the numbers are remembered while
         // the mode is `none`, and rejecting a remembered value the index never
@@ -73,29 +52,6 @@ impl SettingsDto {
 
     fn validate_retrieval_tuning(&self, result: &mut ValidationResult) {
         let tuning = &self.search.retrieval_tuning;
-        if tuning.doc_shortlist_candidate_min == 0
-            || tuning.doc_shortlist_candidate_min > tuning.doc_shortlist_candidate_max
-        {
-            result.add_error(
-                "search",
-                "doc_shortlist_candidate_min must be > 0 and <= doc_shortlist_candidate_max"
-                    .to_string(),
-            );
-        }
-        if tuning.doc_shortlist_doc_min == 0
-            || tuning.doc_shortlist_doc_min > tuning.doc_shortlist_doc_max
-        {
-            result.add_error(
-                "search",
-                "doc_shortlist_doc_min must be > 0 and <= doc_shortlist_doc_max".to_string(),
-            );
-        }
-        if tuning.shortlist_gate_min_candidates == 0 || tuning.shortlist_gate_min_docs == 0 {
-            result.add_error(
-                "search",
-                "shortlist gate minimums must be greater than 0".to_string(),
-            );
-        }
         if tuning.wiki_search_max_results == 0 || tuning.web_search_max_results == 0 {
             result.add_error(
                 "search",
@@ -142,46 +98,12 @@ impl SettingsDto {
                 "rerank_max_candidates must be greater than 0".to_string(),
             );
         }
-        if tuning.overlap_min_hits_for_multi_term == 0 {
-            result.add_error(
-                "search",
-                "overlap_min_hits_for_multi_term must be greater than 0".to_string(),
-            );
-        }
         if !(0.0..=1.0).contains(&tuning.sufficiency_min_top_score)
             || !(0.0..=1.0).contains(&tuning.sufficiency_min_term_coverage)
         {
             result.add_error(
                 "search",
                 "sufficiency thresholds must be between 0.0 and 1.0".to_string(),
-            );
-        }
-        if !is_positive_finite(tuning.doc_support_multi_hit_ratio_factor)
-            || !is_positive_finite(tuning.doc_support_single_hit_ratio_factor)
-        {
-            result.add_error(
-                "search",
-                "doc support ratio factors must be greater than 0.0".to_string(),
-            );
-        }
-        if !(0.0..=1.0).contains(&tuning.doc_support_multi_hit_ratio_min)
-            || !(0.0..=1.0).contains(&tuning.doc_support_multi_hit_ratio_max)
-            || tuning.doc_support_multi_hit_ratio_min > tuning.doc_support_multi_hit_ratio_max
-        {
-            result.add_error(
-                "search",
-                "doc_support_multi_hit_ratio bounds must be between 0.0 and 1.0 and ordered"
-                    .to_string(),
-            );
-        }
-        if !(0.0..=1.0).contains(&tuning.doc_support_single_hit_ratio_min)
-            || !(0.0..=1.0).contains(&tuning.doc_support_single_hit_ratio_max)
-            || tuning.doc_support_single_hit_ratio_min > tuning.doc_support_single_hit_ratio_max
-        {
-            result.add_error(
-                "search",
-                "doc_support_single_hit_ratio bounds must be between 0.0 and 1.0 and ordered"
-                    .to_string(),
             );
         }
     }

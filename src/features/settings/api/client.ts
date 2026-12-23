@@ -48,18 +48,6 @@ export const settingsApi = {
     apiCall('get_settings'),
 
   /**
-   * Gets settings for a specific category.
-   * Categories include 'appearance', 'search', 'indexing', etc.
-   *
-   * @param category - Settings category name
-   * @returns Settings object for the specified category
-   */
-  getSettingsCategory: async (
-    category: string,
-  ): Promise<ApiResult<Record<string, unknown>>> =>
-    apiCall('get_settings_category', { category }),
-
-  /**
    * Updates one or more settings.
    * Merges provided settings with existing configuration.
    *
@@ -130,25 +118,6 @@ export const settingsApi = {
     filters: Wire.FileFilterDto[],
   ): Promise<ApiResult<string | null>> =>
     apiCall('open_text_file', { filters }),
-
-  /**
-   * Detects the system theme preference.
-   * Returns 'light' or 'dark' based on OS-level settings.
-   *
-   * @returns System theme as string ('light' or 'dark')
-   */
-  getSystemTheme: async (): Promise<ApiResult<string>> =>
-    apiCall('get_system_theme'),
-
-  /**
-   * Validates that a folder path exists and is accessible.
-   * Checks permissions and path validity before indexing operations.
-   *
-   * @param path - Absolute folder path to validate
-   * @returns True if path is valid and accessible, false otherwise
-   */
-  validateFolderPath: async (path: string): Promise<ApiResult<boolean>> =>
-    apiCall('validate_folder_path', { path }),
 
   /** Checks llama.cpp model discovery and a small chat completion. */
   testLlamaCppConnection: async (

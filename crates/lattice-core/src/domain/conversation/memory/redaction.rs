@@ -6,6 +6,7 @@
 //! from those messages again. Without this the forgotten value would come back
 //! in the summary's prose, and as a fresh item quoting the same words.
 
+use crate::shared::text::floor_char_boundary;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -132,7 +133,12 @@ pub fn redact_suppressed<'a>(content: &'a str, spans: &[&SuppressedSpan]) -> Cow
         .filter_map(|span| {
             let start = clamp_offset(span.start_byte, len);
             let end = clamp_offset(span.end_byte, len);
-            (start < end).then(|| (floor_boundary(content, start), ceil_boundary(content, end)))
+            (start < end).then(|| {
+                (
+                    floor_char_boundary(content, start),
+                    ceil_boundary(content, end),
+                )
+            })
         })
         .collect();
     if ranges.is_empty() {
@@ -163,14 +169,6 @@ pub fn redact_suppressed<'a>(content: &'a str, spans: &[&SuppressedSpan]) -> Cow
 /// past-the-end as the end, so a damaged row narrows rather than fails.
 fn clamp_offset(offset: i64, len: usize) -> usize {
     usize::try_from(offset.max(0)).map_or(len, |offset| offset.min(len))
-}
-
-/// The nearest character boundary at or before `index`.
-fn floor_boundary(content: &str, index: usize) -> usize {
-    (0..=index)
-        .rev()
-        .find(|&at| content.is_char_boundary(at))
-        .unwrap_or(0)
 }
 
 /// The nearest character boundary at or after `index`.

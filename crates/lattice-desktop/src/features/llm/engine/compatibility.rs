@@ -9,6 +9,7 @@ use lattice_core::domain::models::llm_architecture::{
     classify_llm_architecture, LlmArchitectureSupport,
 };
 use lattice_core::shared::error::{AppError, Result, WithCauses};
+use lattice_core::shared::http::may_forward_authorization;
 use std::io::Cursor;
 use std::time::Duration;
 
@@ -331,45 +332,6 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
     PrefixVerdict::Compatible
 }
 
-fn has_query_auth(url: &url::Url) -> bool {
-    url.query_pairs().any(|(key, _)| {
-        let key = key.to_ascii_lowercase();
-        key.starts_with("x-amz-")
-            || key.starts_with("x-goog-")
-            || matches!(
-                key.as_str(),
-                "signature" | "sig" | "token" | "access_token" | "auth" | "expires"
-            )
-    })
-}
-
-fn may_forward_compatibility_auth(source: &str, target: &str) -> bool {
-    let (Ok(source), Ok(target)) = (url::Url::parse(source), url::Url::parse(target)) else {
-        return false;
-    };
-    if source != target && has_query_auth(&target) {
-        return false;
-    }
-    if source.origin() == target.origin() {
-        return true;
-    }
-    if source.scheme() != "https" || target.scheme() != "https" {
-        return false;
-    }
-    let is_exact_hf_hub = |host: &str| {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        host == "huggingface.co" || host == "hf.co"
-    };
-    match (source.host_str(), target.host_str()) {
-        (Some(source_host), Some(target_host)) => {
-            is_exact_hf_hub(source_host)
-                && is_exact_hf_hub(target_host)
-                && source.port_or_known_default() == target.port_or_known_default()
-        }
-        _ => false,
-    }
-}
-
 /// A request to the model host failed: say which step and why, in the log
 /// and to the user. The URL is dropped first, since a signed CDN link carries
 /// a credential.
@@ -393,8 +355,7 @@ async fn send_range_with_redirects(
             "Range",
             format!("bytes={range_start}-{range_end_inclusive}"),
         );
-        if let Some(token) =
-            token.filter(|_| may_forward_compatibility_auth(original_url, &current_url))
+        if let Some(token) = token.filter(|_| may_forward_authorization(original_url, &current_url))
         {
             request = request.bearer_auth(token);
         }
@@ -775,27 +736,27 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(may_forward_compatibility_auth(
+        assert!(may_forward_authorization(
             "https://hf.co./org/repo/resolve/main/m.gguf",
             "https://huggingface.co/org/repo/resolve/main/m.gguf"
         ));
-        assert!(!may_forward_compatibility_auth(
+        assert!(!may_forward_authorization(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",
             "https://cdn-lfs.hf.co/bucket/m.gguf"
         ));
-        assert!(!may_forward_compatibility_auth(
+        assert!(!may_forward_authorization(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",
             "https://cas-bridge.xethub.hf.co/bucket/m.gguf?token=abc"
         ));
-        assert!(!may_forward_compatibility_auth(
+        assert!(!may_forward_authorization(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",
             "https://huggingface.co/blobs/m.gguf?X-Amz-Signature=abc"
         ));
-        assert!(!may_forward_compatibility_auth(
+        assert!(!may_forward_authorization(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",
             "https://s3.amazonaws.com/bucket/m.gguf"
         ));
-        assert!(!may_forward_compatibility_auth(
+        assert!(!may_forward_authorization(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",
             "http://cdn-lfs.hf.co/bucket/m.gguf"
         ));

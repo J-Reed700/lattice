@@ -15,6 +15,7 @@ use lattice_core::shared::error::{AppError, Result};
 
 use super::answer::{Correction, Plan, PlanContract, PlanInput};
 use super::{ordered_learning_plan, prompt, shortlist, CorpusSearchPlan, PlannerTurn};
+use crate::features::conversation::chat::dto::is_zero;
 
 /// What the first retrieval pass already tried. Serialized into the planner's
 /// user turn so a correction can ask for different queries without a second
@@ -28,10 +29,6 @@ pub(in super::super) struct CorrectionRequest {
     /// Titles past those the prompt has room for, counted.
     #[serde(skip_serializing_if = "is_zero")]
     pub more_titles_not_shown: usize,
-}
-
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 impl CorrectionRequest {

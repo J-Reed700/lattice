@@ -1072,8 +1072,6 @@ test('Models & Roles switches chat between OpenAI-compatible server and local wh
         if ((args as { modelId: string }).modelId !== model.model_id) throw new Error('Unexpected model selection');
         return null;
       },
-      get_active_chat_model: () => null,
-      get_active_embedding_model: () => null,
       list_journals: () => [],
       list_downloads: () => [],
       activity_snapshot: () => ({ items: [], running: 0 }),
@@ -1147,8 +1145,6 @@ test('Models & Roles assigns the Learning model in Settings without touching the
         record('set_active_chat_model', args);
         return null;
       },
-      get_active_chat_model: () => null,
-      get_active_embedding_model: () => null,
       list_journals: () => [],
       list_downloads: () => [],
       activity_snapshot: () => ({ items: [], running: 0 }),
@@ -1201,8 +1197,6 @@ test('Models & Roles only lists configured connections and remembers a saved loc
         downloaded_at: '2026-10-01T00:00:00Z', last_used_at: null, use_count: 0,
         is_active_for_chat: true, is_active_for_embedding: false, is_active_for_utility: true,
       }],
-      get_active_chat_model: () => null,
-      get_active_embedding_model: () => null,
       list_journals: () => [],
       list_downloads: () => [],
       activity_snapshot: () => ({ items: [], running: 0 }),
@@ -1256,8 +1250,6 @@ test('unifies self-hosted servers in Connections while keeping OpenAI-compatible
       },
       test_llama_cpp_connection: () => ({ endpoint: '/v1/chat/completions', models: ['test-model.gguf'] }),
       list_downloaded_models: () => [],
-      get_active_chat_model: () => null,
-      get_active_embedding_model: () => null,
     };
   }, makeAppSettings());
   await page.goto('/settings');

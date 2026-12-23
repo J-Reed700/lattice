@@ -70,7 +70,6 @@ pub(super) async fn run_kb_retrieval(
     // characters per token: together, how deep the search reads.
     evidence_tokens: usize,
     chars_per_token: f64,
-    _semantic_threshold: f32,
     tuning: &RetrievalTuningSettingsDto,
     // The turn's stop button, which the planner's model calls carry.
     cancel: &tokio_util::sync::CancellationToken,

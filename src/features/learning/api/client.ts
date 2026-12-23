@@ -142,11 +142,6 @@ export const learningApi = {
   ): Promise<ApiResult<Wire.LearningSourceTrustViewDto>> =>
     learningCall('reassess_learning_source_trust', { request }),
 
-  reprofileLearningClaim: (
-    request: Wire.ReprofileLearningClaimRequestDto,
-  ): Promise<ApiResult<Wire.LearningClaimProfileDto>> =>
-    learningCall('reprofile_learning_claim', { request }),
-
   /** Null when the user dismissed the save dialog. */
   exportProvenanceEvalExamples: (): Promise<ApiResult<Wire.ExportedProvenanceEvalExamplesDto | null>> =>
     learningCall('export_provenance_eval_examples'),
@@ -239,9 +234,6 @@ export const learningApi = {
     request: Wire.CompleteLearningLessonRequestDto,
   ): Promise<ApiResult<Wire.LearningProgramDto>> =>
     learningCall('complete_learning_lesson', { request }),
-
-  deleteLearningProgram: (id: string): Promise<ApiResult<null>> =>
-    learningCall('delete_learning_program', { id }),
 
   getLearningMemory: (id: string): Promise<ApiResult<Wire.LearningMemoryDto>> =>
     learningCall('get_learning_memory', { id }),
@@ -526,14 +518,6 @@ export const learningApi = {
       { request },
     ),
 
-  saveLearningRuntimeProfile: (
-    request: Wire.SaveLearningRuntimeProfileRequestDto,
-  ): Promise<ApiResult<Wire.LearningPracticalWorkspaceDto>> =>
-    learningCall(
-      'save_learning_runtime_profile',
-      { request },
-    ),
-
   generateLearningPracticalActivity: (
     request: Wire.GenerateLearningPracticalActivityRequestDto,
   ): Promise<ApiResult<Wire.LearningPracticalWorkspaceDto>> =>
@@ -652,22 +636,6 @@ export const learningApi = {
     request: Wire.CreateLearningSourceSelectorRequestDto,
   ): Promise<ApiResult<Wire.LearningSourceSelectorDto>> =>
     learningCall('create_learning_source_selector', {
-      request,
-    }),
-
-  getLearningSourceSelector: (
-    programId: string,
-    selectorId: string,
-  ): Promise<ApiResult<Wire.LearningSourceSelectorDto>> =>
-    learningCall('get_learning_source_selector', {
-      programId,
-      selectorId,
-    }),
-
-  matchLearningSourceSelector: (
-    request: Wire.MatchLearningSourceSelectorRequestDto,
-  ): Promise<ApiResult<Wire.LearningQuoteMatch>> =>
-    learningCall('match_learning_source_selector', {
       request,
     }),
 

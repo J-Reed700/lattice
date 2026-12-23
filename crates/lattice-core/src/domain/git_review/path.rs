@@ -1,6 +1,7 @@
 //! A path inside a repository, as git names it.
 
 use super::error::{DomainResult, GitReviewError};
+use crate::shared::path_safety::{has_drive_prefix, is_parent_segment};
 use std::fmt;
 
 /// Relative and `/`-separated, as git stores paths: no leading `/` or `\`
@@ -28,7 +29,7 @@ impl RepoPath {
         // Joined under a folder on Windows, a rooted path (`\x`, `\\server\share`)
         // or one with a drive (`C:x`) replaces the folder instead of going
         // into it, so they are refused everywhere, as `C:/x` is.
-        if value.starts_with(['/', '\\']) || is_drive_prefixed(value) {
+        if value.starts_with(['/', '\\']) || has_drive_prefix(value) {
             return Err(refuse("absolute"));
         }
         for segment in value.split(['/', '\\']) {
@@ -78,27 +79,6 @@ impl fmt::Display for RepoPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-/// `..`, and on Windows any segment of only dots and spaces but `.`, since
-/// Windows strips trailing dots and spaces (`.. ` steps up there).
-fn is_parent_segment(segment: &str) -> bool {
-    segment == ".."
-        || (cfg!(windows)
-            && segment != "."
-            && segment.contains('.')
-            && segment.chars().all(|c| c == '.' || c == ' '))
-}
-
-/// A drive letter and a colon: `C:/x` and `C:\x` are absolute on Windows, and
-/// `C:x` is relative to that drive's current folder, which is not this one.
-/// Refused everywhere.
-fn is_drive_prefixed(value: &str) -> bool {
-    let mut chars = value.chars();
-    matches!(
-        (chars.next(), chars.next()),
-        (Some(letter), Some(':')) if letter.is_ascii_alphabetic()
-    )
 }
 
 #[cfg(test)]

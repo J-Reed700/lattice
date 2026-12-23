@@ -25,8 +25,6 @@ describe('downloadApi', () => {
   it('names the download being acted on', async () => {
     await downloadApi.pauseDownload('d7');
     expect(lastCall()[1]).toEqual({ id: 'd7' });
-    await downloadApi.startModelDownload({ modelId: 'herb' } as never);
-    expect(lastCall()[1]).toEqual({ request: { modelId: 'herb' } });
   });
 
   it('lists downloads with their states checked', async () => {
@@ -40,13 +38,7 @@ describe('downloadApi', () => {
     await expect(downloadApi.listDownloads()).rejects.toThrow('Unknown download state: Exploded');
   });
 
-  it('reads one download, a missing one, or a failure', async () => {
-    mockIPC.mockResolvedValueOnce(status('Completed'));
-    await expect(downloadApi.getDownloadStatus('d1')).resolves.toEqual({ ok: true, data: status('Completed') });
-    mockIPC.mockResolvedValueOnce(null);
-    await expect(downloadApi.getDownloadStatus('d1')).resolves.toEqual({ ok: true, data: null });
-    mockIPC.mockRejectedValueOnce(new Error('store closed'));
-    await expect(downloadApi.getDownloadStatus('d1')).resolves.toMatchObject({ ok: false, error: 'store closed' });
+  it('reports a failure to list downloads', async () => {
     mockIPC.mockRejectedValueOnce(new Error('store closed'));
     await expect(downloadApi.listDownloads()).resolves.toMatchObject({ ok: false, error: 'store closed' });
   });

@@ -4,14 +4,17 @@ use crate::{
     assessment_engine::LearningRubricCriterion,
     dto::{LearningPracticeCitationDto, LearningPracticeMode},
     embedded_runtime::{BuiltinLabExecutionSpec, LearningBuiltinRuntime},
+    field_checks::require_uuid as uuid,
     lab_runtime::{LearningContainerEngine, LearningLabExecutionSpec, LearningLabLimits},
     operations::Operation,
+    persistence::{decode, encode as json},
     practical_dto::*,
     practice::coding::{harness::CaseHarness, problem::ProblemCase},
+    practice_repository::mode_name,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use std::collections::HashMap;
 
@@ -29,18 +32,6 @@ pub(crate) use runs::RunCleanup;
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::InvalidInput(message.into())
 }
-fn uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID")))
-}
-fn json<T: Serialize + ?Sized>(value: &T) -> Result<String> {
-    serde_json::to_string(value).map_err(|error| AppError::Serialization(error.to_string()))
-}
-fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
-    serde_json::from_str(value).map_err(|error| AppError::Serialization(error.to_string()))
-}
-
 fn engine_name(value: LearningContainerEngine) -> &'static str {
     match value {
         LearningContainerEngine::Docker => "docker",
@@ -85,13 +76,6 @@ fn parse_kind(value: &str) -> Result<LearningPracticalActivityKind> {
         "writing_revision" => Ok(LearningPracticalActivityKind::WritingRevision),
         "custom" => Ok(LearningPracticalActivityKind::Custom),
         _ => Err(AppError::Database("Invalid practical activity kind".into())),
-    }
-}
-fn mode_name(value: &LearningPracticeMode) -> &'static str {
-    match value {
-        LearningPracticeMode::Explore => "explore",
-        LearningPracticeMode::Practice => "practice",
-        LearningPracticeMode::Demonstrate => "demonstrate",
     }
 }
 fn parse_mode(value: &str) -> Result<LearningPracticeMode> {

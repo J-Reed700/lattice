@@ -15,11 +15,6 @@ export type WebIngestResponse = import('../../lib/bindings').WebIngestResponse;
 export type UrlPreview = import('../../lib/bindings').UrlPreview;
 
 /**
- * Extracted article content
- */
-export type CleanArticle = import('../../lib/bindings').CleanArticle;
-
-/**
  * Batch download result
  */
 export interface BatchDownloadResult {

@@ -4,11 +4,6 @@ import type { ApiResult } from '@/types';
 import { learningCall } from './learningCall';
 
 export const generationJobsApi = {
-  startLearningGenerationJob: (
-    request: Wire.StartLearningGenerationJobRequestDto,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('start_learning_generation_job', { request }),
-
   cancelLearningGenerationJob: (
     request: Wire.LearningGenerationJobActionRequestDto,
   ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
@@ -33,9 +28,4 @@ export const generationJobsApi = {
     request: Wire.ResetLearningLessonPreparationRequestDto,
   ): Promise<ApiResult<Wire.ResetLearningLessonPreparationResultDto>> =>
     learningCall('reset_learning_lesson_preparation', { request }),
-
-  getLearningGenerationJob: (
-    id: string,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('get_learning_generation_job', { id }),
 };

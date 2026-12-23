@@ -15,7 +15,6 @@ import { momentOf } from './reveal/revealCopy';
 
 const api = vi.hoisted(() => ({
   codeReviewLanguages: vi.fn(),
-  practiceLanguage: vi.fn(),
   courseDrills: vi.fn(),
   startCourseDrill: vi.fn(),
   submitCodeReview: vi.fn(),
@@ -258,7 +257,6 @@ beforeEach(() => {
   clock.props = [];
   for (const mock of Object.values(api)) mock.mockReset();
   api.codeReviewLanguages.mockResolvedValue(['python', 'csharp', 'sql']);
-  api.practiceLanguage.mockResolvedValue(null);
   profileApi.getProfile.mockReset();
   profileApi.getProfile.mockResolvedValue({ programId: 'course-1', details: '', language: null, interviewAt: null, company: null, role: null, revision: 0 });
   served = {};

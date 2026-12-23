@@ -73,7 +73,7 @@ pub(super) fn trace_counts(sources: &[SourceDto]) -> TraceCounts {
 
 /// Keeps a count of zero out of the wire entirely, so a trace that touched no
 /// web pages looks exactly like one written before the field existed.
-fn is_zero(value: &usize) -> bool {
+pub(super) fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 

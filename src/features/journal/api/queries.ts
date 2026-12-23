@@ -36,10 +36,6 @@ export const workspaceNotesQueryOptions = (journalId?: string, api: ApiClient = 
     queryFn: async () =>
       unwrapApiResult(await api.listWorkspaceNotes(journalId)).notes,
   });
-export function useWorkspaceNotesQuery(journalId?: string) {
-  const api = useApi();
-  return useQuery(workspaceNotesQueryOptions(journalId, api));
-}
 export function useCapturedReferencesQuery(enabled = true) {
   const api = useApi();
   return useQuery({

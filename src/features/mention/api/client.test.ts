@@ -21,15 +21,7 @@ describe('mentionApi', () => {
   });
 
   it('names its arguments the way the backend expects', async () => {
-    await mentionApi.extractMentions('doc-1', 'Met @Hypatia in Alexandria');
-    expect(lastCall()[1]).toEqual({ documentId: 'doc-1', content: 'Met @Hypatia in Alexandria' });
-    await mentionApi.searchMentions('hyp', 5);
-    expect(lastCall()[1]).toEqual({ query: 'hyp', limit: 5 });
     await mentionApi.getBacklinksForMention('Hypatia');
     expect(lastCall()[1]).toEqual({ mentionName: 'Hypatia' });
-    await mentionApi.createMention('Hypatia', 'person');
-    expect(lastCall()[1]).toEqual({ name: 'Hypatia', mentionType: 'person' });
-    await mentionApi.deleteMention('m1');
-    expect(lastCall()[1]).toEqual({ mentionId: 'm1' });
   });
 });

@@ -9,9 +9,10 @@
 
 use keyring::Entry;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::runtime::lock_unpoisoned;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
@@ -66,12 +67,6 @@ enum Backend {
 /// - Linux: Secret Service (GNOME Keyring, KWallet)
 pub struct SecureStorage {
     backend: Backend,
-}
-
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn keyring_guarded<T>(op: impl FnOnce() -> Result<T> + std::panic::UnwindSafe) -> Result<T> {

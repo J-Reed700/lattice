@@ -96,14 +96,6 @@ pub struct CommitPulledDocumentParams {
     pub doc: RemoteManifestDoc,
 }
 
-const fn trust_as_str(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Owner => "owner",
-        Trust::Client => "client",
-        Trust::Untrusted => "untrusted",
-    }
-}
-
 fn sensitivity_from_rank(rank: i64) -> Sensitivity {
     match rank {
         0 => Sensitivity::Public,
@@ -588,7 +580,7 @@ async fn link_document_vaults_and_provenance_tx(
     .bind(local_document_id)
     .bind(&doc.provenance_instance)
     .bind(doc.provenance_client.as_deref())
-    .bind(trust_as_str(doc.provenance_trust))
+    .bind(doc.provenance_trust.as_str())
     .bind(&doc.provenance_observed_at)
     .execute(&mut **tx)
     .await

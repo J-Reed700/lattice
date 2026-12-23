@@ -12,6 +12,7 @@ pub mod canvas;
 pub mod drills;
 pub mod dto;
 pub mod edits;
+mod field_checks;
 pub mod lessons;
 mod model_call;
 pub mod model_requirements;

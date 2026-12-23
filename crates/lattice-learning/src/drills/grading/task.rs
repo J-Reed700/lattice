@@ -6,6 +6,7 @@ use lattice_core::application::services::model_contract::shown::{Internal, Told}
 use lattice_core::domain::learning::drills::{
     display_order, overlapping, pattern, DrillFile, Finding, KeyIssue, LineSpan, Severity,
 };
+use lattice_core::shared::text::capitalize_first;
 
 use super::contract::{Context, FindingView, IssueView};
 use crate::drills::grader::Review;
@@ -153,7 +154,7 @@ fn finding_parts(
 
 /// The lines a span covers, quoted from the drill's files.
 fn quoted(span: &LineSpan, files: &[DrillFile], wording: &JudgeWording) -> String {
-    let label = capitalised(wording.lines);
+    let label = capitalize_first(wording.lines);
     let Some(file) = files.iter().find(|file| file.path == span.path) else {
         return format!("{label}: {} is not one of the drill's files", span.path);
     };
@@ -165,14 +166,6 @@ fn quoted(span: &LineSpan, files: &[DrillFile], wording: &JudgeWording) -> Strin
     }
     let indented: Vec<String> = lines.iter().map(|line| format!("  {line}")).collect();
     format!("{label}:\n{}", indented.join("\n"))
-}
-
-/// `word` with its first letter in capitals.
-fn capitalised(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }
 
 /// A finding's text, set apart from the labels around it.

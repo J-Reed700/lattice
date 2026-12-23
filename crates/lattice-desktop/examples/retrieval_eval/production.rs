@@ -169,7 +169,7 @@ impl FtsHeader {
     pub fn weight(self) -> f64 {
         match self {
             FtsHeader::Column { weight } => weight,
-            FtsHeader::Concat => lattice::features::search::engine::fts_query::HEADER_BM25_WEIGHT,
+            FtsHeader::Concat => lattice_core::shared::text::fts_query::HEADER_BM25_WEIGHT,
         }
     }
 }

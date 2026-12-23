@@ -128,19 +128,6 @@ export function createVaultAPIMock() {
       },
     }),
 
-    // Tag operations
-    getDocumentTags: vi.fn<VaultClients['getDocumentTags']>().mockResolvedValue({
-      ok: true,
-      data: { documentId: 'test-document', tags: [] },
-    }),
-    listAllTags: vi.fn<VaultClients['listAllTags']>().mockResolvedValue({
-      ok: true,
-      data: { tags: [] },
-    }),
-    generateTagsForDocument: vi.fn<VaultClients['generateTagsForDocument']>().mockResolvedValue({ ok: true, data: [] }),
-    applyTags: vi.fn<VaultClients['applyTags']>().mockResolvedValue({ ok: true, data: [] }),
-    removeTagFromDocument: vi.fn<VaultClients['removeTagFromDocument']>().mockResolvedValue({ ok: true, data: null }),
-
     cancelIndexing: vi.fn<VaultClients['cancelIndexing']>().mockResolvedValue({ ok: true, data: null }),
 
     // Conversation operations
@@ -357,16 +344,6 @@ export function createVaultAPIMock() {
     }),
 
     // Transcription
-    transcribeFile: vi.fn<VaultClients['transcribeFile']>().mockResolvedValue({
-      ok: true,
-      data: {
-        filePath: '/vault/voice-memo.m4a',
-        language: 'en',
-        durationMs: 0,
-        segments: [],
-        text: '',
-      },
-    }),
     transcribeSpeech: vi.fn<VaultClients['transcribeSpeech']>().mockResolvedValue({
       ok: true,
       data: { text: '', language: 'en', durationMs: 0 },

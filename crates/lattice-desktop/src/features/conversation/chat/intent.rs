@@ -4,6 +4,7 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::completion_input::from_context;
 use lattice_core::application::services::model_contract::legacy;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::text::trimmed_non_empty;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -529,16 +530,10 @@ fn parse_unified_triage(text: &str, confidence_threshold: f32) -> Option<Unified
     Some(UnifiedTurnTriage {
         intent,
         document_action,
-        clarify_question: non_blank(raw.clarify_question),
-        rationale: non_blank(raw.rationale),
+        clarify_question: trimmed_non_empty(raw.clarify_question),
+        rationale: trimmed_non_empty(raw.rationale),
         used_fallback: false,
     })
-}
-
-fn non_blank(value: Option<String>) -> Option<String> {
-    value
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
 }
 
 fn parse_turn_intent(text: &str) -> Option<TurnIntent> {
@@ -546,7 +541,8 @@ fn parse_turn_intent(text: &str) -> Option<TurnIntent> {
     serde_json::from_str(&json).ok()
 }
 
-fn extract_json_object(text: &str) -> Option<String> {
+/// The text from the first `{` to the last `}`, when they are in that order.
+pub(super) fn extract_json_object(text: &str) -> Option<String> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
     if end <= start {

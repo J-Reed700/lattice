@@ -1,3 +1,4 @@
+use crate::field_checks::require_not_blank;
 use lattice_core::application::services::model_contract::ask::{Alone, Answered, Refusal, Says};
 use lattice_core::application::services::model_contract::packed::Packed;
 use lattice_core::application::services::model_contract::shape::{self, Authored, Fields, Form};
@@ -11,7 +12,7 @@ use super::super::simulation_policy::{
     InterviewQuestionsPolicy, ScenarioPolicy, SimulationCue, SimulationEvent, SimulationState,
     TurnPolicy,
 };
-use super::{invalid, present, refusal, sentence_snapshots, Excerpt};
+use super::{invalid, refusal, sentence_snapshots, Excerpt};
 use crate::practical_dto::{LearningInterviewPlanDto, LearningSimulationSessionDto};
 
 pub(super) struct SimulationTurn;
@@ -116,7 +117,7 @@ impl Answered for SimulationTurn {
     }
 
     fn accept(input: &TurnInput, turn: &Turn) -> std::result::Result<(), Refusal> {
-        present(&turn.content, "Simulation turn").map_err(refusal)?;
+        require_not_blank(&turn.content, "Simulation turn").map_err(refusal)?;
         let state = SimulationState {
             session: input.session.value(),
             interview_plan: input.plan.value().as_ref(),

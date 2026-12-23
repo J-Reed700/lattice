@@ -19,6 +19,7 @@
 use super::notes::{fenced, one_line, NAME_CHARS};
 use super::pass::prompt::{REVIEW_SYSTEM, VERIFY_SYSTEM};
 use lattice_core::domain::git_review::{ContentKind, ReviewLens, ReviewLensKind};
+use lattice_core::shared::text::byte_prefix;
 use std::borrow::Cow;
 
 const RUBRIC_TRUNCATION_NOTICE: &str = "\n[rubric truncated to fit context budget]";
@@ -337,14 +338,6 @@ fn trimmed_rubric(lens: &ReviewLens) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-fn clip_boundary(text: &str, max_bytes: usize) -> &str {
-    let mut end = max_bytes.min(text.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.get(..end).unwrap_or_default()
-}
-
 /// Truncates raw rubric text to `max_bytes` on a UTF-8 char boundary BEFORE
 /// backtick fencing so the fence is always balanced and closed.
 fn truncate_rubric(rubric: &str, max_bytes: usize) -> Cow<'_, str> {
@@ -352,10 +345,10 @@ fn truncate_rubric(rubric: &str, max_bytes: usize) -> Cow<'_, str> {
         return Cow::Borrowed(rubric);
     }
     if max_bytes <= RUBRIC_TRUNCATION_NOTICE.len() {
-        return Cow::Owned(clip_boundary(rubric, max_bytes).to_owned());
+        return Cow::Owned(byte_prefix(rubric, max_bytes).to_owned());
     }
     let keep = max_bytes - RUBRIC_TRUNCATION_NOTICE.len();
-    let prefix = clip_boundary(rubric, keep).trim_end();
+    let prefix = byte_prefix(rubric, keep).trim_end();
     Cow::Owned(format!("{prefix}{RUBRIC_TRUNCATION_NOTICE}"))
 }
 

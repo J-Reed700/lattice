@@ -25,7 +25,10 @@ pub struct EvidenceBank {
     choices: Vec<Choice>,
 }
 
-fn same_citation(left: &LearningPracticeCitationDto, right: &LearningPracticeCitationDto) -> bool {
+pub(crate) fn same_citation(
+    left: &LearningPracticeCitationDto,
+    right: &LearningPracticeCitationDto,
+) -> bool {
     left.source_id == right.source_id
         && left.version_id == right.version_id
         && left.quote == right.quote

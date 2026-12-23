@@ -1,5 +1,6 @@
 //! The catalogue of problem patterns for coding sessions. A problem never names its pattern before the debrief.
 
+use crate::shared::text::{contains_run, lowercase_words};
 use serde::{Deserialize, Serialize};
 
 /// The six families of problem patterns.
@@ -233,27 +234,15 @@ pub fn problem_pattern(id: &str) -> Option<&'static ProblemPattern> {
 
 /// The first of `pattern_ids` whose name or an alias appears in `text`, ignoring case, as a whole phrase.
 pub fn named_in(text: &str, pattern_ids: &[String]) -> Option<&'static ProblemPattern> {
-    let words = words_of(text);
+    let words = lowercase_words(text);
     pattern_ids
         .iter()
         .filter_map(|id| problem_pattern(id))
         .find(|pattern| {
             std::iter::once(&pattern.name)
                 .chain(pattern.aliases.iter())
-                .any(|phrase| appears(&words, &words_of(phrase)))
+                .any(|phrase| contains_run(&words, &lowercase_words(phrase)))
         })
-}
-
-/// The words of a text, lowercase: runs of letters and digits, so punctuation and hyphens only separate them.
-fn words_of(text: &str) -> Vec<String> {
-    text.split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-fn appears(words: &[String], phrase: &[String]) -> bool {
-    !phrase.is_empty() && words.windows(phrase.len()).any(|window| window == phrase)
 }
 
 #[cfg(test)]

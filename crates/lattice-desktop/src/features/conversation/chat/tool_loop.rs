@@ -42,7 +42,7 @@ use super::turn::Rounds;
 use super::turn_record::TurnStepKind;
 #[cfg(test)]
 use super::ChatStreamEventDto;
-use super::{ChatEventSink, ChatTurn};
+use super::{elapsed_ms, ChatEventSink, ChatTurn};
 use emitter::StreamEmitter;
 use lattice_core::application::services::harness::observation_masking::ObservationMasker;
 use lattice_core::application::services::harness::turn_work_summary::TurnWorkSummary;
@@ -371,10 +371,6 @@ pub(super) fn tool_schema_text(
 /// The conversation a round's request carries, to add to or trim.
 fn request_input(request: &mut CompletionRequest) -> &mut Vec<CompletionInput> {
     legacy::says(request).input
-}
-
-fn elapsed_ms(start: Instant) -> u64 {
-    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Appended to an answer the model stopped writing at its output limit. The

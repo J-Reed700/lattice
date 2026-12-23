@@ -16,8 +16,8 @@ use lattice_core::application::services::evidence_retrieval::{
 use lattice_core::shared::markdown_math::{formulas_as_words, inline_math_spans, map_prose};
 use lattice_core::shared::text::segmentation::CodeFence;
 use lattice_core::shared::text::{
-    capitalised_words, has_digit, is_heading, item_marker_end, normalize_whitespace,
-    padded_lowercase, MONTH_MARKERS, NEGATION_MARKERS,
+    capitalised_words, has_digit, is_heading, item_marker_end, lowercase_words,
+    normalize_whitespace, padded_lowercase, MONTH_MARKERS, NEGATION_MARKERS,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -350,16 +350,6 @@ fn drops_a_marker(claim: &str, sentence: &str) -> bool {
         .into_iter()
         .any(|word| has_digit(&word) && !claim_words.contains(&word));
     dropped_number || capitalised_words(sentence).any(|word| !claim_words.contains(&word))
-}
-
-/// The words of `text`, lowercased, in order. Unlike the overlap tokens,
-/// nothing is stemmed or dropped: "not", "only" and "the" all count, because
-/// a copy is a copy of every word.
-pub(super) fn lowercase_words(text: &str) -> Vec<String> {
-    text.split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
 }
 
 /// Every run of [`COPIED_RUN_WORDS`] consecutive words, or the whole text as

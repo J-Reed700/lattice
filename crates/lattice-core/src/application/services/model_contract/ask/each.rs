@@ -6,10 +6,10 @@ use super::super::shape::{PerItem, Settled, Shape, Why};
 use super::super::shown::{Kind, Picked, Scope};
 use super::super::{tagged, ContractCall};
 use super::diagnostics::{ask_alone, trace};
-use super::fitting::{fits, fitted, render, Fit};
+use super::fitting::{fitted, render, Fit};
 use super::{handle_of, ruling, written, Answered, Refusal, Statement, Transport};
 use crate::application::ports::llm_port::{Finish, LLMPort};
-use crate::application::services::grounded_generation::CallOptions;
+use crate::application::services::grounded_generation::{fits, CallOptions};
 use crate::shared::error::{smaller_parts_may_succeed, Result};
 
 /// One item of an [`ask_each`] and how it settled.

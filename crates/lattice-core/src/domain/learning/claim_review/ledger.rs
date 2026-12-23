@@ -528,11 +528,11 @@ impl ClaimLedgerEntry {
     pub fn allows(&self, action: ClaimActionKind) -> bool {
         let state = self.state();
         match action {
-            ClaimActionKind::Confirm | ClaimActionKind::ResearchWithHint => is_open(state),
+            ClaimActionKind::Confirm | ClaimActionKind::ResearchWithHint => state.is_open(),
             ClaimActionKind::Unconfirm => matches!(state, ClaimState::Confirmed { .. }),
             ClaimActionKind::Edit | ClaimActionKind::Remove => !state.is_gone(),
             ClaimActionKind::AttachEvidence => {
-                is_open(state) || matches!(state, ClaimState::Confirmed { .. }) || self.taken_out()
+                state.is_open() || matches!(state, ClaimState::Confirmed { .. }) || self.taken_out()
             }
             ClaimActionKind::PutBack => self.taken_out(),
             ClaimActionKind::RestoreOriginal => self.rewrite().is_some(),
@@ -882,15 +882,6 @@ impl ClaimLedgerEntry {
         }
         Ok(())
     }
-}
-
-/// Open, Queued, Reopened or published not verified: a claim the user may
-/// resolve.
-fn is_open(state: &ClaimState) -> bool {
-    matches!(
-        state,
-        ClaimState::Open { .. } | ClaimState::Unverified { .. }
-    ) || state.awaits_user()
 }
 
 fn is_machine_removal(record: &RecordedEvent) -> bool {

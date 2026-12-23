@@ -38,6 +38,11 @@ pub(crate) fn repo_path(kind: ForgeKind, value: &str) -> Result<RepoPath> {
     RepoPath::parse(value).map_err(|_| unusable(kind, "a file path"))
 }
 
+/// The directory a path is in; empty at the top.
+pub(crate) fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
 pub(crate) fn unusable(kind: ForgeKind, what: &str) -> AppError {
     AppError::InvalidData(format!(
         "{} sent {what} Lattice can't use",

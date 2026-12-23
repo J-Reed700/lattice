@@ -25,6 +25,7 @@ mod targeting;
 
 use super::linked::Linked;
 use super::overview::{person_of, with_pictures};
+use crate::features::git_review::discussions::distinct;
 use crate::features::git_review::repository::{self, comment_gone, discussion_gone, Select};
 use crate::features::git_review::service::GitReviewService;
 use lattice_core::application::contracts::git_review::{
@@ -40,7 +41,7 @@ use lattice_core::shared::{AppError, Result};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::Arc;
-use targeting::{distinct, ensure_sendable, message_of, outgoing_of, refused_by_the_host, Targets};
+use targeting::{ensure_sendable, message_of, outgoing_of, refused_by_the_host, Targets};
 
 /// The reviews being published to a host right now, so a second click, or a
 /// second window, can't send what the first is sending.

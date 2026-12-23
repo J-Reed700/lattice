@@ -1,7 +1,7 @@
-use crate::features::search::engine::fts_query::{FtsIndex, FtsQuery};
 use lattice_core::application::contracts::search::SearchResultRecord;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::text::fts_query::{FtsIndex, FtsQuery};
 use sqlx::SqliteConnection;
 use std::collections::HashSet;
 

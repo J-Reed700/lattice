@@ -15,13 +15,12 @@ use super::{JobDto, JobKindConfig, JobRecord, JobStatus, JobStore, NewJob, Recov
 use crate::shared::{
     error::{AppError, Result},
     persistence::Database,
-    runtime::background::BackgroundTasks,
+    runtime::{background::BackgroundTasks, lock_unpoisoned, until_cancelled},
 };
 use futures::FutureExt;
 use std::{
     collections::{HashMap, HashSet},
-    future::Future,
-    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak},
+    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError, RwLock, Weak},
     time::Duration,
 };
 use tokio::sync::{Notify, Semaphore};
@@ -46,21 +45,6 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
         .map(|text| (*text).to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a non-text panic payload".to_string())
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-async fn until_cancelled<T>(
-    cancel: &CancellationToken,
-    work: impl Future<Output = T>,
-) -> Option<T> {
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => None,
-        result = work => Some(result),
-    }
 }
 
 struct Kind {
@@ -253,7 +237,7 @@ impl JobRuntime {
 
     /// Waits until no worker is running or waiting for `id`.
     pub async fn finished(&self, id: &str) {
-        while lock(&self.active).contains_key(id) {
+        while lock_unpoisoned(&self.active).contains_key(id) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }

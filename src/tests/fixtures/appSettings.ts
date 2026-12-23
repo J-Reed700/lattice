@@ -13,8 +13,6 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
   return {
     indexing: {
       chunkSize: 1000,
-      chunkOverlap: 200,
-      batchSize: 32,
       autoIndexNewFiles: true,
       fileTypes: ['pdf'],
       indexedPaths: [],
@@ -22,15 +20,7 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     },
     search: {
       maxResults: 10,
-      similarityThreshold: 0.7,
-      hybridSearchAlpha: 0.5,
       retrievalTuning: {
-        docShortlistCandidateMin: 16,
-        docShortlistCandidateMax: 192,
-        docShortlistDocMin: 4,
-        docShortlistDocMax: 24,
-        shortlistGateMinCandidates: 6,
-        shortlistGateMinDocs: 2,
         wikiSearchMaxResults: 5,
         webSearchMaxResults: 5,
         readWebPages: true,
@@ -45,13 +35,6 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
         sufficiencyMinTopScore: 0.35,
         sufficiencyMinTermCoverage: 0.4,
         sufficiencyRetryEnabled: true,
-        overlapMinHitsForMultiTerm: 2,
-        docSupportMultiHitRatioFactor: 0.35,
-        docSupportSingleHitRatioFactor: 0.65,
-        docSupportMultiHitRatioMin: 0.18,
-        docSupportMultiHitRatioMax: 0.4,
-        docSupportSingleHitRatioMin: 0.3,
-        docSupportSingleHitRatioMax: 0.55,
       },
       vectorIndexCompression: { mode: 'none', dims: 512, quantization: 'i8' },
       summaryIndexEnabled: false,

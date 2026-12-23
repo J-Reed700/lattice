@@ -338,3 +338,30 @@ async fn the_public_helper_refuses_a_local_address_without_sending() {
         Fetched::Body(body) if body == "private"
     ));
 }
+
+#[test]
+fn a_doi_loses_its_resolver_prefix_and_trailing_punctuation() {
+    assert_eq!(
+        clean_doi(" https://doi.org/10.1000/xyz123)."),
+        "10.1000/xyz123"
+    );
+    assert_eq!(clean_doi("http://doi.org/10.1000/a]"), "10.1000/a");
+    assert_eq!(clean_doi("doi:10.1000/a;"), "10.1000/a");
+}
+
+#[test]
+fn only_an_owner_link_keeps_an_owner_without_a_repository() {
+    let owner_only = Url::parse("https://github.com/rust-lang").expect("url");
+    assert_eq!(
+        repository_origin(&owner_only),
+        Some(Origin::new("github.com", None))
+    );
+    assert_eq!(
+        owner_origin(&owner_only),
+        Some(Origin::new("github.com", Some("rust-lang")))
+    );
+    let repository = Url::parse("https://GitHub.com/rust-lang/rust.git").expect("url");
+    let expected = Some(Origin::new("github.com", Some("rust-lang/rust")));
+    assert_eq!(repository_origin(&repository), expected);
+    assert_eq!(owner_origin(&repository), expected);
+}

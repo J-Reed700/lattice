@@ -1,6 +1,42 @@
 //! DTOs for conversation spaces and explorer operations.
 
+use lattice_core::shared::error::AppError;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Refuse tool preferences that declare the journal space type: a journal is
+/// its own entity, never a space. `context` names the request in the error.
+pub(crate) fn validate_space_preferences_not_journal(
+    raw: Option<&str>,
+    context: &str,
+) -> Result<(), AppError> {
+    if preferences_declares_journal(raw) {
+        return Err(AppError::InvalidInput(format!(
+            "{} cannot declare `spaceType=journal`; journals are a separate entity",
+            context
+        )));
+    }
+    Ok(())
+}
+
+fn preferences_declares_journal(raw: Option<&str>) -> bool {
+    let Some(raw_json) = raw else {
+        return false;
+    };
+    if raw_json.trim().is_empty() {
+        return false;
+    }
+    let parsed: Result<Value, _> = serde_json::from_str(raw_json);
+    let Ok(value) = parsed else {
+        return false;
+    };
+    let kind = value
+        .get("spaceType")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("space_type").and_then(Value::as_str))
+        .unwrap_or("standard");
+    kind.eq_ignore_ascii_case("journal")
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -208,4 +244,24 @@ pub struct ListConversationsExplorerQueryDto {
     /// At most this many conversations; none means every matching one.
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_space_preferences_not_journal as validate;
+
+    #[test]
+    fn preferences_declaring_a_journal_are_refused_in_either_spelling() {
+        for raw in [r#"{"spaceType":"journal"}"#, r#"{"space_type":"Journal"}"#] {
+            assert!(validate(Some(raw), "Conversation space").is_err(), "{raw}");
+        }
+        for raw in [
+            None,
+            Some("  "),
+            Some("not json"),
+            Some(r#"{"spaceType":"standard"}"#),
+        ] {
+            assert!(validate(raw, "Conversation space").is_ok(), "{raw:?}");
+        }
+    }
 }

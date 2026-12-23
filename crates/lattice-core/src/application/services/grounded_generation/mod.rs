@@ -493,6 +493,15 @@ pub async fn measure(
     }
 }
 
+/// Whether the window holds `request` as it stands: [`measure`] counts it
+/// exactly where the backend can, by the planner's estimate where it cannot.
+/// A request the planner refuses does not fit.
+pub async fn fits(llm: &dyn LLMPort, request: &GroundedRequest) -> bool {
+    measure(llm, request)
+        .await
+        .is_ok_and(|measured| measured.fits())
+}
+
 /// A request planned and its evidence chosen: what [`run`] sends and
 /// [`measure`] counts.
 struct Prepared {

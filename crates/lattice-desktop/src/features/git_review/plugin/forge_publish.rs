@@ -2,23 +2,15 @@
 //! here is an act of the person in the page; nothing the model can call
 //! reaches any of them.
 
-use super::args;
+use super::{args, parse_comment, parse_comments};
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{
     CommentDto, DiscussionDto, PublishModeDto, ReviewVerdictDto, SubmitOutcomeDto, TimelineItemDto,
 };
-use lattice_core::domain::git_review::{CommentId, DiscussionId, PublishState};
+use lattice_core::domain::git_review::{DiscussionId, PublishState};
 use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::AppError;
 use tauri::State;
-
-fn parse_comment(value: &str) -> Result<CommentId, AppError> {
-    Ok(CommentId::parse(value)?)
-}
-
-fn parse_comments(values: &[String]) -> Result<Vec<CommentId>, AppError> {
-    values.iter().map(|value| parse_comment(value)).collect()
-}
 
 /// Puts comments into the review being built (`pending`), or keeps them here
 /// (`local`). Nothing is sent.

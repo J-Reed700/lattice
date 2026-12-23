@@ -17,9 +17,8 @@ import globals from 'globals';
 // in src/pages. Tests are exempt: they may set up a feature with a later one.
 const FEATURE_LAYERS = [
   [
-    'backup', 'batch', 'cache', 'corpus', 'corpus-shape', 'download', 'embeddings', 'extraction', 'favorites',
-    'file-edit', 'functions', 'health', 'hub', 'huggingface', 'mention', 'qa', 'reading', 'spaces', 'speech',
-    'study', 'tags', 'transcription', 'updates', 'vault', 'web',
+    'backup', 'batch', 'cache', 'corpus', 'corpus-shape', 'download', 'file-edit', 'health', 'hub',
+    'huggingface', 'mention', 'qa', 'reading', 'spaces', 'speech', 'study', 'transcription', 'updates', 'vault', 'web',
   ],
   ['files', 'model', 'voice'],
   ['activity', 'journal', 'search'],

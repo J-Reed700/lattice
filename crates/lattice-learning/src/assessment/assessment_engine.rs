@@ -8,6 +8,7 @@
 //! tests.md, section 3). Written answers, and short answers that match no
 //! accepted variant, leave this module ungraded for the model grader.
 
+use crate::field_checks::{require_not_blank, require_uuid as id};
 use lattice_core::shared::error::{AppError, Result};
 use rand::{seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -229,29 +230,14 @@ impl LearningAssessmentResponse {
     }
 }
 
-fn present(value: &str, label: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(AppError::InvalidInput(format!(
-            "{label} must not be blank."
-        )));
-    }
-    Ok(())
-}
-
-fn id(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID")))
-}
-
 fn invalid(message: &str) -> AppError {
     AppError::InvalidInput(message.into())
 }
 
 pub fn validate_blueprint(blueprint: &LearningAssessmentBlueprint) -> Result<()> {
     id(&blueprint.id, "assessment blueprint")?;
-    present(&blueprint.title, "Assessment title")?;
-    present(&blueprint.instructions, "Assessment instructions")?;
+    require_not_blank(&blueprint.title, "Assessment title")?;
+    require_not_blank(&blueprint.instructions, "Assessment instructions")?;
     if blueprint.expected_minutes == 0 {
         return Err(invalid("Assessment time must be at least one minute."));
     }

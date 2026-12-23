@@ -56,48 +56,6 @@ fn redirect_location_is_resolved_against_request_url() {
     );
 }
 
-#[test]
-fn authorization_is_not_forwarded_to_untrusted_redirects() {
-    // Storage/CDN/Xet subdomains and presigned query-auth URLs must NOT receive
-    // Hugging Face Bearer tokens (causes HTTP 400 "Only one auth mechanism allowed").
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "https://cdn-lfs.hf.co/file"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "https://cdn-lfs-us-1.huggingface.co/file?X-Amz-Signature=abc"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "https://cas-bridge.xethub.hf.co/xet?token=abc"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "https://huggingface.co/blobs/abc?X-Amz-Signature=sig"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "https://downloads.example.com/file"
-    ));
-    assert!(may_forward_authorization(
-        "https://huggingface.co./org/model/resolve/main/model.gguf",
-        "https://hf.co/file"
-    ));
-    assert!(may_forward_authorization(
-        "https://models.example.com/file",
-        "https://models.example.com/other"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "http://cdn-lfs.hf.co/file"
-    ));
-    assert!(!may_forward_authorization(
-        "https://huggingface.co/org/model/resolve/main/model.gguf",
-        "http://hf.co/file"
-    ));
-}
-
 fn temp_path(file_name: &str) -> PathBuf {
     std::env::temp_dir().join(file_name)
 }

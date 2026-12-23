@@ -54,15 +54,11 @@ export type UpdateConversationJournalRequest = import('../../lib/bindings').Upda
 
 export type ArchiveConversationSpaceRequest = import('../../lib/bindings').ArchiveConversationSpaceRequestDto;
 
-export type ArchiveConversationJournalRequest = import('../../lib/bindings').ArchiveConversationJournalRequestDto;
-
 export type DeleteConversationJournalRequest = import('../../lib/bindings').DeleteConversationJournalRequestDto;
 
 export type MoveConversationToSpaceRequest = import('../../lib/bindings').MoveConversationToSpaceRequestDto;
 
 export type AddConversationToJournalRequest = import('../../lib/bindings').AddConversationToJournalRequestDto;
-
-export type RemoveConversationFromJournalRequest = import('../../lib/bindings').RemoveConversationFromJournalRequestDto;
 
 export type SetConversationStateRequest = import('../../lib/bindings').SetConversationStateRequestDto;
 
@@ -87,9 +83,3 @@ export type ConversationLinkedDocumentDto = import('../../lib/bindings').Convers
 export type ConversationWebSourceDto = import('../../lib/bindings').ConversationWebSourceDto;
 
 export type DocumentSpaceMembershipDto = import('../../lib/bindings').DocumentSpaceMembershipDto;
-
-export type ConversationSpaceMemberDto = import('../../lib/bindings').ConversationSpaceMemberDto;
-
-export type UpsertConversationSpaceMemberRequest = import('../../lib/bindings').UpsertConversationSpaceMemberRequestDto;
-
-export type RemoveConversationSpaceMemberRequest = import('../../lib/bindings').RemoveConversationSpaceMemberRequestDto;

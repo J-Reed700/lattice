@@ -7,6 +7,7 @@
 
 use lattice_core::application::services::tool_handles::{Resume, SourceResult};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::text::floor_char_boundary;
 use serde_json::{Map, Value};
 
 /// The argument of a read that says where it starts.
@@ -45,18 +46,6 @@ pub(super) fn starts_at(arguments: &Value) -> Result<usize> {
     }
 }
 
-/// The place of the character that byte `offset` of `text` falls in, or the
-/// end of the text for an offset past it. Every place a stretch gives is a
-/// character's, so only a text that changed since the read that stopped
-/// there can hold an offset inside a character or past its end.
-fn char_start(text: &str, offset: usize) -> usize {
-    let mut at = offset.min(text.len());
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
 /// The characters of a text from one place to another.
 pub(super) struct Stretch<'t> {
     /// The whole text the stretch is of.
@@ -72,7 +61,7 @@ impl<'t> Stretch<'t> {
     /// A stretch has at least one character when the text goes on, so that
     /// reading on always gets somewhere.
     pub(super) fn of(text: &'t str, offset: usize, room: usize) -> Self {
-        let start = char_start(text, offset);
+        let start = floor_char_boundary(text, offset);
         let rest = &text[start..];
         let length = rest
             .char_indices()
@@ -89,7 +78,7 @@ impl<'t> Stretch<'t> {
     /// else as much as leaves room for the closing note and the line that
     /// says how to read on. A text read whole from its start has neither.
     pub(super) fn fitting(text: &'t str, offset: usize, max_chars: usize) -> Self {
-        let start = char_start(text, offset);
+        let start = floor_char_boundary(text, offset);
         let left = text[start..].chars().count();
         let closing = if offset == 0 { 0 } else { CLOSING_CHARS };
         let room = if left + closing <= max_chars {
