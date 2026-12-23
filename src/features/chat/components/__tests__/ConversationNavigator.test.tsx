@@ -15,8 +15,6 @@ const getKey = (message: ConversationMessage | OptimisticMessage) => 'id' in mes
 
 const ROW_HEIGHT = 60;
 const VIEWPORT = 300;
-/** @tanstack/virtual-core's default `isScrollingResetDelay`. */
-const VIRTUALIZER_SCROLL_END_MS = 150;
 
 /**
  * A list that scrolls as in a browser: `scrollTo` moves it at once, and the scroll event comes with the next frame,
@@ -44,15 +42,12 @@ describe('ConversationNavigator', () => {
   beforeEach(() => {
     useChatNavigationStore.setState({ expanded: false });
     localStorage.clear();
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300);
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(240);
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(VIEWPORT);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(240);
     HTMLElement.prototype.scrollTo = vi.fn();
   });
-  // A scroll leaves the virtualizer's 150 ms scroll-end timer running past unmount; it has to fire while jsdom's
-  // window is still there, not after the file's last test.
-  afterEach(async () => {
+  afterEach(() => {
     cleanup();
-    await new Promise((resolve) => setTimeout(resolve, VIRTUALIZER_SCROLL_END_MS));
     vi.restoreAllMocks();
   });
 

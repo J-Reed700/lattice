@@ -495,8 +495,8 @@ describe('ConversationList', () => {
 
       const layOutBelow = (content: { above: number }) => {
         const zero = { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) };
-        const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-          return this.dataset.testid === 'scroller' ? 800 : 0;
+        const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+          return this.getAttribute('data-testid') === 'scroller' ? 800 : 0;
         });
         const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
           if (this.dataset.testid === 'scroller') {
