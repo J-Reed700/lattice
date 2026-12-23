@@ -84,7 +84,8 @@ Start with the notice Lattice shows in the chat:
 
 - **"No chat model yet."** Download a chat model in **Settings → Models & AI → Catalog** and switch on its **Chat** role in **Settings → Models & AI → Models & Roles**.
 - **"Chat model is downloading…"** Wait for the download to finish.
-- **"Warming up the model…"** The local engine is loading the model. A large model can take a while on first use.
+- **"Warming up the model…"** The local engine is loading the model. A large model can take a while.
+- **The first answer after opening Lattice is slow.** Lattice loads a local chat or utility model when something first needs it, not when the app opens, so opening the app doesn't take the memory a large model needs. To load it ahead of time, use **Warm up** on the model in **Settings → Models & AI → Models & Roles**.
 - **"The chat model didn't load."** Use **Open model settings** and try again. If it fails again, try a smaller model.
 
 **Check the default chat source.** In **Settings → Models & AI → Connections**:

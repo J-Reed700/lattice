@@ -99,6 +99,11 @@ pub(crate) struct FakeRuntime {
     pub(super) learning_model: Option<ModelRef>,
     pub(crate) router_llm: Option<Arc<dyn LLMPort>>,
     pub(crate) utility_llm: Option<Arc<dyn LLMPort>>,
+    /// The model work the user did not ask for may use; `None` stands for one
+    /// that is not loaded.
+    pub(in crate::features::conversation) unprompted_llm: Option<Arc<dyn LLMPort>>,
+    /// The chat starter cache, for a test that asks for starters.
+    pub(in crate::features::conversation) starter_cache: Option<Arc<dyn ChatStarterCache>>,
     /// Set, the utility model never finishes loading, and this is notified
     /// when a load starts.
     pub(super) utility_load_hangs: Option<Arc<tokio::sync::Notify>>,
@@ -156,6 +161,8 @@ impl Default for FakeRuntime {
             learning_model: None,
             router_llm: None,
             utility_llm: None,
+            unprompted_llm: None,
+            starter_cache: None,
             utility_load_hangs: None,
             embedding: None,
             documents: None,
@@ -532,6 +539,9 @@ impl ChatModels for FakeRuntime {
     async fn get_or_load_utility_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
         Ok(self.utility_llm.clone())
     }
+    async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        Ok(self.unprompted_llm.clone())
+    }
     fn utility_llm_loader(&self) -> lattice_core::application::ports::llm_port::OptionalLlmLoader {
         let counts = Arc::clone(&self.loader_counts);
         let utility_llm = self.utility_llm.clone();
@@ -692,7 +702,10 @@ impl ChatStorage for FakeRuntime {
         Arc::new(NoRecords)
     }
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache> {
-        unreachable!("{UNUSED}")
+        match &self.starter_cache {
+            Some(cache) => Arc::clone(cache),
+            None => unreachable!("{UNUSED}"),
+        }
     }
     fn conversation_memory(
         &self,

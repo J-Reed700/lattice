@@ -44,6 +44,9 @@ impl ChatModels for Container {
     async fn get_or_load_utility_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
         Container::get_or_load_utility_llm(self).await
     }
+    async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        Container::unprompted_llm(self).await
+    }
     fn utility_llm_loader(&self) -> OptionalLlmLoader {
         Container::utility_llm_loader(self)
     }

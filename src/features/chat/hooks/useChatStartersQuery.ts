@@ -36,7 +36,9 @@ export function useChatStartersQuery(spaceId: string | null = null) {
       if (!result.ok) return EMPTY;
       return result.data;
     },
-    staleTime: 30 * 60 * 1000,
+    // No questions usually means no model was loaded to write them, since
+    // opening a chat never loads one. The next empty chat asks again.
+    staleTime: (query) => (query.state.data?.starters.length ? 30 * 60 * 1000 : 0),
     gcTime: 60 * 60 * 1000,
     retry: false,
   });

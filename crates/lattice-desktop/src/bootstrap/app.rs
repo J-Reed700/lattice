@@ -524,7 +524,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     app_handle.manage(download_state);
 
     if let Some(container) = app_handle.try_state::<crate::interfaces::di::Container>() {
-        container.prewarm_active_models(app_handle.clone());
+        container.prewarm_embedding_model(app_handle.clone());
     } else {
         tracing::warn!("prewarm: Container missing from Tauri state immediately after manage()");
     }

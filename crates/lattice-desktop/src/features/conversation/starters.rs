@@ -6,9 +6,10 @@
 //!
 //! # The honesty rule
 //!
-//! When no LLM is available the starter list is **empty**. It is never
-//! back-filled with a template like "What do my 42 PDFs say about …", because
-//! that question is not answerable and pretends to knowledge nothing has read.
+//! When no LLM is loaded the starter list is **empty**: opening a chat never
+//! loads one. It is never back-filled with a template like "What do my 42 PDFs
+//! say about …", because that question is not answerable and pretends to
+//! knowledge nothing has read.
 //! The frontend renders one plain line instead.
 
 use chrono::Utc;
@@ -217,59 +218,58 @@ pub async fn generate_chat_starters_impl(
         }
     }
 
-    let titles = cache.recent_titles(&allowed_ids).await.unwrap_or_default();
-
-    // Starters belong to a space, not a chat, so without the utility model
-    // they are written by the Settings default.
-    let llm = match runtime.get_or_load_utility_llm().await {
-        Ok(Some(util)) => Some(util),
-        Ok(None) => {
-            tracing::info!("No utility model; chat starters use the default chat model");
-            runtime.default_chat_llm().await.ok()
-        }
+    // Opening an empty chat asks for these, so they use a model that is
+    // already loaded and never load one. Nothing is cached without a model, so
+    // the next empty chat asks again.
+    let llm = match runtime.unprompted_llm().await {
+        Ok(llm) => llm,
         Err(error) => {
-            tracing::warn!(%error, "Utility model unavailable; chat starters use the default chat model");
-            runtime.default_chat_llm().await.ok()
+            tracing::warn!(%error, "No model can write chat starters");
+            None
+        }
+    };
+    let Some(llm) = llm else {
+        return Ok(ChatStartersDto {
+            fingerprint,
+            generated_at: now,
+            starters: Vec::new(),
+            document_count,
+        });
+    };
+
+    let titles = cache.recent_titles(&allowed_ids).await.unwrap_or_default();
+    let type_mix_line = format_type_mix(&type_mix);
+    let titles = fit_titles(llm.as_ref(), titles, &type_mix_line);
+    let prompt = build_prompt(&titles, &type_mix_line);
+    // Upkeep: queued behind anyone waiting on the model.
+    let starters = match complete_text(
+        llm.as_ref(),
+        &prompt,
+        &[],
+        // Background upkeep a slow model must not fail on a clock;
+        // its length bound and the scheduler end it.
+        TextCall {
+            no_time_limit: true,
+            ..TextCall::at(InferencePriority::Maintenance)
+        },
+    )
+    .await
+    {
+        Ok(raw) => parse_starters(&raw),
+        Err(error) => {
+            tracing::warn!(error = %error, "Chat starter generation failed; showing no questions");
+            Vec::new()
         }
     };
 
-    let starters = match llm {
-        Some(llm) => {
-            let type_mix_line = format_type_mix(&type_mix);
-            let titles = fit_titles(llm.as_ref(), titles, &type_mix_line);
-            let prompt = build_prompt(&titles, &type_mix_line);
-            // Upkeep: queued behind anyone waiting on the model.
-            match complete_text(
-                llm.as_ref(),
-                &prompt,
-                &[],
-                // Background upkeep a slow model must not fail on a clock;
-                // its length bound and the scheduler end it.
-                TextCall {
-                    no_time_limit: true,
-                    ..TextCall::at(InferencePriority::Maintenance)
-                },
-            )
-            .await
-            {
-                Ok(raw) => parse_starters(&raw),
-                Err(error) => {
-                    tracing::warn!(error = %error, "Chat starter generation failed; showing no questions");
-                    Vec::new()
-                }
+    if !starters.is_empty() {
+        if let Ok(starters_json) = serde_json::to_string(&starters) {
+            if let Err(error) = cache.put(&fingerprint, &starters_json, &now).await {
+                tracing::warn!(error = %error, "Failed to cache chat starters");
             }
-        }
-        // No LLM: an empty list is the honest answer.
-        None => Vec::new(),
-    };
-
-    if let Ok(starters_json) = serde_json::to_string(&starters) {
-        // Cache even an empty result — it is worth not recomputing.
-        if let Err(error) = cache.put(&fingerprint, &starters_json, &now).await {
-            tracing::warn!(error = %error, "Failed to cache chat starters");
-        }
-        if let Err(error) = cache.prune(CACHE_KEEP_ROWS).await {
-            tracing::warn!(error = %error, "Failed to prune chat starter cache");
+            if let Err(error) = cache.prune(CACHE_KEEP_ROWS).await {
+                tracing::warn!(error = %error, "Failed to prune chat starter cache");
+            }
         }
     }
 
@@ -284,6 +284,13 @@ pub async fn generate_chat_starters_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::conversation::chat::ports::ChatStarterCache;
+    use crate::features::conversation::chat::test_runtime::FakeRuntime;
+    use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+    use lattice_core::application::ports::LLMPort;
+    use lattice_core::shared::error::Result;
+    use std::collections::HashSet;
+    use std::sync::Arc;
 
     #[test]
     fn test_corpus_fingerprint_is_stable_and_order_independent() {
@@ -408,5 +415,131 @@ mod tests {
         assert!(dto.starters.is_empty());
         assert_eq!(dto.document_count, 0);
         assert_eq!(dto.fingerprint, "empty");
+    }
+
+    /// One document, and the cache rows written for it.
+    #[derive(Default)]
+    struct OneDocument {
+        rows: std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatStarterCache for OneDocument {
+        async fn space_document_scope(&self, _: &str) -> Result<HashSet<String>> {
+            Ok(HashSet::from(["doc-1".to_string()]))
+        }
+        async fn get(&self, fingerprint: &str) -> Result<Option<(String, String)>> {
+            Ok(self.rows.lock().unwrap().get(fingerprint).cloned())
+        }
+        async fn put(&self, fingerprint: &str, starters: &str, created_at: &str) -> Result<()> {
+            self.rows.lock().unwrap().insert(
+                fingerprint.to_owned(),
+                (starters.to_owned(), created_at.to_owned()),
+            );
+            Ok(())
+        }
+        async fn prune(&self, _: i64) -> Result<()> {
+            Ok(())
+        }
+        async fn type_mix(&self, _: &HashSet<String>) -> Result<Vec<(String, i64)>> {
+            Ok(vec![("pdf".to_string(), 1)])
+        }
+        async fn recent_titles(&self, _: &HashSet<String>) -> Result<Vec<String>> {
+            Ok(vec!["Roman cooking.pdf".to_string()])
+        }
+        async fn latest_indexed_at(&self, _: &HashSet<String>) -> Result<String> {
+            Ok("2026-12-23T00:00:00Z".to_string())
+        }
+    }
+
+    /// A loaded model that answers every request with one question.
+    struct OneQuestion;
+
+    #[async_trait::async_trait]
+    impl LLMPort for OneQuestion {
+        async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
+            Ok(CompletionResponse::from_text(
+                r#"[{"question":"What did the Romans eat?"}]"#.to_string(),
+            ))
+        }
+        fn model_name(&self) -> &str {
+            "one-question"
+        }
+        fn max_context_tokens(&self) -> usize {
+            8_704
+        }
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn enforces(
+            &self,
+            _: &lattice_core::application::services::model_contract::shape::Schema,
+        ) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn starters_wait_for_a_loaded_model_and_an_empty_answer_is_not_kept() {
+        let cache = Arc::new(OneDocument::default());
+        let mut runtime = FakeRuntime::default();
+        runtime.starter_cache = Some(cache.clone());
+
+        let waiting = generate_chat_starters_impl(&runtime, None).await.unwrap();
+
+        assert!(waiting.starters.is_empty());
+        assert_eq!(waiting.document_count, 1);
+        assert!(
+            cache.rows.lock().unwrap().is_empty(),
+            "a cached empty list would hide the questions until the library changed"
+        );
+
+        runtime.unprompted_llm = Some(Arc::new(OneQuestion));
+        let written = generate_chat_starters_impl(&runtime, None).await.unwrap();
+
+        assert_eq!(written.starters[0].question, "What did the Romans eat?");
+        assert_eq!(cache.rows.lock().unwrap().len(), 1);
+    }
+
+    struct FailingLlm;
+
+    #[async_trait::async_trait]
+    impl LLMPort for FailingLlm {
+        async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
+            Err(lattice_core::shared::error::AppError::InternalError(
+                "transient failure".into(),
+            ))
+        }
+        fn model_name(&self) -> &str {
+            "failing"
+        }
+        fn max_context_tokens(&self) -> usize {
+            8_704
+        }
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn enforces(
+            &self,
+            _: &lattice_core::application::services::model_contract::shape::Schema,
+        ) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn starters_do_not_cache_an_empty_list_after_generation_failure() {
+        let cache = Arc::new(OneDocument::default());
+        let mut runtime = FakeRuntime::default();
+        runtime.starter_cache = Some(cache.clone());
+        runtime.unprompted_llm = Some(Arc::new(FailingLlm));
+
+        let failed = generate_chat_starters_impl(&runtime, None).await.unwrap();
+
+        assert!(failed.starters.is_empty());
+        assert!(
+            cache.rows.lock().unwrap().is_empty(),
+            "a transient failure must not lock out starters until the library changes"
+        );
     }
 }

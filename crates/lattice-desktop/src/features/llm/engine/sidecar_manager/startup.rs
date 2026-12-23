@@ -188,7 +188,7 @@ impl SidecarManager {
         }
 
         // 3. Reserve a free port. The reservation outlives the handle, so a
-        //    concurrent spawn (chat and utility prewarm start together)
+        //    concurrent spawn (a chat model and the embedding model)
         //    cannot be handed the same number; llama-server still owns the
         //    actual bind, and losing that race is a `Retry`.
         let ports = app

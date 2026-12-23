@@ -271,6 +271,12 @@ impl Container {
         (self.utility_llm_loader())().await
     }
 
+    /// The model for work the user did not ask for, when using one loads
+    /// nothing on this machine; else `None`.
+    pub async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        self.role_models().unprompted_llm().await
+    }
+
     /// Bind only the dependencies needed by lazy utility-model consumers.
     pub(crate) fn utility_llm_loader(&self) -> OptionalLlmLoader {
         let models = self.role_models();
@@ -344,14 +350,19 @@ impl Container {
         WarmupTicket::begin(Arc::clone(&self.warmups), self.app_handle(), role)
     }
 
-    /// Fire-and-forget per-role warmup at boot. Emits
-    /// `model:warmup-status { role, phase, error? }` events with phases
-    /// `started → ready | skipped | failed`. Errors never propagate.
+    /// Loads the embedding model in the background at boot, reporting
+    /// `model:warmup-status { role: "embedding" }`. Errors never propagate.
+    ///
+    /// The chat and utility models are not loaded here. A local one can take
+    /// most of this machine's memory, so each loads for the first work that
+    /// needs it, never because the app was opened. The embedding model is far
+    /// smaller and used nearly everywhere, and library search reads the loaded
+    /// one without loading it.
     ///
     /// Also preflights the bundled llama-server builds, whether or not a
     /// local model is active, so every log says whether local models can
     /// run on this machine.
-    pub fn prewarm_active_models(&self, app_handle: tauri::AppHandle) {
+    pub fn prewarm_embedding_model(&self, app_handle: tauri::AppHandle) {
         use tauri::Manager;
         let background = self.core.background();
         crate::features::llm::engine::sidecar_manager::spawn_binary_preflight(
@@ -359,74 +370,47 @@ impl Container {
             Arc::clone(&self.llm_runtime.devices),
             background,
         );
-        for role in [WarmupRole::Chat, WarmupRole::Utility, WarmupRole::Embedding] {
-            let handle = app_handle.clone();
-            let cancel = background.token();
-            let _ = background.spawn(async move {
-                if cancel.is_cancelled() {
-                    return;
+        let cancel = background.token();
+        let _ = background.spawn(async move {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let Some(container) = app_handle.try_state::<Container>() else {
+                tracing::warn!("prewarm: Container not in Tauri state yet");
+                return;
+            };
+            let ticket = container.begin_warmup(WarmupRole::Embedding);
+            let started = std::time::Instant::now();
+            // Cancellation stops the prewarm waiter. Any sidecar whose
+            // startup already crossed the process boundary is still
+            // registered with SidecarRegistry, whose closed admission
+            // kills late registrations during shutdown.
+            let Some(loaded) = until_cancelled(&cancel, container.get_or_load_embedding()).await
+            else {
+                return;
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let role = WarmupRole::Embedding.as_str();
+            let outcome = match loaded {
+                Ok(_) => WarmupOutcome::Ready { degraded: None },
+                Err(error) => WarmupOutcome::from_load_error(error),
+            };
+            match &outcome {
+                WarmupOutcome::Ready { .. } => {
+                    tracing::info!(role, elapsed_ms, "prewarm: ready")
                 }
-                let container = match handle.try_state::<Container>() {
-                    Some(c) => c,
-                    None => {
-                        tracing::warn!(
-                            role = role.as_str(),
-                            "prewarm: Container not in Tauri state yet"
-                        );
-                        return;
-                    }
-                };
-                let ticket = container.begin_warmup(role);
-                let started = std::time::Instant::now();
-                // Cancellation stops the prewarm waiter. Any sidecar whose
-                // startup already crossed the process boundary is still
-                // registered with SidecarRegistry, whose closed admission
-                // kills late registrations during shutdown.
-                let Some(outcome) = until_cancelled(&cancel, async {
-                    match role {
-                        WarmupRole::Chat => {
-                            match container.llm_for(&ModelRequest::default_chat()).await {
-                                Ok(pinned) => WarmupOutcome::Ready {
-                                    degraded: pinned.degraded,
-                                },
-                                Err(e) => WarmupOutcome::from_load_error(e),
-                            }
-                        }
-                        WarmupRole::Utility => match container.get_or_load_utility_llm().await {
-                            Ok(Some(_)) => WarmupOutcome::Ready { degraded: None },
-                            Ok(None) => WarmupOutcome::Skipped,
-                            Err(e) => WarmupOutcome::from_load_error(e),
-                        },
-                        WarmupRole::Embedding => match container.get_or_load_embedding().await {
-                            Ok(_) => WarmupOutcome::Ready { degraded: None },
-                            Err(e) => WarmupOutcome::from_load_error(e),
-                        },
-                        WarmupRole::Learning => unreachable!(),
-                    }
-                })
-                .await
-                else {
-                    return;
-                };
-                if cancel.is_cancelled() {
-                    return;
+                WarmupOutcome::Skipped => {
+                    tracing::info!(role, "prewarm: no active model — skipped")
                 }
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                let role = role.as_str();
-                match &outcome {
-                    WarmupOutcome::Ready { .. } => {
-                        tracing::info!(role, elapsed_ms, "prewarm: ready")
-                    }
-                    WarmupOutcome::Skipped => {
-                        tracing::info!(role, "prewarm: no active model — skipped")
-                    }
-                    WarmupOutcome::Failed(msg) => {
-                        tracing::warn!(role, error = %msg, "prewarm: failed")
-                    }
+                WarmupOutcome::Failed(msg) => {
+                    tracing::warn!(role, error = %msg, "prewarm: failed")
                 }
-                ticket.finish(outcome);
-            });
-        }
+            }
+            ticket.finish(outcome);
+        });
     }
 
     pub fn get_system_capabilities_use_case(&self) -> Arc<GetSystemCapabilitiesUseCase> {

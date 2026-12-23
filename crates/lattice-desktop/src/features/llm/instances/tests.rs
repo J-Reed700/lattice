@@ -1353,3 +1353,53 @@ async fn unload_local_model_drops_idle_instance_and_refuses_busy_instance() {
     // Unloading again is a no-op returning false.
     assert!(!instances.unload_local_model(&local.name).unwrap());
 }
+
+#[tokio::test]
+async fn get_loaded_matches_exact_key_until_unloaded_or_retired() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = local_model(&dir, "ornith", 1_000);
+    let key = local_key("ornith");
+    let instances = LlmInstances::new();
+    let budget = FakeBudget::always(fits());
+    let unloaded = Arc::new(AtomicBool::new(false));
+    assert!(instances.get_loaded(&key, None).is_none());
+
+    let idle = acquire_local(&instances, &budget, &local, None, &unloaded)
+        .await
+        .unwrap();
+    assert!(instances.get_loaded(&key, None).is_some());
+    assert!(instances.get_loaded(&local_key("another"), None).is_none());
+
+    // A different launch profile (e.g. a newly downloaded vision projector)
+    // must not match the text-only entry: unprompted work would otherwise
+    // think the key is loaded and spawn a second local server.
+    let mut with_projector = key.clone();
+    if let Some(launch) = with_projector.launch.as_mut() {
+        launch.projector_ready = !launch.projector_ready;
+    }
+    assert!(
+        instances.get_loaded(&with_projector, None).is_none(),
+        "a changed launch profile needs a new server and must not match"
+    );
+
+    drop(idle);
+    assert!(instances.unload_local_model("ornith").unwrap());
+    assert!(instances.get_loaded(&key, None).is_none());
+
+    let pinned = acquire_local(
+        &instances,
+        &budget,
+        &local,
+        Some(chat_holder("Notes")),
+        &unloaded,
+    )
+    .await
+    .unwrap();
+    instances.pool.invalidate(|_| true);
+    assert_eq!(instances.snapshot().len(), 1, "still pinned by its chat");
+    assert!(
+        instances.get_loaded(&key, None).is_none(),
+        "asking for it again would start another server"
+    );
+    drop(pinned);
+}

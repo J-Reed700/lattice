@@ -560,6 +560,21 @@ impl LlmInstances {
         }
     }
 
+    /// The live instance for `key`, pinned for `holder`, without loading one.
+    ///
+    /// Matches the full [`ModelKey`] (including launch options such as
+    /// `projector_ready`) under the pool lock, so unprompted callers can never
+    /// race an unload or trigger a fresh local server spawn.
+    pub(crate) fn get_loaded(&self, key: &ModelKey, holder: Option<Holder>) -> Option<Acquired> {
+        let loaded = self.pool.get_loaded(key, holder)?;
+        Some(Acquired {
+            loaded: loaded.value,
+            instance_id: loaded.instance_id,
+            reused: loaded.reused,
+            lease: loaded.lease,
+        })
+    }
+
     /// Every model loaded now, with who holds it.
     pub(crate) fn snapshot(&self) -> Vec<LoadedInstance> {
         self.pool
