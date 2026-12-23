@@ -1,7 +1,7 @@
 import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
 import type { ApiResult } from '@/types';
-import type { StartDownloadRequest, DownloadStatus } from '@/types/downloads';
+import type { DownloadStatus } from '@/types/downloads';
 
 function normalizeDownloadStatus(
   raw: Wire.DownloadStatusResponse,
@@ -19,26 +19,6 @@ function normalizeDownloadStatus(
   }
 }
 export const downloadApi = {
-  /**
-   * Starts downloading a model from a URL.
-   * Supports resumable downloads with checksum verification.
-   *
-   * @param request - Download configuration including URL, destination, and metadata
-   * @returns Download ID for tracking progress
-   *
-   * @example
-   * const result = await VaultAPI.startModelDownload({
-   *   url: 'https://huggingface.co/model/file.gguf',
-   *   destination: '/path/to/models/model.gguf',
-   *   model_name: 'My Model',
-   *   model_id: 'my-model-id'
-   * });
-   */
-  startModelDownload: async (
-    request: StartDownloadRequest,
-  ): Promise<ApiResult<string>> =>
-    apiCall('start_model_download', { request }),
-
   /**
    * Pauses an ongoing download.
    * Download can be resumed later from where it stopped.
@@ -64,7 +44,7 @@ export const downloadApi = {
    * its folder. `downloadId` is null when the whole file is already there;
    * otherwise the download runs and reports like any other.
    *
-   * @param id - The downloaded model's own id, as `deleteModel` takes
+   * @param id - The downloaded model's own id, as `deleteDownloadedModel` takes
    */
   startVisionProjectorDownload: async (id: string): Promise<ApiResult<Wire.VisionProjectorDownloadDto>> =>
     apiCall('start_vision_projector_download', { id }),
@@ -107,30 +87,6 @@ export const downloadApi = {
    */
   clearCompletedDownloads: async (): Promise<ApiResult<number>> =>
     apiCall('clear_completed_downloads'),
-
-  /**
-   * Gets the current status and progress of a download.
-   * Returns null if download ID doesn't exist.
-   *
-   * @param downloadId - Unique download identifier
-   * @returns Download status with progress information or null
-   */
-  getDownloadStatus: async (
-    downloadId: string,
-  ): Promise<ApiResult<DownloadStatus | null>> =>
-    apiCall('get_download_status', {
-      id: downloadId,
-    }).then((result) =>
-      result.ok
-        ? {
-            ok: true,
-            data:
-              result.data === null
-                ? null
-                : normalizeDownloadStatus(result.data),
-          }
-        : result,
-    ),
 
   /** Lists all active, paused, completed, and failed downloads. */
   listDownloads: async (): Promise<ApiResult<DownloadStatus[]>> =>

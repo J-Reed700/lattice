@@ -2,8 +2,6 @@ export type DownloadState = 'Pending' | 'Downloading' | 'Paused' | 'Completed' |
 
 export type ChecksumRequest = import('../lib/bindings').ChecksumRequest;
 
-export type StartDownloadRequest = import('../lib/bindings').StartDownloadRequest;
-
 export type DownloadStatus = Omit<import('../lib/bindings').DownloadStatusResponse, 'state'> & { state: DownloadState };
 
 export interface DownloadProgressInfo {

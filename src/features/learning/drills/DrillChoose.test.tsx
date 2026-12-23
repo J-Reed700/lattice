@@ -13,7 +13,6 @@ import { DEFAULT_OPTIONS, type DrillOptions } from './drillOptions';
 const api = vi.hoisted(() => ({
   codeReviewLanguages: vi.fn(),
   courseDrills: vi.fn(),
-  practiceLanguage: vi.fn(),
 }));
 vi.mock('@/features/learning/drills/api', () => ({ drillsApi: api }));
 
@@ -83,7 +82,6 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   profileApi.getProfile.mockReset();
   api.codeReviewLanguages.mockResolvedValue(['python', 'csharp', 'sql']);
-  api.practiceLanguage.mockResolvedValue(null);
   profileApi.getProfile.mockResolvedValue(profile(null));
   api.courseDrills.mockImplementation((_programId: string, language: string | null) =>
     Promise.resolve(view({ language: language ?? 'python' })),

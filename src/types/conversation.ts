@@ -20,7 +20,6 @@ import type {
   Relation,
   ReplyPieceDto,
   SpaceDocumentDto,
-  WebPageDto,
 } from '../lib/bindings';
 
 /** How one chip of a reply uses its source: the chip's place among its source's chips, the relation, and the sentences it rests on. */
@@ -321,15 +320,6 @@ export interface ToolPreferences {
  * picker can never name a file the turn would then fail to search.
  */
 export type SpaceDocument = SpaceDocumentDto;
-
-/**
- * A web page as the app read it: the article text the model was given, not the
- * search engine's one-line snippet.
- *
- * Served from the page cache, so opening a cited article costs no request when
- * the turn that cited it already read it.
- */
-export type WebPage = WebPageDto;
 
 type ConversationRequired = 'id' | 'title' | 'updatedAt';
 

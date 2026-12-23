@@ -1,6 +1,6 @@
 import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
-import type { ApiResult, HealthStatus, SystemStats } from '@/types';
+import type { ApiResult, SystemStats } from '@/types';
 
 export const healthApi = {
   /**
@@ -14,16 +14,6 @@ export const healthApi = {
     apiCall('initialize_database'),
 
   /**
-   * Performs a health check on the backend system (DDD architecture).
-   * Verifies database connectivity, model availability, and system status.
-   *
-   * @returns Health status object with component statuses
-   * Uses the current domain command.
-   */
-  healthCheck: async (): Promise<ApiResult<HealthStatus>> =>
-    apiCall('health_check'),
-
-  /**
    * Retrieves system statistics (DDD architecture).
    * Includes total documents, chunks, tags, and storage size.
    *
@@ -32,15 +22,6 @@ export const healthApi = {
    */
   getSystemStats: async (): Promise<ApiResult<SystemStats>> =>
     apiCall('get_system_stats'),
-
-  /**
-   * Gets the application version from Cargo.toml.
-   * Returns semantic version string for display and update checking.
-   *
-   * @returns Version string (e.g., "0.1.0")
-   */
-  getVersion: async (): Promise<ApiResult<string>> =>
-    apiCall('get_version'),
 
   /**
    * The newest lines of the backend's log file, oldest first, unredacted.

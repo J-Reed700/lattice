@@ -2,22 +2,12 @@ import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
 import type {
   ApiResult,
-  DailyNote,
   WorkspaceNote,
   ListWorkspaceNotesResponse,
   QuickCaptureResultDto,
 } from '@/types';
 
 export const journalApi = {
-  /**
-   * Retrieves the daily note for today's date.
-   * Creates a new daily note if one doesn't exist for today.
-   *
-   * @returns Daily note object with content and metadata
-   */
-  getTodayNote: async (): Promise<ApiResult<DailyNote>> =>
-    apiCall('get_today_note'),
-
   /**
    * Quickly captures text to today's daily note.
    * Appends content to existing note or creates new note if needed.
@@ -35,66 +25,6 @@ export const journalApi = {
       content,
       ...(sources !== undefined ? { sources } : {}),
       ...(conversationIds !== undefined ? { conversationIds } : {}),
-    }),
-
-  /**
-   * Retrieves all daily notes within a date range.
-   * Useful for calendar views and date-based navigation.
-   *
-   * @param startDate - Start date in ISO format (YYYY-MM-DD)
-   * @param endDate - End date in ISO format (YYYY-MM-DD)
-   * @returns Array of daily note objects within the range
-   */
-  getDailyNotesRange: async (
-    startDate: string,
-    endDate: string,
-  ): Promise<ApiResult<DailyNote[]>> =>
-    apiCall('get_daily_notes_range', {
-      request: { startDate, endDate },
-    }),
-
-  /**
-   * Gets the daily note immediately before the specified date.
-   * Returns null if no earlier note exists.
-   *
-   * @param currentDate - Reference date in ISO format (YYYY-MM-DD)
-   * @returns Previous daily note or null
-   */
-  getPreviousDailyNote: async (
-    currentDate: string,
-  ): Promise<ApiResult<DailyNote | null>> =>
-    apiCall('get_previous_daily_note', {
-      request: { currentDate },
-    }),
-
-  /**
-   * Gets the daily note immediately after the specified date.
-   * Returns null if no later note exists.
-   *
-   * @param currentDate - Reference date in ISO format (YYYY-MM-DD)
-   * @returns Next daily note or null
-   */
-  getNextDailyNote: async (
-    currentDate: string,
-  ): Promise<ApiResult<DailyNote | null>> =>
-    apiCall('get_next_daily_note', {
-      request: { currentDate },
-    }),
-
-  /**
-   * Updates the content of an existing daily note.
-   * Completely replaces the note's content with new text.
-   *
-   * @param noteId - Internal identifier of the daily note
-   * @param content - New content to save
-   * @returns Void on success
-   */
-  updateDailyNoteContent: async (
-    noteId: string,
-    content: string,
-  ): Promise<ApiResult<null>> =>
-    apiCall('update_daily_note_content', {
-      request: { noteId, content },
     }),
 
   /**

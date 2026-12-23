@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { invoke } from '@tauri-apps/api/core';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,9 +9,6 @@ import { reply } from '@/tests/replyFixtures';
 import type { SourceWithMetadata } from '@/types/conversation';
 import type { ReplyPiece } from '@/utils/replyPieces';
 
-
-const mocks = vi.hoisted(() => ({ readWebPage: vi.fn() }));
-vi.mock('@/lib/api', () => ({ default: { readWebPage: mocks.readWebPage } }));
 
 // Stable between renders: the reader memoises on these.
 const messageVerification = new Map();
@@ -87,7 +85,7 @@ const litPassage = async (): Promise<string> => {
 };
 
 beforeEach(() => {
-  mocks.readWebPage.mockReset();
+  vi.mocked(invoke).mockReset();
   setAnswer(ANSWER);
 });
 
@@ -111,7 +109,7 @@ describe('a page the answer cites from more than one sentence', () => {
     const first = renderReader(0);
     expect(await litPassage()).toContain('potatoes grown in deep fabric bags');
     expect(screen.getByText(/Potatoes grown in deep fabric bags give the most calories/)).toBeTruthy();
-    expect(mocks.readWebPage).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
     first.unmount();
 
     // The same source, further down the answer: the same page, a different passage.
@@ -213,7 +211,7 @@ describe('a page the answer cites from more than one sentence', () => {
 
     expect(screen.getByText('A saved legacy citation excerpt.')).toBeTruthy();
     expect(screen.getByText(/full page snapshot was not saved with this citation/i)).toBeTruthy();
-    expect(mocks.readWebPage).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('keeps snapshots separate when two citations share a URL', () => {
@@ -235,7 +233,7 @@ describe('a page the answer cites from more than one sentence', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('Growing food indoors is mostly a question of light and containers.');
     expect(text).toContain('A different immutable snapshot for another conversation.');
-    expect(mocks.readWebPage).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('discloses when the saved snapshot was truncated', () => {
@@ -246,7 +244,7 @@ describe('a page the answer cites from more than one sentence', () => {
     renderReader(null, truncatedSource);
 
     expect(screen.getByText(/snapshot was truncated when captured/i)).toBeTruthy();
-    expect(mocks.readWebPage).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('highlights and scrolls to initialLocator text when opened from non-chat surface without answer sentences', async () => {

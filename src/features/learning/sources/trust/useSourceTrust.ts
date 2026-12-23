@@ -5,7 +5,6 @@ import type {
   CheckerAccuracyDto,
   ExportedProvenanceEvalExamplesDto,
   GetLearningSourceTrustRequestDto,
-  LearningClaimProfileDto,
   LearningSiteTrustOverrideDto,
   LearningSourceTrustCalibrationDto,
   LearningSourceTrustViewDto,
@@ -13,7 +12,6 @@ import type {
   LearningTrustOverrideInputDto,
   LearningTrustOverrideScopeDto,
   ReassessLearningSourceTrustRequestDto,
-  ReprofileLearningClaimRequestDto,
 } from '@/lib/bindings';
 import {
   LEARNING_CHECKER_ACCURACY_KEY,
@@ -82,17 +80,6 @@ export function useReassessSourceTrust() {
   return useMutation<LearningSourceTrustViewDto, Error, ReassessLearningSourceTrustRequestDto>({
     retry: false,
     mutationFn: async (request) => unwrap(await api.reassessLearningSourceTrust(request)),
-    onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_ROOT }),
-  });
-}
-
-/** Profiles a claim again with the Learning model. */
-export function useReprofileClaim() {
-  const api = useApi();
-  const client = useQueryClient();
-  return useMutation<LearningClaimProfileDto, Error, ReprofileLearningClaimRequestDto>({
-    retry: false,
-    mutationFn: async (request) => unwrap(await api.reprofileLearningClaim(request)),
     onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_ROOT }),
   });
 }

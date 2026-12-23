@@ -6,10 +6,8 @@ import type {
   IndexedFolder,
   IndexingActivity,
   IndexFileResponse,
-  RecentDocument,
   DocumentMetadata,
   ApiResult,
-  FileMetadata,
   OpenFileResponseDto,
   IndexingSnapshot,
   CorpusShapeDto,
@@ -198,19 +196,6 @@ export const documentApi = {
   clearIndexingFailure: async (path: string): Promise<ApiResult<null>> =>
     apiCall('clear_indexing_failure', { path }),
 
-  /**
-   * Thin `{ active, progress }` view of the index.
-   * Prefer `getIndexProgress`, which carries the counts, the status word, the
-   * pause flag and the failure list.
-   */
-  getIndexingStatus: async (): Promise<
-    ApiResult<{ active: boolean; progress: number }>
-  > => apiCall('get_indexing_status'),
-
-  /** Absolute paths of indexed files, newest first. */
-  listIndexedFiles: async (limit?: number): Promise<ApiResult<string[]>> =>
-    apiCall('list_indexed_files', { limit }),
-
   listCustomCollections: async (): Promise<
     ApiResult<Wire.CustomCollectionDto[]>
   > => apiCall('list_custom_collections'),
@@ -225,12 +210,6 @@ export const documentApi = {
     name: string,
   ): Promise<ApiResult<null>> =>
     apiCall('rename_custom_collection', { collectionId, name }),
-
-  moveCustomCollection: async (
-    collectionId: string,
-    parentId: string | null,
-  ): Promise<ApiResult<null>> =>
-    apiCall('move_custom_collection', { collectionId, parentId }),
 
   deleteCustomCollection: async (
     collectionId: string,
@@ -319,23 +298,10 @@ export const documentApi = {
     apiCall('get_file_path_by_id', { fileId }),
 
   /**
-   * Gets recently accessed documents ordered by last access time.
-   * Useful for building "Recent Files" UI features.
-   *
-   * @param limit - Maximum number of recent documents to return
-   * @returns Array of RecentDocument objects with paths and timestamps
-   */
-  getRecentDocuments: async (
-    limit: number,
-  ): Promise<ApiResult<RecentDocument[]>> =>
-    apiCall('get_recent_documents', { limit }),
-
-  /**
    * Lists ALL documents from the documents table.
    * This is the correct command for file browser UIs that need to show the complete library.
    *
-   * Unlike getRecentDocuments which only returns tracked documents, this returns ALL documents
-   * including newly imported web archives, PDFs, etc. that haven't been accessed yet.
+   * Includes newly imported web archives, PDFs, etc. that haven't been accessed yet.
    *
    * @param limit - Newest-indexed documents to return; omitted, every document
    * @returns Array of the documents with metadata
@@ -402,16 +368,6 @@ export const documentApi = {
     if (!result.ok) return result;
     return { ok: true, data: new Uint8Array(result.data) };
   },
-
-  /**
-   * Retrieves file system metadata for a file.
-   * Includes size, creation time, modification time, and permissions.
-   *
-   * @param path - Absolute path to file
-   * @returns Metadata object with file system information
-   */
-  getFileMetadata: async (path: string): Promise<ApiResult<FileMetadata>> =>
-    apiCall('get_file_metadata', { path }),
 
   /**
    * Opens the file's parent folder in the system file manager.

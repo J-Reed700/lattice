@@ -29,13 +29,11 @@ describe('modelApi', () => {
     expect(lastCall()[1]).toEqual({ request: { query: 'herb', limit: 5 } });
   });
 
-  it('keeps the file unless asked when deleting a downloaded model, and deletes it by default via deleteModel', async () => {
+  it('keeps the file unless asked when deleting a downloaded model', async () => {
     await modelApi.deleteDownloadedModel('herb-9b');
     expect(lastCall()[1]).toEqual({ modelId: 'herb-9b', deleteFile: false });
-    await modelApi.deleteModel('herb-9b');
+    await modelApi.deleteDownloadedModel('herb-9b', true);
     expect(lastCall()[1]).toEqual({ modelId: 'herb-9b', deleteFile: true });
-    await modelApi.deleteModel('herb-9b', false);
-    expect(lastCall()[1]).toEqual({ modelId: 'herb-9b', deleteFile: false });
   });
 
   it('sends the category it is asked for', async () => {
@@ -47,6 +45,6 @@ describe('modelApi', () => {
     mockIPC.mockResolvedValueOnce(true);
     await expect(modelApi.isModelDownloaded('herb-9b')).resolves.toEqual({ ok: true, data: true });
     mockIPC.mockRejectedValueOnce(new Error('not found'));
-    await expect(modelApi.getActiveChatModel()).resolves.toMatchObject({ ok: false, error: 'not found' });
+    await expect(modelApi.getModelDownloadPath()).resolves.toMatchObject({ ok: false, error: 'not found' });
   });
 });

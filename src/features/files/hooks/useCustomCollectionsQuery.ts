@@ -44,7 +44,6 @@ export function useCustomCollectionActions() {
         await run(api.renameCustomCollection(collectionId, name));
         return true;
       },
-      move: (collectionId: string, parentId: string | null) => run(api.moveCustomCollection(collectionId, parentId)),
       deleteCollection: (collectionId: string) => run(api.deleteCustomCollection(collectionId)),
     };
   }, [api, queryClient]);
