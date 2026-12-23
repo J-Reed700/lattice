@@ -1,3 +1,4 @@
+use crate::field_checks::require_not_blank;
 use std::collections::HashSet;
 
 use lattice_core::application::ports::LLMPort;
@@ -17,10 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use super::super::interview_answers::{generate_answer_guides, INTERVIEW_ANSWERS_FILE_PATH};
 use super::{
-    by_source, generate_interview_plan, invalid, practical_evaluator, present,
-    public_interview_activity, ranked_excerpts, refusal, validate_request, ActivityJson,
-    CriterionJson, Excerpt, FileJson, GeneratedPracticalActivity, GeneratedPracticalFile,
-    PracticalFileRole, PracticalRuntimeContext, INTERVIEW_PLAN_FILE_PATH,
+    by_source, generate_interview_plan, invalid, practical_evaluator, public_interview_activity,
+    ranked_excerpts, refusal, validate_request, ActivityJson, CriterionJson, Excerpt, FileJson,
+    GeneratedPracticalActivity, GeneratedPracticalFile, PracticalFileRole, PracticalRuntimeContext,
+    INTERVIEW_PLAN_FILE_PATH,
 };
 use crate::assessment_engine::LearningRubricCriterion;
 use crate::dto::{LearningLessonDto, LearningSourceVersionDto};
@@ -387,8 +388,8 @@ pub async fn generate_activity_with_plan(
             }
         }
     };
-    present(&parsed.title, "Practical title")?;
-    present(&parsed.brief, "Practical brief")?;
+    require_not_blank(&parsed.title, "Practical title")?;
+    require_not_blank(&parsed.brief, "Practical brief")?;
     if parsed.rubric.is_empty() {
         return Err(invalid("A practical rubric must contain criteria."));
     }
@@ -405,8 +406,8 @@ pub async fn generate_activity_with_plan(
     }
     let mut rubric = Vec::with_capacity(parsed.rubric.len());
     for criterion in parsed.rubric {
-        present(&criterion.title, "Rubric title")?;
-        present(&criterion.description, "Rubric description")?;
+        require_not_blank(&criterion.title, "Rubric title")?;
+        require_not_blank(&criterion.description, "Rubric description")?;
         if criterion.max_points < 1 {
             return Err(invalid("Practical rubric points must be at least 1."));
         }

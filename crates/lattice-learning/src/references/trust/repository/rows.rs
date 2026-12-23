@@ -3,6 +3,7 @@
 //! pack import (inside the import's transaction), so every writer stores
 //! the same columns the same way.
 
+pub(in crate::references::trust) use crate::persistence::encode as to_json;
 use lattice_core::domain::provenance::{
     ExtractedFrom, Origin, OutboundLink, OverrideScope, ProvenanceRecord, ProvenanceSignals,
     RelationEvidence, RelationKind, RelationTarget, SiteStanding, Sketch, SourceRelation,
@@ -10,7 +11,7 @@ use lattice_core::domain::provenance::{
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::de::DeserializeOwned;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -24,10 +25,6 @@ pub(in crate::references::trust) const RELATION_COLUMNS: &str =
 /// The columns `override_from_row` reads.
 pub(in crate::references::trust) const OVERRIDE_COLUMNS: &str =
     "scope,program_id,source_id,registrable_domain,class_json,level,standing,note,set_at";
-
-pub(in crate::references::trust) fn to_json<T: Serialize>(value: &T) -> Result<String> {
-    serde_json::to_string(value).map_err(|e| AppError::Serialization(e.to_string()))
-}
 
 pub(in crate::references::trust) fn from_json<T: DeserializeOwned>(
     text: &str,

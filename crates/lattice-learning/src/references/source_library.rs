@@ -1,4 +1,5 @@
 //! Program-scoped immutable source snapshots and refresh history.
+use crate::field_checks::require_uuid as uuid;
 use crate::{
     dto::*,
     portability_dto::{DeleteLearningSourceRequestDto, ReimportLearningSourceRequestDto},
@@ -50,11 +51,6 @@ fn normalized(text: &str) -> String {
 }
 fn words(text: &str) -> usize {
     text.split_whitespace().count()
-}
-fn uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID")))
 }
 fn owned_id(value: &str, label: &str) -> Result<()> {
     if value.trim().is_empty() || value.chars().count() > 512 {

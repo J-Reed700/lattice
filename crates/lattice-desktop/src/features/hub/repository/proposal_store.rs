@@ -19,7 +19,7 @@ use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     AcceptedChange, ClientId, EvidenceRef, FactKind, FactScope, HubError, HubResult, InstanceId,
     MemoryFact, MemoryId, Proposal, ProposalId, ProposalPayload, ProposalState, Provenance,
-    QueueReceipt, RevisionAction, Trust, WithdrawReceipt,
+    QueueReceipt, RevisionAction, WithdrawReceipt,
 };
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
@@ -35,14 +35,6 @@ pub const DEFAULT_PROPOSAL_LIST_LIMIT: u32 = 50;
 /// 8,000-byte statements plus evidence quotes); callers paginate
 /// deterministically over the full queue using the returned `next_cursor`.
 pub const MAX_PROPOSAL_LIST_LIMIT: u32 = 200;
-
-const fn trust_as_str(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Owner => "owner",
-        Trust::Client => "client",
-        Trust::Untrusted => "untrusted",
-    }
-}
 
 fn fact_kind_to_knowledge_kind(kind: FactKind) -> HubResult<KnowledgeKind> {
     KnowledgeKind::from_str(kind.as_str()).map_err(|_| {
@@ -88,7 +80,7 @@ pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<Q
     .bind(proposal.operation_id.as_str())
     .bind(&payload_json)
     .bind(&provenance_json)
-    .bind(trust_as_str(proposal.evidence_trust))
+    .bind(proposal.evidence_trust.as_str())
     .bind(proposal.state.as_str())
     .bind(&created_at)
     .execute(&mut *tx)
@@ -568,7 +560,7 @@ pub async fn list_proposals_page(
             } => target_statements.get(target_memory_id.as_str()).cloned(),
             ProposalPayload::Remember { .. } => None,
         };
-        let provenance_trust = trust_as_str(provenance.trust).to_owned();
+        let provenance_trust = provenance.trust.as_str().to_owned();
         let origin_instance = Some(provenance.instance.as_str().to_owned());
         out.push(build_proposal_dto(
             row,

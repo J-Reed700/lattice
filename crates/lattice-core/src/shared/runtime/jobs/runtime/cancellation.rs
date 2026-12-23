@@ -1,24 +1,24 @@
 use super::super::JobRecord;
-use super::{lock, JobRuntime};
+use super::{lock_unpoisoned, JobRuntime};
 use crate::shared::error::Result;
 
 impl JobRuntime {
     /// Signals a running worker to stop and blocks dispatch until settled.
     pub fn begin_cancel(&self, id: &str) {
         let token = {
-            let active = lock(&self.active);
-            let mut cancelling = lock(&self.cancelling);
+            let active = lock_unpoisoned(&self.active);
+            let mut cancelling = lock_unpoisoned(&self.cancelling);
             *cancelling.entry(id.to_string()).or_default() += 1;
             active.get(id).cloned()
         };
-        lock(&self.requeued).remove(id);
+        lock_unpoisoned(&self.requeued).remove(id);
         if let Some(token) = token {
             token.cancel();
         }
     }
 
     pub(super) fn release_cancel(&self, id: &str) -> bool {
-        let mut cancelling = lock(&self.cancelling);
+        let mut cancelling = lock_unpoisoned(&self.cancelling);
         match cancelling.get_mut(id) {
             Some(count) if *count > 1 => {
                 *count -= 1;
@@ -62,10 +62,10 @@ impl JobRuntime {
     /// worker (whose conditional writes can no longer overwrite the saved
     /// status), forgets any deferral state, and publishes the status change.
     pub async fn cancelled(&self, id: &str) {
-        if let Some(token) = lock(&self.active).get(id) {
+        if let Some(token) = lock_unpoisoned(&self.active).get(id) {
             token.cancel();
         }
-        lock(&self.deferred).remove(id);
+        lock_unpoisoned(&self.deferred).remove(id);
         self.events.publish(id).await;
     }
 
@@ -75,8 +75,8 @@ impl JobRuntime {
     /// interrupts on recovery ends as interrupted instead. A job with no
     /// worker is left alone.
     pub fn requeue(&self, id: &str) {
-        if let Some(token) = lock(&self.active).get(id) {
-            lock(&self.requeued).insert(id.to_string());
+        if let Some(token) = lock_unpoisoned(&self.active).get(id) {
+            lock_unpoisoned(&self.requeued).insert(id.to_string());
             token.cancel();
         }
     }

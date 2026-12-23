@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::references::course_index::write_version;
+use lattice_core::application::contracts::search::interleave_unique;
 use lattice_core::shared::constants::{
     DEFAULT_KEYWORD_FUSION_WEIGHT, DEFAULT_VECTOR_FUSION_WEIGHT,
 };
@@ -35,24 +36,8 @@ fn subtopic_terms(query: &str) -> Vec<String> {
     out
 }
 
-fn round_robin_unique(per_query: Vec<Vec<String>>) -> Vec<String> {
-    let max_len = per_query.iter().map(Vec::len).max().unwrap_or(0);
-    let mut seen = HashSet::new();
-    let mut interleaved = Vec::new();
-    for idx in 0..max_len {
-        for list in &per_query {
-            if let Some(term) = list.get(idx) {
-                if seen.insert(term.clone()) {
-                    interleaved.push(term.clone());
-                }
-            }
-        }
-    }
-    interleaved
-}
-
 fn interleaved_whole_word_batches(queries: &[&str]) -> Vec<String> {
-    let terms = round_robin_unique(queries.iter().map(|query| subtopic_terms(query)).collect());
+    let terms = interleave_unique(queries.iter().map(|query| subtopic_terms(query)).collect());
     terms
         .chunks(FTS_MAX_TERMS_PER_QUERY)
         .filter(|chunk| !chunk.is_empty())

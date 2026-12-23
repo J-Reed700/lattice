@@ -6,6 +6,7 @@
 //! The command builder is kept pure so every containment flag is covered by
 //! deterministic tests on every target, including hosts without Docker.
 
+use crate::field_checks::require_uuid as uuid;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::process::BoundCommand;
 use serde::{Deserialize, Serialize};
@@ -200,12 +201,6 @@ pub struct LearningLabExecutionResult {
     pub stderr: String,
     pub output_truncated: bool,
     pub duration_ms: i64,
-}
-
-fn uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID")))
 }
 
 pub(super) async fn bounded_read<R: AsyncRead + Unpin>(

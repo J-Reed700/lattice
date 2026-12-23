@@ -25,6 +25,24 @@ use std::hash::Hash;
 mod convex;
 pub use convex::{fuse_scored, FusionStrategy, ScoredBranch, ScoredEntry};
 
+/// Ranked lists taken one rank at a time, in the order the lists are given,
+/// each id kept where it first appears. No score and no agreement counts.
+pub fn interleave_unique<Id: Eq + Hash + Clone>(lists: Vec<Vec<Id>>) -> Vec<Id> {
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let mut seen = HashSet::new();
+    let mut merged = Vec::new();
+    for rank in 0..longest {
+        for list in &lists {
+            if let Some(id) = list.get(rank) {
+                if seen.insert(id.clone()) {
+                    merged.push(id.clone());
+                }
+            }
+        }
+    }
+    merged
+}
+
 /// One branch's ranked ids and the weight its ranks carry in rank-only fusion.
 ///
 /// Only rank is fused here; callers that want score-distribution-adaptive

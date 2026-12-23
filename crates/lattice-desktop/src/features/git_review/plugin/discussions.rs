@@ -1,7 +1,7 @@
 //! Discussions and comments, the comparison of two rounds, and the watch on a
 //! review's repository.
 
-use super::args;
+use super::{args, parse_comment, parse_comments};
 use crate::features::git_review::discussions::Writer;
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{
@@ -9,7 +9,7 @@ use lattice_core::application::contracts::git_review::{
     SuggestionEditDto,
 };
 use lattice_core::domain::git_review::{
-    CommentBody, CommentId, CommentKind, DiffOptions, DiscussionId, Suggestion,
+    CommentBody, CommentKind, DiffOptions, DiscussionId, Suggestion,
 };
 use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::AppError;
@@ -17,14 +17,6 @@ use tauri::State;
 
 fn parse_discussion(value: &str) -> Result<DiscussionId, AppError> {
     Ok(DiscussionId::parse(value)?)
-}
-
-fn parse_comment(value: &str) -> Result<CommentId, AppError> {
-    Ok(CommentId::parse(value)?)
-}
-
-fn parse_comments(values: &[String]) -> Result<Vec<CommentId>, AppError> {
-    values.iter().map(|value| parse_comment(value)).collect()
 }
 
 /// A comment's text as the domain keeps it: trimmed, not empty, not too long.

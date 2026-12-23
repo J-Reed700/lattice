@@ -10,7 +10,7 @@
 //! key, so the passphrase or the 24-word recovery code can always get it back.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Mutex, Once};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use zeroize::Zeroize;
@@ -18,6 +18,7 @@ use zeroize::Zeroize;
 use super::crypto::MasterKey;
 use super::format::ArchiveError;
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::runtime::lock_unpoisoned;
 
 /// Keyring service name. Distinct from the credentials adapter's service so
 /// "forget my API keys" can never take the backup key with it.
@@ -39,12 +40,6 @@ fn warn_fallback_once(reason: &str) {
              under the app data directory instead"
         );
     });
-}
-
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn clone_master_key(key: &MasterKey) -> MasterKey {

@@ -2,7 +2,7 @@
 //! plan, with completed and assessed lessons kept in place.
 
 use super::{
-    id, not_blank, validate_curriculum, validate_lesson, LearningCurriculumChange,
+    id, require_not_empty, validate_curriculum, validate_lesson, LearningCurriculumChange,
     LearningCurriculumChangeKind, LearningCurriculumLesson, LearningCurriculumLessonState,
     LearningCurriculumModule, LearningCurriculumOperation, LearningCurriculumRevision,
     LearningCurriculumRevisionRequest, LearningCurriculumRevisionResult,
@@ -139,7 +139,7 @@ pub fn apply_curriculum_revision(
             "A curriculum revision needs a new identifier.".into(),
         ));
     }
-    not_blank(&request.reason, "Curriculum revision reason")?;
+    require_not_empty(&request.reason, "Curriculum revision reason")?;
     if request.operations.is_empty() {
         return Err(AppError::InvalidInput(
             "A curriculum revision must contain at least one change.".into(),

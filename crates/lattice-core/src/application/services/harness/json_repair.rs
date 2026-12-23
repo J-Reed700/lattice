@@ -6,6 +6,7 @@
 //! or tabs inside string values, or markdown code fences). Repairing these
 //! deterministically avoids wasting an entire inference round on a retry.
 
+use crate::shared::text::strip_code_fence;
 use serde_json::Value;
 
 /// Attempt to parse `raw` as JSON, applying safe deterministic repairs if
@@ -113,17 +114,6 @@ pub fn strip_written_call_wrapper(rest: &str) -> Option<&str> {
         }
     }
     None
-}
-
-fn strip_code_fence(text: &str) -> &str {
-    let Some(after_ticks) = text.strip_prefix("```") else {
-        return text;
-    };
-    let body = after_ticks
-        .split_once('\n')
-        .map_or("", |(_, body)| body)
-        .trim_end();
-    body.strip_suffix("```").unwrap_or(body).trim()
 }
 
 /// Escape literal `\n`, `\r`, and `\t` occurring inside JSON double-quoted

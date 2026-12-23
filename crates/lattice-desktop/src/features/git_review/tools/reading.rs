@@ -18,6 +18,7 @@ use lattice_core::domain::git_review::filter::{Filter, GlobPattern};
 use lattice_core::domain::git_review::{
     text_lines, ChangeKind, DiffOptions, Eol, RepoPath, Side, Whitespace,
 };
+use lattice_core::shared::text::human_bytes_binary;
 use lattice_core::shared::{AppError, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -392,9 +393,12 @@ fn text_of(side: &Option<FileSideDto>) -> String {
 /// Why a version has no text, in a few words.
 pub(super) fn no_text(side: &FileSideDto) -> String {
     if side.binary {
-        format!("it is binary ({})", human_size(side.size))
+        format!("it is binary ({})", human_bytes_binary(side.size))
     } else if side.too_large {
-        format!("it is too large to read here ({})", human_size(side.size))
+        format!(
+            "it is too large to read here ({})",
+            human_bytes_binary(side.size)
+        )
     } else {
         "it is not text".to_owned()
     }
@@ -418,21 +422,6 @@ fn unreadable(diff: &FileDiffDto, path: &RepoPath) -> Option<String> {
     ))
 }
 
-fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS.get(unit).copied().unwrap_or("GB"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,12 +440,5 @@ mod tests {
         let refused = filter_for(Some("changed"), None).unwrap_err();
         assert!(refused.to_string().contains("type_changed"), "{refused}");
         assert_eq!(filter_for(None, None).unwrap(), Filter::default());
-    }
-
-    #[test]
-    fn a_size_reads_in_the_unit_it_is_nearest() {
-        assert_eq!(human_size(512), "512 B");
-        assert_eq!(human_size(2048), "2.0 KB");
-        assert_eq!(human_size(5 * 1024 * 1024), "5.0 MB");
     }
 }

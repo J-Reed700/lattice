@@ -1,19 +1,19 @@
 //! SQLite FTS5 text search behind [`TextSearchPort`].
 //!
 //! The scoped sibling of [`BM25Search`]: same indexes, same term handling
-//! (both go through [`fts_query`]), but this one applies workspace and
+//! (both go through [`strict_tokenize`]), but this one applies workspace and
 //! document scope inside the SQL and reports the port's DTO. Chat retrieval
 //! needs the scoping; direct search needs the richer document metadata. Only
 //! direct search honours hand-written FTS5 syntax; chat queries never do.
 //!
 //! [`BM25Search`]: crate::features::search::engine::bm25::BM25Search
 
-use crate::features::search::engine::fts_query;
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::SearchResultRecord;
 use lattice_core::application::ports::TextSearchPort;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::text::fts_query::{strict_tokenize, HEADER_BM25_WEIGHT};
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -165,12 +165,12 @@ impl SqliteTextSearch {
     pub fn new(database: Database) -> Self {
         Self {
             database,
-            header_weight: fts_query::HEADER_BM25_WEIGHT,
+            header_weight: HEADER_BM25_WEIGHT,
         }
     }
 
     /// Weigh the header column by `weight` instead of
-    /// [`fts_query::HEADER_BM25_WEIGHT`]. The retrieval evaluation sweeps it;
+    /// [`HEADER_BM25_WEIGHT`]. The retrieval evaluation sweeps it;
     /// the application never calls this.
     #[must_use]
     pub fn with_header_weight(mut self, weight: f64) -> Self {
@@ -196,7 +196,7 @@ impl TextSearchPort for SqliteTextSearch {
         // chat message, a planner rewrite or a model's tool call, so a quote in
         // `Explain "attention" in the paper` is prose, not a phrase operator:
         // passed through, it became an AND over every word and found nothing.
-        let Some(normalized) = fts_query::strict_tokenize(query) else {
+        let Some(normalized) = strict_tokenize(query) else {
             return Ok(Vec::new());
         };
 

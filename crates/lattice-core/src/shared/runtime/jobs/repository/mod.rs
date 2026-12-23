@@ -14,6 +14,7 @@ mod tests;
 
 use super::{JobRecord, JobStatus, StagedResult};
 use crate::shared::error::{AppError, Result};
+use crate::shared::persistence::columns::count;
 use crate::shared::persistence::{Database, WriteTx};
 use sqlx::{sqlite::SqliteRow, Row};
 
@@ -96,10 +97,6 @@ fn not_found() -> AppError {
 
 fn reused_operation() -> AppError {
     AppError::InvalidInput("Operation ID was reused with different job data.".into())
-}
-
-fn count(row: &SqliteRow, column: &str) -> u32 {
-    u32::try_from(row.get::<i64, _>(column)).unwrap_or(u32::MAX)
 }
 
 fn parse_status(raw: &str) -> Result<JobStatus> {

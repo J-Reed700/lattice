@@ -1,6 +1,6 @@
 use super::*;
 use lattice_core::shared::fs::plainly_spelled;
-use lattice_core::shared::text::group_digits;
+use lattice_core::shared::text::{byte_prefix, group_digits};
 
 /// Why a bundled build cannot run, at the granularity the user can act on: a
 /// missing Vulkan runtime is not fixed by reinstalling.
@@ -193,7 +193,7 @@ pub(super) fn reported_error(mut failures: Vec<(Attempt, AttemptError)>) -> LLME
                 "\n- {} ({}): {}",
                 attempt.binary.label(),
                 attempt.mode(),
-                clip(summary, ERROR_LINE_MAX_BYTES)
+                byte_prefix(summary, ERROR_LINE_MAX_BYTES)
             ));
         }
     }
@@ -371,7 +371,7 @@ pub(super) fn binary_unusable_reason(
         };
         return Some(UnusableEvidence {
             reason,
-            detail: clip(line, ERROR_LINE_MAX_BYTES).to_string(),
+            detail: byte_prefix(line, ERROR_LINE_MAX_BYTES).to_string(),
             conclusive: true,
         });
     }
@@ -563,12 +563,12 @@ pub(super) fn unsupported_model_detail(output: &[String]) -> Option<&str> {
                 .iter()
                 .any(|needle| detail.contains(needle))
             {
-                return Some(clip(detail, ERROR_LINE_MAX_BYTES));
+                return Some(byte_prefix(detail, ERROR_LINE_MAX_BYTES));
             }
         }
         if let Some(index) = line.find("unknown model architecture:") {
             if let Some(detail) = line.get(index..) {
-                return Some(clip(detail.trim(), ERROR_LINE_MAX_BYTES));
+                return Some(byte_prefix(detail.trim(), ERROR_LINE_MAX_BYTES));
             }
         }
         if let Some(index) = line.find("gguf_init_from_reader:") {
@@ -580,7 +580,7 @@ pub(super) fn unsupported_model_detail(output: &[String]) -> Option<&str> {
                 || detail.contains("not a multiple of block size")
                 || (detail.contains("has offset ") && detail.contains(", expected "))
             {
-                return Some(clip(detail, ERROR_LINE_MAX_BYTES));
+                return Some(byte_prefix(detail, ERROR_LINE_MAX_BYTES));
             }
         }
     }
@@ -674,21 +674,9 @@ pub(super) fn render_tail(output: &[String]) -> String {
     );
     for line in lines.iter().skip(skip) {
         rendered.push_str("\n  ");
-        rendered.push_str(clip(line, ERROR_LINE_MAX_BYTES));
+        rendered.push_str(byte_prefix(line, ERROR_LINE_MAX_BYTES));
     }
     rendered
-}
-
-/// `text` cut to at most `max_bytes`, on a char boundary.
-pub(super) fn clip(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.get(..end).unwrap_or_default()
 }
 
 /// Bounded tail of a sidecar's startup output, stderr and stdout
@@ -701,7 +689,7 @@ pub(super) struct OutputTail {
 
 impl OutputTail {
     pub(super) fn push(&mut self, line: &str) {
-        let line = clip(line, OUTPUT_LINE_MAX_BYTES);
+        let line = byte_prefix(line, OUTPUT_LINE_MAX_BYTES);
         self.bytes += line.len();
         self.lines.push_back(line.to_string());
         while self.lines.len() > OUTPUT_TAIL_MAX_LINES || self.bytes > OUTPUT_TAIL_MAX_BYTES {

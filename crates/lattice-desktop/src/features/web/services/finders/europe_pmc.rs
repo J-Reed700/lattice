@@ -13,7 +13,7 @@ use lattice_core::domain::sourcing::{
 };
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, clean_doi, failed, rank_of, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 use crate::features::web::services::web::MIN_SITE_REQUEST_INTERVAL;
 
@@ -66,22 +66,6 @@ impl EuropePmc {
             descriptor: DESCRIPTOR,
         }
     }
-}
-
-fn clean_doi(doi: &str) -> String {
-    let trimmed = doi.trim();
-    let stripped = if let Some(s) = trimmed.strip_prefix("https://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("http://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("doi:") {
-        s
-    } else {
-        trimmed
-    };
-    stripped
-        .trim_end_matches(['.', ';', ',', ')', '>', ']'])
-        .to_string()
 }
 
 fn leads_from(payload: &serde_json::Value, page: usize) -> Result<Vec<Lead>, FailureCause> {

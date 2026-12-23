@@ -128,7 +128,7 @@ impl LearningPracticeRepository {
         }
         let timestamp = now();
         sqlx::query("INSERT INTO learning_practice_sessions(id,program_id,lesson_id,lesson_title,lesson_objective,task_prompt,status,mode,revision,source_version_ids_json,rubric_json,created_at,updated_at,task_kind,revises_session_id) VALUES(?,?,?,?,?,?,'active',?,0,?,?,?,?,?,?)")
-            .bind(&req.session_id).bind(&req.program_id).bind(&req.lesson_id).bind(&title).bind(&objective).bind(&task_prompt).bind(mode(&req.mode)).bind(json(&source_ids)?).bind(json(&rubric)?).bind(timestamp).bind(timestamp).bind(task_kind(&req.task_kind)).bind(&req.revises_session_id).execute(&mut *tx).await?;
+            .bind(&req.session_id).bind(&req.program_id).bind(&req.lesson_id).bind(&title).bind(&objective).bind(&task_prompt).bind(mode_name(&req.mode)).bind(json(&source_ids)?).bind(json(&rubric)?).bind(timestamp).bind(timestamp).bind(task_kind(&req.task_kind)).bind(&req.revises_session_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO learning_practice_artifact_revisions(program_id,session_id,revision,text,sha256,operation_id,created_at) VALUES(?,?,0,?,?,?,?)").bind(&req.program_id).bind(&req.session_id).bind(&initial_text).bind(sha256_hex(&initial_text)).bind(&req.operation_id).bind(timestamp).execute(&mut *tx).await?;
         if let Some(details) = inherited_assistance {
             Self::insert_assistance(
@@ -137,7 +137,7 @@ impl LearningPracticeRepository {
                 &req.program_id,
                 &req.session_id,
                 "tutor_response",
-                mode(&req.mode),
+                mode_name(&req.mode),
                 0,
                 &details,
                 timestamp,
@@ -270,9 +270,9 @@ impl LearningPracticeRepository {
                 "Revisions use previous feedback and cannot become independent demonstrations.",
             ));
         }
-        let old_mode = mode(&current.mode);
+        let old_mode = mode_name(&current.mode);
         let t = now();
-        let update=sqlx::query("UPDATE learning_practice_sessions SET mode=?,revision=revision+1,updated_at=? WHERE program_id=? AND id=? AND revision=? AND status='active'").bind(mode(&req.mode)).bind(t).bind(&req.program_id).bind(&req.session_id).bind(req.expected_revision).execute(&mut *tx).await?;
+        let update=sqlx::query("UPDATE learning_practice_sessions SET mode=?,revision=revision+1,updated_at=? WHERE program_id=? AND id=? AND revision=? AND status='active'").bind(mode_name(&req.mode)).bind(t).bind(&req.program_id).bind(&req.session_id).bind(req.expected_revision).execute(&mut *tx).await?;
         if update.rows_affected() != 1 {
             return Err(conflict("Practice session changed; reload and retry."));
         }
@@ -282,9 +282,9 @@ impl LearningPracticeRepository {
             &req.program_id,
             &req.session_id,
             "mode_changed",
-            mode(&req.mode),
+            mode_name(&req.mode),
             artifact_revision,
-            &serde_json::json!({"from":old_mode,"to":mode(&req.mode)}),
+            &serde_json::json!({"from":old_mode,"to":mode_name(&req.mode)}),
             t,
         )
         .await?;

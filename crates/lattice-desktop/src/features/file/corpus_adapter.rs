@@ -18,7 +18,7 @@ use lattice_core::application::ports::corpus::CorpusCatalogPort;
 use lattice_core::application::ports::file_library::FileLibraryPort;
 use lattice_core::domain::corpus::{CorpusCapabilities, CorpusIndexState, CorpusSourceId};
 use lattice_core::domain::ports::article_archive::ArticleArchive;
-use lattice_core::shared::fs::roots;
+use lattice_core::shared::fs::{folder_name, roots};
 use lattice_core::shared::{AppError, Result};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -109,13 +109,6 @@ fn has_internal_lattice_segment(path: &Path) -> bool {
     false
 }
 
-fn folder_display_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
 fn folder_index_state(folder: &IndexedFolder) -> CorpusIndexState {
     if folder.document_count > 0 || folder.last_scan.is_some() {
         CorpusIndexState::Indexed
@@ -151,7 +144,7 @@ impl CorpusCatalogPort for LibraryCorpusAdapter {
                 sources.push(CorpusSourceDto {
                     id,
                     provider: PROVIDER_ID.to_string(),
-                    name: folder_display_name(raw_path),
+                    name: folder_name(raw_path),
                     display_path: folder.path.clone(),
                     root_path: (is_user_local_folder && exists).then_some(canonical_str),
                     exists,

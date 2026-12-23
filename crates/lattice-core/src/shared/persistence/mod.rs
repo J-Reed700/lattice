@@ -4,6 +4,7 @@
 mod driver_error;
 
 pub mod bind_limit;
+pub mod columns;
 pub mod database;
 pub mod embedding_encoding;
 pub mod error;

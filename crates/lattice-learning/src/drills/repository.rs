@@ -5,6 +5,7 @@
 
 use super::bank::Shelf;
 use super::build::{Evidence, SourcePassage};
+use super::schedules::fit_material;
 use super::spec::DrillSpec;
 use crate::persistence::{decode, encode, now};
 use lattice_core::domain::learning::drills::{Drill, DrillFile, KeyIssue, Material};
@@ -119,7 +120,7 @@ pub(crate) async fn insert_in(tx: &mut WriteTx, new: &NewDrill<'_>) -> Result<()
     };
     sqlx::query("INSERT INTO learning_drills(id,material,language,source_json,title,domain,program_id,lesson_id,spec_json,clean_files_json,files_json,key_json,evidence_json,suite,runner,model,status,created_at,taken_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,NULL)")
         .bind(&new.drill.id)
-        .bind(material_name(&new.drill.material))
+        .bind(fit_material(&new.drill.material))
         .bind(new.drill.material.language())
         .bind(source)
         .bind(&new.drill.title)
@@ -163,13 +164,6 @@ pub(crate) const OLDEST_READY_ON: &str = "FROM learning_drills WHERE program_id=
 pub(crate) const ANY_READY_IN: &str = "SELECT EXISTS(SELECT 1 FROM learning_drills WHERE program_id=?1 AND material=?2 AND language IS ?3 AND status='ready' AND lesson_id IS NOT NULL)";
 
 /// The name a material is stored under.
-fn material_name(material: &Material) -> &'static str {
-    match material {
-        Material::Code { .. } => "code",
-        Material::Passage => "passage",
-    }
-}
-
 /// The oldest ready drill of `shelf` built from a lesson: from `lesson`, when one is given.
 pub(crate) async fn oldest_ready_on(
     connection: &mut SqliteConnection,
@@ -180,7 +174,7 @@ pub(crate) async fn oldest_ready_on(
         "SELECT {COLUMNS} {OLDEST_READY_ON}"
     )))
     .bind(shelf.program_id)
-    .bind(material_name(shelf.material))
+    .bind(fit_material(shelf.material))
     .bind(shelf.material.language())
     .bind(lesson)
     .fetch_optional(connection)
@@ -197,7 +191,7 @@ pub(crate) async fn any_ready_in(
 ) -> Result<bool> {
     sqlx::query_scalar(ANY_READY_IN)
         .bind(shelf.program_id)
-        .bind(material_name(shelf.material))
+        .bind(fit_material(shelf.material))
         .bind(shelf.material.language())
         .fetch_one(connection)
         .await

@@ -13,5 +13,5 @@ pub mod sweep_gate;
 
 pub use atomic::AtomicFs;
 pub use canonical_root::CanonicalRoot;
-pub use path::{path_to_string, plainly_spelled, validate_path};
+pub use path::{folder_name, path_to_string, plainly_spelled, validate_path};
 pub use sweep_gate::SweepGate;

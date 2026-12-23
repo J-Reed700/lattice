@@ -15,11 +15,12 @@ use crate::features::embedding::llama_cpp::{
     EmbeddingHeader, EmbeddingLaunch, EmbeddingServerStarter, LlamaEmbeddingService,
 };
 use crate::features::llm::engine::sidecar_manager::{
-    build_server_args, new_api_token, SidecarBinary, SidecarConfig,
+    build_server_args, SidecarBinary, SidecarConfig,
 };
 use crate::features::llm::engine::system::backend_devices::parse_list_devices;
 use crate::features::search::engine::llama_reranker::{RerankLaunch, RerankServerStarter};
 use crate::infrastructure::llama_server::RunningLlamaServer;
+use crate::infrastructure::security::auth::new_api_token;
 use lattice_core::shared::error::WithCauses;
 
 /// How often a starting server's `/health` is asked while it loads.

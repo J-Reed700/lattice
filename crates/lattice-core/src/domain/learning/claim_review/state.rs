@@ -122,6 +122,13 @@ impl ClaimState {
         matches!(self, Self::Queued { .. } | Self::Reopened { .. })
     }
 
+    /// Open, Queued, Reopened or published not verified: a claim the user may
+    /// still resolve. A claim extracted and never checked is left to the pass
+    /// that checks it.
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open { .. } | Self::Unverified { .. }) || self.awaits_user()
+    }
+
     /// Closed in one of the ways a lesson may publish with (§2.1): verified,
     /// found consistent, passed as common knowledge, confirmed, removed,
     /// edited (the successor answers for it) or published not verified.

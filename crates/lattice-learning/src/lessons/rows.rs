@@ -3,7 +3,9 @@
 use super::copied_wording::{self, Wording, SAY_IT_YOURSELF};
 use super::repeats;
 use super::text_edits::{citation_entry, cited_sentence, taught_at};
-use lattice_core::application::services::model_contract::edit::{Anchor, Change, Consistent, Made};
+use lattice_core::application::services::model_contract::edit::{
+    anchored_on, Anchor, Change, Consistent, Made,
+};
 use lattice_core::application::services::model_contract::shape::{
     Authored, Fields, Form, Settled, Why,
 };
@@ -292,13 +294,6 @@ fn covered(
         .collect()
 }
 
-fn anchor_unit(anchor: &Anchor<Unit>) -> Option<&Picked<Unit>> {
-    match anchor {
-        Anchor::Start => None,
-        Anchor::After(thing) => Some(thing),
-    }
-}
-
 /// Every unit a change names, as written: replaced, anchors, removed, moved.
 fn units_named(change: &Change<Unit, Made<Statement>>) -> Vec<&Picked<Unit>> {
     let mut named: Vec<&Picked<Unit>> = change.replace.iter().map(|(thing, _)| thing).collect();
@@ -306,12 +301,12 @@ fn units_named(change: &Change<Unit, Made<Statement>>) -> Vec<&Picked<Unit>> {
         change
             .insert
             .iter()
-            .filter_map(|(anchor, _)| anchor_unit(anchor)),
+            .filter_map(|(anchor, _)| anchored_on(anchor)),
     );
     named.extend(change.remove.iter());
     for (thing, anchor) in &change.moved {
         named.push(thing);
-        named.extend(anchor_unit(anchor));
+        named.extend(anchored_on(anchor));
     }
     named
 }
@@ -458,7 +453,7 @@ impl Rows {
                 change
                     .insert
                     .iter()
-                    .map(|(anchor, with)| (anchor_unit(anchor), with)),
+                    .map(|(anchor, with)| (anchored_on(anchor), with)),
             );
         for (place, with) in places {
             let here = place
@@ -760,7 +755,7 @@ impl Rows {
                 change
                     .insert
                     .iter()
-                    .map(|(anchor, with)| (anchor_unit(anchor), with)),
+                    .map(|(anchor, with)| (anchored_on(anchor), with)),
             );
         for (place, with) in places {
             let part = place

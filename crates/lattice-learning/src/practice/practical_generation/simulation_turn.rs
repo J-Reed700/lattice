@@ -1,6 +1,7 @@
 //! The turn of a simulation: what the counterpart or coach says next, and the closing debrief.
 
 use super::*;
+use crate::field_checks::require_not_blank;
 
 /// The interview plan as the model reads it: what the plan says, without the app's own identities.
 fn told_plan(plan: &LearningInterviewPlanDto) -> serde_json::Value {
@@ -124,7 +125,7 @@ pub async fn generate_simulation_turn(
     );
     if let Some(evidence) = &closing_evidence {
         let parsed = evidence.close(llm, &system, &prompt, session).await?;
-        present(&parsed.content, "Simulation turn")?;
+        require_not_blank(&parsed.content, "Simulation turn")?;
         policy.check(&parsed.content, &cue, &state)?;
         if sources.is_empty() && !parsed.citations.is_empty() {
             return Err(invalid("Citations must reference supplied source passages and must be empty when no sources are provided."));

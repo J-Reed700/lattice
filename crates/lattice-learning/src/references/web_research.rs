@@ -24,6 +24,7 @@ use lattice_core::application::services::model_contract::shown::{
 use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::domain::sourcing::{lift_sites, Ecosystem, NeedKind, Origin};
 use lattice_core::shared::error::Result;
+use lattice_core::shared::text::trimmed_non_empty;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -112,7 +113,8 @@ impl PlannedNeed {
     /// which not every model provider enforces.
     pub(crate) fn searches(self) -> Result<Vec<Self>, Vec<Outside>> {
         let (query, named) = lift_sites(&self.query);
-        let sites: Result<Vec<Option<Origin>>, Outside> = match filled(self.site.clone()) {
+        let sites: Result<Vec<Option<Origin>>, Outside> = match trimmed_non_empty(self.site.clone())
+        {
             Some(site) => Origin::parse(&site)
                 .map(|site| vec![Some(site)])
                 .ok_or(Outside::Site),
@@ -177,16 +179,16 @@ impl PlannedNeed {
     /// the schema; its site is [`Self::searches`]'s to decide.
     fn checked(self) -> Result<Self, Vec<Outside>> {
         let query = self.query.trim().to_owned();
-        let ecosystem = filled(self.ecosystem);
-        let identifier = filled(self.identifier);
+        let ecosystem = trimmed_non_empty(self.ecosystem);
+        let identifier = trimmed_non_empty(self.identifier);
         let alternatives: Vec<String> = self
             .alternatives
             .iter()
             .map(|rewording| rewording.trim().to_owned())
             .collect();
         // `Some(None)` is a date given but unreadable.
-        let after = filled(self.after).map(|value| day(&value));
-        let as_of = filled(self.as_of).map(|value| day(&value));
+        let after = trimmed_non_empty(self.after).map(|value| day(&value));
+        let as_of = trimmed_non_empty(self.as_of).map(|value| day(&value));
         let dated_read_named = match &as_of {
             None => true,
             Some(_) => after.is_none() && identifier.as_deref().is_some_and(is_page_address),
@@ -220,22 +222,15 @@ impl PlannedNeed {
         Ok(Self {
             query,
             kind: self.kind,
-            subject: filled(self.subject),
+            subject: trimmed_non_empty(self.subject),
             identifier,
             ecosystem,
-            site: filled(self.site),
+            site: trimmed_non_empty(self.site),
             alternatives,
             after: after.flatten(),
             as_of: as_of.flatten(),
         })
     }
-}
-
-/// `field` trimmed, or `None` when it is absent or blank.
-fn filled(field: Option<String>) -> Option<String> {
-    field
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
 }
 
 /// Whether `identifier` is a web page's address, the one thing an archived
@@ -346,20 +341,20 @@ impl Authored for PlannedNeed {
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
         let query = fields.text("query")?;
         let kind = fields.word::<PlannedKind>("kind")?.0;
-        let subject = filled(Some(fields.text("subject")?));
-        let identifier = filled(Some(fields.text("identifier")?));
+        let subject = trimmed_non_empty(Some(fields.text("subject")?));
+        let identifier = trimmed_non_empty(Some(fields.text("identifier")?));
         let ecosystem = fields
             .word::<PlannedRegistry>("ecosystem")?
             .0
             .map(|registry| registry.as_str().to_owned());
-        let site = filled(Some(fields.text("site")?));
+        let site = trimmed_non_empty(Some(fields.text("site")?));
         let alternatives = fields
             .list::<Rewording>("alternatives")?
             .into_iter()
             .map(|Rewording(text)| text)
             .collect();
-        let after = filled(Some(fields.text("after")?));
-        let as_of = filled(Some(fields.text("asOf")?));
+        let after = trimmed_non_empty(Some(fields.text("after")?));
+        let as_of = trimmed_non_empty(Some(fields.text("asOf")?));
         Some(Self {
             query,
             kind,

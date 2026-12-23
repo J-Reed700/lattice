@@ -16,15 +16,13 @@ use crate::error::read_failed;
 use crate::limits::FINGERPRINT_STAT_PATHS;
 use crate::repo::GixRepository;
 use crate::view;
-use crate::worktree::{self, Files, Reach, Seen, Smallest, Tracked};
+use crate::worktree::{self, is_executable, modified_nanos, Files, Reach, Seen, Smallest, Tracked};
 use gix::index::entry::Flags;
 use gix::refs::TargetRef;
 use lattice_core::application::ports::git_repository::{FingerprintOptions, RepoFingerprint};
 use lattice_core::domain::git_review::{HeadState, RepoPath};
 use lattice_core::shared::error::Result;
 use sha2::{Digest, Sha256};
-use std::fs::Metadata;
-use std::time::UNIX_EPOCH;
 
 pub(crate) fn of(repo: &GixRepository, options: &FingerprintOptions) -> Result<RepoFingerprint> {
     let handle = repo.handle();
@@ -217,24 +215,4 @@ impl Lanes {
         out.extend_from_slice(&self.count.to_le_bytes());
         out
     }
-}
-
-/// Modification time as nanoseconds since the epoch; 0 where unavailable.
-fn modified_nanos(metadata: &Metadata) -> u128 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| elapsed.as_nanos())
-}
-
-#[cfg(unix)]
-fn is_executable(metadata: &Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    metadata.permissions().mode() & 0o100 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_metadata: &Metadata) -> bool {
-    false
 }

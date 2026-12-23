@@ -117,3 +117,9 @@ fn integer_ids_fuse_without_conversion_and_tie_numerically() {
     assert_eq!(fused.iter().map(|r| r.id).collect::<Vec<_>>(), vec![9, 10]);
     assert!((fused[0].score - rrf.contribution(1.0, 0)).abs() < 1e-7);
 }
+
+#[test]
+fn interleaving_takes_a_rank_from_each_list_and_keeps_the_first_of_an_id() {
+    let merged = interleave_unique(vec![vec!["a", "b", "c"], vec![], vec!["b", "d"]]);
+    assert_eq!(merged, ["a", "b", "d", "c"]);
+}

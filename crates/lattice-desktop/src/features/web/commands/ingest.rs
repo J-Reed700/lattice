@@ -3,6 +3,7 @@
 use crate::features::web::dto::IngestWebUrlRequestDto;
 use crate::interfaces::di::Container;
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::text::trimmed_non_empty;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -26,12 +27,6 @@ pub struct WebIngestResponse {
     pub author: Option<String>,
     /// Estimated reading time in minutes
     pub reading_time_minutes: Option<i64>,
-}
-
-fn normalize_optional_id(value: Option<String>) -> Option<String> {
-    value
-        .map(|raw| raw.trim().to_string())
-        .filter(|trimmed| !trimmed.is_empty())
 }
 
 async fn ensure_space_exists(container: &Container, space_id: &str) -> Result<(), AppError> {
@@ -103,8 +98,8 @@ pub async fn ingest_web_url(
     conversation_id: Option<String>,
     container: State<'_, Container>,
 ) -> Result<WebIngestResponse, AppError> {
-    let requested_space_id = normalize_optional_id(space_id);
-    let requested_conversation_id = normalize_optional_id(conversation_id);
+    let requested_space_id = trimmed_non_empty(space_id);
+    let requested_conversation_id = trimmed_non_empty(conversation_id);
 
     if let Some(space_id) = requested_space_id.as_deref() {
         ensure_space_exists(&container, space_id).await?;

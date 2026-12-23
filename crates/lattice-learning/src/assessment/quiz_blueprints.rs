@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 mod names;
 pub(crate) mod repository;
 mod store;
+pub(crate) use names::scope_kind_name;
 pub use names::{format_name, parse_format, purpose_name, validate_scope};
 pub use store::{
     course_facts_in, ensure_blueprint_in, ensure_blueprint_with, ensure_lesson_outcome_in,

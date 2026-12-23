@@ -3,6 +3,10 @@
 //! This module contains standalone repositories and domain-scoped transactional
 //! repository modules.
 
+use chrono::{DateTime, Utc};
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
+
 pub mod document_scope;
 pub mod file_library;
 pub mod mentions;
@@ -30,3 +34,9 @@ pub use document::SqliteDocumentRepository as DocumentRepository; // Repository 
 // Type aliases for DI container compatibility
 pub type DocumentRepositoryImpl = DocumentRepository;
 pub type ChunkRepositoryImpl = ChunkRepository;
+
+/// A timestamp column a row must have, refused by name when it cannot be read.
+fn parse_required_db_timestamp(value: &str, field_name: &str) -> Result<DateTime<Utc>> {
+    parse_db_timestamp(value)
+        .map_err(|_| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
+}

@@ -30,11 +30,11 @@ pub(super) use super::shape::{Held, Schema};
 #[cfg(test)]
 pub(super) use crate::application::services::grounded_generation;
 #[cfg(test)]
+use crate::application::services::grounded_generation::fits;
+#[cfg(test)]
 pub(super) use crate::shared::error::ErrorClass;
 #[cfg(test)]
 pub(super) use diagnostics::{CUT_OFF, NOT_READ, UNPLACED};
-#[cfg(test)]
-pub(super) use fitting::fits;
 #[cfg(test)]
 use fitting::render;
 

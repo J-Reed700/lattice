@@ -2,6 +2,7 @@
 //! measured reliability of each level for each kind of claim, in both
 //! directions, and every move carries its numbers.
 
+use crate::shared::text::capitalize_first;
 use serde::{Deserialize, Serialize};
 
 use super::authority::TrustLevel;
@@ -449,21 +450,13 @@ fn describe(
     };
     Some(format!(
         "{} sources on {} statements: {total} verdicts, {share:.0}% held; {verb} since {} (probability {:.2} that they hold {} the {:.0}% target)",
-        capitalised(level.as_str()),
+        capitalize_first(level.as_str()),
         kind.as_str().replace('_', "-"),
         day(*since),
         probability,
         if matches!(basis, BarBasis::Relaxed { .. }) { "at least" } else { "below" },
         policy.accept_reliability * 100.0
     ))
-}
-
-fn capitalised(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// The regularized incomplete beta function `I_x(a, b)`: the Beta(a, b)

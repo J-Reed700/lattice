@@ -445,7 +445,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(raw: I) -> Result<Args, String
     } else {
         production::FtsHeader::Column {
             weight: header_weight
-                .unwrap_or(lattice::features::search::engine::fts_query::HEADER_BM25_WEIGHT),
+                .unwrap_or(lattice_core::shared::text::fts_query::HEADER_BM25_WEIGHT),
         }
     };
     let default_fusion = FusionSpec::default();
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(
             parsed.fts_header,
             production::FtsHeader::Column {
-                weight: lattice::features::search::engine::fts_query::HEADER_BM25_WEIGHT
+                weight: lattice_core::shared::text::fts_query::HEADER_BM25_WEIGHT
             }
         );
         assert_eq!(parsed.rerank_depth, None);

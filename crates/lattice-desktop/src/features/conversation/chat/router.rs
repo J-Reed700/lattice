@@ -1,3 +1,4 @@
+use super::intent::extract_json_object;
 use lattice_core::application::contracts::settings::RouterSettingsDto;
 use lattice_core::application::ports::llm_port::InferencePriority;
 use lattice_core::application::ports::LLMPort;
@@ -196,15 +197,6 @@ fn render_clarify_prompt(settings: &RouterSettingsDto, input: &RouterInput) -> S
 fn parse_router_decision(text: &str) -> Option<RouterDecision> {
     let json = extract_json_object(text)?;
     serde_json::from_str(&json).ok()
-}
-
-fn extract_json_object(text: &str) -> Option<String> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    Some(text[start..=end].to_string())
 }
 
 #[cfg(test)]

@@ -5,16 +5,17 @@
 use super::repository::{self, content_revision, latest_attempt, outline_lessons, saved_entries};
 use super::{ensure, outline_revision};
 use crate::lessons::course_setup::CourseSetups;
+use crate::persistence::derived_uuid;
 use crate::quiz_bank_jobs::ModelLoader;
 use crate::repository::LearningRepository;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{
     Backoff, JobContext, JobHandler, JobKindConfig, JobOutcome, JobStatus, JobStore, NewJob,
     RecoveryPolicy,
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 pub const COURSE_PLAN: &str = "learning.course_plan";
 
@@ -22,21 +23,6 @@ pub const COURSE_PLAN: &str = "learning.course_plan";
 /// plan it once through the course lock.
 pub fn course_plan_job_config() -> JobKindConfig {
     JobKindConfig::new(RecoveryPolicy::Requeue).backoff(Backoff::default())
-}
-
-fn derived_uuid(seed: &str) -> String {
-    let hash = Sha256::digest(seed.as_bytes());
-    let mut bytes = [0u8; 16];
-    for (slot, byte) in bytes.iter_mut().zip(hash.iter()) {
-        *slot = *byte;
-    }
-    uuid::Builder::from_random_bytes(bytes)
-        .into_uuid()
-        .to_string()
-}
-
-fn digest(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 /// Queue planning the course's current outline: the job that is waiting or
@@ -90,7 +76,7 @@ pub async fn queue(database: &Database, program_id: &str) -> Result<Option<Strin
                     kind: COURSE_PLAN.into(),
                     subject_id: Some(program_id.into()),
                     operation_id,
-                    payload_hash: digest(&requested.to_string()),
+                    payload_hash: sha256_hex(requested.to_string()),
                     requested,
                     progress_total: 1,
                     message: "Waiting to plan the course".into(),

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use lattice_core::domain::download::DownloadError;
 use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::fs::plainly_spelled;
-use lattice_core::shared::http::reqwest_client_builder;
+use lattice_core::shared::http::{may_forward_authorization, reqwest_client_builder};
 use reqwest::{header, Client, StatusCode};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,47 +38,6 @@ pub(super) fn resolve_redirect_location(
     base.join(location)
         .map(|url| url.to_string())
         .map_err(|error| DownloadError::InvalidResponse(format!("Invalid redirect URL: {error}")))
-}
-
-fn has_query_auth(url: &Url) -> bool {
-    url.query_pairs().any(|(key, _)| {
-        let key = key.to_ascii_lowercase();
-        key.starts_with("x-amz-")
-            || key.starts_with("x-goog-")
-            || matches!(
-                key.as_str(),
-                "signature" | "sig" | "token" | "access_token" | "auth" | "expires"
-            )
-    })
-}
-
-fn is_exact_hf_hub_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host == "huggingface.co" || host == "hf.co"
-}
-
-pub(super) fn may_forward_authorization(source: &str, target: &str) -> bool {
-    let (Ok(source_url), Ok(target_url)) = (Url::parse(source), Url::parse(target)) else {
-        return false;
-    };
-    if source_url != target_url && has_query_auth(&target_url) {
-        return false;
-    }
-    if source_url.origin() == target_url.origin() {
-        return true;
-    }
-    if source_url.scheme() != "https" || target_url.scheme() != "https" {
-        return false;
-    }
-
-    match (source_url.host_str(), target_url.host_str()) {
-        (Some(source_host), Some(target_host)) => {
-            is_exact_hf_hub_host(source_host)
-                && is_exact_hf_hub_host(target_host)
-                && source_url.port_or_known_default() == target_url.port_or_known_default()
-        }
-        _ => false,
-    }
 }
 
 /// Parses an RFC 9110 §14.4 `Content-Range: bytes <start>-<end>/<total|*>` header.

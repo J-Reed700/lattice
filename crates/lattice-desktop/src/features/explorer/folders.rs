@@ -11,6 +11,7 @@ use super::dto::{ExplorerFolderDto, ExplorerFolderListDto};
 use super::index::manager::FolderIndexManager;
 use super::repository;
 use chrono::{DateTime, SecondsFormat, Utc};
+use lattice_core::shared::fs::folder_name;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use std::collections::HashSet;
@@ -23,20 +24,13 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// The name a folder is listed under until it is renamed: its own.
-fn default_name(root: &Path) -> String {
-    root.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| root.to_string_lossy().into_owned())
-}
-
 /// The folder at `root` (canonical) was opened: listed if it is new, marked
 /// opened now if not.
 pub async fn record_open(database: &Database, root: &str) -> Result<()> {
     repository::record_folder_opened(
         database,
         root,
-        &default_name(Path::new(root)),
+        &folder_name(Path::new(root)),
         &stamp(Utc::now()),
     )
     .await
@@ -65,7 +59,7 @@ pub async fn list(
             repository::adopt_folder(
                 database,
                 &root.to_string_lossy(),
-                &default_name(root),
+                &folder_name(root),
                 &stamp(opened),
             )
             .await?;
@@ -110,7 +104,7 @@ pub async fn list(
 pub async fn rename(database: &Database, root: &str, name: &str) -> Result<()> {
     let name = name.trim();
     let name = if name.is_empty() {
-        default_name(Path::new(root))
+        folder_name(Path::new(root))
     } else {
         name.to_owned()
     };
@@ -164,7 +158,7 @@ pub async fn remember_thread(database: &Database, root: &str, conversation_id: &
     let remembered = repository::remember_folder_thread(
         database,
         root,
-        &default_name(Path::new(root)),
+        &folder_name(Path::new(root)),
         conversation_id,
         &stamp(Utc::now()),
     )

@@ -10,13 +10,13 @@ use async_trait::async_trait;
 use lattice_core::application::ports::{Budget, SourceFinder};
 use lattice_core::domain::sourcing::{
     Auth, Cost, Destination, Ecosystem, FailureCause, FinderDescriptor, FinderId, FinderOutcome,
-    Identifier, Identity, Lead, LeadKind, NeedKind, Origin, PackageRef, Privacy, RatePolicy, Reach,
-    Role, SourceNeed, WaveSlot,
+    Identifier, Identity, Lead, LeadKind, NeedKind, PackageRef, Privacy, RatePolicy, Reach, Role,
+    SourceNeed, WaveSlot,
 };
 use serde::Deserialize;
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, failed, rank_of, repository_origin, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 
 pub(crate) const RESULTS_PER_PAGE: usize = 10;
@@ -89,23 +89,6 @@ struct CrateItem {
     repository: Option<String>,
 }
 
-fn origin_from_url(url: &Url) -> Option<Origin> {
-    let host = url.host_str()?;
-    let host_lower = host.to_ascii_lowercase();
-    if host_lower == "github.com" || host_lower == "gitlab.com" {
-        if let Some(segments) = url.path_segments() {
-            let segs: Vec<&str> = segments.filter(|s| !s.is_empty()).collect();
-            if let [owner, repo_raw, ..] = segs.as_slice() {
-                let repo = repo_raw.trim_end_matches(".git");
-                if !owner.is_empty() && !repo.is_empty() {
-                    return Some(Origin::new(&host_lower, Some(&format!("{owner}/{repo}"))));
-                }
-            }
-        }
-    }
-    Some(Origin::new(&host_lower, None))
-}
-
 /// Leads for each crate in `crates`; when the need names a package, only its
 /// record (a search also returns crates that merely share words).
 fn leads_from_crates(
@@ -140,16 +123,16 @@ fn leads_from_crates(
 
         let owner = homepage_url
             .as_ref()
-            .and_then(origin_from_url)
+            .and_then(repository_origin)
             .or_else(|| {
                 doc_url
                     .as_ref()
                     .filter(|u| {
                         u.host_str().map(|h| h.to_ascii_lowercase()) != Some("docs.rs".to_string())
                     })
-                    .and_then(origin_from_url)
+                    .and_then(repository_origin)
             })
-            .or_else(|| repo_url.as_ref().and_then(origin_from_url));
+            .or_else(|| repo_url.as_ref().and_then(repository_origin));
 
         let mut seen = HashSet::new();
 

@@ -19,6 +19,7 @@ use super::{
 };
 use async_trait::async_trait;
 use lattice_core::application::services::completion_input::strip_images;
+use lattice_core::shared::encoding::{from_json_value as decode, to_json_value as encode};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::runtime::jobs::{
@@ -220,14 +221,6 @@ pub async fn resumable_question_ids(jobs: &JobStore) -> Result<std::collections:
         }
     }
     Ok(questions)
-}
-
-fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|error| AppError::Serialization(error.to_string()))
-}
-
-fn encode<T: serde::Serialize>(value: &T) -> Result<serde_json::Value> {
-    serde_json::to_value(value).map_err(|error| AppError::Serialization(error.to_string()))
 }
 
 /// Saves a research turn as a job and waits for its answer.

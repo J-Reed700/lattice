@@ -37,12 +37,24 @@ impl std::error::Error for PathUnsafe {}
 /// A segment that steps to the parent directory. Windows strips trailing dots
 /// and spaces from a segment, so there `.. ` steps up too; any name made only
 /// of dots and spaces (other than `.`) is refused.
-fn is_parent_segment(segment: &str) -> bool {
+pub(crate) fn is_parent_segment(segment: &str) -> bool {
     segment == ".."
         || (cfg!(windows)
             && segment != "."
             && segment.contains('.')
             && segment.chars().all(|c| c == '.' || c == ' '))
+}
+
+/// Whether `value` starts with a drive letter and a colon: `C:/x` and `C:\x`
+/// are absolute on Windows, and `C:x` is relative to that drive's current
+/// folder, which is not this one. A caller's path is refused for it on every
+/// platform.
+pub fn has_drive_prefix(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic()
+    )
 }
 
 /// Refuse a path with a parent-directory component or a NUL byte.
@@ -132,6 +144,16 @@ mod tests {
                 Err(PathUnsafe::ParentDir),
                 "{path}"
             );
+        }
+    }
+
+    #[test]
+    fn a_drive_prefix_is_a_letter_and_a_colon() {
+        for path in ["C:", "C:x", "c:\\x", "Z:/x"] {
+            assert!(has_drive_prefix(path), "{path}");
+        }
+        for path in ["", "C", ":x", "1:x", "é:x", "ab:c", "src/C:x"] {
+            assert!(!has_drive_prefix(path), "{path}");
         }
     }
 

@@ -13,24 +13,8 @@ use lattice_core::application::contracts::references::PassageReferenceRecord;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::timestamps::now_db_timestamp;
 use lattice_core::shared::persistence::Page;
+use lattice_core::shared::text::trimmed_non_empty;
 use uuid::Uuid;
-
-/// Trims and collapses empty to `None`. Never shortens: a title or locator is
-/// kept as given, and a long one is clipped where it is displayed, not cut
-/// where it is stored. So is a chunk id, which for a web page holds its URL.
-fn optional_field(value: Option<String>) -> Option<String> {
-    value
-        .map(|raw| raw.trim().to_string())
-        .filter(|trimmed| !trimmed.is_empty())
-}
-
-/// Trims and collapses empty to `None`; never shortens. A note is the user's
-/// own writing and is kept as they wrote it.
-fn optional_text(value: Option<String>) -> Option<String> {
-    value
-        .map(|raw| raw.trim().to_string())
-        .filter(|trimmed| !trimmed.is_empty())
-}
 
 fn required_field(value: &str, field: &str) -> Result<String> {
     let trimmed = value.trim();
@@ -71,18 +55,22 @@ pub(super) fn build_create_record(
     let file_name = required_field(&request.file_name, "fileName")?;
     let text = required_field(&request.text, "text")?;
 
+    // The optional fields are trimmed, never shortened: a title or locator is
+    // kept as given, and a long one is clipped where it is displayed, not cut
+    // where it is stored. So is a chunk id, which for a web page holds its
+    // URL. A note is the user's own writing and is kept as they wrote it.
     Ok(PassageReferenceRecord {
         id: format!("pref_{}", Uuid::new_v4()),
         document_id,
-        chunk_id: optional_field(request.chunk_id),
+        chunk_id: trimmed_non_empty(request.chunk_id),
         file_path,
         file_name,
-        locator: optional_field(request.locator),
+        locator: trimmed_non_empty(request.locator),
         // Stored whole: a saved passage is read back as the user saved it,
         // and week synthesis reads it in full.
         text,
-        title: optional_field(request.title),
-        note: optional_text(request.note),
+        title: trimmed_non_empty(request.title),
+        note: trimmed_non_empty(request.note),
         created_at: now_db_timestamp(),
     })
 }
@@ -110,8 +98,8 @@ pub async fn update_passage_reference_impl(
     request: UpdatePassageReferenceRequestDto,
 ) -> Result<PassageReferenceDto> {
     let id = required_field(&request.id, "id")?;
-    let title = optional_field(request.title);
-    let note = optional_text(request.note);
+    let title = trimmed_non_empty(request.title);
+    let note = trimmed_non_empty(request.note);
 
     let repo = repository(container);
     repo.update_annotations(&id, title.as_deref(), note.as_deref())

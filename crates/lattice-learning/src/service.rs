@@ -1,5 +1,6 @@
 //! Learning command orchestration and boundary validation.
 use super::{dto::*, outline_draft::DraftRunRegistry, repository::LearningRepository};
+use crate::field_checks::require_uuid as uuid;
 use crate::lessons::ready_lesson::{ensure_accepted, find_lesson};
 use crate::references::sources::MAX_EXCERPT_CHARS;
 use lattice_core::{
@@ -17,11 +18,6 @@ fn bounded(value: &str, name: &str, max: usize, required: bool) -> Result<()> {
         )));
     }
     Ok(())
-}
-fn uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID")))
 }
 pub fn validate_request(request: &GenerateLearningProgramRequestDto) -> Result<()> {
     if request.goal.trim().is_empty() {

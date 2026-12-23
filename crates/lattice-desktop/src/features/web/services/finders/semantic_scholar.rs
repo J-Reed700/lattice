@@ -15,7 +15,7 @@ use lattice_core::domain::sourcing::{
 use reqwest::header::{HeaderName, HeaderValue};
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, clean_doi, failed, rank_of, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 
 pub(crate) const RESULTS_PER_PAGE: usize = 10;
@@ -71,22 +71,6 @@ impl SemanticScholar {
             descriptor: DESCRIPTOR,
         }
     }
-}
-
-fn clean_doi(doi: &str) -> String {
-    let trimmed = doi.trim();
-    let stripped = if let Some(s) = trimmed.strip_prefix("https://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("http://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("doi:") {
-        s
-    } else {
-        trimmed
-    };
-    stripped
-        .trim_end_matches(['.', ';', ',', ')', '>', ']'])
-        .to_string()
 }
 
 fn leads_from(payload: &serde_json::Value, page: usize) -> Result<Vec<Lead>, FailureCause> {

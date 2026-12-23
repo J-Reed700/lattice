@@ -14,7 +14,7 @@ pub(super) use super::schema_validation::describe_schema_mismatches;
 use super::schema_validation::{CompiledSchema, MAX_REPORTED_ISSUES};
 use super::{Answered, Followup, Says, Sent};
 use crate::application::ports::llm_port::LLMPort;
-use crate::application::services::grounded_generation::{self, CallOptions};
+use crate::application::services::grounded_generation::{self, fits, CallOptions};
 use crate::shared::error::{AppError, Result};
 use crate::shared::text::group_digits;
 
@@ -252,16 +252,6 @@ pub(super) async fn fitted<C: Answered>(
         "model_contract.fit"
     );
     Ok(without_material(bare, least))
-}
-
-/// Whether `request` fits the window. A request the planner refuses does not.
-pub(in crate::application::services::model_contract) async fn fits(
-    llm: &dyn LLMPort,
-    request: &GroundedRequest,
-) -> bool {
-    grounded_generation::measure(llm, request)
-        .await
-        .is_ok_and(|measured| measured.fits())
 }
 
 /// The step `sent` answers with twice the output room, when the backend has the room

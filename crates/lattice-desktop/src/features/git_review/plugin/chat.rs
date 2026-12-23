@@ -2,22 +2,13 @@
 //! comments to an agent, exporting them, and the message "Review with AI"
 //! sends.
 
-use super::args;
+use super::{args, parse_comments};
 use crate::features::git_review::handoff::HandoffScope;
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{FilterDto, HandoffDto, HandoffScopeDto};
 use lattice_core::domain::git_review::filter::Filter;
-use lattice_core::domain::git_review::CommentId;
 use lattice_core::shared::ipc::ApiError;
-use lattice_core::shared::AppError;
 use tauri::State;
-
-fn parse_comments(values: &[String]) -> Result<Vec<CommentId>, AppError> {
-    values
-        .iter()
-        .map(|value| CommentId::parse(value).map_err(AppError::from))
-        .collect()
-}
 
 /// Makes the conversation a chat about the review. The conversation must
 /// already be an Explorer thread of the review's folder.

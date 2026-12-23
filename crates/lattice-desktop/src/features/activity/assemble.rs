@@ -8,6 +8,7 @@
 use super::dto::{ActivityEntryDto, ActivitySnapshotDto};
 use crate::infrastructure::passage_index::Standing;
 use lattice_core::application::ports::{ActivityItem, ActivityResource, ActivityState};
+use lattice_core::shared::text::join_plain;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -50,15 +51,6 @@ fn oldest_first(a: Option<i64>, b: Option<i64>) -> std::cmp::Ordering {
     }
 }
 
-/// "A", "A and B", "A, B and C".
-fn joined(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 /// A running item whose index waits for one ranked above it is paused, and
 /// says which goes first. While it holds it has no pace.
 fn pause_behind_turns(items: &mut [ActivityItem], standing: &[Standing]) {
@@ -96,7 +88,7 @@ fn pause_behind_turns(items: &mut [ActivityItem], standing: &[Standing]) {
         item.detail = Some(if first.is_empty() {
             "Paused while another index embeds first".to_string()
         } else {
-            format!("Paused while {} embeds first", joined(&first))
+            format!("Paused while {} embeds first", join_plain(&first))
         });
     }
 }

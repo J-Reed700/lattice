@@ -20,6 +20,7 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::conversation_memory::ConversationMemoryReadPort;
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::shared::error::Result;
+use lattice_core::shared::text::floor_char_boundary;
 
 mod read;
 mod recall;
@@ -428,17 +429,8 @@ fn clip_to_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
     if text.len() <= max_bytes {
         return (text, false);
     }
-    let cut = floor_boundary(text, max_bytes);
+    let cut = floor_char_boundary(text, max_bytes);
     (&text[..cut], cut < text.len())
-}
-
-/// `index`, moved back to the nearest character boundary.
-fn floor_boundary(text: &str, index: usize) -> usize {
-    let mut index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]

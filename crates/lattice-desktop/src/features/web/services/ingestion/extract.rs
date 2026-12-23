@@ -2,6 +2,9 @@
 //! building articles from video metadata.
 
 use super::WebIngestionService;
+use crate::features::web::services::article_extractor::{
+    host_matches_domain, reading_time_minutes,
+};
 use crate::infrastructure::extraction::markup::{decode_entities, escape_html};
 use chrono::{DateTime, NaiveDate, Utc};
 use lattice_core::application::contracts::web::CleanArticle;
@@ -44,18 +47,10 @@ struct Json3Segment {
 }
 
 impl WebIngestionService {
-    fn host_matches_domain(host: &str, base_domain: &str) -> bool {
-        host == base_domain || host.ends_with(&format!(".{}", base_domain))
-    }
-
     fn parse_yt_dlp_upload_date(&self, value: &str) -> Option<DateTime<Utc>> {
         let date = NaiveDate::parse_from_str(value, "%Y%m%d").ok()?;
         let datetime = date.and_hms_opt(0, 0, 0)?;
         Some(DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc))
-    }
-
-    fn calculate_reading_time_minutes(word_count: usize) -> i64 {
-        ((word_count as f64 / 200.0).ceil() as i64).max(1)
     }
 
     fn generate_excerpt(text: &str) -> Option<String> {
@@ -203,7 +198,7 @@ impl WebIngestionService {
             article.text_content, normalized_transcript
         );
         article.word_count = article.text_content.split_whitespace().count();
-        article.reading_time_minutes = Self::calculate_reading_time_minutes(article.word_count);
+        article.reading_time_minutes = reading_time_minutes(article.word_count);
         article.excerpt = Self::generate_excerpt(&article.text_content);
 
         let transcript_html = escape_html(&normalized_transcript).replace('\n', "<br/>");
@@ -252,7 +247,7 @@ impl WebIngestionService {
 
         if known_video_hosts
             .iter()
-            .any(|site| Self::host_matches_domain(&host, site))
+            .any(|site| host_matches_domain(&host, site))
         {
             return true;
         }
@@ -338,7 +333,7 @@ impl WebIngestionService {
 
         let text_content = text_sections.join("\n\n");
         let word_count = text_content.split_whitespace().count();
-        let reading_time_minutes = Self::calculate_reading_time_minutes(word_count);
+        let reading_time_minutes = reading_time_minutes(word_count);
         let excerpt = Self::generate_excerpt(&text_content);
 
         if word_count == 0 {

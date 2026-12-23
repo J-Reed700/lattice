@@ -11,6 +11,7 @@ use super::commands as conversation;
 use super::workspace_dto::*;
 use async_trait::async_trait;
 use lattice_core::application::contracts::sources::SourceDto;
+use lattice_core::shared::encoding::{from_json_value as decode, to_json_value as encode};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::Page;
@@ -131,14 +132,6 @@ pub fn synthesis_job_config() -> JobKindConfig {
 
 fn step_key(index: usize) -> String {
     format!("map:{index}")
-}
-
-fn encode<T: serde::Serialize>(value: &T) -> Result<serde_json::Value> {
-    serde_json::to_value(value).map_err(|error| AppError::Serialization(error.to_string()))
-}
-
-fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|error| AppError::Serialization(error.to_string()))
 }
 
 impl SynthesisDestinationDto {

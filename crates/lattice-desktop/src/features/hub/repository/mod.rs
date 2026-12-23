@@ -4,7 +4,6 @@
 //! module to satisfy `scripts/rust-architecture-check` data-access rules.
 
 pub mod audit_store;
-pub mod fts;
 pub mod grant_store;
 pub mod ingest_repo;
 pub mod ledger_apply;

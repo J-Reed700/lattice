@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use lattice_core::shared::text::alphanumeric_terms;
 use lazy_regex::regex;
 
 /// The follow-up searches in a model's reply to [`RESEARCH_FOLLOWUPS_TEMPLATE`]:
@@ -37,25 +38,6 @@ pub(super) fn is_followup_verdict(raw: &str) -> bool {
         .is_some_and(|word| word.trim_matches(|ch: char| !ch.is_alphanumeric()) == "1")
 }
 
-fn tokenize_guard_terms(text: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            for lower in ch.to_lowercase() {
-                current.push(lower);
-            }
-        } else if !current.is_empty() {
-            tokens.push(current.clone());
-            current.clear();
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
-}
-
 fn term_information_score(term: &str) -> f32 {
     if term.is_empty() {
         return 0.0;
@@ -81,7 +63,7 @@ fn is_informative_term(term: &str) -> bool {
 pub(super) fn build_retrieval_fallback(query: &str) -> String {
     let question = query.trim().trim_end_matches(&['?', '.', '!'][..]).trim();
     let mut seen = HashSet::new();
-    let keywords: Vec<String> = tokenize_guard_terms(question)
+    let keywords: Vec<String> = alphanumeric_terms(question)
         .into_iter()
         .filter(|token| is_informative_term(token))
         .filter(|token| seen.insert(token.clone()))
@@ -113,7 +95,7 @@ pub(super) fn has_placeholder_artifacts(text: &str) -> bool {
 }
 
 pub(super) fn looks_like_direct_answer(query: &str, hyde_text: &str) -> bool {
-    let hyde_terms: Vec<String> = tokenize_guard_terms(hyde_text)
+    let hyde_terms: Vec<String> = alphanumeric_terms(hyde_text)
         .into_iter()
         .filter(|token| is_informative_term(token))
         .collect();
@@ -121,7 +103,7 @@ pub(super) fn looks_like_direct_answer(query: &str, hyde_text: &str) -> bool {
         return false;
     }
 
-    let query_terms: HashSet<String> = tokenize_guard_terms(query)
+    let query_terms: HashSet<String> = alphanumeric_terms(query)
         .into_iter()
         .filter(|token| is_informative_term(token))
         .collect();

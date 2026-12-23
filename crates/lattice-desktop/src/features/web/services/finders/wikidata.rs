@@ -12,7 +12,7 @@ use lattice_core::domain::sourcing::{
 };
 use url::Url;
 
-use super::{answered, cause_of, failed, Fetched, FinderHttp};
+use super::{answered, cause_of, failed, owner_origin, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 use crate::features::web::services::web::MIN_SITE_REQUEST_INTERVAL;
 
@@ -229,7 +229,7 @@ impl Wikidata {
                     if url.scheme() != "http" && url.scheme() != "https" {
                         continue;
                     }
-                    let Some(origin) = origin_from_url(&url) else {
+                    let Some(origin) = owner_origin(&url) else {
                         continue;
                     };
                     if !origins.contains(&origin) {
@@ -272,28 +272,6 @@ fn api_error(payload: &serde_json::Value) -> Option<FailureCause> {
 }
 
 /// Derives an origin from an official or repository URL.
-fn origin_from_url(url: &Url) -> Option<Origin> {
-    let host = url.host_str()?;
-    let host_lower = host.to_ascii_lowercase();
-    if host_lower == "github.com" || host_lower == "gitlab.com" {
-        let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
-        match segments.as_slice() {
-            [owner, repo_raw, ..] => {
-                let repo = repo_raw.trim_end_matches(".git");
-                if repo.is_empty() {
-                    Some(Origin::new(host, Some(owner)))
-                } else {
-                    Some(Origin::new(host, Some(&format!("{owner}/{repo}"))))
-                }
-            }
-            [owner] => Some(Origin::new(host, Some(owner))),
-            [] => Some(Origin::new(host, None)),
-        }
-    } else {
-        Some(Origin::new(host, None))
-    }
-}
-
 #[async_trait]
 impl SourceFinder for Wikidata {
     fn descriptor(&self) -> &FinderDescriptor {
