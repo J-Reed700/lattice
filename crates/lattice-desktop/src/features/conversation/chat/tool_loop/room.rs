@@ -162,7 +162,7 @@ mod tests {
     use super::*;
     use lattice_core::application::ports::llm_port::CompletionResponse;
     use lattice_core::application::ports::ToolDefinition;
-    use lattice_core::application::services::model_contract::legacy;
+    use lattice_core::application::services::model_contract::conversation::Conversation;
     use lattice_core::application::services::model_contract::shape::Schema;
     use lattice_core::shared::error::{AppError, Result};
     use serde_json::json;
@@ -210,25 +210,22 @@ mod tests {
         }
     }
 
-    fn sample_request() -> CompletionRequest {
-        legacy::completion(legacy::Completion {
-            input: vec![
-                CompletionInput::Message {
-                    role: "system".into(),
-                    content: "Answer carefully.".into(),
-                },
-                CompletionInput::Message {
-                    role: "user".into(),
-                    content: "When did the bridge open?".into(),
-                },
-            ],
-            tools: vec![ToolDefinition {
-                name: "search_documents".into(),
-                description: "Search.".into(),
-                parameters: json!({"type": "object", "properties": {}}),
-            }],
-            ..Default::default()
-        })
+    fn sample_request() -> Conversation {
+        Conversation::new(vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "Answer carefully.".into(),
+            },
+            CompletionInput::Message {
+                role: "user".into(),
+                content: "When did the bridge open?".into(),
+            },
+        ])
+        .with_tools(vec![ToolDefinition {
+            name: "search_documents".into(),
+            description: "Search.".into(),
+            parameters: json!({"type": "object", "properties": {}}),
+        }])
     }
 
     #[tokio::test]
@@ -274,29 +271,26 @@ mod tests {
             exact_result: Ok(10),
             estimate: 10,
         };
-        let empty = legacy::completion(legacy::Completion::default());
+        let empty = Conversation::new(Vec::new());
         assert_eq!(
             prompt_tokens(&llm, &empty).await,
             10 + TEMPLATE_TOKENS_FOR_ANSWER
         );
 
-        let three_messages = legacy::completion(legacy::Completion {
-            input: vec![
-                CompletionInput::Message {
-                    role: "system".into(),
-                    content: "a".into(),
-                },
-                CompletionInput::Message {
-                    role: "user".into(),
-                    content: "b".into(),
-                },
-                CompletionInput::ToolResult {
-                    id: "c1".into(),
-                    output: "c".into(),
-                },
-            ],
-            ..Default::default()
-        });
+        let three_messages = Conversation::new(vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "a".into(),
+            },
+            CompletionInput::Message {
+                role: "user".into(),
+                content: "b".into(),
+            },
+            CompletionInput::ToolResult {
+                id: "c1".into(),
+                output: "c".into(),
+            },
+        ]);
         assert_eq!(
             prompt_tokens(&llm, &three_messages).await,
             10 + TEMPLATE_TOKENS_PER_MESSAGE * 3 + TEMPLATE_TOKENS_FOR_ANSWER

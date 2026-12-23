@@ -93,11 +93,8 @@ fn noise() -> String {
     [NOISE; 10].join(" ")
 }
 
-fn request_of(items: Vec<CompletionInput>) -> CompletionRequest {
-    legacy::completion(legacy::Completion {
-        input: items,
-        ..Default::default()
-    })
+fn request_of(items: Vec<CompletionInput>) -> Conversation {
+    Conversation::new(items)
 }
 
 /// The pages the harbour tools returned: a call and its result for each.
@@ -130,13 +127,13 @@ fn cites(text: &str) -> bool {
     text.contains('[')
 }
 
-async fn condensed(model: &ScriptedModel, request: &mut CompletionRequest) -> Option<Condensed> {
+async fn condensed(model: &ScriptedModel, request: &mut Conversation) -> Option<Condensed> {
     condensed_with(model, request, &mut Labels::default()).await
 }
 
 async fn condensed_with(
     model: &ScriptedModel,
-    request: &mut CompletionRequest,
+    request: &mut Conversation,
     labels: &mut Labels,
 ) -> Option<Condensed> {
     condense(

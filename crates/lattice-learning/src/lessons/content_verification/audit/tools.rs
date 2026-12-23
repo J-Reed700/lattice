@@ -8,16 +8,17 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use lattice_core::application::ports::llm_port::{
-    CompletionInput, InferencePriority, ToolChoice, ToolDefinition,
+    CompletionInput, InferencePriority, ToolDefinition,
 };
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::context_assembler::budget::{
     BudgetAllocation, BudgetRequest, ModelCapacity,
 };
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::application::services::model_contract::shown::{Drawn, Kind, Scope, Shown};
 use lattice_core::application::services::model_contract::tools::{Parameters, View};
 use lattice_core::application::services::model_contract::units::{Grain, Units};
-use lattice_core::application::services::model_contract::{legacy, ContractCall};
+use lattice_core::application::services::model_contract::{tagged, ContractCall};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::text::sentences;
 
@@ -121,32 +122,31 @@ pub(super) async fn research(
     };
     let tools = definitions();
     let tool_tokens = llm.count_tokens(&serde_json::to_string(&tools).unwrap_or_default());
-    let mut input = opening(system, task);
+    let llm: &dyn LLMPort = &tagged(llm, &contract);
+    let mut conversation = Conversation::new(opening(system, task))
+        .with_tools(tools)
+        .with_output_limit(Some(u32::try_from(reserve).unwrap_or(u32::MAX)));
+    conversation.priority = InferencePriority::Verification;
+    conversation.no_time_limit = true;
     let mut research = Research::default();
     loop {
-        let room = room_left(llm, &input, tool_tokens, reserve).ok_or_else(too_large)?;
+        let room =
+            room_left(llm, conversation.input(), tool_tokens, reserve).ok_or_else(too_large)?;
         let offer = room > 0;
-        let request = legacy::completion(legacy::Completion {
-            input: input.clone(),
-            tools: tools.clone(),
-            contract: Some(contract.clone()),
-            tool_choice: Some(if offer {
-                ToolChoice::Auto
-            } else {
-                ToolChoice::None
-            }),
-            max_output_tokens: Some(u32::try_from(reserve).unwrap_or(u32::MAX)),
-            priority: InferencePriority::Verification,
-            no_time_limit: true,
-            ..Default::default()
-        });
-        let response = llm.complete(&request).await?;
+        if offer {
+            conversation.allow_tools();
+        } else {
+            conversation.forbid_tools();
+        }
+        let response = llm.complete(&conversation).await?;
         research.input_tokens += response.input_tokens;
         research.output_tokens += response.output_tokens;
         if response.tool_calls.is_empty() || !offer {
             return Ok(research);
         }
-        input.extend(response.replay.iter().cloned());
+        conversation
+            .transcript_mut()
+            .extend(response.replay.iter().cloned());
         let calls: Vec<(String, String, Value)> = response
             .tool_calls
             .iter()
@@ -188,7 +188,7 @@ pub(super) async fn research(
         // Measured, not assumed: shrink the results until the next round's
         // request fits with its answer.
         loop {
-            let mut next = input.clone();
+            let mut next = conversation.input().to_vec();
             next.extend(calls.iter().zip(&cut).map(|((id, _, _), output)| {
                 CompletionInput::ToolResult {
                     id: id.clone(),
@@ -196,7 +196,7 @@ pub(super) async fn research(
                 }
             }));
             if room_left(llm, &next, tool_tokens, reserve).is_some() {
-                input = next;
+                *conversation.transcript_mut() = next;
                 break;
             }
             if cut.iter().all(String::is_empty) {

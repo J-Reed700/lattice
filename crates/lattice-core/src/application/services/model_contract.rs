@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod ask;
+pub mod conversation;
 pub mod edit;
 mod json_diag;
 pub mod kept;
@@ -324,18 +325,16 @@ impl Transport for Plain {
         refusal: &str,
     ) -> Result<CompletionRequest> {
         let mut next = request.clone();
-        legacy::says(&mut next)
-            .input
-            .push(CompletionInput::Message {
+        next.input.extend([
+            CompletionInput::Message {
                 role: "assistant".into(),
                 content: previous.text.clone(),
-            });
-        legacy::says(&mut next)
-            .input
-            .push(CompletionInput::Message {
+            },
+            CompletionInput::Message {
                 role: "user".into(),
                 content: format!("{CORRECTION_LEAD} {refusal}"),
-            });
+            },
+        ]);
         Ok(next)
     }
 

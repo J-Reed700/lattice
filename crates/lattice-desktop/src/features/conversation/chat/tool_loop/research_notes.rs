@@ -16,7 +16,7 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::ask::{
     ask_each, Alone, Answered, Plain, Says, Settled,
 };
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::application::services::model_contract::shape::Keeps;
 use lattice_core::application::services::model_contract::shown::{
     Drawn, Kind, Picked, Scope, Showing, Told,
@@ -466,26 +466,26 @@ fn notes_of(
 /// Stop and the turn's deadline are errors.
 pub(super) async fn condense(
     llm: &dyn LLMPort,
-    request: &mut CompletionRequest,
+    conversation: &mut Conversation,
     loop_start: usize,
     recorder: &TurnRecorder,
     cancel: &CancellationToken,
     clock: &TurnClock,
     labels: &mut Labels,
 ) -> Result<Option<Condensed>> {
-    let Some(span) = condensable_span(request.input(), loop_start) else {
+    let Some(span) = condensable_span(conversation.input(), loop_start) else {
         return Ok(None);
     };
-    let condensable = request.input().get(span.clone()).unwrap_or_default();
+    let condensable = conversation.input().get(span.clone()).unwrap_or_default();
     let chars_before = condensable.iter().map(result_chars).sum();
     let step = recorder.begin_guarded(
         TurnStepKind::Generate,
         "Condensing what it has read",
         Some(format!("{chars_before} characters of results")),
     );
-    let sources = sources_of(request.input(), span.clone(), &*labels);
-    let question = Told(question_of(request.input(), loop_start));
-    let Some(settled) = choose(llm, request, &sources, &question, cancel, clock).await? else {
+    let sources = sources_of(conversation.input(), span.clone(), &*labels);
+    let question = Told(question_of(conversation.input(), loop_start));
+    let Some(settled) = choose(llm, conversation, &sources, &question, cancel, clock).await? else {
         step.failed(Some("The model could not write notes".into()));
         return Ok(None);
     };
@@ -500,7 +500,7 @@ pub(super) async fn condense(
         step.failed(Some("The notes saved no room".into()));
         return Ok(None);
     }
-    let result_ids = request
+    let result_ids = conversation
         .input()
         .get(span.clone())
         .unwrap_or_default()
@@ -513,7 +513,7 @@ pub(super) async fn condense(
     let precedes_user = span
         .start
         .checked_sub(1)
-        .and_then(|idx| request.input().get(idx))
+        .and_then(|idx| conversation.input().get(idx))
         .is_some_and(CompletionInput::is_user);
     let mut replacement = Vec::with_capacity(2);
     if precedes_user {
@@ -526,7 +526,7 @@ pub(super) async fn condense(
         role: "user".into(),
         content: message,
     });
-    legacy::says(request).input.splice(span, replacement);
+    conversation.transcript_mut().splice(span, replacement);
     labels.notes = held;
     info!(
         chars_before,
