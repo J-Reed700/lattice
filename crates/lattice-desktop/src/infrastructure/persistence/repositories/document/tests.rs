@@ -214,6 +214,20 @@ async fn aggregate(db: &Database, name: &str) -> lattice_core::domain::entities:
     document
 }
 
+/// Link the document's tags, as the tags feature does.
+async fn link_tags(db: &Database, document: &lattice_core::domain::entities::Document) {
+    let mut tx = db.begin_write().await.unwrap();
+    for tag in document.tags() {
+        sqlx::query("INSERT INTO document_tags (document_id, tag_id) VALUES (?, ?)")
+            .bind(document.id().as_str())
+            .bind(tag.as_str())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
 async fn assert_contract(
     repository: &dyn DocumentRepositoryPort,
     document: &lattice_core::domain::entities::Document,
@@ -229,7 +243,6 @@ async fn assert_contract(
         .unwrap();
     assert_eq!(loaded.chunks().len(), 1);
     assert_eq!(loaded.chunks()[0].content(), "durable chunk");
-    assert_eq!(loaded.tags(), document.tags());
     assert_eq!(loaded.source_context(), document.source_context());
     repository.save(&loaded).await.unwrap();
     repository
@@ -256,6 +269,7 @@ async fn standalone_and_in_unit_writes_share_the_aggregate_contract() {
     let (repository, _) = repository().await;
     let document = aggregate(&repository.db, "standalone").await;
     assert_contract(&repository, &document).await;
+    link_tags(&repository.db, &document).await;
     let mut tx = repository.db.begin_write().await.unwrap();
     super::ops::save_batch(&mut tx, std::slice::from_ref(&document))
         .await
@@ -276,6 +290,7 @@ async fn failed_aggregate_save_preserves_existing_children() {
     let (repository, pool) = repository().await;
     let document = aggregate(&repository.db, "rollback").await;
     repository.save(&document).await.unwrap();
+    link_tags(&repository.db, &document).await;
     sqlx::query("CREATE TRIGGER reject_chunk BEFORE INSERT ON text_chunks BEGIN SELECT RAISE(ABORT, 'injected child failure'); END").execute(&pool).await.unwrap();
     assert!(repository.save(&document).await.is_err());
     let saved = repository
@@ -409,6 +424,7 @@ async fn aggregate_lists_batch_children_and_preserve_each_documents_parts() {
     for index in 0..501 {
         let document = aggregate(&repo.db, &format!("batch-{index}")).await;
         repo.save(&document).await.unwrap();
+        link_tags(&repo.db, &document).await;
         expected.insert(document.id().as_str().to_owned(), document);
     }
     let (loaded, reads) = count_reads(repo.find_all()).await;
@@ -444,6 +460,7 @@ async fn access_batches_preserve_embeddings_and_increment_each_document_once() {
     let (repo, pool) = repository().await;
     let document = aggregate(&repo.db, "search-hit").await;
     repo.save(&document).await.unwrap();
+    link_tags(&repo.db, &document).await;
     insert(&pool, "pending", "/pending.txt", &"b".repeat(64)).await;
     insert(&pool, "unrelated", "/unrelated.txt", &"c".repeat(64)).await;
     sqlx::query("INSERT INTO text_embeddings(id,chunk_id,embedding,model_name,dimension) VALUES ('kept',?,x'0000803f','test',1)")
