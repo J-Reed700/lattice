@@ -6,7 +6,7 @@ import type { KeyServiceDto, SourcesStatusDto, SourcingAddress } from '@/lib/bin
 export const SOURCES_STATUS_QUERY_KEY = ['sources-status'] as const;
 
 /**
- * Settings → Sources: every source finder with its need, privacy line,
+ * Settings → Search & Indexing → Web Sources: every source finder with its need, privacy line,
  * switch, gate and health, and which key services have a key stored. Health
  * moves as searches run, so it is read fresh whenever the tab opens.
  */

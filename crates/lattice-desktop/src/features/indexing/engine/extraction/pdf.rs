@@ -298,7 +298,7 @@ fn unreadable_reason(outcome: &OcrOutcome) -> String {
             "No selectable text found. This PDF may need OCR before it can be indexed.".into()
         }
         OcrOutcome::NotConfigured => "No selectable text found: this PDF is scanned. Download \
-             the OCR model (PaddleOCR-VL) in Settings → AI → Models to index it."
+             the OCR model (PaddleOCR-VL) in Settings → Models & AI → Catalog to index it."
             .into(),
         OcrOutcome::Unavailable(reason) => {
             format!("No selectable text found, and OCR could not run: {reason}")

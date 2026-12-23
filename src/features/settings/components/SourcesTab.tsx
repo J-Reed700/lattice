@@ -1,5 +1,5 @@
 /**
- * Settings → Sources (source-finding toolbelt design §3.14, §3.17): the paid
+ * Settings → Search & Indexing → Web Sources (source-finding toolbelt design §3.14, §3.17): the paid
  * search engines and their keys, the user's own SearXNG server, the contact
  * for polite pools, the keys that raise rate limits, and every other finder
  * grouped by what it reaches, each with its privacy line, switch and health.

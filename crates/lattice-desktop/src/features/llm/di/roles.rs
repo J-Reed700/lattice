@@ -252,7 +252,7 @@ impl RoleModels {
         let name = settings.router.model.trim();
         if name.is_empty() {
             return Err(AppError::InvalidConfig(
-                "Router model is required. Configure llm.router.model in Settings → Model Catalog."
+                "Router model is required. Configure llm.router.model in Settings → Models & AI → Catalog."
                     .to_string(),
             ));
         }
@@ -287,7 +287,7 @@ impl RoleModels {
         let acquired = match settings.provider {
             LLMProvider::Local => {
                 return Err(AppError::AiModelsNotInstalled(format!(
-                "Router model '{name}' is not downloaded. Download it in Settings → Model Catalog."
+                "Router model '{name}' is not downloaded. Download it in Settings → Models & AI → Catalog."
             )))
             }
             LLMProvider::Ollama => self
@@ -296,7 +296,7 @@ impl RoleModels {
                 .map_err(|e| {
                     AppError::AiModelsNotInstalled(format!(
                         "Router model '{name}' is not available locally and Ollama failed: {e}. \
-                         Download the router model in Settings → Model Catalog or configure Ollama."
+                         Download the router model in Settings → Models & AI → Catalog or configure Ollama."
                     ))
                 })?,
             LLMProvider::Auto => {
@@ -531,7 +531,7 @@ impl RoleModels {
     }
 
     /// The window `local` would launch with below `floor`, when that is
-    /// known before loading it: the one saved in Settings → Downloaded, else the
+    /// known before loading it: the one saved in Settings → Models & AI → Models & Roles, else the
     /// one the model was trained for. A window fitted to the machine's memory
     /// is known only once the server runs.
     fn window_short_of(
@@ -550,7 +550,7 @@ impl RoleModels {
     }
 
     /// The refusal for `model`, whose `window` is below the work's `floor`.
-    /// A Learning refusal is remembered, so Settings → Downloaded can say so
+    /// A Learning refusal is remembered, so Settings → Models & AI → Models & Roles can say so
     /// beside the model until it covers the window.
     fn short_window(
         &self,

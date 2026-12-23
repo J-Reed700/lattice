@@ -303,7 +303,8 @@ pub async fn compare_documents_impl(
     let llm = deps.load_llm.load().await.map_err(|error| {
         debug!(%error, "compare: no language model available");
         AppError::ServiceNotAvailable(
-            "No language model is loaded. Pick one in Settings → AI.".to_string(),
+            "No language model is loaded. Pick one in Settings → Models & AI → Models & Roles."
+                .to_string(),
         )
     })?;
     let model_name = llm.model_name().to_string();

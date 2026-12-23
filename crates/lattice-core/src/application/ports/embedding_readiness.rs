@@ -15,7 +15,7 @@ pub async fn require_ready(port: &dyn EmbeddingPort) -> Result<()> {
     })?;
     if !ready {
         return Err(AppError::ServiceNotAvailable(
-            "AI embedding model is not ready yet. Activate an embedding model in Settings → Downloaded and try again."
+            "AI embedding model is not ready yet. Activate an embedding model in Settings → Models & AI → Models & Roles and try again."
                 .to_string(),
         ));
     }

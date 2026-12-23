@@ -41,7 +41,7 @@ When you import a file, Lattice copies it into its own library. Your original fi
 
 **Supported systems:** Windows 11 (x64), macOS 13.3 or later on Apple Silicon, and Ubuntu 24.04 LTS (x64). An Intel Mac build is still being qualified. When it's available it's a separate download, because the Apple Silicon build won't run on an Intel Mac. See [platform support](../development/platform-support.md).
 
-**macOS says the app can't be opened.** In Finder, Control-click Lattice and choose **Open**. Or try to open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+**macOS says the app can't be opened.** In Finder, Control-click Lattice and choose **Open**. Or try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 **Windows SmartScreen warns about the installer.** Click **More info**, then **Run anyway**. Only do this if you got the installer from a source you trust.
 
@@ -129,7 +129,7 @@ Start with the notice Lattice shows in the chat:
 - **The file type isn't supported.** See [What file types can I import?](faq.md#what-file-types-can-i-import). Images aren't supported.
 - **The file is too large.** Documents are limited to 50 MB. Audio recordings
   are limited to 200 MB and two hours. Split the file or save a smaller copy.
-- **A scanned PDF has no searchable text.** Lattice has no OCR. Pages that are only images are skipped and the rest of the PDF is imported. Run the PDF through an OCR tool first.
+- **A scanned PDF has no searchable text.** On macOS, download the OCR model (PaddleOCR-VL) from **Settings → Models & AI → Catalog**, then import the PDF again. Without it, and on Windows and Linux, pages that are only images are skipped and the rest of the PDF is imported (a PDF that is all scans fails to import); run the PDF through an OCR tool first.
 - **A password-protected or damaged file fails.** Remove the password or re-save the file in its original app, then import again.
 - **An audio file fails with "No transcription model is downloaded."** Audio is transcribed on your computer. Download a transcription model from **Settings → Models & AI → Catalog**, then import again.
 - **A WMA recording fails.** WMA decoding is not supported yet. Convert it to

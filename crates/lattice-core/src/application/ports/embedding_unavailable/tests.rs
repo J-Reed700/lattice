@@ -25,7 +25,9 @@ async fn the_not_installed_error_says_where_to_download_a_model() {
 
     assert!(matches!(error, AppError::AiModelsNotInstalled(_)));
     assert!(
-        error.to_string().contains("Settings → Models"),
+        error
+            .to_string()
+            .contains("Settings → Models & AI → Catalog"),
         "the download hint is missing from: {error}"
     );
 }

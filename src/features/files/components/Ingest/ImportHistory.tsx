@@ -34,7 +34,9 @@ function jobStatusLabel(job: BatchJobSummary): string {
 }
 
 function recoveryHint(error: string | null): string {
-  if (/OCR|selectable text/i.test(error ?? '')) return 'Choose a PDF with selectable text, or run OCR on it first.';
+  if (/OCR|selectable text/i.test(error ?? '')) {
+    return 'Download the OCR model in Settings → Models & AI → Catalog (macOS), or run OCR on the PDF first.';
+  }
   if (/not found|no such file|does not exist/i.test(error ?? '')) return 'Choose the file again if it has moved or been renamed.';
   if (/timed? out|timeout/i.test(error ?? '')) return 'Retry the file. If it times out again, choose a smaller or re-exported PDF.';
   return 'Retry this file, or choose a corrected copy to replace it.';

@@ -100,7 +100,7 @@ async fn a_model_that_is_no_longer_downloaded_is_refused_with_the_fix() {
     assert!(matches!(error, AppError::InvalidInput(_)));
     assert_eq!(
         message(error),
-        "ornith-1.5-9b is not downloaded any more. Download it in Settings → Models or pick another model"
+        "ornith-1.5-9b is not downloaded any more. Download it in Settings → Models & AI → Catalog or pick another model"
     );
 }
 
@@ -116,7 +116,7 @@ async fn a_downloaded_model_whose_file_is_gone_names_where_it_was() {
     .unwrap_err();
     assert_eq!(
         message(error),
-        "Ornith-1.5-9B's file is missing from /nonexistent/lattice/ornith.gguf. Download it again in Settings → Models or pick another model"
+        "Ornith-1.5-9B's file is missing from /nonexistent/lattice/ornith.gguf. Download it again in Settings → Models & AI → Catalog or pick another model"
     );
 }
 
@@ -155,11 +155,11 @@ async fn a_server_model_needs_its_connection_and_nothing_more() {
     assert!(matches!(ollama_error, AppError::InvalidConfig(_)));
     assert_eq!(
         message(ollama_error),
-        "No Ollama connection is configured. Add one in Settings → Chat"
+        "No Ollama connection is configured. Add one in Settings → Models & AI → Connections"
     );
     assert_eq!(
         message(check(&llama_cpp, Rows(None), &settings).await.unwrap_err()),
-        "No llama.cpp connection is configured. Add one in Settings → Chat"
+        "No llama.cpp connection is configured. Add one in Settings → Models & AI → Connections"
     );
 }
 
@@ -179,7 +179,7 @@ async fn a_server_model_requires_non_empty_model_name() {
         .unwrap_err();
     assert_eq!(
         message(ollama_err),
-        "The Ollama model is not configured. Choose one in Settings → Chat."
+        "The Ollama model is not configured. Choose one in Settings → Models & AI → Connections."
     );
 
     let llama_err = check(&empty_llama_cpp, Rows(None), &settings)
@@ -187,7 +187,7 @@ async fn a_server_model_requires_non_empty_model_name() {
         .unwrap_err();
     assert_eq!(
         message(llama_err),
-        "The llama.cpp model is not configured. Choose one in Settings → Chat."
+        "The llama.cpp model is not configured. Choose one in Settings → Models & AI → Connections."
     );
 }
 
@@ -211,6 +211,6 @@ async fn a_cloud_model_needs_its_provider_key() {
     assert!(matches!(error, AppError::InvalidConfig(_)));
     assert_eq!(
         message(error),
-        "No OpenAI API key is saved. Add it in Settings → Chat"
+        "No OpenAI API key is saved. Add it in Settings → Models & AI → Connections"
     );
 }

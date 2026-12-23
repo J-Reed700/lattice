@@ -41,7 +41,7 @@ Around that core are:
   - shell scripts (`.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.bat`, `.cmd`)
 - **Audio:** `.mp3`, `.wav`, `.ogg`, `.flac`, `.aac`, `.m4a`. Audio is transcribed on your computer, and the transcript becomes a searchable document. This needs a transcription model from the model catalog.
 
-Not supported: images, WMA audio, older Office formats (`.doc`, `.xls`, `.ppt`) and e-books. Lattice has no OCR, so pages of a scanned PDF that are only images are skipped.
+Not supported: images, WMA audio, older Office formats (`.doc`, `.xls`, `.ppt`) and e-books. Scanned PDF pages need the OCR model; see [Does it support OCR?](#does-it-support-ocr)
 
 ### Is it free?
 
@@ -170,7 +170,9 @@ Each local or connected model can take one or more roles in **Settings → Model
 
 ### Does it support OCR?
 
-No. Pages of a scanned PDF that are only images are skipped, and the rest of the document is imported. Run scans through an OCR tool before importing them.
+Yes, for scanned PDF pages on macOS. Download the OCR model (PaddleOCR-VL, about 1.8 GB) from **Settings → Models & AI → Catalog**, then import the PDF. The pages are read on your computer.
+
+Without the model, and on Windows and Linux, pages that are only images are skipped and the rest of the document is imported; a PDF that is all scans fails to import. Run those scans through an OCR tool before importing them. Image files can't be imported on any system.
 
 ### Can I get my notes as plain files?
 

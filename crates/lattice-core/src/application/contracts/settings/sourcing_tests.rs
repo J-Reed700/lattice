@@ -1,5 +1,5 @@
 //! Sourcing settings: validation, the settings-file round trip, and the
-//! Settings → Sources status built from descriptors (design §3.14).
+//! Settings → Search & Indexing → Web Sources status built from descriptors (design §3.14).
 
 use std::collections::BTreeSet;
 use std::time::Duration;

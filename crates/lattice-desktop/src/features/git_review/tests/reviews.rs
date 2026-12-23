@@ -386,7 +386,7 @@ async fn a_change_request_is_refused_until_there_is_a_code_host() {
 
     assert_eq!(
         message,
-        "Linking a pull or merge request needs a code host; add one in Settings → Review."
+        "Linking a pull or merge request needs a code host; add one in Settings → Studio & Review → Code hosts."
     );
 }
 

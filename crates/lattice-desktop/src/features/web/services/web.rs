@@ -241,7 +241,7 @@ impl WebService {
         &self.sourcing_reload
     }
 
-    /// Settings → Sources: every registered finder and archive endpoint with
+    /// Settings → Search & Indexing → Web Sources: every registered finder and archive endpoint with
     /// its need, disclosure, switch, gate and health, and which key services
     /// have a key, as the finders in force see them.
     pub fn sources_status(&self) -> SourcesStatusDto {

@@ -32,14 +32,14 @@ export async function mockActiveModels(page: Page) {
       const chatRow = rows.find((row) => row.is_active_for_chat);
       const local: ModelRef | null = chatRow && chatRow.backend !== 'ollama' ? { kind: 'local', model_id: chatRow.model_id } : null;
       const providerNames = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google' } as const;
-      const unset = (what: string) => `No ${what} is set in Settings → Chat`;
+      const unset = (what: string) => `No ${what} is set in Settings → Models & AI → Connections`;
 
       let chat: ModelRef[] = [];
       let chatUnset: string | null = null;
       switch (llm.provider) {
         case 'local':
           if (local) chat = [local];
-          else chatUnset = 'No chat model is selected in Settings → Downloaded';
+          else chatUnset = 'No chat model is selected in Settings → Models & AI → Models & Roles';
           break;
         case 'ollama':
           if (tag) chat = [{ kind: 'ollama', model: tag }];
@@ -58,7 +58,7 @@ export async function mockActiveModels(page: Page) {
         case 'auto':
           chat = [local, llamaCpp, ollama].filter(present);
           if (chat.length === 0) {
-            chatUnset = 'No chat model is selected in Settings → Downloaded, and no llama.cpp or Ollama server is configured in Settings → Chat';
+            chatUnset = 'No chat model is selected in Settings → Models & AI → Models & Roles, and no llama.cpp or Ollama server is configured in Settings → Models & AI → Connections';
           }
       }
 

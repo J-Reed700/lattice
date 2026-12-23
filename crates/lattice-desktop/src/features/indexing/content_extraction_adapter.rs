@@ -26,7 +26,7 @@ use tracing::{info, instrument};
 /// Must begin with this exact phrase — the indexing UI keys off it
 /// for indexing.
 const NEEDS_MODEL: &str =
-    "Needs a transcription model — download Whisper Tiny in Settings → AI → Models.";
+    "Needs a transcription model — download Whisper Tiny in Settings → Models & AI → Catalog.";
 
 /// Adapter wrapping ContentExtractor as ContentExtractionPort.
 pub struct ContentExtractionAdapter {

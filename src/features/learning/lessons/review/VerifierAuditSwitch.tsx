@@ -51,7 +51,7 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
           <p id={helpId} className="mt-2 max-w-2xl text-xs leading-5 text-text-secondary">
             {data.destination
               ? `Sends each lesson and its cited passages to ${data.destination} for a second check before publishing. Disputed statements wait for your review.`
-              : 'No Verifier model is set. Choose one in Settings → Models & Roles.'}
+              : 'No Verifier model is set. Choose one in Settings → Models & AI → Models & Roles.'}
           </p>
         </div>
         <Switch checked={data.on} aria-labelledby={titleId} aria-describedby={helpId} disabled={set.isPending || (!data.on && !data.destination)} onCheckedChange={toggle} className="mt-1 shrink-0" />

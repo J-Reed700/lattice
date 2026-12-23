@@ -75,7 +75,7 @@ pub enum HealthState {
     Unavailable(SkipReason),
 }
 
-/// One finder's health, for the Settings → Sources panel and
+/// One finder's health, for the Settings → Search & Indexing → Web Sources panel and
 /// `MetricsPort::snapshot`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinderHealth {

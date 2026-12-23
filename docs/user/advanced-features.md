@@ -231,7 +231,7 @@ Lattice doesn't have:
 - a command-line tool
 - a supported public REST API or plugin system
 - a browser extension
-- OCR
+- OCR on Windows and Linux, or for image files (see [Does it support OCR?](faq.md#does-it-support-ocr))
 - cloud sync
 
 The repository's disconnected sync-service scaffold is development code; the

@@ -508,7 +508,7 @@ impl MemoryHint {
         format!(
             "At {window} tokens this model needs about {total} ({weights} weights + {cache} \
              context{state}{checkpoints} + {compute} compute); {room}{held}.{fit} Lower its context length \
-             in Settings → Downloaded.",
+             in Settings → Models & AI → Models & Roles.",
             window = group_digits(needed.window.into()),
             total = gigabytes(needed.total()),
             weights = gigabytes(needed.weights),

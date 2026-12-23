@@ -59,7 +59,7 @@ impl LLMPort for MockLLMPort {
                 However, I'm currently running in mock mode as no LLM backend is available. \
                 To enable full AI capabilities, please either:\n\n\
                 1. Start Ollama with a model (e.g., `ollama run llama3.1:8b`), or\n\
-                2. Download a local model from Settings → Models\n\n\
+                2. Download a local model from Settings → Models & AI → Catalog\n\n\
                 Your question: {}\n\nContext references: {} document(s) available",
                 prompt, prompt, context
             )
@@ -72,7 +72,7 @@ impl LLMPort for MockLLMPort {
                 || prompt_lower.contains("hey")
             {
                 "Hello! I'm Lattice's AI assistant. I'm currently running in mock mode because no LLM backend is available. \
-                To enable full conversational capabilities, please start Ollama or download a local model from Settings → Models.".to_string()
+                To enable full conversational capabilities, please start Ollama or download a local model from Settings → Models & AI → Catalog.".to_string()
             } else if prompt_lower.contains("help") || prompt_lower.contains("what can you do") {
                 "I'm Lattice, your personal knowledge assistant. I can:\n\n\
                 • Answer questions about your indexed documents\n\
@@ -84,7 +84,7 @@ impl LLMPort for MockLLMPort {
                 "I'm functioning in mock mode! While I can't provide AI-powered responses right now, \
                 I'm ready to help once you configure an LLM backend. You can:\n\n\
                 1. Start Ollama: `ollama run llama3.1:8b`\n\
-                2. Download a model from Settings → Models".to_string()
+                2. Download a model from Settings → Models & AI → Catalog".to_string()
             } else {
                 // Generic helpful response
                 format!(
@@ -92,7 +92,7 @@ impl LLMPort for MockLLMPort {
                     I'm currently running in mock mode and can't provide full AI responses. \
                     To enable intelligent question answering and document analysis, please:\n\n\
                     1. Start Ollama with a model (recommended: llama3.1:8b or mistral)\n\
-                    2. Or download a local GGUF model from Settings → Models\n\n\
+                    2. Or download a local GGUF model from Settings → Models & AI → Catalog\n\n\
                     Once configured, I'll be able to help you explore your knowledge base with natural language!",
                     prompt
                 )

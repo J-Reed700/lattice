@@ -499,7 +499,8 @@ impl ChatModels for FakeRuntime {
                 })
                 .ok_or_else(|| {
                     AppError::AiModelsNotInstalled(
-                        "No chat model is selected in Settings → Downloaded".into(),
+                        "No chat model is selected in Settings → Models & AI → Models & Roles"
+                            .into(),
                     )
                 }),
         );
