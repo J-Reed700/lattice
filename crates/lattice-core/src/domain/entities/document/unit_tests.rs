@@ -590,7 +590,7 @@ mod reindex_tests {
         document
             .reindex(
                 "Updated content for reindexing that replaces the old chunks.".to_string(),
-                ChunkingStrategy::FixedSize { size: 10 },
+                ChunkingStrategy::FixedSize { size: 40 },
             )
             .expect("reindex succeeds");
 
