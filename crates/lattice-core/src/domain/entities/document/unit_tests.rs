@@ -572,3 +572,30 @@ mod reading_text_tests {
         assert_eq!(document.reading_text(), "stored text");
     }
 }
+
+mod reindex_tests {
+    use super::*;
+    use crate::domain::value_objects::ChunkingStrategy;
+
+    #[test]
+    fn reindex_preserves_in_memory_tags_while_replacing_chunks() {
+        let tag_id = TagId::new();
+        let mut document = create_test_document()
+            .from_parts(
+                vec![create_test_chunk("old chunk", 0)],
+                vec![tag_id.clone()],
+            )
+            .expect("a tagged document with chunks");
+
+        document
+            .reindex(
+                "Updated content for reindexing that replaces the old chunks.".to_string(),
+                ChunkingStrategy::FixedSize { size: 10 },
+            )
+            .expect("reindex succeeds");
+
+        assert_eq!(document.tags(), std::slice::from_ref(&tag_id));
+        assert!(!document.chunks().is_empty());
+        assert!(document.reading_text().contains("Updated content"));
+    }
+}

@@ -66,8 +66,9 @@ pub struct Document {
     #[serde(skip)] // Don't serialize raw content in API responses (too large)
     content: String,
 
-    // The aggregate root encapsulates chunks and tags
-    // to enforce the invariant: "Document must have at least one chunk"
+    // Chunks are owned and persisted with the document.
+    // Tags are hydrated for reads only; tag assignments are written directly
+    // by the tags feature and are never overwritten when saving a document.
     #[serde(skip)] // Don't serialize chunks/tags in API responses (use projections for that)
     chunks: Vec<Chunk>,
     #[serde(skip)]
