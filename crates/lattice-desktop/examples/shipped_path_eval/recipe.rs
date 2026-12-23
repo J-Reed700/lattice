@@ -38,8 +38,8 @@ pub struct Recipe {
     /// A cloud provider's model, reached through the same recording proxy.
     #[serde(default)]
     pub cloud: Option<Cloud>,
-    /// A model on the recipe's server to hold the utility role, as Settings ->
-    /// Model roles assigns it to a server-hosted model. The corpus planner and
+    /// A model on the recipe's server to hold the utility role, as Settings →
+    /// Models & AI → Models & Roles assigns it to a server-hosted model. The corpus planner and
     /// the corrective retry run only when a utility model is set
     /// (`chat/retrieval/kb_retrieval.rs`); without one, a run measures a
     /// desktop whose roles are at their install defaults.

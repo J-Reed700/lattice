@@ -172,6 +172,7 @@ pub(super) async fn invoke_pipeline(
         &[],
         EvidenceBudget::new(20_000),
         None,
+        None,
     )
     .await
 }
@@ -540,6 +541,7 @@ async fn web_fallback_skips_external_utility_load_and_interpretation_when_kb_is_
         },
         &[],
         EvidenceBudget::new(20_000),
+        None,
         None,
     )
     .await;

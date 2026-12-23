@@ -1878,7 +1878,9 @@ fn a_hint_tells_the_user_the_numbers_and_the_fix() {
         "{text}"
     );
     assert!(
-        text.ends_with(" tokens fit. Lower its context length in Settings → Downloaded."),
+        text.ends_with(
+            " tokens fit. Lower its context length in Settings → Models & AI → Models & Roles."
+        ),
         "{text}"
     );
 }
@@ -2342,7 +2344,7 @@ fn a_server_that_cannot_draft_and_see_at_once_names_the_two_switches() {
     assert!(refused.message.contains("Speculative decoding"));
     assert!(refused
         .message
-        .ends_with("for this model in Settings → Downloaded."));
+        .ends_with("for this model in Settings → Models & AI → Models & Roles."));
     assert!(matches!(
         refused.into_llm_error(),
         LLMError::InvalidConfig(_)
@@ -2373,7 +2375,7 @@ fn catalog_9b(projector_len: Option<u64>) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The launch arguments for `weights` under the saved per-model `vision`
-/// switch, as Settings → Models saves it.
+/// switch, as Settings → Models & AI → Models & Roles saves it.
 fn launch_args(weights: &std::path::Path, vision: Option<bool>) -> (SidecarConfig, Vec<String>) {
     use crate::features::llm::engine::factory::{sidecar_config, LocalServerOptions};
     use lattice_core::application::contracts::settings::{LLMSettingsDto, LocalModelConfigDto};

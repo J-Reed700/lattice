@@ -24,6 +24,7 @@ pub mod repositories;
 pub mod services;
 pub mod sourcing;
 pub mod value_objects;
+pub mod watched_file;
 
 pub use entities::document::{Document, DocumentStatus};
 

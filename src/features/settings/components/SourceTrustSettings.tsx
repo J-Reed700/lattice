@@ -1,5 +1,5 @@
 /**
- * Settings → Source trust (source provenance §13, §19): the user's site
+ * Settings → Studio & Review → Source trust (source provenance §13, §19): the user's site
  * overrides with what the claims under them did since, the bars in force for
  * every claim kind and level with each automatic change and its numbers, the
  * policy parameters with their derivations, the checker's measured

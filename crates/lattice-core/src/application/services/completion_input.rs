@@ -3,7 +3,7 @@ use crate::application::ports::llm_port::{
     CompletionInput, ContentPart, ImagePart, InferencePriority,
 };
 use crate::application::ports::LLMPort;
-use crate::application::services::model_contract::legacy;
+use crate::application::services::model_contract::conversation::Conversation;
 use crate::shared::error::{AppError, Result};
 use tokio_util::sync::CancellationToken;
 
@@ -36,16 +36,12 @@ pub async fn complete_text(
     context: &[String],
     call: TextCall,
 ) -> Result<String> {
-    let response = llm
-        .complete(&legacy::completion(legacy::Completion {
-            input: from_context("", context, prompt),
-            priority: call.priority,
-            cancel: call.cancel,
-            cache_key: call.cache_key,
-            no_time_limit: call.no_time_limit,
-            ..Default::default()
-        }))
-        .await?;
+    let mut request = Conversation::new(from_context("", context, prompt));
+    request.priority = call.priority;
+    request.cancel = call.cancel;
+    request.cache_key = call.cache_key;
+    request.no_time_limit = call.no_time_limit;
+    let response = llm.complete(&request).await?;
     if !response.tool_calls.is_empty() {
         return Err(AppError::InvalidState(
             "Unexpected tool call in text generation".into(),

@@ -30,12 +30,14 @@ pub mod commands;
 pub mod content_extraction_adapter;
 pub mod di;
 pub mod dto;
+pub mod folder_files;
 pub mod library_gc;
 pub mod library_owner;
 pub mod mapper;
 pub mod note_index_sink;
 pub mod trait_def;
 pub mod use_cases;
+pub mod watched_folders;
 
 #[cfg(test)]
 pub mod mocks;

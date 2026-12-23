@@ -173,7 +173,7 @@ export const settingsApi = {
     apiCall('set_cloud_api_key', { provider, key }),
 
   /**
-   * Settings → Sources: every source finder with its need, privacy line,
+   * Settings → Search & Indexing → Web Sources: every source finder with its need, privacy line,
    * switch, gate and health, and which key services have a key stored.
    */
   getSourcesStatus: async (): Promise<ApiResult<Wire.SourcesStatusDto>> =>

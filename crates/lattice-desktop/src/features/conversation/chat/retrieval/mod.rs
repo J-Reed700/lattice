@@ -3,7 +3,7 @@ use crate::features::conversation::chat::router::RouterAction;
 use lattice_core::application::contracts::search::{SearchResponseDto, SearchResultDto};
 use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::settings::{
-    RetrievalTuningSettingsDto, RouterSettingsDto, ToolOutputSettingsDto,
+    RetrievalTuningSettingsDto, RouterSettingsDto,
 };
 use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::application::contracts::tools::WikiSearchOutput;
@@ -48,11 +48,10 @@ mod sufficiency;
 mod summary_tier;
 mod tool_format;
 use self::conversation_helpers::{
-    build_hyde_context_window_for_conversation as build_hyde_context_window_for_conversation_impl,
-    load_recent_document_metadata as load_recent_document_metadata_impl,
-    load_space_document_scope as load_space_document_scope_impl,
-    persist_document_references as persist_document_references_impl,
-    record_tool_document_references as record_tool_document_references_impl,
+    build_hyde_context_window_for_conversation, persist_document_references,
+};
+pub(in crate::features::conversation::chat) use self::conversation_helpers::{
+    load_recent_document_metadata, load_space_document_scope, record_tool_document_references,
 };
 #[cfg(test)]
 use self::external_query::select_web_search_query;
@@ -62,32 +61,27 @@ use self::external_query::{
 #[cfg(test)]
 use self::followup_context::extract_turn_anchor_terms;
 pub(super) use self::followup_context::FollowupDocument;
-use self::followup_context::{
-    build_followup_context as build_followup_context_impl,
-    load_followup_turn_anchor_terms as load_followup_turn_anchor_terms_impl,
-};
-use self::kb_retrieval::run_kb_retrieval as run_kb_retrieval_impl;
+use self::followup_context::{build_followup_context, load_followup_turn_anchor_terms};
+use self::kb_retrieval::run_kb_retrieval;
 use self::keyword::{extract_phrase_terms, normalize_keyword_token, tokenize_keyword_terms};
 use self::overlap::tokenize_overlap_terms;
-use self::pipeline::run_retrieval_pipeline as run_retrieval_pipeline_impl;
+pub(in crate::features::conversation::chat) use self::pipeline::run_retrieval_pipeline;
 use self::policy::{
     empty_search_response, intent_web_fallback, kb_can_run_alongside_external,
     should_execute_external_lookup, should_use_external_as_fallback, WebSearchReason,
 };
-use self::rerank::apply_rerank_stage as apply_rerank_stage_impl;
-use self::source_citations::{
-    build_source_citations as build_source_citations_impl,
-    build_web_source_citations as build_web_source_citations_impl,
-    citation_ids_by_chunk as citation_ids_by_chunk_impl,
-    deduplicate_sources as deduplicate_sources_impl, infer_category as infer_category_impl,
-    merge_tool_sources as merge_tool_sources_impl,
+use self::rerank::apply_rerank_stage;
+use self::source_citations::build_source_citations;
+pub(in crate::features::conversation::chat) use self::source_citations::{
+    build_web_source_citations, citation_ids_by_chunk, deduplicate_sources, infer_category,
+    merge_tool_sources,
 };
 use self::sufficiency::assess_sufficiency;
 /// The reason codes a [`SufficiencyVerdict`] carries, so the prompt can explain
 /// a weak-evidence turn in the same terms the trace records it.
 pub(in crate::features::conversation::chat) use self::sufficiency::reason as sufficiency_reason;
 pub(super) use self::sufficiency::SufficiencyVerdict;
-use self::tool_format::format_tool_result as format_tool_result_impl;
+pub(in crate::features::conversation::chat) use self::tool_format::format_tool_result;
 
 /// The vault-wide space. A conversation in any other space is scoped to the
 /// documents linked to it, which is what the retrieval trace reports as
@@ -353,105 +347,6 @@ pub(in crate::features::conversation::chat) struct SpaceDocumentScope {
     pub(in crate::features::conversation::chat) document_ids: HashSet<String>,
 }
 
-#[cfg(test)]
-pub(super) async fn run_retrieval_pipeline(
-    container: &dyn ChatRuntime,
-    turn: ChatTurn<'_>,
-    settings: &SettingsDto,
-    router_decision: &RouterDecisionOutcome,
-    search_flags: SearchFlags,
-    conversation_document_context: &[lattice_core::domain::conversation::DocumentReference],
-    evidence: EvidenceBudget,
-    attachment_digest: Option<&str>,
-) -> RetrievalPipelineOutcome {
-    run_retrieval_pipeline_with_scope(
-        container,
-        turn,
-        settings,
-        router_decision,
-        search_flags,
-        conversation_document_context,
-        evidence,
-        attachment_digest,
-        None,
-    )
-    .await
-}
-
-pub(in crate::features::conversation::chat) async fn run_retrieval_pipeline_with_scope(
-    container: &dyn ChatRuntime,
-    turn: ChatTurn<'_>,
-    settings: &SettingsDto,
-    router_decision: &RouterDecisionOutcome,
-    search_flags: SearchFlags,
-    conversation_document_context: &[lattice_core::domain::conversation::DocumentReference],
-    evidence: EvidenceBudget,
-    attachment_digest: Option<&str>,
-    scope: Option<&crate::features::conversation::chat::scope::ScopeSnapshot>,
-) -> RetrievalPipelineOutcome {
-    run_retrieval_pipeline_impl(
-        container,
-        turn,
-        settings,
-        router_decision,
-        search_flags,
-        conversation_document_context,
-        evidence,
-        attachment_digest,
-        scope,
-    )
-    .await
-}
-
-async fn run_kb_retrieval(
-    container: &dyn ChatRuntime,
-    turn: ChatTurn<'_>,
-    search_flags: SearchFlags,
-    evidence_tokens: usize,
-    chars_per_token: f64,
-    tuning: &RetrievalTuningSettingsDto,
-    cancel: &tokio_util::sync::CancellationToken,
-    scope_snapshot: Option<&crate::features::conversation::chat::scope::ScopeSnapshot>,
-) -> KbRetrievalOutcome {
-    run_kb_retrieval_impl(
-        container,
-        turn,
-        search_flags,
-        evidence_tokens,
-        chars_per_token,
-        tuning,
-        cancel,
-        scope_snapshot,
-    )
-    .await
-}
-
-async fn apply_rerank_stage(
-    container: &dyn ChatRuntime,
-    validated_message: &str,
-    interpretation: &lattice_core::domain::qa::hyde::HyDEInterpretation,
-    search_response: SearchResponseDto,
-    followup_anchor_terms: Option<&HashSet<String>>,
-    tuning: &RetrievalTuningSettingsDto,
-) -> (SearchResponseDto, bool) {
-    apply_rerank_stage_impl(
-        container,
-        validated_message,
-        interpretation,
-        search_response,
-        followup_anchor_terms,
-        tuning,
-    )
-    .await
-}
-
-pub(in crate::features::conversation::chat) async fn load_space_document_scope(
-    container: &dyn ChatRuntime,
-    conversation_id: &str,
-) -> Option<SpaceDocumentScope> {
-    load_space_document_scope_impl(container, conversation_id).await
-}
-
 pub(in crate::features::conversation::chat) fn keep_references_in_scope(
     references: Vec<lattice_core::domain::conversation::DocumentReference>,
     allowed: &HashSet<String>,
@@ -462,64 +357,9 @@ pub(in crate::features::conversation::chat) fn keep_references_in_scope(
         .collect()
 }
 
-async fn build_hyde_context_window_for_conversation(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    question: &str,
-    planner: &dyn lattice_core::application::ports::LLMPort,
-    within_tokens: Option<usize>,
-    tangent_focus: Option<&TangentFocus>,
-) -> Option<String> {
-    build_hyde_context_window_for_conversation_impl(
-        conv_service,
-        conversation_id,
-        question,
-        planner,
-        within_tokens,
-        tangent_focus,
-    )
-    .await
-}
-
-use lattice_core::application::services::grounded_generation::retrieval_depth;
-
-/// How many library passages a turn searches for: as many as its evidence
-/// budget holds.
-fn reading_depth(
-    evidence_tokens: usize,
-    passage_chars: Option<usize>,
-    chars_per_token: f64,
-) -> usize {
-    retrieval_depth(evidence_tokens, passage_chars, chars_per_token)
-}
-
-async fn persist_document_references(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    results: &[lattice_core::application::contracts::search::SearchResultDto],
-) -> Result<()> {
-    persist_document_references_impl(conv_service, conversation_id, results).await
-}
-
-pub(super) async fn record_tool_document_references(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    tool_name: &str,
-    result: &lattice_core::application::contracts::tools::FunctionResult,
-) -> Result<()> {
-    record_tool_document_references_impl(conv_service, conversation_id, tool_name, result).await
-}
-
 #[derive(Debug, Clone)]
 pub(in crate::features::conversation::chat) struct RecentDocumentMetadata {
     pub(in crate::features::conversation::chat) title: String,
-}
-
-pub(in crate::features::conversation::chat) async fn load_recent_document_metadata(
-    container: &dyn ChatRuntime,
-    document_context: &[lattice_core::domain::conversation::DocumentReference],
-) -> Option<RecentDocumentMetadata> {
-    load_recent_document_metadata_impl(container, document_context).await
 }
 
 fn build_router_clarify_response(
@@ -599,113 +439,13 @@ pub(super) fn extract_acronym_context_terms(
 
     terms
 }
-async fn build_followup_context(
-    container: &dyn ChatRuntime,
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    document_context: &[lattice_core::domain::conversation::DocumentReference],
-    highlight_terms: &[String],
-    token_budget: usize,
-    llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
-    excerpt_chars: usize,
-    tangent_focus: Option<&TangentFocus>,
-) -> Option<(FollowupDocument, Vec<SourceDto>)> {
-    build_followup_context_impl(
-        container,
-        conv_service,
-        conversation_id,
-        document_context,
-        highlight_terms,
-        token_budget,
-        llm,
-        excerpt_chars,
-        tangent_focus,
-    )
-    .await
-}
-
-async fn load_followup_turn_anchor_terms(
-    conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
-    conversation_id: &str,
-    tangent_focus: Option<&TangentFocus>,
-) -> std::collections::HashSet<String> {
-    load_followup_turn_anchor_terms_impl(conv_service, conversation_id, tangent_focus).await
-}
-
-/// Deduplicate repeated chunks while retaining distinct passages from each document.
-pub(super) fn deduplicate_sources(sources: Vec<SourceDto>) -> Vec<SourceDto> {
-    deduplicate_sources_impl(sources)
-}
-
-/// Fold tool-supplied sources into the turn's list, collapsing repeat visits to
-/// the same web page onto the entry the model was already given.
-pub(super) fn merge_tool_sources(
-    sources: &mut Vec<SourceDto>,
-    incoming: Vec<SourceDto>,
-) -> std::collections::HashSet<String> {
-    merge_tool_sources_impl(sources, incoming)
-}
-
-/// Map chunk id -> the citation number the model was given.
-pub(super) fn citation_ids_by_chunk(
-    sources: &[SourceDto],
-) -> std::collections::HashMap<String, u32> {
-    citation_ids_by_chunk_impl(sources)
-}
-
-/// Build source citations from search results with batched metadata lookups.
-///
-/// Fetches document and chunk metadata in batches, then constructs
-/// `SourceDto` entries with full citation metadata for frontend display.
-async fn build_source_citations(
-    results: &[lattice_core::application::contracts::search::SearchResultDto],
-    container: &dyn ChatRuntime,
-    highlight_terms: &[String],
-) -> Vec<SourceDto> {
-    build_source_citations_impl(results, container, highlight_terms).await
-}
-
-/// Build source citations from web search results.
-pub(super) fn build_web_source_citations(
-    results: &[WebSearchResult],
-    highlight_terms: &[String],
-    excerpt_chars: usize,
-) -> Vec<SourceDto> {
-    build_web_source_citations_impl(results, highlight_terms, excerpt_chars)
-}
-
 pub(in crate::features::conversation::chat) use self::source_citations::{
     build_document_part_citation, build_library_source_citations,
 };
 
-/// Infer human-readable category from file path/extension.
-pub(super) fn infer_category(path: &str) -> String {
-    infer_category_impl(path)
-}
-
 pub(in crate::features::conversation::chat) use self::tool_format::{
     document_page_room, fetched_page_text_room, render_source_result,
 };
-
-pub(super) fn format_tool_result(
-    tool_name: &str,
-    result: &lattice_core::application::contracts::tools::FunctionResult,
-    settings: &ToolOutputSettingsDto,
-    allowance: usize,
-    page_offset: usize,
-    citations: &std::collections::HashMap<String, u32>,
-    call: &lattice_core::application::services::tool_handles::CallView<'_>,
-) -> Result<Rendered> {
-    format_tool_result_impl(
-        tool_name,
-        result,
-        settings,
-        allowance,
-        page_offset,
-        citations,
-        call,
-    )
-}
 
 #[cfg(test)]
 mod tests;

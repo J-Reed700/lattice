@@ -234,7 +234,7 @@ impl Drop for LoadingGuard<'_> {
 
 /// Learning work refused because the Learning model's window was smaller
 /// than it needed, kept until that model serves learning work with a window
-/// that covers it, so Settings → Downloaded can say so beside the model.
+/// that covers it, so Settings → Models & AI → Models & Roles can say so beside the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LearningShortfall {
     pub(crate) model: ModelRef,
@@ -243,7 +243,7 @@ pub(crate) struct LearningShortfall {
     /// The window the model had, in tokens.
     pub(crate) window: u32,
     /// Whether that window was the one saved for the model in Settings →
-    /// Models, rather than the one it was trained for or its server reports.
+    /// Models & AI → Models & Roles, rather than the one it was trained for or its server reports.
     pub(crate) window_is_saved: bool,
 }
 

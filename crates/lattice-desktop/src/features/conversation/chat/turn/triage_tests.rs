@@ -4,7 +4,7 @@ use super::prepare::PreparedTurn;
 use super::tests::Folder;
 use super::*;
 use crate::features::conversation::chat::retrieval::{
-    run_retrieval_pipeline_with_scope, RecentDocumentMetadata, SpaceDocumentScope,
+    run_retrieval_pipeline, RecentDocumentMetadata, SpaceDocumentScope,
 };
 use crate::features::conversation::chat::router::RouterAction;
 use crate::features::conversation::chat::scope::ScopeSnapshot;
@@ -394,7 +394,7 @@ async fn triage_handoff_to_retrieval_preserves_use_last_document_and_clarify_whe
     assert!(!inferred.flags.force_kb_search);
     assert_eq!(route.decision.action, RouterAction::UseLastDocument);
 
-    let outcome = run_retrieval_pipeline_with_scope(
+    let outcome = run_retrieval_pipeline(
         &runtime,
         turn.chat_turn(),
         &turn.settings,
@@ -429,7 +429,7 @@ async fn triage_handoff_to_retrieval_preserves_use_last_document_and_clarify_whe
     assert!(!clarify_inferred.flags.force_kb_search);
     assert_eq!(clarify_route.decision.action, RouterAction::Clarify);
 
-    let clarify_outcome = run_retrieval_pipeline_with_scope(
+    let clarify_outcome = run_retrieval_pipeline(
         &clarify_runtime,
         clarify_turn.chat_turn(),
         &clarify_turn.settings,

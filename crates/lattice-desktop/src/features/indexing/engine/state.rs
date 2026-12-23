@@ -63,8 +63,13 @@ impl IndexingState {
 
     /// Reset state for a new indexing job
     pub fn reset(&self) {
-        self.cancellation_requested.store(false, Ordering::SeqCst);
         self.failures.write().clear();
+        self.start_run();
+    }
+
+    /// Clear the last run's Pause and Stop, and keep its failures listed.
+    pub fn start_run(&self) {
+        self.cancellation_requested.store(false, Ordering::SeqCst);
         // A new run never starts paused.
         self.resume();
     }
@@ -112,7 +117,15 @@ impl IndexingState {
 
     /// Drop one failure once the user has retried or removed it.
     pub fn clear_failure(&self, path: &str) {
-        self.failures.write().retain(|f| f.path != path);
+        let remaining = {
+            let mut failures = self.failures.write();
+            let before = failures.len();
+            failures.retain(|f| f.path != path);
+            (failures.len() != before).then_some(failures.len())
+        };
+        if let Some(failed) = remaining {
+            self.tracker.write().set_failed(failed);
+        }
     }
 
     /// Pause the directory-index loop.
@@ -158,9 +171,11 @@ impl IndexingState {
         self.cancellation_requested.load(Ordering::SeqCst)
     }
 
-    /// Update progress: start scanning
+    /// Update progress: start scanning, preserving any retained failure count so
+    /// the progress summary and failure list stay in sync.
     pub fn start_scanning(&self) {
-        self.tracker.write().start_scanning();
+        let preserved = self.failures.read().len();
+        self.tracker.write().start_scanning_with_failures(preserved);
     }
 
     /// Update progress: set total files and switch to processing

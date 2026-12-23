@@ -113,7 +113,7 @@ describe('IndexingTab', () => {
       });
       renderTab();
       expect(
-        await screen.findByText('No folders watched. Add one to start indexing.')
+        await screen.findByText('No folders watched. Add one to import its files.')
       ).toBeInTheDocument();
     });
 

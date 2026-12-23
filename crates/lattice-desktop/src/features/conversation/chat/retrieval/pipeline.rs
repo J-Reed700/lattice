@@ -68,7 +68,7 @@ impl LibraryResult {
 /// than by racing the phases, since a search dropped mid-await would abandon
 /// work the pipeline cannot clean up; the caller turns a cancelled outcome
 /// into the cancellation error.
-pub(super) async fn run_retrieval_pipeline(
+pub(in crate::features::conversation::chat) async fn run_retrieval_pipeline(
     container: &dyn ChatRuntime,
     turn: ChatTurn<'_>,
     settings: &SettingsDto,

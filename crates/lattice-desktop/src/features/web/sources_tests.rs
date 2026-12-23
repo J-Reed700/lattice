@@ -1,4 +1,4 @@
-//! Settings → Sources: the live re-register from the settings and the
+//! Settings → Search & Indexing → Web Sources: the live re-register from the settings and the
 //! keyring, the status over the whole catalogue, and keys that never leave
 //! the keyring except for their finder.
 

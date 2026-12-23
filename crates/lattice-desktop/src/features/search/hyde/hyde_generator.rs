@@ -22,9 +22,9 @@
 //! HyDEInterpretation
 //! ```
 
-use lattice_core::application::ports::llm_port::CompletionInput;
+use lattice_core::application::ports::llm_port::InferencePriority;
 use lattice_core::application::ports::LLMPort;
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::domain::qa::hyde::{HyDEInterpretation, QueryType};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::text::safe_truncate;
@@ -80,21 +80,12 @@ impl HyDEGenerator {
     /// Keep the model's normal reasoning behavior. A truncated or failed
     /// completion is an error, never a partial rewrite.
     async fn rewrite(&self, prompt: &str) -> Result<String> {
-        let response = self
-            .llm
-            .complete(&legacy::completion(legacy::Completion {
-                input: vec![CompletionInput::Message {
-                    role: "user".into(),
-                    content: prompt.to_string(),
-                }],
-                time_budget: Some(REWRITE_TIME_BUDGET),
-                // Rewrites run inside a chat turn, which someone is waiting on.
-                priority:
-                    lattice_core::application::ports::llm_port::InferencePriority::Interactive,
-                cancel: self.cancel.clone(),
-                ..Default::default()
-            }))
-            .await?;
+        let mut request = Conversation::asking(prompt);
+        request.time_budget = Some(REWRITE_TIME_BUDGET);
+        // Rewrites run inside a chat turn, which someone is waiting on.
+        request.priority = InferencePriority::Interactive;
+        request.cancel = self.cancel.clone();
+        let response = self.llm.complete(&request).await?;
         if !response.tool_calls.is_empty() {
             return Err(AppError::InvalidState(
                 "Unexpected tool call in query rewrite".into(),

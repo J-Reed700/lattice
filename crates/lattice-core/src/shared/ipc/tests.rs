@@ -239,7 +239,8 @@ fn a_conflict_reaches_the_frontend_as_an_error_with_code_conflict() {
 
 #[test]
 fn an_unset_learning_model_has_a_code_of_its_own() {
-    let sentence = "No Learning model is set. Choose one in Settings → Downloaded.";
+    let sentence =
+        "No Learning model is set. Choose one in Settings → Models & AI → Models & Roles.";
     let api_err: ApiError = AppError::LearningModelNotSet(sentence.into()).into();
     assert_eq!(api_err.code, ErrorCode::LearningModelNotSet);
     assert_eq!(api_err.message, "No Learning model is set");

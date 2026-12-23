@@ -110,6 +110,7 @@ pub struct Container {
 
     /// Dynamically reconfigurable filesystem watcher for external vault edits.
     pub(crate) vault_watcher: crate::features::vault::watcher::VaultWatcherHandle,
+    pub(crate) watched_folders: Arc<crate::features::indexing::watched_folders::WatchedFolders>,
 
     /// Shared by writer + watcher for loop suppression.
     pub(crate) vault_write_suppression: crate::features::vault::watcher::WriteSuppressionRegistry,
@@ -466,6 +467,23 @@ impl Container {
             vault_writer.clone(),
         );
 
+        let mut watched_left_out = core.app_owned_roots().to_vec();
+        if let Ok(snapshots) = lattice_core::shared::fs::roots::web_snapshots_root() {
+            watched_left_out.push(snapshots);
+        }
+        watched_left_out.push(lattice_core::shared::fs::roots::log_root());
+        let watched_folders = Arc::new(
+            crate::features::indexing::watched_folders::WatchedFolders::new(
+                Arc::clone(system.get_settings_use_case()) as _,
+                Arc::clone(indexing.index_runs()),
+                crate::infrastructure::persistence::repositories::watched_files::WatchedFileRepository::new(
+                    core.database().clone(),
+                ),
+                Arc::clone(core.background()),
+                watched_left_out,
+            ),
+        );
+
         let allowed_roots = Arc::new(super::allowed_roots::AllowedRoots::new(
             system.settings_repo().clone(),
             core.database().clone(),
@@ -482,6 +500,7 @@ impl Container {
                 database: core.database().clone(),
                 vault_writer: vault_writer.clone(),
                 vault_watcher: vault_watcher.clone(),
+                watched_folders: Arc::clone(&watched_folders),
                 web_service: Arc::clone(&web_service),
                 credentials: Arc::clone(core.credentials()),
             });
@@ -542,6 +561,7 @@ impl Container {
             embedding_servers,
             vault_writer,
             vault_watcher,
+            watched_folders,
             vault_write_suppression,
             vault_rescan_lock,
             settings_side_effects,
@@ -629,10 +649,13 @@ impl Container {
             self.get_settings_use_case(),
             self.file_access_config(),
             Arc::clone(self.indexing.indexing_state()),
-        );
+        )
+        .with_index_runs(Arc::clone(self.indexing.index_runs()));
         self.vault_writer
             .set_note_index_sink(Arc::new(note_index_sink));
         self.vault_watcher.trigger_reconfigure();
+        self.watched_folders
+            .start(Arc::new(self.active_embedding()));
 
         let events = handle.clone();
         self.jobs.observe(move |job| {

@@ -24,10 +24,10 @@ mod written_calls;
 use crate::features::conversation::chat::ports::ChatRuntime;
 use lattice_core::application::contracts::settings::ToolOutputSettingsDto;
 use lattice_core::application::contracts::sources::SourceDto;
-use lattice_core::application::ports::llm_port::{CompletionInput, CompletionRequest};
+use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::application::services::model_contract::kept::TurnNames;
-use lattice_core::application::services::model_contract::legacy;
 use lattice_core::application::services::model_contract::reply::{
     self as model_reply, Markers, Piece, Place,
 };
@@ -219,24 +219,22 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     let turn_cancel = container.turn_cancellation().turn_token(request_id);
     // Background work waits for the turn rather than evicting its prompt between rounds.
     let _held = llm.hold_cache(conv_id);
-    let native_request = legacy::completion(legacy::Completion {
-        // Someone is watching this turn; it goes ahead of background work and
-        // may take the slot kept free for interactive requests.
-        priority: InferencePriority::Interactive,
-        cancel: Some(turn_cancel.clone()),
-        // Every round of a conversation shares its prefix with the last one.
-        cache_key: Some(conv_id.to_string()),
-        input,
-        tools: tools_ref.unwrap_or(&[]).to_vec(),
-        // The turn record can reveal provider-supplied reasoning on demand.
-        // Providers that expose none simply leave the disclosure absent.
-        include_reasoning: true,
+    let mut conversation = Conversation::new(input)
+        .with_tools(tools_ref.unwrap_or(&[]).to_vec())
         // Enforce the reserved output room, or the model could overrun the window the
         // prompt was measured against.
-        max_output_tokens: Some(u32::try_from(max_output_tokens).unwrap_or(u32::MAX))
-            .filter(|budget| *budget > 0),
-        ..Default::default()
-    });
+        .with_output_limit(
+            Some(u32::try_from(max_output_tokens).unwrap_or(u32::MAX)).filter(|budget| *budget > 0),
+        );
+    // Someone is watching this turn; it goes ahead of background work and
+    // may take the slot kept free for interactive requests.
+    conversation.priority = InferencePriority::Interactive;
+    conversation.cancel = Some(turn_cancel.clone());
+    // Every round of a conversation shares its prefix with the last one.
+    conversation.cache_key = Some(conv_id.to_string());
+    // The turn record can reveal provider-supplied reasoning on demand.
+    // Providers that expose none simply leave the disclosure absent.
+    conversation.include_reasoning = true;
     // Whether the user lets the answer think. A round that can still call a
     // tool never does (see `ThinkingMode`).
     let answer_thinking = container
@@ -279,7 +277,7 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
         sources,
     );
     let loop_result = run::LoopRun {
-        native_request,
+        conversation,
         calls,
         window,
         timings,
@@ -366,11 +364,6 @@ pub(super) fn tool_schema_text(
     tools: &[lattice_core::application::ports::ToolDefinition],
 ) -> String {
     lattice_core::application::ports::llm_port::tool_specs(tools).to_string()
-}
-
-/// The conversation a round's request carries, to add to or trim.
-fn request_input(request: &mut CompletionRequest) -> &mut Vec<CompletionInput> {
-    legacy::says(request).input
 }
 
 /// Appended to an answer the model stopped writing at its output limit. The

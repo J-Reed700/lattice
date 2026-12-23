@@ -1,6 +1,7 @@
 //! Attaching pictures to the newest user message and stripping them again.
 
 use super::*;
+use crate::application::services::model_contract::legacy;
 
 fn picture(alt: &str) -> ImagePart {
     ImagePart {

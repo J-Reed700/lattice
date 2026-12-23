@@ -118,7 +118,7 @@ pub(super) fn ceiling_for(
     }
     Err(AppError::InvalidConfig(format!(
         "{} needs a reply limit for {model} and reports none: set Max output for the model \
-         under Configure in Settings → Downloaded, or choose another model in Settings → AI",
+         under Configure in Settings → Models & AI → Models & Roles, or choose another model there",
         protocol.shown_name()
     )))
 }

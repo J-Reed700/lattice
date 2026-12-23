@@ -41,7 +41,7 @@ Around that core are:
   - shell scripts (`.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.bat`, `.cmd`)
 - **Audio:** `.mp3`, `.wav`, `.ogg`, `.flac`, `.aac`, `.m4a`. Audio is transcribed on your computer, and the transcript becomes a searchable document. This needs a transcription model from the model catalog.
 
-Not supported: images, WMA audio, older Office formats (`.doc`, `.xls`, `.ppt`) and e-books. Lattice has no OCR, so pages of a scanned PDF that are only images are skipped.
+Not supported: images, WMA audio, older Office formats (`.doc`, `.xls`, `.ppt`) and e-books. Scanned PDF pages need the OCR model; see [Does it support OCR?](#does-it-support-ocr)
 
 ### Is it free?
 
@@ -170,7 +170,9 @@ Each local or connected model can take one or more roles in **Settings → Model
 
 ### Does it support OCR?
 
-No. Pages of a scanned PDF that are only images are skipped, and the rest of the document is imported. Run scans through an OCR tool before importing them.
+Yes, for scanned PDF pages on macOS. Download the OCR model (PaddleOCR-VL, about 1.8 GB) from **Settings → Models & AI → Catalog**, then import the PDF. The pages are read on your computer.
+
+Without the model, and on Windows and Linux, pages that are only images are skipped and the rest of the document is imported; a PDF that is all scans fails to import. Run those scans through an OCR tool before importing them. Image files can't be imported on any system.
 
 ### Can I get my notes as plain files?
 
@@ -248,7 +250,11 @@ Local models are fastest on a GPU: Metal on Apple Silicon, Vulkan on Windows and
 
 ### Does Lattice watch folders for new files?
 
-Not in this version. The **Watched folders** list in **Settings → Search & Indexing → Indexing** doesn't scan folders or pick up new files. Import new files yourself. Explorer is different: while a folder is open there, its index is updated as its files change.
+Yes. Add a folder under **Watched folders** in **Settings → Search & Indexing → Indexing**, and keep **Auto-index new files** on. Lattice imports the supported files already in the folder and its subfolders, then new ones as they appear. Files added while Lattice was closed are imported the next time it starts. Exclude patterns on the same page apply.
+
+Each file is imported once. Editing it later doesn't change the document in your library, and deleting it from the folder leaves the document there. If you remove a document from your library, its file isn't imported again.
+
+Explorer is different: while a folder is open there, its index is updated as its files change.
 
 ---
 

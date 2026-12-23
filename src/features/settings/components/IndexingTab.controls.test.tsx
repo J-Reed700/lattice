@@ -81,7 +81,7 @@ describe('IndexingTab controls', () => {
     it('says when nothing is watched', () => {
       h.settings = indexing({ indexedPaths: [], excludePatterns: [] });
       render(<IndexingTab />);
-      expect(screen.getByText('No folders watched. Add one to start indexing.')).toBeInTheDocument();
+      expect(screen.getByText('No folders watched. Add one to import its files.')).toBeInTheDocument();
       expect(screen.getByText('Nothing excluded.')).toBeInTheDocument();
     });
   });

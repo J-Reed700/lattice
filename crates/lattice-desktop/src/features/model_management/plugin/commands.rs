@@ -397,7 +397,7 @@ pub struct DownloadModelResponse {
 
 /// Absolute path of the local models folder, created on first call.
 ///
-/// Shown in Settings › Models so the user knows where model files land.
+/// Shown in Settings → Models & AI → Catalog so the user knows where model files land.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_model_download_path<R: tauri::Runtime>(

@@ -99,7 +99,7 @@ pub fn default_chat_model(
     };
     let unset = |what: &str| {
         Err(AppError::AiModelsNotInstalled(format!(
-            "No {what} is set in Settings → Chat"
+            "No {what} is set in Settings → Models & AI → Connections"
         )))
     };
     let name = settings.model.trim();
@@ -117,7 +117,7 @@ pub fn default_chat_model(
         LLMProvider::Local => match local {
             Some(model) => one(model),
             None => Err(AppError::AiModelsNotInstalled(
-                "No chat model is selected in Settings → Downloaded".into(),
+                "No chat model is selected in Settings → Models & AI → Models & Roles".into(),
             )),
         },
         LLMProvider::Ollama if name.is_empty() => unset("Ollama chat model"),
@@ -153,8 +153,8 @@ pub fn default_chat_model(
 
 fn nothing_configured() -> AppError {
     AppError::AiModelsNotInstalled(
-        "No chat model is selected in Settings → Downloaded, and no llama.cpp or Ollama server is \
-         configured in Settings → Chat"
+        "No chat model is selected in Settings → Models & AI → Models & Roles, and no llama.cpp or Ollama server is \
+         configured in Settings → Models & AI → Connections"
             .into(),
     )
 }
@@ -245,7 +245,8 @@ pub fn resolve(
 pub fn resolve_learning(settings: &LLMSettingsDto) -> Result<ResolvedModel> {
     let model = settings.learning_model.clone().ok_or_else(|| {
         AppError::LearningModelNotSet(
-            "No Learning model is set. Choose one in Settings → Downloaded.".into(),
+            "No Learning model is set. Choose one in Settings → Models & AI → Models & Roles."
+                .into(),
         )
     })?;
     Ok(ResolvedModel {
@@ -263,7 +264,8 @@ pub fn resolve_verifier(
 ) -> Result<ResolvedModel> {
     let model = settings.verifier_model.clone().ok_or_else(|| {
         AppError::InvalidConfig(
-            "No Verifier model is set. Choose one in Settings → Downloaded.".into(),
+            "No Verifier model is set. Choose one in Settings → Models & AI → Models & Roles."
+                .into(),
         )
     })?;
     if let ModelRef::Cloud {

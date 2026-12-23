@@ -8,7 +8,7 @@ use lattice_core::shared::text::{capitalize_first, group_digits};
 /// The window a model has, as a refusal describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Window {
-    /// Saved for the model in Settings → Downloaded.
+    /// Saved for the model in Settings → Models & AI → Models & Roles.
     Set(u32),
     /// What the bundled server running now came up with.
     Running(u32),
@@ -52,21 +52,21 @@ pub(crate) fn window_too_small(
     let model = model_phrase(role, name);
     let message = match window {
         Window::Set(set) => format!(
-            "{needs} {model} is set to {} in Settings → Downloaded. Set it to {} or more, or {}.",
+            "{needs} {model} is set to {} in Settings → Models & AI → Models & Roles. Set it to {} or more, or {}.",
             group_digits(set.into()),
             group_digits(floor.into()),
             larger(role)
         ),
         Window::Running(running) => format!(
             "{needs} {model} is running with {}. Set its context window to {} or more in \
-             Settings → Downloaded, or {}.",
+             Settings → Models & AI → Models & Roles, or {}.",
             group_digits(running.into()),
             group_digits(floor.into()),
             larger(role)
         ),
         Window::Trained(trained) => format!(
             "{needs} {model} was trained for {} tokens. Set its context window to {} or more in \
-             Settings → Downloaded (a stretched window costs some quality), or {}.",
+             Settings → Models & AI → Models & Roles (a stretched window costs some quality), or {}.",
             group_digits(trained.into()),
             group_digits(floor.into()),
             larger(role)
@@ -94,17 +94,17 @@ pub(crate) fn not_downloaded(role: ModelRole, origin: ModelOrigin, model_id: &st
     AppError::AiModelsNotInstalled(match (role, origin) {
         (ModelRole::Learning, _) | (_, ModelOrigin::LearningRole) => format!(
             "Your Learning model, {model_id}, is not downloaded any more. Choose one in \
-             Settings → Downloaded."
+             Settings → Models & AI → Models & Roles."
         ),
         (ModelRole::Verifier, _) | (_, ModelOrigin::VerifierRole) => format!(
             "Your Verifier model, {model_id}, is not downloaded any more. Choose one in \
-             Settings → Downloaded."
+             Settings → Models & AI → Models & Roles."
         ),
         (_, ModelOrigin::ChatOverride) => {
             format!("This chat is set to {model_id}, which is no longer downloaded.")
         }
         _ => format!(
-            "{model_id} is not downloaded any more. Download it in Settings → Models or pick \
+            "{model_id} is not downloaded any more. Download it in Settings → Models & AI → Catalog or pick \
              another model."
         ),
     })

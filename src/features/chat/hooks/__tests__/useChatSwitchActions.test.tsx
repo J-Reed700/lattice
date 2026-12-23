@@ -123,21 +123,21 @@ describe('useChatSwitchActions', () => {
   it("gives the backend's reason when it runs a default chat on nothing", async () => {
     state.conversations = [{ id: 'chat-b', modelChoice: { kind: 'explicit', model: { kind: 'local', model_id: 'ornith-1.5-9b' } } }];
     active.current = {
-      chat: [], chat_unset: 'No llama.cpp model is set in Settings → Chat', utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null,
+      chat: [], chat_unset: 'No llama.cpp model is set in Settings → Models & AI → Connections', utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null,
     };
     const result = render();
     await act(() => result.current.handleUseDefault());
     const [toast] = useToastStore.getState().toasts;
     expect(toast.title).toBe('This chat now uses the app default');
-    expect(toast.message).toBe('No llama.cpp model is set in Settings → Chat');
+    expect(toast.message).toBe('No llama.cpp model is set in Settings → Models & AI → Connections');
   });
 
   it('shows the reason when the model cannot be used, and claims nothing', async () => {
-    state.setConversationModelChoice = vi.fn().mockRejectedValue(new Error('No Ollama connection is configured. Add one in Settings → Chat.'));
+    state.setConversationModelChoice = vi.fn().mockRejectedValue(new Error('No Ollama connection is configured. Add one in Settings → Models & AI → Connections.'));
     const result = render();
     await act(() => result.current.handleChooseChatModel('ornith-1.5-9b', 'Ornith-1.5-9B'));
     const [toast] = useToastStore.getState().toasts;
     expect(toast.title).toBe("Couldn't change this chat's model");
-    expect(toast.message).toBe('No Ollama connection is configured. Add one in Settings → Chat.');
+    expect(toast.message).toBe('No Ollama connection is configured. Add one in Settings → Models & AI → Connections.');
   });
 });

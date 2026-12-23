@@ -8,9 +8,9 @@
 
 use super::written_calls::WrittenCalls;
 use lattice_core::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, CompletionResponse, ThinkingMode, ToolChoice,
+    CompletionInput, CompletionResponse, ThinkingMode,
 };
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::shared::text::strip_code_fence;
 use serde_json::Value;
 
@@ -75,36 +75,28 @@ const INSIST_INSTRUCTION: &str = "Do not call any tools: none can run now, and a
 
 /// Make the next round the answering one: the same tools, none callable, and
 /// an instruction to answer from what the turn already holds.
-pub(super) fn ask_for_answer(request: &mut CompletionRequest, last_round: LastRound) {
-    let says = legacy::says(request);
-    *says.tool_choice = Some(ToolChoice::None);
-    say_last(says.input, last_round.instruction());
+pub(super) fn ask_for_answer(conversation: &mut Conversation, last_round: LastRound) {
+    conversation.forbid_tools();
+    say_last(conversation.transcript_mut(), last_round.instruction());
 }
 
 /// The answering round when the answer may think: the same instruction and no
 /// tools in the prompt, since a thinking model with calls forbidden writes the
 /// call as text instead.
-pub(super) fn ask_for_answer_without_tools(request: &mut CompletionRequest, last_round: LastRound) {
-    let says = legacy::says(request);
-    say_last(says.input, last_round.instruction());
-    says.tools.clear();
-    // Nothing is offered, so there is nothing to choose.
-    *says.tool_choice = None;
+pub(super) fn ask_for_answer_without_tools(conversation: &mut Conversation, last_round: LastRound) {
+    conversation.withdraw_tools();
+    say_last(conversation.transcript_mut(), last_round.instruction());
 }
 
 /// The one retry after a last round that wrote only calls: no tools in the
 /// prompt at all, and a firmer instruction in place of the first.
-pub(super) fn insist_on_answer(request: &mut CompletionRequest, last_round: LastRound) {
+pub(super) fn insist_on_answer(conversation: &mut Conversation, last_round: LastRound) {
     // With no tools offered, a default that turns thinking on for tool-free
     // rounds would bring back the reply this retry exists to replace.
-    request.thinking = ThinkingMode::Off;
-    let says = legacy::says(request);
-    says.tools.clear();
-    // Nothing is offered, so there is nothing to choose; some providers
-    // refuse a choice that names no tools.
-    *says.tool_choice = None;
-    unsay_last(says.input, last_round.instruction());
-    say_last(says.input, INSIST_INSTRUCTION);
+    conversation.thinking = ThinkingMode::Off;
+    conversation.withdraw_tools();
+    unsay_last(conversation.transcript_mut(), last_round.instruction());
+    say_last(conversation.transcript_mut(), INSIST_INSTRUCTION);
 }
 
 /// Sets an instruction off from the result it is appended to.
@@ -129,10 +121,9 @@ pub(super) fn say_last(input: &mut Vec<CompletionInput>, instruction: &str) {
 
 /// Take back the last round's instruction, or the firmer one that replaced
 /// it, so a round asked again for another reason is told only what holds.
-pub(super) fn take_back(request: &mut CompletionRequest, last_round: LastRound) {
-    let says = legacy::says(request);
-    unsay_last(says.input, last_round.instruction());
-    unsay_last(says.input, INSIST_INSTRUCTION);
+pub(super) fn take_back(conversation: &mut Conversation, last_round: LastRound) {
+    unsay_last(conversation.transcript_mut(), last_round.instruction());
+    unsay_last(conversation.transcript_mut(), INSIST_INSTRUCTION);
 }
 
 /// Answer every call in `ids` that `input` holds no result for with
@@ -343,31 +334,29 @@ fn partial_marker_suffix_len(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lattice_core::application::ports::llm_port::ToolChoice;
     use lattice_core::application::ports::ToolDefinition;
 
     fn json_of(value: &impl serde::Serialize) -> Value {
         serde_json::to_value(value).unwrap()
     }
 
-    fn request_with_a_tool() -> CompletionRequest {
-        legacy::completion(legacy::Completion {
-            input: vec![
-                CompletionInput::Message {
-                    role: "system".into(),
-                    content: "You are helpful.".into(),
-                },
-                CompletionInput::ToolResult {
-                    id: "c1".into(),
-                    output: "file text".into(),
-                },
-            ],
-            tools: vec![ToolDefinition {
-                name: "web_search".into(),
-                description: "Search".into(),
-                parameters: serde_json::json!({}),
-            }],
-            ..Default::default()
-        })
+    fn request_with_a_tool() -> Conversation {
+        Conversation::new(vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "You are helpful.".into(),
+            },
+            CompletionInput::ToolResult {
+                id: "c1".into(),
+                output: "file text".into(),
+            },
+        ])
+        .with_tools(vec![ToolDefinition {
+            name: "web_search".into(),
+            description: "Search".into(),
+            parameters: serde_json::json!({}),
+        }])
     }
 
     /// Withdrawing the tools changed the prompt from its first token, so the
@@ -401,13 +390,7 @@ mod tests {
     /// tens of thousands of tokens before the model reads its last result.
     #[test]
     fn with_no_result_to_end_the_instruction_is_the_last_user_message() {
-        let mut request = legacy::completion(legacy::Completion {
-            input: vec![CompletionInput::Message {
-                role: "user".into(),
-                content: "question".into(),
-            }],
-            ..Default::default()
-        });
+        let mut request = Conversation::asking("question");
         ask_for_answer(&mut request, LastRound::OutOfRounds);
         assert!(matches!(request.input().last(),
             Some(CompletionInput::Message { role, content })
@@ -438,7 +421,7 @@ mod tests {
         ] {
             for mut request in [request_with_a_tool(), {
                 let mut next = request_with_a_tool();
-                *legacy::says(&mut next).input = vec![CompletionInput::Message {
+                *next.transcript_mut() = vec![CompletionInput::Message {
                     role: "user".into(),
                     content: "question".into(),
                 }];

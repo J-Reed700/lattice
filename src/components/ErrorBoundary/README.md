@@ -208,7 +208,7 @@ raw message. `redact` adds the user-folder rules the diagnostics log uses.
 `src/utils/diagnostics.ts` is a local, bounded store of what went wrong.
 Nothing leaves the machine. Error boundaries, the global error handlers in
 `src/utils/globalDiagnostics.ts`, and the API layer write to it; Settings →
-Logs reads it.
+System → Logs reads it.
 
 ```tsx
 import { diagnostics } from '@/utils/diagnostics';

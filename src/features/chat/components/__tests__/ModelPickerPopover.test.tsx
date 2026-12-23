@@ -242,16 +242,16 @@ describe('ModelPickerPopover', () => {
   };
 
   it("gives the backend's reason under Use default when it runs a default chat on nothing", async () => {
-    active.current = activeWith({ chat_unset: 'No Ollama chat model is set in Settings → Chat' });
+    active.current = activeWith({ chat_unset: 'No Ollama chat model is set in Settings → Models & AI → Connections' });
     await openWithDefaultRow();
-    expect(screen.getByRole('menuitemradio', { name: /^Use default/ })).toHaveTextContent('No Ollama chat model is set in Settings → Chat');
-    expect(screen.queryByText(/Settings → Downloaded/)).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: /^Use default/ })).toHaveTextContent('No Ollama chat model is set in Settings → Models & AI → Connections');
+    expect(screen.queryByText(/Settings → Models & AI → Models & Roles/)).not.toBeInTheDocument();
   });
 
   it('claims no reason under Use default before the backend has answered', async () => {
     await openWithDefaultRow();
     expect(screen.getByRole('menuitemradio', { name: /^Use default/ })).toHaveTextContent('Follows the chat model set in Settings');
-    expect(screen.queryByText(/Settings → Downloaded/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Settings → Models & AI → Models & Roles/)).not.toBeInTheDocument();
   });
 
   it('moves between rows with the arrow keys, Home and End', async () => {

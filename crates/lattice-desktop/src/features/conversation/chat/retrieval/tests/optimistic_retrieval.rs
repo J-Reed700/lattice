@@ -310,7 +310,7 @@ async fn run_turn_in_conversation(
     let recorder = TurnRecorder::silent(conversation_id, request_id);
     let mut settings = SettingsDto::default();
     settings.llm.router.enabled = true;
-    run_retrieval_pipeline_with_scope(
+    run_retrieval_pipeline(
         runtime,
         ChatTurn {
             conv_service: &conversations,

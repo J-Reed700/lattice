@@ -196,7 +196,7 @@ pub(crate) enum ReplayMiss {
 /// The Wayback client: the endpoints, the user's archive switch and one
 /// breaker per endpoint.
 pub(crate) struct Wayback {
-    /// The client and the user's switches; Settings → Sources swaps it
+    /// The client and the user's switches; Settings → Search & Indexing → Web Sources swaps it
     /// (`apply`), and a lookup holds the one it started with.
     config: parking_lot::RwLock<Arc<Config>>,
     endpoints: Endpoints,
