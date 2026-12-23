@@ -25,7 +25,7 @@ use crate::features::indexing::dto::{
     ChunkingStrategyDto, IndexFileRequestDto, IndexFileResponseDto,
 };
 use crate::features::indexing::engine::IndexingState;
-use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase};
+use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase, IndexRuns};
 use crate::infrastructure::security::FileAccessConfig;
 use lattice_core::application::ports::{DocumentRepository, NoteIndexSink};
 use lattice_core::shared::error::Result;
@@ -111,6 +111,7 @@ pub struct NoteIndexSinkAdapter {
     chunk_size: Arc<dyn ChunkSizePreference>,
     file_access: Arc<FileAccessConfig>,
     indexing_state: Arc<IndexingState>,
+    index_runs: Option<Arc<IndexRuns>>,
 }
 
 impl NoteIndexSinkAdapter {
@@ -134,7 +135,14 @@ impl NoteIndexSinkAdapter {
             chunk_size,
             file_access,
             indexing_state,
+            index_runs: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_index_runs(mut self, runs: Arc<IndexRuns>) -> Self {
+        self.index_runs = Some(runs);
+        self
     }
 }
 
@@ -179,6 +187,7 @@ impl NoteIndexSink for NoteIndexSinkAdapter {
             file_access: &self.file_access,
             embedding: self.embedding.as_ref(),
             state: &self.indexing_state,
+            runs: self.index_runs.as_deref(),
             pipeline: self.index_file.as_ref(),
         };
         // The vault root is an allowed root once settings are readable; if

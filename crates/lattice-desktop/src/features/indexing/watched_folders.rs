@@ -33,8 +33,6 @@ mod tests;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WatchPlan {
     folders: Vec<PathBuf>,
-    /// File types to import; every type when `None`.
-    extensions: Option<Vec<String>>,
     exclude_patterns: Vec<String>,
     chunk_tokens: usize,
     /// Folders a watched one may contain that are never imported from: the
@@ -52,22 +50,41 @@ impl WatchPlan {
             );
         }
         let indexing = settings.indexing;
-        Self {
-            folders: if indexing.auto_index_new_files {
+        let folders = if indexing.auto_index_new_files {
+            deduplicate_folders(
                 indexing
                     .indexed_paths
                     .into_iter()
                     .map(PathBuf::from)
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            extensions: (!indexing.file_types.is_empty()).then_some(indexing.file_types),
+                    .collect(),
+            )
+        } else {
+            Vec::new()
+        };
+        Self {
+            folders,
             exclude_patterns: indexing.exclude_patterns,
             chunk_tokens: chunk_tokens_for(indexing.chunk_size),
             left_out,
         }
     }
+}
+
+/// Collapse duplicate, trailing-slash, symlink-aliased, and nested watched
+/// folders so no two watchers overlap on the same subtree.
+fn deduplicate_folders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut resolved: Vec<PathBuf> = folders
+        .into_iter()
+        .map(|folder| follow::resolved_or_ancestor(&folder))
+        .collect();
+    resolved.sort_by_key(|path| path.components().count());
+    let mut unique: Vec<PathBuf> = Vec::with_capacity(resolved.len());
+    for candidate in resolved {
+        if !unique.iter().any(|root| candidate.starts_with(root)) {
+            unique.push(candidate);
+        }
+    }
+    unique
 }
 
 /// Follows the watched folders, and keeps to the settings as they change.
@@ -119,8 +136,9 @@ impl WatchedFolders {
             .spawn(async move { watched.reconfigure().await });
     }
 
-    /// Follow the settings as they are now. Folders already being followed as
-    /// the settings ask are left alone.
+    /// Follow the settings as they are now. When the plan has not changed, the
+    /// running tasks are left alone; otherwise the previous tasks are cancelled
+    /// before the new set is spawned.
     pub async fn reconfigure(&self) {
         let Some(embedding) = self.embedding.get() else {
             return;
@@ -135,6 +153,9 @@ impl WatchedFolders {
         };
         if watching.as_ref().is_some_and(|now| now.plan == plan) {
             return;
+        }
+        if let Some(before) = watching.take() {
+            before.cancel.cancel();
         }
         let cancel = self.background.token().child_token();
         for root in &plan.folders {
@@ -152,8 +173,6 @@ impl WatchedFolders {
             folders = plan.folders.len(),
             "Watching folders for new files"
         );
-        if let Some(before) = watching.replace(Watching { plan, cancel }) {
-            before.cancel.cancel();
-        }
+        *watching = Some(Watching { plan, cancel });
     }
 }

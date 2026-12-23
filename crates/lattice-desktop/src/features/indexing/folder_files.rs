@@ -76,10 +76,16 @@ impl FolderFiles {
         let Ok(inside) = path.strip_prefix(&self.root) else {
             return Vec::new();
         };
+        if !self.recursive && inside.components().count() > 1 {
+            return Vec::new();
+        }
         let mut folder = self.root.clone();
         for part in inside.parent().into_iter().flat_map(Path::components) {
             folder.push(part);
-            if !self.takes(&folder, true) {
+            let is_real_dir = folder
+                .symlink_metadata()
+                .is_ok_and(|meta| !meta.is_symlink() && meta.is_dir());
+            if !is_real_dir || !self.takes(&folder, true) {
                 return Vec::new();
             }
         }
@@ -496,5 +502,21 @@ mod tests {
         }
         assert!(folder.at(Path::new("elsewhere.md")).is_empty());
         assert_eq!(names(&folder.all().unwrap(), root), new);
+    }
+
+    #[test]
+    fn non_recursive_at_ignores_nested_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("top.md"), "top").unwrap();
+        std::fs::write(root.join("sub/deep.md"), "deep").unwrap();
+
+        let folder = FolderFiles::new(root.to_path_buf(), false, None, &[]);
+        assert_eq!(
+            names(&folder.at(&root.join("top.md")), root),
+            [PathBuf::from("top.md")]
+        );
+        assert!(folder.at(&root.join("sub/deep.md")).is_empty());
     }
 }

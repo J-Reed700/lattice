@@ -54,10 +54,18 @@ impl IndexRuns {
         self.begin(turn)
     }
 
+    /// Claim the progress-state turn for a single-file import when no batch or
+    /// watched run is active. Returns `None` without blocking if a run is
+    /// already using `IndexingState`.
+    pub fn try_lock_turn(&self) -> Option<MutexGuard<'_, ()>> {
+        self.turn.try_lock().ok()
+    }
+
     fn begin<'a>(&'a self, turn: MutexGuard<'a, ()>) -> IndexRun<'a> {
         self.state.start_scanning();
         IndexRun {
             runs: self,
+            outcome: RunOutcome::Active,
             _turn: turn,
         }
     }
@@ -80,9 +88,18 @@ impl Drop for WaitingImport<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunOutcome {
+    Active,
+    Stopped,
+    Yielded,
+    Failed,
+}
+
 /// A run in progress. Dropping it ends it and lets the next one begin.
 pub struct IndexRun<'a> {
     runs: &'a IndexRuns,
+    outcome: RunOutcome,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -137,8 +154,22 @@ impl IndexRun<'_> {
         result
     }
 
+    /// End the run as cancelled (for example when the user stops it or turns
+    /// off folder watching mid-run), clearing any active pause state.
+    pub fn stop(mut self) {
+        self.outcome = RunOutcome::Stopped;
+    }
+
+    /// Yield the turn to a waiting user import without marking the run
+    /// complete or cancelled.
+    pub fn yield_to_import(mut self) {
+        self.outcome = RunOutcome::Yielded;
+    }
+
     /// End the run on an error that kept it from its files.
-    pub fn fail(self, error: &AppError) {
+    pub fn fail(mut self, error: &AppError) {
+        self.outcome = RunOutcome::Failed;
+        self.runs.state.resume();
         self.runs.state.error(error.to_string());
     }
 }
@@ -147,10 +178,17 @@ impl Drop for IndexRun<'_> {
     fn drop(&mut self) {
         let state = &self.runs.state;
         // `complete()` reports 100%, which a run stopped partway must not.
-        if state.is_cancelled() {
-            state.cancel();
-        } else if state.get_snapshot().is_active() {
-            state.complete();
+        match self.outcome {
+            RunOutcome::Stopped => state.cancel(),
+            RunOutcome::Yielded | RunOutcome::Failed => {}
+            RunOutcome::Active => {
+                if state.is_cancelled() {
+                    state.cancel();
+                } else if state.get_snapshot().is_active() {
+                    state.resume();
+                    state.complete();
+                }
+            }
         }
     }
 }

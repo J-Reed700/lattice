@@ -24,6 +24,7 @@ use lattice_core::shared::persistence::Database;
 struct Pipeline {
     submitted: SyncMutex<Vec<String>>,
     failing: SyncMutex<HashMap<String, AppError>>,
+    pause_on_submit: SyncMutex<Option<Arc<IndexingState>>>,
 }
 
 #[async_trait]
@@ -31,6 +32,9 @@ impl FileIndexPipeline for Pipeline {
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
         let name = name_of(Path::new(&request.path));
         self.submitted.lock().push(name.clone());
+        if let Some(state) = self.pause_on_submit.lock().take() {
+            state.pause();
+        }
         if let Some(error) = self.failing.lock().remove(&name) {
             return Err(error);
         }
@@ -195,13 +199,112 @@ async fn a_bad_file_waits_for_a_change_and_any_other_failure_is_tried_again() {
 
     assert_eq!(fixture.look().await.1, ["empty.md", "large.md"]);
     assert_eq!(fixture.state.failures().len(), 2);
+    assert_eq!(fixture.state.get_snapshot().failed, 2);
     assert_eq!(fixture.look().await.1, ["large.md"]);
-    // Only the failure that has since been put right is gone from the list.
+    // Only the failure that has since been put right is gone from the list, and
+    // the progress snapshot keeps the remaining failure count visible.
     assert_eq!(fixture.state.failures().len(), 1);
+    assert_eq!(fixture.state.get_snapshot().failed, 1);
+
+    // Another healthy file arriving in a later watched pass must not zero out
+    // the snapshot's failure count while the prior failure is still listed.
+    fixture.write("good.md", "healthy");
+    assert_eq!(fixture.look().await.1, ["good.md"]);
+    assert_eq!(fixture.state.failures().len(), 1);
+    assert_eq!(fixture.state.get_snapshot().failed, 1);
 
     fixture.write("empty.md", "words at last");
     assert_eq!(fixture.look().await.1, ["empty.md"]);
     assert!(fixture.state.failures().is_empty());
+    assert_eq!(fixture.state.get_snapshot().failed, 0);
+}
+
+#[tokio::test]
+async fn default_settings_import_all_supported_document_and_audio_types() {
+    let fixture = Fixture::new().await;
+    fixture.write("note.md", "markdown");
+    fixture.write("page.html", "<p>hello</p>");
+    fixture.write("deck.pptx", "slides");
+    fixture.write("code.rs", "fn main() {}");
+    fixture.write("voice.mp3", "audio");
+    fixture.write("photo.png", "ignored image");
+
+    let (look, submitted) = fixture.look().await;
+    assert_eq!(look, Look::Done);
+    assert_eq!(
+        submitted,
+        vec!["code.rs", "deck.pptx", "note.md", "page.html", "voice.mp3"]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_paused_watched_run_leaves_it_cancelled_and_unpaused() {
+    let fixture = Fixture::new().await;
+    fixture.write("a.md", "one");
+    fixture.write("b.md", "two");
+    *fixture.pipeline.pause_on_submit.lock() = Some(Arc::clone(&fixture.state));
+    let (mut watched, folder) = fixture.folder();
+    let cancel = CancellationToken::new();
+    watched.cancel = cancel.clone();
+
+    let task = tokio::spawn(async move { watched.look(&folder, Change::Rescan).await });
+    while !fixture.state.is_paused() {
+        tokio::task::yield_now().await;
+    }
+
+    cancel.cancel();
+    assert_eq!(task.await.unwrap().unwrap(), Look::Done);
+    assert_eq!(fixture.state.get_snapshot().status, IndexStatus::Cancelled);
+    assert!(!fixture.state.is_paused());
+    assert_eq!(fixture.take_submitted().len(), 1);
+}
+
+#[test]
+fn duplicate_and_nested_watched_folders_are_deduplicated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sub = root.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let mut settings = SettingsDto::default();
+    settings.indexing.auto_index_new_files = true;
+    settings.indexing.indexed_paths = vec![
+        sub.to_string_lossy().into_owned(),
+        format!("{}/", root.display()),
+        root.to_string_lossy().into_owned(),
+    ];
+
+    let plan = WatchPlan::from_settings(settings, &[]);
+    assert_eq!(plan.folders.len(), 1);
+    assert_eq!(plan.folders[0], super::follow::resolved_or_ancestor(root));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn not_yet_created_left_out_folder_is_excluded_under_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new().await;
+    let real_vault = fixture.dir.path().join("real-vault");
+    std::fs::create_dir(&real_vault).unwrap();
+    let link_vault = fixture.dir.path().join("link-vault");
+    symlink(&real_vault, &link_vault).unwrap();
+
+    // `notes` does not exist yet when the watcher opens the folder.
+    let mut settings = fixture.settings();
+    settings.vault.enabled = true;
+    settings.vault.vault_path = link_vault.to_string_lossy().into_owned();
+    let plan = WatchPlan::from_settings(settings, &[]);
+    let folder = open_folder(&link_vault, &plan).unwrap();
+
+    std::fs::create_dir(real_vault.join("notes")).unwrap();
+    std::fs::write(real_vault.join("notes/mirrored.md"), "a note").unwrap();
+    std::fs::write(real_vault.join("mine.md"), "a file").unwrap();
+
+    let found = folder.all().unwrap();
+    assert_eq!(
+        found.iter().map(|path| name_of(path)).collect::<Vec<_>>(),
+        ["mine.md"]
+    );
 }
 
 #[tokio::test]

@@ -181,16 +181,35 @@ impl WatchedFolder {
                 may_continue = run.may_continue() => may_continue,
             };
             if !may_continue || self.cancel.is_cancelled() {
+                run.stop();
                 return Ok(false);
             }
             if run.import_waiting() {
+                run.yield_to_import();
                 return Ok(true);
             }
             let Some(DueFile { path, stamp }) = due.pop_front() else {
                 return Ok(true);
             };
+            // Re-check under the run lock so a file finished by a cancelling
+            // watcher or overlapping pass is never imported a second time.
+            if let Some(path_str) = path.to_str() {
+                let on_record = self.files.find(&[path_str]).await?;
+                if !ReadFile::is_due(on_record.get(path_str), stamp) {
+                    continue;
+                }
+            }
             let document_id = match run.index(&path, &strategy).await {
-                Ok(indexed) => Some(indexed.document_id),
+                Ok(indexed) => {
+                    // If the file grew or changed while being read (e.g., a
+                    // slow copy that paused past the debounce window), leave
+                    // it unrecorded so the next watcher event re-imports the
+                    // finished contents.
+                    if self::stamp(&path).is_some_and(|after| after != stamp) {
+                        continue;
+                    }
+                    Some(indexed.document_id)
+                }
                 Err(error) if is_about_the_file(&error) => None,
                 // Not on record, so the next full look tries it again.
                 Err(_) => continue,
@@ -214,8 +233,7 @@ pub(super) fn open_folder(root: &Path, plan: &WatchPlan) -> Result<FolderFiles> 
     let left_out: Vec<PathBuf> = plan
         .left_out
         .iter()
-        // One that does not exist yet keeps the path it will be created at.
-        .map(|folder| resolved(folder).unwrap_or_else(|_| folder.clone()))
+        .map(|folder| resolved_or_ancestor(folder))
         .collect();
     if left_out.iter().any(|folder| root.starts_with(folder)) {
         return Err(AppError::InvalidInput(format!(
@@ -223,14 +241,36 @@ pub(super) fn open_folder(root: &Path, plan: &WatchPlan) -> Result<FolderFiles> 
             root.display()
         )));
     }
-    Ok(
-        FolderFiles::new(root, true, plan.extensions.clone(), &plan.exclude_patterns)
-            .leaving_out(left_out),
-    )
+    Ok(FolderFiles::new(root, true, None, &plan.exclude_patterns).leaving_out(left_out))
 }
 
 fn resolved(folder: &Path) -> std::io::Result<PathBuf> {
     folder.canonicalize().map(plainly_spelled)
+}
+
+/// Canonicalize `path`, or when it does not exist yet canonicalize its longest
+/// existing ancestor and re-append the missing tail so symlinked prefixes
+/// (such as `/var` → `/private/var`) still match canonicalized watched roots.
+pub(super) fn resolved_or_ancestor(path: &Path) -> PathBuf {
+    if let Ok(canon) = resolved(path) {
+        return canon;
+    }
+    let mut tail = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            return path.to_path_buf();
+        };
+        if let Ok(mut canon) = resolved(parent) {
+            for part in tail.into_iter().rev() {
+                canon.push(part);
+            }
+            return canon;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
 }
 
 fn files_at(folder: &FolderFiles, change: Change) -> Result<Vec<DueFile>> {

@@ -467,6 +467,11 @@ impl Container {
             vault_writer.clone(),
         );
 
+        let mut watched_left_out = core.app_owned_roots().to_vec();
+        if let Ok(snapshots) = lattice_core::shared::fs::roots::web_snapshots_root() {
+            watched_left_out.push(snapshots);
+        }
+        watched_left_out.push(lattice_core::shared::fs::roots::log_root());
         let watched_folders = Arc::new(
             crate::features::indexing::watched_folders::WatchedFolders::new(
                 Arc::clone(system.get_settings_use_case()) as _,
@@ -475,7 +480,7 @@ impl Container {
                     core.database().clone(),
                 ),
                 Arc::clone(core.background()),
-                core.app_owned_roots().to_vec(),
+                watched_left_out,
             ),
         );
 
@@ -644,7 +649,8 @@ impl Container {
             self.get_settings_use_case(),
             self.file_access_config(),
             Arc::clone(self.indexing.indexing_state()),
-        );
+        )
+        .with_index_runs(Arc::clone(self.indexing.index_runs()));
         self.vault_writer
             .set_note_index_sink(Arc::new(note_index_sink));
         self.vault_watcher.trigger_reconfigure();
