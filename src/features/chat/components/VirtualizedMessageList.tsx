@@ -69,7 +69,7 @@ function VirtualizedMessageListImpl<T>(
   const refreshMeasurements = useCallback(() => {
     const refresh = () => {
       const element = scrollElementRef.current;
-      if (element) virtualizer.scrollRect = { width: element.offsetWidth, height: element.offsetHeight };
+      if (element) virtualizer.scrollRect = { width: element.clientWidth, height: element.clientHeight };
       listRef.current
         ?.querySelectorAll<HTMLElement>(':scope > [data-index]')
         .forEach((row) => virtualizer.measureElement(row));
