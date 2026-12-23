@@ -1,3 +1,5 @@
+use crate::field_checks::require_uuid;
+
 pub fn source_request_hash<T: serde::Serialize>(
     request: &T,
 ) -> lattice_core::shared::error::Result<String> {
@@ -18,9 +20,7 @@ pub fn validate_source_ids(
         (version_id, "source version"),
         (operation_id, "operation"),
     ] {
-        uuid::Uuid::parse_str(value).map_err(|_| {
-            lattice_core::shared::error::AppError::InvalidInput(format!("Invalid {label} ID"))
-        })?;
+        require_uuid(value, label)?;
     }
     Ok(())
 }

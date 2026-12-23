@@ -4,8 +4,8 @@ use super::super::{
     Backoff, Deferral, JobFailure, JobKindConfig, JobOutcome, JobRecord, RecoveryPolicy,
 };
 use super::{
-    lock, panic_text, until_cancelled, JobContext, JobRuntime, Kind, Subjects, INTERNAL_ERROR,
-    INTERNAL_ERROR_MESSAGE, REPEATED_FAILURE, WAITING_TURN,
+    lock_unpoisoned, panic_text, until_cancelled, JobContext, JobRuntime, Kind, Subjects,
+    INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, REPEATED_FAILURE, WAITING_TURN,
 };
 use crate::shared::{
     error::{AppError, ErrorClass, Result},
@@ -28,7 +28,7 @@ struct Registration {
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        lock(&self.active).remove(&self.id);
+        lock_unpoisoned(&self.active).remove(&self.id);
     }
 }
 
@@ -42,7 +42,7 @@ struct SubjectLease {
 
 impl Drop for SubjectLease {
     fn drop(&mut self) {
-        let mut subjects = lock(&self.subjects);
+        let mut subjects = lock_unpoisoned(&self.subjects);
         // A count of two is the map and this lease.
         if subjects
             .get(&self.key)
@@ -117,8 +117,8 @@ impl JobRuntime {
     pub fn dispatch(self: &Arc<Self>, id: &str) {
         let cancel = self.tasks.token().child_token();
         {
-            let mut active = lock(&self.active);
-            if active.contains_key(id) || lock(&self.cancelling).contains_key(id) {
+            let mut active = lock_unpoisoned(&self.active);
+            if active.contains_key(id) || lock_unpoisoned(&self.cancelling).contains_key(id) {
                 return;
             }
             // Registered before spawning, so a queued job can be cancelled.
@@ -136,7 +136,7 @@ impl JobRuntime {
         let _ = self.tasks.spawn(async move {
             runtime.work(&id, cancel, arrival).await;
             drop(registration);
-            if lock(&runtime.requeued).remove(&id) {
+            if lock_unpoisoned(&runtime.requeued).remove(&id) {
                 runtime.dispatch(&id);
             }
             // Wake after dropping `registration` so `dispatch` sees no stale active entry.
@@ -146,7 +146,10 @@ impl JobRuntime {
 
     fn subject_lease(&self, kind: &str, subject: &str) -> SubjectLease {
         let key = format!("{kind}\u{1f}{subject}");
-        let lock = lock(&self.subjects).entry(key.clone()).or_default().clone();
+        let lock = lock_unpoisoned(&self.subjects)
+            .entry(key.clone())
+            .or_default()
+            .clone();
         SubjectLease {
             subjects: self.subjects.clone(),
             key,
@@ -208,7 +211,7 @@ impl JobRuntime {
         let Some(Ok(_slot)) = slot else {
             return;
         };
-        if cancel.is_cancelled() || lock(&self.cancelling).contains_key(id) {
+        if cancel.is_cancelled() || lock_unpoisoned(&self.cancelling).contains_key(id) {
             return;
         }
         let job = match self.store().claim(id).await {
@@ -247,7 +250,7 @@ impl JobRuntime {
             }
         };
         if outcome.is_ok() || cancel.is_cancelled() {
-            lock(&self.deferred).remove(id);
+            lock_unpoisoned(&self.deferred).remove(id);
         }
         let backoff = kind.config.backoff;
         let finalized = match outcome {
@@ -308,7 +311,7 @@ impl JobRuntime {
     /// Suspends or interrupts a stopped job. Both are conditional on it still
     /// running, so a committed user cancellation stays.
     async fn stop(&self, id: &str, config: JobKindConfig) -> Result<()> {
-        let requeued = lock(&self.requeued).contains(id);
+        let requeued = lock_unpoisoned(&self.requeued).contains(id);
         self.settle(id, config.backoff, || async move {
             match config.recovery {
                 RecoveryPolicy::Requeue if requeued => self.store().requeue(id, WAITING_TURN).await,
@@ -329,7 +332,7 @@ impl JobRuntime {
             && self.repeats_without_progress(&job, error, backoff).await?;
         match failure {
             JobFailure::Fail { code, message } => {
-                lock(&self.deferred).remove(id);
+                lock_unpoisoned(&self.deferred).remove(id);
                 tracing::warn!(job_id = id, %error, "Job failed; saved work requires attention");
                 self.settle(id, backoff, || {
                     self.store()
@@ -338,7 +341,7 @@ impl JobRuntime {
                 .await
             }
             JobFailure::Defer(_) if repeated => {
-                lock(&self.deferred).remove(id);
+                lock_unpoisoned(&self.deferred).remove(id);
                 tracing::warn!(
                     job_id = id,
                     code = REPEATED_FAILURE,
@@ -393,7 +396,7 @@ impl JobRuntime {
                 .settle(&job.id, backoff, || self.saved_work(job))
                 .await?,
         };
-        let mut deferred = lock(&self.deferred);
+        let mut deferred = lock_unpoisoned(&self.deferred);
         let repeated = deferred.get(&job.id) == Some(&latest);
         deferred.insert(job.id.clone(), latest);
         Ok(repeated)

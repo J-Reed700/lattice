@@ -16,8 +16,8 @@ pub use dto::{
     SearchRequestDto, SearchResponseDto, SearchResultDto,
 };
 pub use fusion::{
-    fuse_scored, FusionResult, FusionStrategy, ReciprocalRankFusion, ScoredBranch, ScoredEntry,
-    WeightedRanking,
+    fuse_scored, interleave_unique, FusionResult, FusionStrategy, ReciprocalRankFusion,
+    ScoredBranch, ScoredEntry, WeightedRanking,
 };
 pub use ranking::{BranchKind, QueryBranches, RankedBranch, RerankOptions, Reranked};
 

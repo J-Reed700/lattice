@@ -867,14 +867,6 @@ fn render_tail_keeps_the_last_lines() {
 }
 
 #[test]
-fn clip_respects_char_boundaries() {
-    assert_eq!(clip("hello", 10), "hello");
-    assert_eq!(clip("hello", 3), "hel");
-    // 'é' is two bytes; cutting inside it backs off to the boundary.
-    assert_eq!(clip("aé", 2), "a");
-}
-
-#[test]
 fn describe_exit_formats_ntstatus_as_hex() {
     assert_eq!(
         describe_exit(Some(0xC000_0135_u32 as i32), None),
@@ -1467,16 +1459,6 @@ fn build_server_args_drop_the_web_ui_and_keep_the_key_out_of_argv() {
         !args.iter().any(|a| a == "--api-key"),
         "the key belongs in LLAMA_API_KEY, not on the command line"
     );
-}
-
-#[test]
-fn api_tokens_are_unguessable_and_never_repeat() {
-    let first = new_api_token();
-    let second = new_api_token();
-
-    assert_eq!(first.len(), 32, "128 bits of entropy, hex-encoded");
-    assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_ne!(first, second, "a token is minted per spawn");
 }
 
 use super::config::{footprint_from, hint_for, memory_room};

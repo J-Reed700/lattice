@@ -11,10 +11,10 @@ use lattice_core::domain::sourcing::{
     Identifier, Origin, OwnerResolution, OwnerSource, SourcingPolicy, SubjectHint,
 };
 use lattice_core::shared::persistence::Database;
-use url::Url;
 
 use super::owner_cache_repository;
 use super::runner::Clock;
+use crate::features::web::services::finders::owner_origin;
 use crate::features::web::services::finders::wikidata::Wikidata;
 use crate::features::web::services::finders::wikipedia::Wikipedia;
 
@@ -82,7 +82,7 @@ impl OwnerResolver {
                     };
                 }
                 Identifier::Url(url) => {
-                    if let Some(origin) = origin_from_url(url) {
+                    if let Some(origin) = owner_origin(url) {
                         return OwnerResolution {
                             origins: vec![origin],
                             resolved_by: Some(OwnerSource::Registry),
@@ -179,28 +179,6 @@ impl OwnerResolver {
             resolved_by: source,
             outcomes: vec![outcome],
         }
-    }
-}
-
-fn origin_from_url(url: &Url) -> Option<Origin> {
-    let host = url.host_str()?;
-    let host_lower = host.to_ascii_lowercase();
-    if host_lower == "github.com" || host_lower == "gitlab.com" {
-        let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
-        match segments.as_slice() {
-            [owner, repo_raw, ..] => {
-                let repo = repo_raw.trim_end_matches(".git");
-                if repo.is_empty() {
-                    Some(Origin::new(host, Some(owner)))
-                } else {
-                    Some(Origin::new(host, Some(&format!("{owner}/{repo}"))))
-                }
-            }
-            [owner] => Some(Origin::new(host, Some(owner))),
-            [] => Some(Origin::new(host, None)),
-        }
-    } else {
-        Some(Origin::new(host, None))
     }
 }
 

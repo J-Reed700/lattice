@@ -4,7 +4,7 @@ use crate::assessment_engine::{LearningAssessmentPurpose, LearningItemFormat};
 use crate::dto::{LearningQuizScopeDto, LearningQuizScopeKind};
 use lattice_core::shared::error::{AppError, Result};
 
-pub(super) fn scope_kind_name(kind: LearningQuizScopeKind) -> &'static str {
+pub(crate) fn scope_kind_name(kind: LearningQuizScopeKind) -> &'static str {
     match kind {
         LearningQuizScopeKind::Lesson => "lesson",
         LearningQuizScopeKind::Module => "module",

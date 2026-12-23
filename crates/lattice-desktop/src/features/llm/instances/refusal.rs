@@ -3,7 +3,7 @@
 use lattice_core::application::ports::llm_port::{ModelOrigin, ModelRole};
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::error::AppError;
-use lattice_core::shared::text::group_digits;
+use lattice_core::shared::text::{capitalize_first, group_digits};
 
 /// The window a model has, as a refusal describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub(crate) fn window_too_small(
         Window::Reported(reported) => format!(
             "{needs} {model} has a window of {}. {}.",
             group_digits(reported.into()),
-            capitalized(&larger(role))
+            capitalize_first(&larger(role))
         ),
     };
     AppError::WindowTooSmall(message)
@@ -147,12 +147,4 @@ fn larger(role: ModelRole) -> String {
         ModelRole::Verifier => "choose a larger Verifier model".into(),
         _ => format!("choose a larger model {}", purpose(role)),
     }
-}
-
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }

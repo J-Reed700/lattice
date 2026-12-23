@@ -4,6 +4,7 @@
 //! deterministic state transition rules so a renderer or model cannot rewrite
 //! completed work, started assessments, or an accepted plan in place.
 
+use crate::field_checks::{require_not_empty, require_uuid as id};
 use lattice_core::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -331,25 +332,10 @@ pub struct LearningGenerationJob {
     pub finished_at: Option<i64>,
 }
 
-fn id(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID")))
-}
-
-fn not_blank(value: &str, label: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(AppError::InvalidInput(format!(
-            "{label} must not be empty."
-        )));
-    }
-    Ok(())
-}
-
 fn validate_lesson(lesson: &LearningCurriculumLesson) -> Result<()> {
     id(&lesson.id, "lesson")?;
-    not_blank(&lesson.title, "Lesson title")?;
-    not_blank(&lesson.objective, "Lesson objective")?;
+    require_not_empty(&lesson.title, "Lesson title")?;
+    require_not_empty(&lesson.objective, "Lesson objective")?;
     if lesson.estimated_minutes < 1 {
         return Err(AppError::InvalidInput(
             "Lesson time must be at least 1 minute.".into(),
@@ -371,7 +357,7 @@ pub fn validate_curriculum(revision: &LearningCurriculumRevision) -> Result<()> 
     if let Some(parent) = revision.parent_revision_id.as_deref() {
         id(parent, "parent curriculum revision")?;
     }
-    not_blank(&revision.reason, "Curriculum revision reason")?;
+    require_not_empty(&revision.reason, "Curriculum revision reason")?;
     if revision.modules.is_empty() {
         return Err(AppError::InvalidInput(
             "A curriculum must contain at least one module.".into(),
@@ -381,8 +367,8 @@ pub fn validate_curriculum(revision: &LearningCurriculumRevision) -> Result<()> 
     let mut module_ids = HashSet::new();
     for module in &revision.modules {
         id(&module.id, "module")?;
-        not_blank(&module.title, "Module title")?;
-        not_blank(&module.purpose, "Module purpose")?;
+        require_not_empty(&module.title, "Module title")?;
+        require_not_empty(&module.purpose, "Module purpose")?;
         if module.lessons.is_empty() {
             return Err(AppError::InvalidInput(
                 "A module must contain at least one lesson.".into(),

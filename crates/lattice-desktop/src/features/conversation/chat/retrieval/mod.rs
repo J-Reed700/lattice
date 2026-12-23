@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};
 
-use super::{ChatTurn, SearchFlags};
+use super::{elapsed_ms, ChatTurn, SearchFlags};
 mod conversation_helpers;
 mod corpus_plan;
 pub(super) use corpus_plan::fused_search;
@@ -401,10 +401,6 @@ pub(in crate::features::conversation::chat) async fn run_retrieval_pipeline_with
         scope,
     )
     .await
-}
-
-fn elapsed_ms(start: Instant) -> u64 {
-    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 async fn run_kb_retrieval(

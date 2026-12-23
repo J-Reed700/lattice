@@ -2,6 +2,15 @@ use lattice_core::shared::error::{AppError, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// How many containers deep `value` nests: 0 for a scalar.
+pub(super) fn json_depth(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+        Value::Array(arr) => 1 + arr.iter().map(json_depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// SECURITY FIX: Safe JSON deserialization (CWE-502)
 /// Prevents unsafe deserialization attacks
 pub struct JsonValidator;
@@ -24,7 +33,7 @@ impl JsonValidator {
         // First parse to Value to check structure
         let value: Value = serde_json::from_str(json_str)?;
 
-        let depth = Self::calculate_depth(&value);
+        let depth = json_depth(&value);
         if depth > max_depth {
             return Err(AppError::InvalidInput(format!(
                 "JSON nesting too deep: {} (max: {})",
@@ -36,15 +45,6 @@ impl JsonValidator {
 
         // Now deserialize to target type
         Ok(serde_json::from_value(value)?)
-    }
-
-    /// Calculate JSON depth
-    fn calculate_depth(value: &Value) -> usize {
-        match value {
-            Value::Object(map) => 1 + map.values().map(Self::calculate_depth).max().unwrap_or(0),
-            Value::Array(arr) => 1 + arr.iter().map(Self::calculate_depth).max().unwrap_or(0),
-            _ => 0,
-        }
     }
 
     /// Check for dangerous patterns in JSON

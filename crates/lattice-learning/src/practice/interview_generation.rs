@@ -1,5 +1,6 @@
 //! Grounded interview plans and the validation their company and round promises require.
-use super::{invalid, present, with_snapshots};
+use super::{invalid, with_snapshots};
+use crate::field_checks::require_not_blank;
 use crate::lessons::structured_call::Asking;
 use crate::model_call;
 use crate::{
@@ -395,7 +396,7 @@ fn kept<'a>(draft: &Draft<'a>, full_loop: bool) -> Result<Vec<&'a Drafted>> {
         (Some(draft.summary), "Company summary"),
     ] {
         if let Some(value) = value {
-            present(value, label)?;
+            require_not_blank(value, label)?;
         }
     }
     let count = questions_asked(full_loop);
@@ -472,7 +473,7 @@ fn checked_question(index: usize, question: &Drafted, seen: &mut HashSet<String>
     {
         return Err(invalid("An interview question ends mid-sentence. Return a complete concise task, including any closed code sample and the final question."));
     }
-    present(&question.company_rationale, "Company rationale")?;
+    require_not_blank(&question.company_rationale, "Company rationale")?;
     let key = question
         .question
         .split_whitespace()
@@ -490,7 +491,7 @@ fn checked_question(index: usize, question: &Drafted, seen: &mut HashSet<String>
             return Err(invalid(format!("{label} must not be empty.")));
         }
         for item in items {
-            present(item, label)?;
+            require_not_blank(item, label)?;
         }
     }
     Ok(())

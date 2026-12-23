@@ -2,6 +2,7 @@
 use super::items::{BatchItem, ItemCounts, ItemState};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::bind_limit::rows_per_statement;
+use lattice_core::shared::persistence::columns::count;
 use lattice_core::shared::persistence::{Database, WriteTx};
 use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
@@ -19,10 +20,6 @@ fn parse(row: &SqliteRow) -> Result<BatchItem> {
         state: ItemState::parse(row.get::<String, _>("status").as_str())?,
         error_message: row.get("error_message"),
     })
-}
-
-fn count(row: &SqliteRow, column: &str) -> u32 {
-    u32::try_from(row.get::<i64, _>(column)).unwrap_or(u32::MAX)
 }
 
 #[derive(Clone)]

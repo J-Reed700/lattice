@@ -5,6 +5,7 @@
 //! Also provides ModelFile for multi-file model support (e.g., ONNX models with separate data files).
 
 use crate::shared::error::{AppError, Result};
+use crate::shared::text::capitalize_first;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -215,7 +216,7 @@ impl ModelMetadata {
                     Self::format_size(part)
                 } else {
                     // Capitalize first letter of each word
-                    Self::capitalize_first(part)
+                    capitalize_first(part)
                 }
             })
             .collect();
@@ -243,15 +244,6 @@ impl ModelMetadata {
     /// Format size indicator with uppercase B (e.g., "1.1b" -> "1.1B")
     fn format_size(s: &str) -> String {
         s.to_uppercase()
-    }
-
-    /// Capitalize first letter of a string
-    fn capitalize_first(s: &str) -> String {
-        let mut chars = s.chars();
-        match chars.next() {
-            None => String::new(),
-            Some(first) => first.to_uppercase().chain(chars).collect(),
-        }
     }
 }
 
@@ -313,13 +305,6 @@ mod tests {
         assert!(ModelMetadata::is_size_indicator("13b"));
         assert!(!ModelMetadata::is_size_indicator("chat"));
         assert!(!ModelMetadata::is_size_indicator("instruct"));
-    }
-
-    #[test]
-    fn test_capitalize_first() {
-        assert_eq!(ModelMetadata::capitalize_first("hello"), "Hello");
-        assert_eq!(ModelMetadata::capitalize_first("HELLO"), "HELLO");
-        assert_eq!(ModelMetadata::capitalize_first(""), "");
     }
 
     #[test]

@@ -4,15 +4,13 @@ use std::{
     future::Future,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
     },
     task::Poll,
 };
 use tokio::sync::watch;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::shared::runtime::lock_unpoisoned;
 
 /// Workers by the order they were dispatched in, until each queues for its
 /// slot or waits for its subject: a worker queues for a slot only after every
@@ -28,7 +26,7 @@ pub(super) struct Arrivals {
 impl Arrivals {
     pub(super) fn arrive(self: &Arc<Self>) -> Arrival {
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
-        lock(&self.arriving).insert(ticket);
+        lock_unpoisoned(&self.arriving).insert(ticket);
         Arrival {
             arrivals: Arc::clone(self),
             ticket,
@@ -47,7 +45,7 @@ impl Arrival {
     /// slot or is waiting for its subject.
     pub(super) async fn turn(&self) {
         let mut left = self.arrivals.left.subscribe();
-        while lock(&self.arrivals.arriving)
+        while lock_unpoisoned(&self.arrivals.arriving)
             .range(..self.ticket)
             .next()
             .is_some()
@@ -61,7 +59,7 @@ impl Arrival {
 
 impl Drop for Arrival {
     fn drop(&mut self) {
-        lock(&self.arrivals.arriving).remove(&self.ticket);
+        lock_unpoisoned(&self.arrivals.arriving).remove(&self.ticket);
         self.arrivals
             .left
             .send_modify(|count| *count = count.wrapping_add(1));

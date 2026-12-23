@@ -419,11 +419,18 @@ fn items<'a>(lesson: &'a Value, list: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
-fn text<'a>(item: &'a Value, field: &str) -> &'a str {
+pub(crate) fn text<'a>(item: &'a Value, field: &str) -> &'a str {
     item.get(field).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn structure(rule: Rule, site: FindingSite, summary: String, note: String) -> ReviewFinding {
+/// A broken rule, with what is wrong in plain words for the user and the
+/// note the repair is given.
+pub(crate) fn structure(
+    rule: Rule,
+    site: FindingSite,
+    summary: String,
+    note: String,
+) -> ReviewFinding {
     ReviewFinding::rule(rule, FindingKind::Structure, site, note).with_summary(summary)
 }
 

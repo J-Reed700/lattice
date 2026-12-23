@@ -1,5 +1,6 @@
 //! Durable persistence for editable Learning Studio canvases and checkpoints.
 use crate::dto::*;
+use crate::field_checks::require_not_empty;
 use crate::{
     operations::Operation,
     persistence::{hash, now},
@@ -107,15 +108,6 @@ fn validate_uuid(id: &str, label: &str) -> Result<()> {
         .map_err(|_| AppError::InvalidInput(format!("Invalid {label} UUID.")))
 }
 
-fn validate_name(value: &str, label: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(AppError::InvalidInput(format!(
-            "{label} must not be empty."
-        )));
-    }
-    Ok(())
-}
-
 impl LearningCanvasRepository {
     pub fn new(db: Database) -> Self {
         Self { db }
@@ -178,7 +170,7 @@ impl LearningCanvasRepository {
         if let Some(lesson_id) = request.lesson_id.as_deref() {
             validate_uuid(lesson_id, "lesson")?;
         }
-        validate_name(&request.title, "Canvas title")?;
+        require_not_empty(&request.title, "Canvas title")?;
         let payload_hash = hash(&(request, &scene.json))?;
         let mut tx = self.db.begin_write().await?;
         lock_active_program(&mut tx, &request.program_id).await?;
@@ -236,7 +228,7 @@ impl LearningCanvasRepository {
         validate_uuid(&request.operation_id, "operation")?;
         validate_uuid(&request.canvas_id, "canvas")?;
         validate_uuid(&request.program_id, "program")?;
-        validate_name(&request.title, "Canvas title")?;
+        require_not_empty(&request.title, "Canvas title")?;
         if request.expected_revision < 0 {
             return Err(AppError::InvalidInput(
                 "Expected canvas revision cannot be negative.".into(),
@@ -302,7 +294,7 @@ impl LearningCanvasRepository {
                 "Expected canvas revision cannot be negative.".into(),
             ));
         }
-        validate_name(&request.name, "Snapshot name")?;
+        require_not_empty(&request.name, "Snapshot name")?;
         let payload_hash = hash(request)?;
         let mut tx = self.db.begin_write().await?;
         lock_active_program(&mut tx, &request.program_id).await?;

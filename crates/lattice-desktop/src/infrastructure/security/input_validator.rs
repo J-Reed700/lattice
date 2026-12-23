@@ -1,3 +1,4 @@
+use super::json_validator::json_depth;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::path_safety::{reject_parent_components, single_file_name, PathUnsafe};
 use serde_json::Value;
@@ -159,7 +160,7 @@ impl InputValidator {
         let value: Value = serde_json::from_str(json_str)?;
 
         // Check depth to prevent stack overflow
-        if Self::get_json_depth(&value) > max_depth {
+        if json_depth(&value) > max_depth {
             return Err(AppError::InvalidInput(format!(
                 "JSON nesting too deep (max depth: {})",
                 max_depth
@@ -167,15 +168,6 @@ impl InputValidator {
         }
 
         Ok(value)
-    }
-
-    /// Calculate JSON depth recursively
-    fn get_json_depth(value: &Value) -> usize {
-        match value {
-            Value::Object(map) => 1 + map.values().map(Self::get_json_depth).max().unwrap_or(0),
-            Value::Array(arr) => 1 + arr.iter().map(Self::get_json_depth).max().unwrap_or(0),
-            _ => 0,
-        }
     }
 
     /// Validate file upload

@@ -242,7 +242,7 @@ pub const SINGLE_CHOICE_OPTIONS: RangeInclusive<usize> = 2..=usize::MAX;
 
 pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()> {
     id(&candidate.id, "assessment item")?;
-    present(&candidate.prompt, "Assessment prompt")?;
+    require_not_blank(&candidate.prompt, "Assessment prompt")?;
     if candidate.outcome_ids.is_empty() {
         return Err(invalid("An assessment item must address an outcome."));
     }
@@ -374,8 +374,8 @@ pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()>
             let mut criteria = HashSet::new();
             for criterion in &candidate.rubric {
                 id(&criterion.id, "rubric criterion")?;
-                present(&criterion.title, "Rubric criterion title")?;
-                present(&criterion.description, "Rubric criterion description")?;
+                require_not_blank(&criterion.title, "Rubric criterion title")?;
+                require_not_blank(&criterion.description, "Rubric criterion description")?;
                 if criterion.max_points == 0 {
                     return Err(invalid("Rubric criterion points must be at least 1."));
                 }

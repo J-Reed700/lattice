@@ -19,6 +19,7 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::tool_handles::{Resume, SourceResult};
 use lattice_core::shared::fs::scope::Scope;
+use lattice_core::shared::text::human_bytes_binary;
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
 
@@ -309,21 +310,6 @@ fn push_lines(
     Ok(())
 }
 
-fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS.get(unit).copied().unwrap_or("GB"))
-    }
-}
-
 pub(super) fn list_directory(scope: &Scope, path: &str, max_chars: usize) -> Result<String> {
     let listing = fs::list_dir(scope, path)?;
     let ignored = listing.entries.iter().filter(|entry| entry.ignored).count();
@@ -333,7 +319,7 @@ pub(super) fn list_directory(scope: &Scope, path: &str, max_chars: usize) -> Res
         .filter(|entry| !entry.ignored)
         .map(|entry| match entry.size {
             None => format!("{}/", entry.path),
-            Some(size) => format!("{}  ({})", entry.path, human_size(size)),
+            Some(size) => format!("{}  ({})", entry.path, human_bytes_binary(size)),
         })
         .collect();
     let place = if listing.path.is_empty() {
@@ -381,7 +367,7 @@ pub(super) fn read_window(
         return Err(AppError::InvalidInput(format!(
             "{} is a binary file ({}); it has no text to read.",
             file.path,
-            human_size(file.size_bytes)
+            human_bytes_binary(file.size_bytes)
         )));
     }
     // Lines from `start`, whole, while the turn's room holds them and up to

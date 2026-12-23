@@ -35,9 +35,9 @@
 use super::fingerprint::{is_kept, Sources};
 use super::repository;
 use super::service::GitReviewService;
-use super::session::ReviewSession;
+use super::session::{is_submodule, ReviewSession};
 use lattice_core::application::ports::git_repository::{FileText, LineEnding};
-use lattice_core::domain::git_review::{line_count, BlobId, FileChange, FileMode, ReviewId, Side};
+use lattice_core::domain::git_review::{line_count, BlobId, FileChange, ReviewId, Side};
 use lattice_core::shared::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -288,13 +288,6 @@ pub fn collect(
 
 fn len(text: &str) -> u64 {
     u64::try_from(text.len()).unwrap_or(u64::MAX)
-}
-
-fn is_submodule(file: &FileChange) -> bool {
-    [&file.old, &file.new]
-        .into_iter()
-        .flatten()
-        .any(|blob| blob.mode == FileMode::Submodule)
 }
 
 impl GitReviewService {

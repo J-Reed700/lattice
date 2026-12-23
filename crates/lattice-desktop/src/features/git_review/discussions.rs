@@ -424,7 +424,7 @@ fn remaining(kept: Vec<Discussion>) -> Result<Discussion> {
 }
 
 /// The comments named, each once, in the order given.
-fn distinct(comments: &[CommentId]) -> Vec<CommentId> {
+pub(super) fn distinct(comments: &[CommentId]) -> Vec<CommentId> {
     let mut seen = HashSet::new();
     comments
         .iter()

@@ -9,6 +9,7 @@
 
 use std::fmt::Write;
 
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 use crate::shared::error::{AppError, Result};
@@ -107,9 +108,39 @@ pub fn bytes_to_f32_vec(bytes: &[u8]) -> Result<Vec<f32>> {
     Ok(floats)
 }
 
+/// `value` as a JSON value. A failure is [`AppError::Serialization`], where a
+/// bare `?` on serde's error would make it [`AppError::Json`].
+///
+/// # Errors
+///
+/// When `value` cannot be written as JSON.
+pub fn to_json_value<T: Serialize + ?Sized>(value: &T) -> Result<Value> {
+    serde_json::to_value(value).map_err(|error| AppError::Serialization(error.to_string()))
+}
+
+/// `value` read back as a `T`, failing as [`to_json_value`] does.
+///
+/// # Errors
+///
+/// When `value` is not a `T`.
+pub fn from_json_value<T: DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|error| AppError::Serialization(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_reads_back_and_a_wrong_shape_is_a_serialization_error() -> Result<()> {
+        let value = to_json_value(&vec![1_u8, 2])?;
+        assert_eq!(from_json_value::<Vec<u8>>(value.clone())?, [1, 2]);
+        assert!(matches!(
+            from_json_value::<String>(value),
+            Err(AppError::Serialization(_))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn aligned_bytes_are_borrowed_without_copying() {

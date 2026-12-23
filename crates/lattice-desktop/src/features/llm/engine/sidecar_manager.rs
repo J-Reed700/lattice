@@ -107,10 +107,11 @@ pub use config::{
 pub use preflight::spawn_binary_preflight;
 pub use process::SidecarHandle;
 pub(super) use process::SpawnedChild;
-pub(crate) use readiness::{build_server_args, new_api_token};
+pub(crate) use readiness::build_server_args;
 pub use registry::{kill_registered_sidecars, Admission, SidecarRegistry};
 pub use startup::SidecarManager;
 
+use crate::infrastructure::security::auth::new_api_token;
 use child::{ServerEvent, ServerProcess};
 use failure::*;
 use preflight::*;

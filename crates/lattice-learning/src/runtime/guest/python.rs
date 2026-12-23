@@ -10,7 +10,8 @@ use super::super::embedded_runtime::BuiltinLabExecutionSpec;
 use super::super::lab_runtime::{self, LearningLabExecutionResult, LearningLabRunStatus};
 use super::super::python_runtime::{self, PythonBundle, WASM_NAME};
 use lattice_core::shared::error::{AppError, Result};
-use sha2::{Digest, Sha256};
+use lattice_core::shared::hash::sha256_hex;
+use lattice_core::shared::text::truncate_to_bytes;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -252,9 +253,9 @@ async fn execute_python_guest(
     }
     let mut stdout = String::from_utf8_lossy(&captured.stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&captured.stderr).into_owned();
-    captured.truncated |= truncate_string(&mut stdout, spec.limits.output_bytes);
+    captured.truncated |= truncate_to_bytes(&mut stdout, spec.limits.output_bytes);
     let remaining_output = spec.limits.output_bytes.saturating_sub(stdout.len());
-    captured.truncated |= truncate_string(&mut stderr, remaining_output);
+    captured.truncated |= truncate_to_bytes(&mut stderr, remaining_output);
     Ok(result(
         status,
         exit_code,
@@ -375,16 +376,6 @@ fn compiled_digest_path(compiled: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
-}
-
 /// Reads the cached `.cwasm` into memory and verifies its SHA-256 against the
 /// companion digest file before any `unsafe` deserialization occurs.
 fn read_verified_compiled_module(cached: &Path) -> Option<Vec<u8>> {
@@ -481,18 +472,6 @@ fn classify_wasmtime_error(error: wasmtime::Error) -> ModuleExit {
         return ModuleExit::FuelExhausted;
     }
     ModuleExit::Trapped(error.to_string())
-}
-
-fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
-    if value.len() <= max_bytes {
-        return false;
-    }
-    let mut boundary = max_bytes;
-    while !value.is_char_boundary(boundary) {
-        boundary = boundary.saturating_sub(1);
-    }
-    value.truncate(boundary);
-    true
 }
 
 struct StoreState {

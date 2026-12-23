@@ -1,9 +1,10 @@
-use crate::features::search::engine::fts_query::{self, FtsQuery};
+use crate::features::search::engine::fts_query;
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::engine::BM25Result;
 use lattice_core::application::ports::BM25SearchTrait;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::text::fts_query::{strict_tokenize, FtsQuery};
 use tracing::warn;
 
 /// Ranked lexical retrieval over the chunk FTS5 indexes.
@@ -28,7 +29,7 @@ impl BM25Search {
         match self.execute_bm25_query(&normalized, top_k).await {
             Ok(results) => Ok(results),
             Err(error) if Self::is_fts_syntax_error(&error) => {
-                let fallback = fts_query::strict_tokenize(query);
+                let fallback = strict_tokenize(query);
                 let Some(fallback) = fallback.filter(|fallback| *fallback != normalized) else {
                     return Err(error);
                 };

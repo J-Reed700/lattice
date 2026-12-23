@@ -7,7 +7,7 @@ use crate::generation::teaching_sentences;
 use crate::reference_collection::ReferenceCollection;
 use crate::review_findings::{FindingKind, FindingSite, ReviewFinding, Rule};
 use lattice_core::shared::text::same_text::{find, fold, long_enough_quote};
-use lattice_core::shared::text::{code_spans, sentences};
+use lattice_core::shared::text::{code_spans, contains_run, sentences};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -141,11 +141,6 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `hay` holds the run of words `needle`.
-fn holds(hay: &[String], needle: &[String]) -> bool {
-    !needle.is_empty() && hay.windows(needle.len()).any(|run| run == needle)
-}
-
 /// A teaching sentence that copies a source, and the words of it that do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Copied {
@@ -161,12 +156,12 @@ pub(crate) struct Copied {
 fn copied_stretch(stretch: &str, part: &Wording, lesson: &Wording) -> Option<String> {
     let own = words(stretch);
     part.0.iter().chain(&lesson.0).find_map(|run| {
-        if holds(&own, run) {
+        if contains_run(&own, run) {
             let exact = find(stretch, &run.join(" "))
                 .and_then(|(from, to)| stretch.get(from..to))
                 .unwrap_or(stretch);
             Some(exact.to_owned())
-        } else if holds(run, &own) && long_enough_quote(&own.join(" ")) {
+        } else if contains_run(run, &own) && long_enough_quote(&own.join(" ")) {
             Some(stretch.trim().to_owned())
         } else {
             None

@@ -27,8 +27,9 @@ mod validation;
 use crate::{
     dto::LearningProgramDto,
     pack::{decode_learning_pack, encode_learning_pack_with_manifest, DecodedLearningPack},
-    persistence::{hash, now},
+    persistence::{encode as json_string, hash, now},
     portability_dto::*,
+    recall_repository::validate_uuid,
 };
 use entries::ImportScope;
 pub(crate) use files::pack_file_name;
@@ -55,16 +56,8 @@ fn io_error(error: impl std::fmt::Display) -> AppError {
 fn json<T: Serialize>(v: &T) -> Result<Vec<u8>> {
     serde_json::to_vec(v).map_err(|e| AppError::Serialization(e.to_string()))
 }
-fn json_string<T: Serialize>(v: &T) -> Result<String> {
-    serde_json::to_string(v).map_err(|e| AppError::Serialization(e.to_string()))
-}
 fn parse<T: for<'de> Deserialize<'de>>(v: &[u8]) -> Result<T> {
     serde_json::from_slice(v).map_err(|e| AppError::InvalidData(e.to_string()))
-}
-fn validate_uuid(id: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(id)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID.")))
 }
 fn value_str<'a>(v: &'a serde_json::Value, key: &str) -> Result<&'a str> {
     v.get(key)

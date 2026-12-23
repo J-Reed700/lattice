@@ -1,10 +1,14 @@
 //! Durable quizzes: the item bank, immutable forms, two-phase submissions,
 //! grade contests, and the evidence they record.
 use crate::{assessment_engine as engine, dto::*};
-use crate::{operations::Operation, persistence::now};
+use crate::{
+    field_checks::require_uuid as uuid,
+    operations::Operation,
+    persistence::{decode, encode as json, now},
+    quiz_blueprints::scope_kind_name,
+};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, WriteTx};
-use serde::{de::DeserializeOwned, Serialize};
 use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use std::collections::HashMap;
 
@@ -36,17 +40,6 @@ pub(crate) struct MissingOutcome {
 
 fn invalid(s: impl Into<String>) -> AppError {
     AppError::InvalidInput(s.into())
-}
-fn uuid(s: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(s)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID")))
-}
-fn json<T: Serialize + ?Sized>(v: &T) -> Result<String> {
-    serde_json::to_string(v).map_err(|e| AppError::Serialization(e.to_string()))
-}
-fn decode<T: DeserializeOwned>(v: &str) -> Result<T> {
-    serde_json::from_str(v).map_err(|e| AppError::Serialization(e.to_string()))
 }
 fn parse_purpose(v: &str) -> Result<engine::LearningAssessmentPurpose> {
     match v {
@@ -118,13 +111,6 @@ fn mode_name(mode: LearningQuizMode) -> &'static str {
     match mode {
         LearningQuizMode::Graded => "graded",
         LearningQuizMode::Practice => "practice",
-    }
-}
-fn scope_kind_name(kind: LearningQuizScopeKind) -> &'static str {
-    match kind {
-        LearningQuizScopeKind::Lesson => "lesson",
-        LearningQuizScopeKind::Module => "module",
-        LearningQuizScopeKind::Course => "course",
     }
 }
 /// A stored `scope_kind`/`scope_id` pair; None for an unscoped form.

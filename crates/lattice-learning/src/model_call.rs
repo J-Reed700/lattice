@@ -10,6 +10,7 @@ use std::future::Future;
 
 use lattice_core::application::ports::llm_port::ANSWER_EFFORT;
 use lattice_core::application::ports::LLMPort;
+pub(crate) use lattice_core::application::services::grounded_generation::fits;
 use lattice_core::application::services::grounded_generation::{
     self, CallOptions, GroundedGenerationError, GroundedOutput, GroundedRequest, Measured,
     Streaming,
@@ -135,14 +136,6 @@ pub(crate) fn window_too_small(llm: &dyn LLMPort, what: &str) -> AppError {
         llm.model_name(),
         llm.max_context_tokens()
     ))
-}
-
-/// Whether the model's window holds `request` as it stands: counted exactly
-/// where the backend can count, by the planner's estimate where it cannot.
-pub(crate) async fn fits(llm: &dyn LLMPort, request: &GroundedRequest) -> bool {
-    grounded_generation::measure(llm, request)
-        .await
-        .is_ok_and(|measured| measured.fits())
 }
 
 /// The room the planner leaves for source material once `request` — the

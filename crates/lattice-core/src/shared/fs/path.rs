@@ -51,6 +51,14 @@ pub fn plainly_spelled(path: PathBuf) -> PathBuf {
     plain
 }
 
+/// The name a folder is shown under: its last component, or the whole path when
+/// it has none, as a root has not.
+pub fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +129,11 @@ mod tests {
             plainly_spelled(PathBuf::from("/a/b")),
             PathBuf::from("/a/b")
         );
+    }
+
+    #[test]
+    fn a_folder_is_named_by_its_last_component_and_a_root_by_itself() {
+        assert_eq!(folder_name(Path::new("/home/a/notes/")), "notes");
+        assert_eq!(folder_name(Path::new("/")), "/");
     }
 }

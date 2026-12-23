@@ -13,7 +13,7 @@ use lattice_core::domain::sourcing::{
 };
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, clean_doi, doi_from, failed, rank_of, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 use crate::features::web::services::web::MIN_SITE_REQUEST_INTERVAL;
 
@@ -66,37 +66,6 @@ impl Unpaywall {
             descriptor: DESCRIPTOR,
         }
     }
-}
-
-fn clean_doi(doi: &str) -> String {
-    let trimmed = doi.trim();
-    let stripped = if let Some(s) = trimmed.strip_prefix("https://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("http://doi.org/") {
-        s
-    } else if let Some(s) = trimmed.strip_prefix("doi:") {
-        s
-    } else {
-        trimmed
-    };
-    stripped
-        .trim_end_matches(['.', ';', ',', ')', '>', ']'])
-        .to_string()
-}
-
-fn doi_from(need: &SourceNeed) -> Option<String> {
-    if let Some(subject) = &need.subject {
-        for id in &subject.identifiers {
-            if let Identifier::Doi(doi) = id {
-                let clean = clean_doi(doi);
-                if !clean.is_empty() {
-                    return Some(clean);
-                }
-            }
-        }
-    }
-    let re = lazy_regex::regex!(r"10\.\d{4,9}/\S+");
-    re.find(&need.query).map(|m| clean_doi(m.as_str()))
 }
 
 fn leads_from(payload: &serde_json::Value, page: usize) -> Result<Vec<Lead>, FailureCause> {

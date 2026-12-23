@@ -2,6 +2,7 @@
 //! for its kind. A pure function over cached judgements, so it costs
 //! nothing to recompute when an override or a relation changes.
 
+use crate::shared::text::capitalize_first;
 use serde::{Deserialize, Serialize};
 
 use super::authority::{Trust, TrustLevel};
@@ -626,14 +627,6 @@ fn kind_name(kind: ClaimKind) -> &'static str {
         ClaimKind::VersionBound => "version-bound",
         other => other.as_str(),
     }
-}
-
-fn capitalised(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

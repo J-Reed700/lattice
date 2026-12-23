@@ -13,7 +13,7 @@ use lattice_core::domain::sourcing::{
 };
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, clean_str, failed, rank_of, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 use crate::features::web::services::web::MIN_SITE_REQUEST_INTERVAL;
 
@@ -63,10 +63,6 @@ impl RubyGems {
             descriptor: DESCRIPTOR,
         }
     }
-}
-
-fn clean_str(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn derive_owner(

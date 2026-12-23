@@ -1,7 +1,7 @@
-use crate::features::search::engine::fts_query::{self, FtsIndex, FtsQuery};
 use lattice_core::application::contracts::search::engine::BM25Result;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::text::fts_query::{FtsIndex, FtsQuery, HEADER_BM25_WEIGHT};
 use sqlx::Row;
 
 fn query_failed(error: sqlx::Error) -> AppError {
@@ -11,7 +11,7 @@ fn query_failed(error: sqlx::Error) -> AppError {
 /// One statement per index. Written out rather than built by string
 /// concatenation so `scripts/check-sql-contracts.py` can prepare both against
 /// the migration. The first bind is the header column's `bm25()` weight
-/// ([`fts_query::HEADER_BM25_WEIGHT`]), so this path and chat's keyword branch
+/// ([`HEADER_BM25_WEIGHT`]), so this path and chat's keyword branch
 /// rank alike.
 ///
 /// Both leave out chunks of files attached to a chat. Every caller is a
@@ -64,7 +64,7 @@ pub(super) async fn bm25_results(
 
     let mut read = db.begin_read().await?;
     let rows = sqlx::query(sql)
-        .bind(fts_query::HEADER_BM25_WEIGHT)
+        .bind(HEADER_BM25_WEIGHT)
         .bind(match_expression)
         .bind(top_k as i64)
         .fetch_all(&mut *read)

@@ -50,11 +50,13 @@ use chrono::{DateTime, Utc};
 use lattice_core::application::contracts::settings::SourcingSettingsDto;
 use lattice_core::application::ports::SourceFinder;
 use lattice_core::domain::sourcing::{
-    FailureCause, FinderDescriptor, FinderOutcome, FinderResult, KeyService, Lead, SourceNeed,
+    FailureCause, FinderDescriptor, FinderOutcome, FinderResult, Identifier, KeyService, Lead,
+    Origin, SourceNeed,
 };
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::Client;
 use tokio::sync::Semaphore;
+use url::Url;
 
 use super::web::{check_public_url, parse_html, read_text_bounded, SitePacer};
 use lattice_core::shared::error::WithCauses;
@@ -372,6 +374,90 @@ pub(crate) fn registry(
             discourse_json::RESULTS_PER_PAGE,
         ),
     ]
+}
+
+/// `s` trimmed, when anything is left.
+fn clean_str(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A DOI without its resolver prefix or the punctuation that trails it in
+/// prose.
+fn clean_doi(doi: &str) -> String {
+    let trimmed = doi.trim();
+    let stripped = if let Some(s) = trimmed.strip_prefix("https://doi.org/") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("http://doi.org/") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("doi:") {
+        s
+    } else {
+        trimmed
+    };
+    stripped
+        .trim_end_matches(['.', ';', ',', ')', '>', ']'])
+        .to_string()
+}
+
+/// The DOI a need names: the subject's first usable one, else one written in
+/// the query.
+fn doi_from(need: &SourceNeed) -> Option<String> {
+    if let Some(subject) = &need.subject {
+        for id in &subject.identifiers {
+            if let Identifier::Doi(doi) = id {
+                let clean = clean_doi(doi);
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+        }
+    }
+    let re = lazy_regex::regex!(r"10\.\d{4,9}/\S+");
+    re.find(&need.query).map(|m| clean_doi(m.as_str()))
+}
+
+/// The origin a package's repository or project page stands for:
+/// `owner/repo` on GitHub and GitLab, else the host alone.
+fn repository_origin(url: &Url) -> Option<Origin> {
+    let host = url.host_str()?;
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower == "github.com" || host_lower == "gitlab.com" {
+        if let Some(segments) = url.path_segments() {
+            let segs: Vec<&str> = segments.filter(|s| !s.is_empty()).collect();
+            if let [owner, repo_raw, ..] = segs.as_slice() {
+                let repo = repo_raw.trim_end_matches(".git");
+                if !owner.is_empty() && !repo.is_empty() {
+                    return Some(Origin::new(&host_lower, Some(&format!("{owner}/{repo}"))));
+                }
+            }
+        }
+    }
+    Some(Origin::new(&host_lower, None))
+}
+
+/// The origin a link to a subject's own site stands for. Unlike
+/// [`repository_origin`], a GitHub or GitLab link naming only an owner keeps
+/// the owner.
+pub(crate) fn owner_origin(url: &Url) -> Option<Origin> {
+    let host = url.host_str()?;
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower == "github.com" || host_lower == "gitlab.com" {
+        let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
+        match segments.as_slice() {
+            [owner, repo_raw, ..] => {
+                let repo = repo_raw.trim_end_matches(".git");
+                if repo.is_empty() {
+                    Some(Origin::new(host, Some(owner)))
+                } else {
+                    Some(Origin::new(host, Some(&format!("{owner}/{repo}"))))
+                }
+            }
+            [owner] => Some(Origin::new(host, Some(owner))),
+            [] => Some(Origin::new(host, None)),
+        }
+    } else {
+        Some(Origin::new(host, None))
+    }
 }
 
 /// The query an engine with a native `site:` filter is sent: the need's

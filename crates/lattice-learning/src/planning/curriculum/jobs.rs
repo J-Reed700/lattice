@@ -2,7 +2,8 @@
 //! recovery after a restart, each validated against the job rules.
 
 use super::{
-    id, not_blank, LearningGenerationJob, LearningGenerationJobKind, LearningGenerationJobStatus,
+    id, require_not_empty, LearningGenerationJob, LearningGenerationJobKind,
+    LearningGenerationJobStatus,
 };
 use lattice_core::shared::error::{AppError, Result};
 
@@ -63,7 +64,7 @@ pub fn validate_generation_job(job: &LearningGenerationJob) -> Result<()> {
         ));
     }
     if let Some(error) = &job.error {
-        not_blank(error, "Generation error")?;
+        require_not_empty(error, "Generation error")?;
     }
     Ok(())
 }
@@ -120,7 +121,7 @@ pub fn fail_generation_job(job: &mut LearningGenerationJob, error: String, now: 
             "Only a running generation job can fail.".into(),
         ));
     }
-    not_blank(&error, "Generation error")?;
+    require_not_empty(&error, "Generation error")?;
     job.status = LearningGenerationJobStatus::Failed;
     job.error = Some(error);
     job.result_id = None;

@@ -14,7 +14,7 @@ use lattice_core::domain::sourcing::{
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use url::Url;
 
-use super::{answered, cause_of, failed, rank_of, Fetched, FinderHttp};
+use super::{answered, cause_of, clean_str, failed, rank_of, Fetched, FinderHttp};
 use crate::features::web::services::identity;
 
 pub(crate) const RESULTS_PER_PAGE: usize = 10;
@@ -82,10 +82,6 @@ impl GitHub {
             descriptor,
         }
     }
-}
-
-fn clean_str(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn dedicated_domain_origin(homepage: &str) -> Option<Origin> {

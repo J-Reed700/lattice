@@ -1,5 +1,7 @@
 //! A closing coach judges each criterion and names its evidence; the app owns scores, sources and exact quotes.
-use super::{invalid, present, SimulationJson};
+use super::{invalid, SimulationJson};
+use crate::field_checks::require_not_blank;
+use crate::practice::interview_answers::interview_evidence::same_citation;
 use crate::{
     assessment_engine::LearningRubricCriterion,
     dto::LearningPracticeCitationDto,
@@ -719,8 +721,8 @@ impl ClosingEvidence {
                     return Err(invalid("The closing review could not be used."));
                 }
             };
-        present(&review.reference_approach, "Reference approach")?;
-        present(&review.next_practice_step, "Next practice step")?;
+        require_not_blank(&review.reference_approach, "Reference approach")?;
+        require_not_blank(&review.next_practice_step, "Next practice step")?;
         let named = evaluated(&material, &review);
         let mut citations: Vec<LearningPracticeCitationDto> = Vec::new();
         for picked in &review.sources {
@@ -800,12 +802,6 @@ fn render_criterion(criterion: &Criterion, verdict: &Verdict, units: &[Units]) -
         "{heading}\n\n{feedback}{}{quotes}",
         if quotes.is_empty() { "" } else { "\n\n" }
     )
-}
-
-fn same_citation(left: &LearningPracticeCitationDto, right: &LearningPracticeCitationDto) -> bool {
-    left.source_id == right.source_id
-        && left.version_id == right.version_id
-        && left.quote == right.quote
 }
 
 #[cfg(test)]

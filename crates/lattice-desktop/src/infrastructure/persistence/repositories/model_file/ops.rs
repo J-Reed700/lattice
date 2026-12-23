@@ -1,3 +1,4 @@
+use crate::infrastructure::persistence::repositories::parse_required_db_timestamp;
 use chrono::{DateTime, Utc};
 use lattice_core::domain::entities::model_file::ModelFile;
 use lattice_core::domain::value_objects::model_status::FileStatus;
@@ -327,11 +328,6 @@ fn parse_model_file_from_row(row: ModelFileRow) -> Result<ModelFile> {
         updated_at: updated_at_dt,
         downloaded_at: downloaded_at_dt,
     })
-}
-
-fn parse_required_db_timestamp(value: &str, field_name: &str) -> Result<DateTime<Utc>> {
-    parse_db_timestamp(value)
-        .map_err(|_| AppError::InvalidData(format!("Invalid {} timestamp format", field_name)))
 }
 
 fn parse_optional_db_timestamp(

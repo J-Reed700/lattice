@@ -12,7 +12,7 @@ use crate::assessment::assessment_engine::checks::{
 use crate::content_verification::{names_a_source, quoted_wording};
 use crate::dto::LearningBlockKind;
 use crate::lessons::repeats;
-use crate::lessons::shape;
+use crate::lessons::shape::{self, structure, text};
 use crate::review_findings::{FindingKind, FindingSite, ReviewFinding, Rule};
 use lattice_core::shared::text::join_plain;
 use lattice_core::shared::text::same_text::{fold, overlap};
@@ -59,10 +59,6 @@ pub(crate) fn split_check(body: &str) -> Option<(&str, &str)> {
     (!case.trim().is_empty() && !reveal.trim().is_empty()).then_some((case, reveal))
 }
 
-fn text<'a>(item: &'a Value, field: &str) -> &'a str {
-    item.get(field).and_then(Value::as_str).unwrap_or_default()
-}
-
 /// A question's reason for each of its choices, in the choices' order.
 fn reasons(question: &Value) -> Vec<&str> {
     question
@@ -72,12 +68,6 @@ fn reasons(question: &Value) -> Vec<&str> {
         .flatten()
         .map(|reason| reason.as_str().unwrap_or_default())
         .collect()
-}
-
-/// A broken rule, with what is wrong in plain words for the user and the
-/// note the repair is given.
-fn structure(rule: Rule, site: FindingSite, summary: String, note: String) -> ReviewFinding {
-    ReviewFinding::rule(rule, FindingKind::Structure, site, note).with_summary(summary)
 }
 
 /// A citation a part lacks. Not structure: it does not hold up the content

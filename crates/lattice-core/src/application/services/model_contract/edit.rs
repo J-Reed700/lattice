@@ -293,7 +293,7 @@ fn written<'a, K: Kind + 'a>(things: impl Iterator<Item = &'a Picked<K>>) -> Vec
 }
 
 /// The thing an anchor names, when it names one.
-fn anchored_on<K: Kind>(anchor: &Anchor<K>) -> Option<&Picked<K>> {
+pub fn anchored_on<K: Kind>(anchor: &Anchor<K>) -> Option<&Picked<K>> {
     match anchor {
         Anchor::Start => None,
         Anchor::After(thing) => Some(thing),

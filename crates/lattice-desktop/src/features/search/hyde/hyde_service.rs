@@ -25,7 +25,7 @@ use lattice_core::application::ports::query_interpreter::QueryInterpreter;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::qa::hyde::{HyDEInterpretation, QueryType};
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::text::select_informative_terms;
+use lattice_core::shared::text::{alphanumeric_terms, select_informative_terms};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{debug, info};
@@ -247,7 +247,7 @@ fn contextual_followup_score(query: &str, conversation_context: &str) -> f32 {
         return 0.0;
     }
 
-    let query_tokens = tokenize_terms(query);
+    let query_tokens = alphanumeric_terms(query);
     if query_tokens.is_empty() {
         return 0.0;
     }
@@ -263,14 +263,14 @@ fn contextual_followup_score(query: &str, conversation_context: &str) -> f32 {
         .collect();
 
     let context_tail = take_last_chars(conversation_context, 12000);
-    let context_tail_terms: HashSet<String> = salient_terms(&tokenize_terms(&context_tail), 64)
+    let context_tail_terms: HashSet<String> = salient_terms(&alphanumeric_terms(&context_tail), 64)
         .into_iter()
         .collect();
     let context_full_terms: HashSet<String> =
-        salient_terms(&tokenize_terms(conversation_context), 128)
+        salient_terms(&alphanumeric_terms(conversation_context), 128)
             .into_iter()
             .collect();
-    let context_tail_tokens: HashSet<String> = tokenize_terms(&context_tail)
+    let context_tail_tokens: HashSet<String> = alphanumeric_terms(&context_tail)
         .into_iter()
         .filter(|token| token.len() >= 3)
         .collect();
@@ -319,24 +319,6 @@ fn contextual_followup_score(query: &str, conversation_context: &str) -> f32 {
         + (brevity_bonus * 0.07)
         + (salience_compactness * 0.03)
         + discourse_bonus
-}
-
-fn tokenize_terms(text: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            for lower in ch.to_lowercase() {
-                current.push(lower);
-            }
-        } else if !current.is_empty() {
-            tokens.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
 }
 
 fn salient_terms(tokens: &[String], max_terms: usize) -> Vec<String> {

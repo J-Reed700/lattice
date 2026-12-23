@@ -18,7 +18,7 @@ use lattice_core::application::ports::{
 };
 use lattice_core::domain::learning::claim_review::{
     Actor, AttachOutcome, Check, ClaimActionKind, ClaimEvent, ClaimId, ClaimLedgerEntry,
-    ClaimState, EventProvenance, Ledger, Revision, TrustVerdict,
+    EventProvenance, Ledger, Revision, TrustVerdict,
 };
 use lattice_core::domain::provenance::ClaimKind;
 use lattice_core::shared::error::{AppError, Result};
@@ -149,7 +149,7 @@ impl OtherClaims<'_> {
             Others::Lesson => true,
             Others::Only(ids) => ids.contains(entry.claim_id()),
         };
-        in_scope && self.except != Some(entry.claim_id()) && open_for_recheck(entry.state())
+        in_scope && self.except != Some(entry.claim_id()) && entry.state().is_open()
     }
 }
 
@@ -171,16 +171,6 @@ impl Checking<'_> {
         });
         self.done += 1;
     }
-}
-
-/// A claim that is still open: the machine's, waiting for the user, or
-/// published not verified. A claim extracted and never checked is left to the
-/// pass that checks it.
-pub(super) fn open_for_recheck(state: &ClaimState) -> bool {
-    matches!(
-        state,
-        ClaimState::Open { .. } | ClaimState::Unverified { .. }
-    ) || state.awaits_user()
 }
 
 fn claim<'l>(claims: &'l [ClaimLedgerEntry], claim_id: &ClaimId) -> Option<&'l ClaimLedgerEntry> {
@@ -656,7 +646,7 @@ pub(super) async fn check_others(
             claim_id,
             deps.provenance(Actor::Machine),
             ClaimEvent::Checked(check.clone()),
-            |entry| open_for_recheck(entry.state()),
+            |entry| entry.state().is_open(),
         )
         .await?;
         match appended {

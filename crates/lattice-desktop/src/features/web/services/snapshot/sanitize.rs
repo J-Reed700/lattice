@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use lattice_core::shared::text::trimmed_non_empty;
 use lol_html::html_content::{ContentType, Element, TextChunk};
 use lol_html::{doc_comments, doc_text, doctype, element, rewrite_str, text, RewriteStrSettings};
 use url::Url;
@@ -185,7 +186,7 @@ fn element_action(tag: &str, attr: AttrFn<'_>) -> Action {
 fn element_resource(tag: &str, svg: bool, attr: AttrFn<'_>) -> Option<(String, ResourceKind)> {
     match (tag, svg) {
         ("img", false) => image_source(attr).map(|url| (url, ResourceKind::Image)),
-        ("video", false) => non_empty(attr("poster")).map(|url| (url, ResourceKind::Image)),
+        ("video", false) => trimmed_non_empty(attr("poster")).map(|url| (url, ResourceKind::Image)),
         ("image", true) => svg_href(attr)
             .filter(|url| !url.starts_with('#'))
             .map(|url| (url, ResourceKind::Image)),
@@ -198,7 +199,7 @@ fn element_resource(tag: &str, svg: bool, attr: AttrFn<'_>) -> Option<(String, R
 fn link_resource(attr: AttrFn<'_>) -> Option<(String, ResourceKind)> {
     let rel = attr("rel").unwrap_or_default().to_ascii_lowercase();
     let tokens: Vec<&str> = rel.split_ascii_whitespace().collect();
-    let href = non_empty(attr("href"))?;
+    let href = trimmed_non_empty(attr("href"))?;
     let is_preload_style = tokens.contains(&"preload")
         && attr("as").is_some_and(|a| a.trim().eq_ignore_ascii_case("style"));
     if (tokens.contains(&"stylesheet") && !tokens.contains(&"alternate")) || is_preload_style {
@@ -212,35 +213,33 @@ fn link_resource(attr: AttrFn<'_>) -> Option<(String, ResourceKind)> {
 
 /// `href`, else `xlink:href`.
 fn svg_href(attr: AttrFn<'_>) -> Option<String> {
-    non_empty(attr("href")).or_else(|| non_empty(attr("xlink:href")))
+    trimmed_non_empty(attr("href")).or_else(|| trimmed_non_empty(attr("xlink:href")))
 }
 
 /// Which URL an `img` shows: the srcset choice, else a real `src`, else a
 /// lazy attribute when `src` is absent, empty or a small `data:` placeholder.
 pub(super) fn image_source(attr: AttrFn<'_>) -> Option<String> {
-    if let Some(chosen) = non_empty(attr("srcset")).and_then(|set| choose_srcset(&set)) {
+    if let Some(chosen) = trimmed_non_empty(attr("srcset")).and_then(|set| choose_srcset(&set)) {
         return Some(chosen);
     }
-    let src = non_empty(attr("src"));
+    let src = trimmed_non_empty(attr("src"));
     if src.as_deref().is_some_and(|src| !is_placeholder(src)) {
         return src;
     }
     let lazy_set = LAZY_SRCSET
         .iter()
-        .find_map(|name| non_empty(attr(name)).and_then(|set| choose_srcset(&set)));
+        .find_map(|name| trimmed_non_empty(attr(name)).and_then(|set| choose_srcset(&set)));
     lazy_set
-        .or_else(|| LAZY_SRC.iter().find_map(|name| non_empty(attr(name))))
+        .or_else(|| {
+            LAZY_SRC
+                .iter()
+                .find_map(|name| trimmed_non_empty(attr(name)))
+        })
         .or(src)
 }
 
 fn is_placeholder(src: &str) -> bool {
     src.len() < PLACEHOLDER_DATA_URL_LEN && super::resources::is_data_url(src)
-}
-
-fn non_empty(value: Option<String>) -> Option<String> {
-    value
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
 }
 
 /// Read an attribute of a lol_html element, entity-decoded.

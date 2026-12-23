@@ -23,6 +23,7 @@ use lattice_core::domain::learning::practice::problem_patterns::{
     named_in, problem_pattern, PROBLEM_PATTERNS,
 };
 use lattice_core::domain::learning::practice::work::{Draft as ExerciseDraft, Form, KindId};
+use lattice_core::shared::encoding::to_json_value as written;
 use lattice_core::shared::error::{AppError, Result};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -242,10 +243,6 @@ struct RequestParts {
     options: Value,
     facts: Value,
     lesson: Option<Lesson>,
-}
-
-fn written(value: &impl Serialize) -> Result<Value> {
-    serde_json::to_value(value).map_err(|error| AppError::Serialization(error.to_string()))
 }
 
 fn parts_of(request: &ProblemRequest) -> Result<RequestParts> {

@@ -1,10 +1,13 @@
 //! Durable attempt/session storage for the Grounded Practice Workbench.
 use crate::dto::*;
-use crate::{operations::Operation, persistence::now};
+use crate::{
+    field_checks::require_uuid as uuid,
+    operations::Operation,
+    persistence::{decode, encode as json, now},
+};
 use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, WriteTx};
-use serde::{de::DeserializeOwned, Serialize};
 use sqlx::{Row, SqliteConnection};
 
 mod assistance;
@@ -24,18 +27,7 @@ fn invalid(message: impl Into<String>) -> AppError {
 fn conflict(message: impl Into<String>) -> AppError {
     AppError::Conflict(message.into())
 }
-fn json<T: Serialize + ?Sized>(value: &T) -> Result<String> {
-    serde_json::to_string(value).map_err(|e| AppError::Serialization(e.to_string()))
-}
-fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
-    serde_json::from_str(value).map_err(|e| AppError::Serialization(e.to_string()))
-}
-fn uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID")))
-}
-fn mode(value: &LearningPracticeMode) -> &'static str {
+pub(crate) fn mode_name(value: &LearningPracticeMode) -> &'static str {
     match value {
         LearningPracticeMode::Explore => "explore",
         LearningPracticeMode::Practice => "practice",

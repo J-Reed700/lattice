@@ -20,8 +20,8 @@ use crate::practice::session::record::{
 };
 use crate::practice::session::seen::Seen;
 use lattice_core::domain::learning::practice::work::CheckScope;
+use lattice_core::shared::encoding::to_json_value as written;
 use lattice_core::shared::error::{AppError, Result};
-use serde::Serialize;
 use serde_json::Value;
 
 #[cfg(test)]
@@ -148,10 +148,6 @@ fn hint_mark(hint: &SessionHint) -> Result<Option<ProgramHintMarkDto>> {
         path,
         lines,
     }))
-}
-
-fn written<T: Serialize>(work: &T) -> Result<Value> {
-    serde_json::to_value(work).map_err(|error| AppError::Serialization(error.to_string()))
 }
 
 fn stated(debrief: &SessionDebrief, key: &str) -> Result<String> {

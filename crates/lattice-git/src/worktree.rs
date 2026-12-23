@@ -492,7 +492,7 @@ fn link(path: &str, lexical: &Path, metadata: &std::fs::Metadata) -> Probe {
 }
 
 /// Modification time as nanoseconds since the epoch; 0 where unavailable.
-fn modified_nanos(metadata: &std::fs::Metadata) -> u128 {
+pub(crate) fn modified_nanos(metadata: &std::fs::Metadata) -> u128 {
     metadata
         .modified()
         .ok()
@@ -548,12 +548,12 @@ fn hash_file(handle: &gix::Repository, path: &Path) -> Result<ObjectId> {
 
 /// Whether the owner may execute the file.
 #[cfg(unix)]
-fn is_executable(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_executable(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o100 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_executable(_metadata: &std::fs::Metadata) -> bool {
     false
 }

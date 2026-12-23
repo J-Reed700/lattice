@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 
 use super::format::ArchiveError;
+use lattice_core::application::ports::content_addressed_storage_port::is_blob_hash;
 use lattice_core::shared::persistence::Database;
 
 mod extract;
@@ -53,18 +54,6 @@ const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Sidecar suffixes SQLite may leave next to a database file.
 const DB_SIDECAR_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
-
-/// A SHA-256 digest rendered as hex: the name of a library blob directory,
-/// and the value of `documents.checksum`.
-const BLOB_HASH_LEN: usize = 64;
-
-/// True for the only names the content-addressed library gives a top-level
-/// directory: 64 lowercase hex characters. `ContentAddressedStorage` writes
-/// them with `format!("{:x}", digest)`, so anything else under the library
-/// root is not a blob and is never packed.
-fn is_blob_hash(name: &str) -> bool {
-    name.len() == BLOB_HASH_LEN && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 /// What `snapshot_database` produced.
 #[derive(Debug, Clone)]

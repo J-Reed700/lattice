@@ -9,6 +9,7 @@
 //! `tangent_dto`.
 
 use lattice_core::domain::git_review::{CommitId, RepoPath};
+use lattice_core::shared::path_safety::has_drive_prefix;
 use std::fmt;
 
 /// Single-file in-memory text OOM ceiling shared with the editor and Explorer
@@ -225,7 +226,7 @@ impl CodeAnchor {
 /// tangent's first message and named in its title, so no line break, backtick
 /// or other control character may be in it to end the quotation early.
 fn parse_path(path: &str) -> Result<RepoPath, CodeAnchorError> {
-    if path.trim().is_empty() || path.starts_with('\\') || is_drive_relative(path) {
+    if path.trim().is_empty() || path.starts_with('\\') || has_drive_prefix(path) {
         return Err(CodeAnchorError::BadPath);
     }
     let parsed = RepoPath::parse(path).map_err(|_| CodeAnchorError::BadPath)?;
@@ -233,12 +234,6 @@ fn parse_path(path: &str) -> Result<RepoPath, CodeAnchorError> {
         return Err(CodeAnchorError::UnquotablePath);
     }
     Ok(parsed)
-}
-
-/// `C:foo`: a drive letter and a colon.
-fn is_drive_relative(path: &str) -> bool {
-    let mut chars = path.chars();
-    matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
 }
 
 /// Fits a stored code-tangent [`CodeAnchor::quotation`] to `max_chars` when
