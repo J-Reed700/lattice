@@ -12,7 +12,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,14 +30,24 @@ const fetchScript = 'crates/lattice-desktop/scripts/fetch-llama-binaries.sh';
 
 function isCurrent({ hash, file }) {
   const installed = path.join(crate, 'binaries', file);
-  return existsSync(installed) && createHash('sha256').update(readFileSync(installed)).digest('hex') === hash;
+  try {
+    if (!statSync(installed).isFile()) return false;
+    if (process.platform !== 'win32') accessSync(installed, constants.X_OK);
+    return createHash('sha256').update(readFileSync(installed)).digest('hex') === hash;
+  } catch {
+    return false;
+  }
 }
 
 function findBash() {
   if (process.platform !== 'win32') return 'bash';
   // A bare `bash` on Windows can be WSL's, which sees another filesystem.
-  const gitBash = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
-  return existsSync(gitBash) ? gitBash : 'bash';
+  const candidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Git', 'bin', 'bash.exe'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe'),
+  ].filter(Boolean);
+  return candidates.find(candidate => existsSync(candidate)) || 'bash';
 }
 
 function ensureSidecar() {
