@@ -81,6 +81,20 @@ if (!bindingsTarget?.['required-features']?.includes('bindings-export')
     || desktopPackage.features.default?.includes('bindings-export')) {
   throw new Error('export_bindings must require the non-default bindings-export feature');
 }
+// Tauri signs a macOS app's programs in Cargo.toml order, and on Intel signing
+// the main one fails while another is unsigned. Checked on every platform because
+// pull requests build only the Linux package. The order is read from the file
+// because cargo metadata sorts it.
+const manifest = await readFile(path.join(root, 'crates/lattice-desktop/Cargo.toml'), 'utf8');
+const listed = [...manifest.matchAll(/^\[\[bin\]\]\r?\nname = "([^"]+)"/gm)].map(match => match[1]);
+const signedFirst = listed.slice(0, listed.indexOf('lattice-desktop'));
+const signedLate = desktopPackage.targets
+  .filter(target => target.kind.includes('bin') && !target['required-features']?.length)
+  .map(target => target.name)
+  .filter(name => name !== 'lattice-desktop' && !signedFirst.includes(name));
+if (signedLate.length > 0) {
+  throw new Error(`Cargo.toml must list these programs before lattice-desktop: ${signedLate.join(', ')}`);
+}
 const bundle = { darwin: 'app', linux: 'deb', win32: 'nsis' }[platform];
 run(process.execPath, [path.join(root, 'scripts/verify-learning-python.mjs')]);
 run(process.execPath, [path.join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'build',
