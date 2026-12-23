@@ -43,21 +43,13 @@ function widestIn(row: number): number {
 const TangentDockContext = createContext<{
   expanded: boolean;
   toggleExpanded: () => void;
-  collapseExpanded: () => void;
 } | null>(null);
-
-/** Shrinks an expanded tangent dock (e.g. when a file reference is clicked so the revealed code is visible). */
-export function useCollapseTangentDock(): () => void {
-  const dock = useContext(TangentDockContext);
-  return dock ? dock.collapseExpanded : NOOP;
-}
-
-const NOOP = () => {};
 
 /**
  * The panel a conversation's tangents, or a course's, open in. Its left edge
  * drags to the width the reader likes, which is remembered; its header can
- * expand it over what it sits beside. It sits in the row that holds that too.
+ * expand it over what it sits beside. It sits in the row that holds that too,
+ * so it never covers a file open beside the chat: only the reader shrinks it.
  */
 export function TangentDock({ id, label, onClose, children }: {
   id: string;
@@ -75,7 +67,6 @@ export function TangentDock({ id, label, onClose, children }: {
     () => ({
       expanded,
       toggleExpanded: () => setExpanded((value) => !value),
-      collapseExpanded: () => setExpanded(false),
     }),
     [expanded],
   );
