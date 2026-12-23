@@ -9,6 +9,14 @@ pub(crate) fn require_uuid(value: &str, label: &str) -> Result<()> {
         .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID")))
 }
 
+/// `value` is a UUID; refused with a trailing period (`"Invalid {label} ID."`),
+/// matching the recall and portability repositories.
+pub(crate) fn require_uuid_sentence(value: &str, label: &str) -> Result<()> {
+    uuid::Uuid::parse_str(value)
+        .map(|_| ())
+        .map_err(|_| AppError::InvalidInput(format!("Invalid {label} ID.")))
+}
+
 /// `value` holds more than whitespace; refused as "must not be empty".
 pub(crate) fn require_not_empty(value: &str, label: &str) -> Result<()> {
     if value.trim().is_empty() {
@@ -46,6 +54,11 @@ mod tests {
         assert_eq!(
             refusal(require_uuid("p-1", "program")).as_deref(),
             Some("Invalid program ID")
+        );
+        assert!(require_uuid_sentence(&uuid::Uuid::new_v4().to_string(), "program").is_ok());
+        assert_eq!(
+            refusal(require_uuid_sentence("p-1", "program")).as_deref(),
+            Some("Invalid program ID.")
         );
         assert!(require_not_empty(" a ", "Title").is_ok());
         assert_eq!(

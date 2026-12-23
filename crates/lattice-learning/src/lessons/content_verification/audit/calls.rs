@@ -39,10 +39,10 @@ pub(super) fn fit_text(llm: &dyn LLMPort, text: &str, tokens: usize) -> String {
     while !kept.is_empty() && llm.count_tokens(kept) > tokens {
         let counted = llm.count_tokens(kept).max(1);
         let target = kept.len().saturating_mul(tokens) / counted;
-        let mut end = target.min(kept.len().saturating_sub(1));
-        while end > 0 && !kept.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = lattice_core::shared::text::floor_char_boundary(
+            kept,
+            target.min(kept.len().saturating_sub(1)),
+        );
         kept = kept.get(..end).unwrap_or_default();
     }
     kept.to_owned()

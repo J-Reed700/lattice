@@ -53,7 +53,10 @@ pub struct ArticleExtractorService {
 
 /// Determine if a host is equal to or a subdomain of a base domain.
 pub(super) fn host_matches_domain(host: &str, base_domain: &str) -> bool {
-    host == base_domain || host.ends_with(&format!(".{}", base_domain))
+    host == base_domain
+        || host
+            .strip_suffix(base_domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// Reading time in minutes at 200 words per minute, never less than one.

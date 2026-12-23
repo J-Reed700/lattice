@@ -34,7 +34,7 @@ pub fn interleave_unique<Id: Eq + Hash + Clone>(lists: Vec<Vec<Id>>) -> Vec<Id> 
     for rank in 0..longest {
         for list in &lists {
             if let Some(id) = list.get(rank) {
-                if seen.insert(id.clone()) {
+                if seen.insert(id) {
                     merged.push(id.clone());
                 }
             }

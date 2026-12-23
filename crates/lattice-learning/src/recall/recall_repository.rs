@@ -32,10 +32,8 @@ const SCHEDULER_DISCLOSURE: &str = "Cards are scheduled with FSRS 6 and its defa
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::InvalidInput(message.into())
 }
-pub(crate) fn validate_uuid(value: &str, label: &str) -> Result<()> {
-    uuid::Uuid::parse_str(value)
-        .map(|_| ())
-        .map_err(|_| invalid(format!("Invalid {label} ID.")))
+fn validate_uuid(value: &str, label: &str) -> Result<()> {
+    crate::field_checks::require_uuid_sentence(value, label)
 }
 fn validate_owned_id(value: &str, label: &str) -> Result<()> {
     if value.trim().is_empty() || value.chars().count() > 512 {

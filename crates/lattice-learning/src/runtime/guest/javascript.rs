@@ -21,10 +21,7 @@ struct CapturedOutput {
 impl CapturedOutput {
     fn append(&mut self, value: &str, stderr: bool, maximum: usize) {
         let remaining = maximum.saturating_sub(self.bytes);
-        let mut keep = value.len().min(remaining);
-        while !value.is_char_boundary(keep) {
-            keep = keep.saturating_sub(1);
-        }
+        let keep = lattice_core::shared::text::floor_char_boundary(value, remaining);
         if let Some(text) = value.get(..keep) {
             if stderr {
                 self.stderr.push_str(text)

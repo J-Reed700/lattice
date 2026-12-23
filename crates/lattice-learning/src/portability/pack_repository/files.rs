@@ -36,11 +36,7 @@ pub(crate) fn pack_file_name(title: &str) -> String {
     // its parent.
     let mut stem = cleaned.trim().trim_start_matches('.').trim_start();
     if stem.len() > MAX_STEM_BYTES {
-        let mut end = MAX_STEM_BYTES;
-        while !stem.is_char_boundary(end) {
-            end -= 1;
-        }
-        stem = stem.get(..end).unwrap_or_default().trim_end();
+        stem = lattice_core::shared::text::byte_prefix(stem, MAX_STEM_BYTES).trim_end();
     }
     let stem = if stem.is_empty() || is_windows_device_name(stem) {
         "course"

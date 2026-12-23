@@ -26,10 +26,10 @@ mod validation;
 
 use crate::{
     dto::LearningProgramDto,
+    field_checks::require_uuid_sentence as validate_uuid,
     pack::{decode_learning_pack, encode_learning_pack_with_manifest, DecodedLearningPack},
     persistence::{encode as json_string, hash, now},
     portability_dto::*,
-    recall_repository::validate_uuid,
 };
 use entries::ImportScope;
 pub(crate) use files::pack_file_name;

@@ -416,48 +416,48 @@ fn doi_from(need: &SourceNeed) -> Option<String> {
     re.find(&need.query).map(|m| clean_doi(m.as_str()))
 }
 
-/// The origin a package's repository or project page stands for:
-/// `owner/repo` on GitHub and GitLab, else the host alone.
-fn repository_origin(url: &Url) -> Option<Origin> {
+/// The origin of a GitHub/GitLab URL or any other host. When `keep_owner_only`
+/// is true, a GitHub/GitLab link naming only an owner keeps `Some(owner)`;
+/// otherwise only full `owner/repo` paths produce a path segment.
+fn git_host_origin(url: &Url, keep_owner_only: bool) -> Option<Origin> {
     let host = url.host_str()?;
     let host_lower = host.to_ascii_lowercase();
     if host_lower == "github.com" || host_lower == "gitlab.com" {
-        if let Some(segments) = url.path_segments() {
-            let segs: Vec<&str> = segments.filter(|s| !s.is_empty()).collect();
-            if let [owner, repo_raw, ..] = segs.as_slice() {
+        let segments: Vec<&str> = match url.path_segments() {
+            Some(segments) => segments.filter(|s| !s.is_empty()).collect(),
+            None if keep_owner_only => return None,
+            None => Vec::new(),
+        };
+        match segments.as_slice() {
+            [owner, repo_raw, ..] => {
                 let repo = repo_raw.trim_end_matches(".git");
-                if !owner.is_empty() && !repo.is_empty() {
+                if !repo.is_empty() {
                     return Some(Origin::new(&host_lower, Some(&format!("{owner}/{repo}"))));
                 }
+                if keep_owner_only {
+                    return Some(Origin::new(&host_lower, Some(owner)));
+                }
             }
+            [owner] if keep_owner_only => {
+                return Some(Origin::new(&host_lower, Some(owner)));
+            }
+            _ => {}
         }
     }
     Some(Origin::new(&host_lower, None))
+}
+
+/// The origin a package's repository or project page stands for:
+/// `owner/repo` on GitHub and GitLab, else the host alone.
+fn repository_origin(url: &Url) -> Option<Origin> {
+    git_host_origin(url, false)
 }
 
 /// The origin a link to a subject's own site stands for. Unlike
 /// [`repository_origin`], a GitHub or GitLab link naming only an owner keeps
 /// the owner.
 pub(crate) fn owner_origin(url: &Url) -> Option<Origin> {
-    let host = url.host_str()?;
-    let host_lower = host.to_ascii_lowercase();
-    if host_lower == "github.com" || host_lower == "gitlab.com" {
-        let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
-        match segments.as_slice() {
-            [owner, repo_raw, ..] => {
-                let repo = repo_raw.trim_end_matches(".git");
-                if repo.is_empty() {
-                    Some(Origin::new(host, Some(owner)))
-                } else {
-                    Some(Origin::new(host, Some(&format!("{owner}/{repo}"))))
-                }
-            }
-            [owner] => Some(Origin::new(host, Some(owner))),
-            [] => Some(Origin::new(host, None)),
-        }
-    } else {
-        Some(Origin::new(host, None))
-    }
+    git_host_origin(url, true)
 }
 
 /// The query an engine with a native `site:` filter is sent: the need's
