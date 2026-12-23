@@ -16,7 +16,7 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::{
     self, CallOptions, EvidencePassage, EvidenceSelection, GroundedRequest,
 };
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::ask::Says;
 use lattice_core::domain::conversation::memory::{SuppressedSpan, SuppressionsByMessage};
 use lattice_core::domain::conversation::{
     ConversationMessage, ConversationMessageStatus, MessageRole,
@@ -265,16 +265,17 @@ fn summary_request(
     evidence: Vec<EvidencePassage>,
     conversation_id: &str,
 ) -> GroundedRequest {
-    let mut request = legacy::grounded(SYSTEM, prompt.task);
-    let says = legacy::grounded_says(&mut request);
-    *says.closing = match forgotten.rule() {
-        Some(rule) => format!("{}\n\n{rule}", prompt.closing),
-        None => prompt.closing,
+    let says = Says {
+        closing: match forgotten.rule() {
+            Some(rule) => format!("{}\n\n{rule}", prompt.closing),
+            None => prompt.closing,
+        },
+        evidence,
+        selection: EvidenceSelection::All,
+        output_tokens: CALL_MAX_OUTPUT_TOKENS,
+        ..Says::new(SYSTEM, prompt.task)
     };
-    *says.evidence = evidence;
-    *says.selection = EvidenceSelection::All;
-    *says.output_tokens = CALL_MAX_OUTPUT_TOKENS;
-    request.call = CallOptions {
+    says.in_prose(CallOptions {
         // Namespace the slot key so handoff summarization never evicts the
         // live conversation's `id_slot` KV cache on llama-server while still
         // sharing a dedicated slot across multi-part handoff chunks.
@@ -288,8 +289,7 @@ fn summary_request(
         reasoning_effort: Some("none".into()),
         time_budget: Some(CALL_TIME_BUDGET),
         ..Default::default()
-    };
-    request
+    })
 }
 
 async fn ask_model(llm: &dyn LLMPort, request: GroundedRequest) -> Result<String, ApiError> {

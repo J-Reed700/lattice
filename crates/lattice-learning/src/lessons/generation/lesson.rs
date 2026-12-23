@@ -20,7 +20,8 @@ use crate::model_call;
 use crate::reference_collection::ReferenceCollection;
 use crate::review_findings::ReviewFinding;
 use lattice_core::application::ports::LLMPort;
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::grounded_generation::CallOptions;
+use lattice_core::application::services::model_contract::ask::Says;
 use lattice_core::protocol;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
@@ -326,8 +327,9 @@ fn evidence_room(
 ) -> Result<(usize, usize)> {
     let says = answer::request(skeleton)?;
     let room = |reserve: usize| {
-        let mut request = legacy::grounded(says.instructions.as_str(), says.task.as_str());
-        *legacy::grounded_says(&mut request).output_tokens = reserve;
+        let request = Says::new(says.instructions.as_str(), says.task.as_str())
+            .with_output_tokens(reserve)
+            .in_prose(CallOptions::default());
         (model_call::source_room(llm, &request, ceiling), reserve)
     };
     let brief = answer::brief_tokens(llm);

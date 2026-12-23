@@ -45,7 +45,7 @@ pub use fitting::{leaves_least_room, room};
 pub use transport::{Metered, Plain};
 
 use diagnostics::{alone, reason, told, trace, AloneSettle, Correction};
-use fitting::{fitted, render_validated, Fit};
+use fitting::{fitted, render_validated, request_of, Fit};
 use round::{run_round, RoundRequest, Settle};
 
 mod diagnostics;
@@ -166,6 +166,20 @@ impl Says {
             output_tokens: 0,
             output_fills_window: false,
         }
+    }
+
+    /// The output room the answer is promised.
+    pub fn with_output_tokens(self, output_tokens: usize) -> Self {
+        Self {
+            output_tokens,
+            ..self
+        }
+    }
+
+    /// The request for an answer in prose, or one built only to measure the
+    /// room it leaves. An answer with a shape is asked for with [`ask`].
+    pub fn in_prose(self, call: CallOptions) -> GroundedRequest {
+        request_of(self, None, call)
     }
 }
 
