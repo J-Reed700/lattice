@@ -51,7 +51,7 @@ describe('useAdoptChatModel', () => {
 
   it('offers nothing when the backend runs a default chat on nothing', async () => {
     api.getActiveModels.mockResolvedValue({
-      ok: true, data: answer({ chat_unset: 'No llama.cpp model is set in Settings → Chat' }),
+      ok: true, data: answer({ chat_unset: 'No llama.cpp model is set in Settings → Models & AI → Connections' }),
     });
     const { result } = renderHook(() => useAdoptChatModel(settings.llm, []), { wrapper });
     await waitFor(() => expect(api.getActiveModels).toHaveBeenCalled());

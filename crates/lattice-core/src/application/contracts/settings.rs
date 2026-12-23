@@ -110,7 +110,7 @@ pub enum SettingsCategory {
     Vault,
     /// Onboarding state (first-run gate)
     Onboarding,
-    /// Source finding (Settings → Sources)
+    /// Source finding (Settings → Search & Indexing → Web Sources)
     Sourcing,
 }
 

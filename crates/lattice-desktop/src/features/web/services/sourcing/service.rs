@@ -41,7 +41,7 @@ pub(crate) struct Search {
 /// One per process (held by the web service), so every caller shares the
 /// finders' health and the provider-page cache.
 pub(crate) struct SourcingService {
-    /// The finders in force. Settings → Sources swaps it whole (`replace`);
+    /// The finders in force. Settings → Search & Indexing → Web Sources swaps it whole (`replace`);
     /// a search holds the lineup it started with to the end.
     lineup: parking_lot::RwLock<Arc<Lineup>>,
     health: HealthBook,

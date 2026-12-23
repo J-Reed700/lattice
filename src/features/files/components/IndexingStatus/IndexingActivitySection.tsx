@@ -27,7 +27,7 @@ function fileName(path: string): string {
 }
 
 /**
- * Settings → Indexing → Activity. The same state the rail popover shows, with
+ * Settings → Search & Indexing → Indexing → Activity. The same state the rail popover shows, with
  * room for the full log instead of five rows.
  */
 export function IndexingActivitySection() {

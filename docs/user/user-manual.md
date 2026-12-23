@@ -141,9 +141,11 @@ role in its **Configure model** menu under **Settings → Models & AI → Models
   on your computer, then indexes the transcript. Install a transcription model
   from **Settings → Models & AI → Catalog** first.
 
-Images, video, archives, executables and WMA audio can't be imported. Lattice
-doesn't run OCR, so a scanned PDF needs a text layer before its text can be
-searched.
+Images, video, archives, executables and WMA audio can't be imported.
+
+On macOS, Lattice can read scanned PDF pages. Install the OCR model
+(PaddleOCR-VL) from **Settings → Models & AI → Catalog** first. On Windows and
+Linux, a scanned PDF needs a text layer before its text can be searched.
 
 ---
 

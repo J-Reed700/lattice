@@ -518,7 +518,10 @@ async fn a_scan_without_an_ocr_model_points_at_the_download() {
         .unwrap_err()
         .to_string();
 
-    assert!(error.contains("Settings → AI → Models"), "{error}");
+    assert!(
+        error.contains("Settings → Models & AI → Catalog"),
+        "{error}"
+    );
     assert!(error.contains("OCR"), "{error}");
 }
 

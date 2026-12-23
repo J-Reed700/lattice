@@ -814,7 +814,7 @@ async fn research_whose_planner_gives_no_usable_plan_records_nothing_and_stops_n
     assert_eq!(reason.code, StopCode::NoProgress);
     assert_eq!(
         reason.fix,
-        "Resume this lesson to try again. If it stops here again, choose another Learning model in Settings → AI."
+        "Resume this lesson to try again. If it stops here again, choose another Learning model in Settings → Models & AI → Models & Roles."
     );
     let [claim] = ledger.claims.as_slice() else {
         panic!("one claim: {:?}", ledger.claims);

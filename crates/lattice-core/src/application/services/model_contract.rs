@@ -43,7 +43,7 @@ const CUT_OFF: &str = "The model response was cut off before the learning materi
 pub const CUT_OFF_REFUSAL: &str =
     "The reply was cut off before it ended. Give the whole answer again, more briefly.";
 
-const DECLINED: &str = "The model declined to write this learning material. Try again, or choose another model in Settings → AI.";
+const DECLINED: &str = "The model declined to write this learning material. Try again, or choose another model in Settings → Models & AI → Models & Roles.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]

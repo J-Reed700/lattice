@@ -132,7 +132,7 @@ fn local_without_an_active_row_has_no_default() {
     assert!(matches!(
         error,
         AppError::AiModelsNotInstalled(message)
-            if message == "No chat model is selected in Settings → Downloaded"
+            if message == "No chat model is selected in Settings → Models & AI → Models & Roles"
     ));
 }
 
@@ -146,7 +146,7 @@ fn auto_without_any_model_names_where_to_choose_one_and_where_to_add_a_server() 
     assert!(matches!(
         error,
         AppError::AiModelsNotInstalled(message)
-            if message == "No chat model is selected in Settings → Downloaded, and no llama.cpp or Ollama server is configured in Settings → Chat"
+            if message == "No chat model is selected in Settings → Models & AI → Models & Roles, and no llama.cpp or Ollama server is configured in Settings → Models & AI → Connections"
     ));
 }
 
@@ -281,10 +281,16 @@ fn explicit_providers_refuse_an_empty_model_name() {
     for (settings, message) in [
         (
             ollama_settings,
-            "No Ollama chat model is set in Settings → Chat",
+            "No Ollama chat model is set in Settings → Models & AI → Connections",
         ),
-        (llama, "No llama.cpp model is set in Settings → Chat"),
-        (anthropic, "No Anthropic model is set in Settings → Chat"),
+        (
+            llama,
+            "No llama.cpp model is set in Settings → Models & AI → Connections",
+        ),
+        (
+            anthropic,
+            "No Anthropic model is set in Settings → Models & AI → Connections",
+        ),
     ] {
         let error = default_chat_model(&settings, None).0.unwrap_err();
         assert!(
@@ -489,7 +495,7 @@ fn an_unset_learning_model_refuses_instead_of_borrowing_the_chat_default() {
     assert!(matches!(
         error,
         AppError::LearningModelNotSet(message)
-            if message == "No Learning model is set. Choose one in Settings → Downloaded."
+            if message == "No Learning model is set. Choose one in Settings → Models & AI → Models & Roles."
     ));
 }
 
@@ -521,7 +527,7 @@ fn an_unset_verifier_model_refuses_instead_of_borrowing_another_role() {
     assert!(matches!(
         error,
         AppError::InvalidConfig(message)
-            if message == "No Verifier model is set. Choose one in Settings → Downloaded."
+            if message == "No Verifier model is set. Choose one in Settings → Models & AI → Models & Roles."
     ));
 }
 

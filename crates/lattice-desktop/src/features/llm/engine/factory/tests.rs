@@ -163,6 +163,6 @@ fn a_model_with_no_trained_length_names_the_tab_that_sets_its_context_length() {
     };
     assert_eq!(
         message,
-        "models/x.gguf does not say in its header how long a context it was trained for. Set its context length in Settings → Downloaded."
+        "models/x.gguf does not say in its header how long a context it was trained for. Set its context length in Settings → Models & AI → Models & Roles."
     );
 }

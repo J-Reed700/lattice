@@ -135,7 +135,7 @@ pub struct LoadedModelDto {
 
 /// The last learning work refused because the Learning model's window was
 /// too small, while that model has not covered the window since. Settings →
-/// Models shows it beside the model that holds the Learning role.
+/// Models & AI → Models & Roles shows it beside the model that holds the Learning role.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct LearningWindowShortfallDto {
     pub model: ModelRef,
@@ -144,7 +144,7 @@ pub struct LearningWindowShortfallDto {
     /// The window the model had, in tokens.
     pub window_tokens: u32,
     /// Whether that window was the one saved for the model in Settings →
-    /// Models, rather than the one it was trained for or its server reports.
+    /// Models & AI → Models & Roles, rather than the one it was trained for or its server reports.
     pub window_is_saved: bool,
 }
 

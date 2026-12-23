@@ -110,7 +110,7 @@ describe('LocalModelRow load status', () => {
 
   it('shows a start the server refused, worded as the backend wrote it', () => {
     const refusal = 'This llama-server cannot draft and see at once. Turn off either Vision '
-      + 'or Speculative decoding for this model in Settings → Downloaded.';
+      + 'or Speculative decoding for this model in Settings → Models & AI → Models & Roles.';
     useModelWarmupStore.getState().applyStatus({ role: 'utility', phase: 'failed', error: refusal, revision: 1 });
 
     renderRow();

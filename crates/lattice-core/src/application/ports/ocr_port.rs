@@ -40,7 +40,7 @@ impl fmt::Display for OcrError {
         match self {
             Self::NotConfigured => write!(
                 f,
-                "No OCR model is downloaded. Download PaddleOCR-VL in Settings → AI → Models to index scanned pages."
+                "No OCR model is downloaded. Download PaddleOCR-VL in Settings → Models & AI → Catalog to index scanned pages."
             ),
             Self::PageRender { page, reason } => {
                 write!(f, "Could not render page {page} for OCR: {reason}")

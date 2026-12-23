@@ -186,7 +186,7 @@ impl ModelLoader {
             .await?
             .ok_or_else(|| {
                 AppError::InvalidConfig(format!(
-                    "No {label} API key is saved. Add it in Settings → Chat."
+                    "No {label} API key is saved. Add it in Settings → Models & AI → Connections."
                 ))
             })
     }
@@ -246,7 +246,7 @@ impl ModelLoader {
             ModelRef::Local { model_id } => {
                 let local = self.local_model(model_id).await?.ok_or_else(|| {
                     AppError::AiModelsNotInstalled(format!(
-                        "{model_id} is not downloaded any more. Download it in Settings → Models \
+                        "{model_id} is not downloaded any more. Download it in Settings → Models & AI → Catalog \
                          or pick another model."
                     ))
                 })?;
@@ -378,12 +378,12 @@ impl ModelLoader {
         let endpoint = settings.ollama_url.trim();
         if endpoint.is_empty() {
             return Err(AppError::InvalidConfig(
-                "Ollama is not configured. Add its connection in Settings → Chat.".into(),
+                "Ollama is not configured. Add its connection in Settings → Models & AI → Connections.".into(),
             ));
         }
         if model.trim().is_empty() {
             return Err(AppError::InvalidConfig(
-                "The Ollama model is not configured. Choose one in Settings → Chat.".into(),
+                "The Ollama model is not configured. Choose one in Settings → Models & AI → Connections.".into(),
             ));
         }
         let auth_header = remote_auth::header(

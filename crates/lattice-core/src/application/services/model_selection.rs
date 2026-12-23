@@ -55,8 +55,8 @@ impl AutoFailures {
         self.local.or(self.invalid_config).unwrap_or_else(|| {
             AppError::AiModelsNotInstalled(
                 "No LLM available. Please either:\n\
-                 1. Download and activate a model in Settings → Model Catalog, OR\n\
-                 2. Configure a llama.cpp or Ollama server in Settings → Chat"
+                 1. Download and activate a model in Settings → Models & AI → Catalog, OR\n\
+                 2. Configure a llama.cpp or Ollama server in Settings → Models & AI → Connections"
                     .to_string(),
             )
         })

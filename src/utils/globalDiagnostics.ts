@@ -41,7 +41,7 @@ export function installGlobalDiagnostics(): () => void {
     lastNotice = Date.now();
     const latest = diagnostics.getSnapshot()[0];
     toast.error('An unexpected error occurred', {
-      message: sanitizeErrorMessage(latest?.message).trim() || 'Open Settings → Logs for details.',
+      message: sanitizeErrorMessage(latest?.message).trim() || 'Open Settings → System → Logs for details.',
       duration: 8000,
     });
   };

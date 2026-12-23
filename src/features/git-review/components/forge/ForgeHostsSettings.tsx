@@ -169,7 +169,7 @@ function HostRow({ entry }: { entry: Entry }) {
 }
 
 /**
- * Settings → Review → Code hosts (design §11.8): the hosts Lattice has been
+ * Settings → Studio & Review → Code hosts (design §11.8): the hosts Lattice has been
  * given, each with who its token is for, and the two most common ready to
  * connect. A token is pasted once, tested at once and kept in the keychain.
  */

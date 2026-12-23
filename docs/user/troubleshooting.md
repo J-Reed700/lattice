@@ -129,7 +129,7 @@ Start with the notice Lattice shows in the chat:
 - **The file type isn't supported.** See [What file types can I import?](faq.md#what-file-types-can-i-import). Images aren't supported.
 - **The file is too large.** Documents are limited to 50 MB. Audio recordings
   are limited to 200 MB and two hours. Split the file or save a smaller copy.
-- **A scanned PDF has no searchable text.** Lattice has no OCR. Pages that are only images are skipped and the rest of the PDF is imported. Run the PDF through an OCR tool first.
+- **A scanned PDF has no searchable text.** On macOS, download the OCR model (PaddleOCR-VL) from **Settings → Models & AI → Catalog**, then import the PDF again. Without it, and on Windows and Linux, pages that are only images are skipped and the rest of the PDF is imported; run the PDF through an OCR tool first.
 - **A password-protected or damaged file fails.** Remove the password or re-save the file in its original app, then import again.
 - **An audio file fails with "No transcription model is downloaded."** Audio is transcribed on your computer. Download a transcription model from **Settings → Models & AI → Catalog**, then import again.
 - **A WMA recording fails.** WMA decoding is not supported yet. Convert it to

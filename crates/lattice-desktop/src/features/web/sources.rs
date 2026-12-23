@@ -1,4 +1,4 @@
-//! Settings → Sources on the keyring side (design §3.14): which
+//! Settings → Search & Indexing → Web Sources on the keyring side (design §3.14): which
 //! source-finding keys are stored, saving and removing one, and
 //! re-registering the finders whenever the sourcing settings or the keys
 //! change, and once at startup.

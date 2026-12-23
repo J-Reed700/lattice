@@ -131,7 +131,7 @@ pub(crate) async fn send_tagged<'a>(
 /// something the learner typed and not a missing model.
 pub(crate) fn window_too_small(llm: &dyn LLMPort, what: &str) -> AppError {
     AppError::WindowTooSmall(format!(
-        "{what} in {}'s {}-token context window. Raise your Learning model's context length in Settings → Downloaded, or choose a Learning model with a larger window",
+        "{what} in {}'s {}-token context window. Raise your Learning model's context length in Settings → Models & AI → Models & Roles, or choose a Learning model with a larger window",
         llm.model_name(),
         llm.max_context_tokens()
     ))

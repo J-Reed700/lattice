@@ -16,7 +16,7 @@ vi.mock('@/shared/settings/useSettingsQuery', () => ({ useSettingsQuery: () => (
 vi.mock('@/features/model/hooks/useActiveModels', () => ({
   useActiveModels: () => ({
     activeModels: {
-      chat: [], chat_unset: 'No chat model is selected in Settings → Downloaded', utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null,
+      chat: [], chat_unset: 'No chat model is selected in Settings → Models & AI → Models & Roles', utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null,
     },
   }),
 }));
@@ -64,7 +64,7 @@ describe('useChatSwitchActions spaces and defaults', () => {
     const { actions } = render();
     await act(() => actions.handleUseDefault());
     expect(h.state.setConversationModelChoice).toHaveBeenCalledWith('c1', { kind: 'default' });
-    expect(h.toast.success).toHaveBeenCalledWith('This chat now uses the app default', { message: 'No chat model is selected in Settings → Downloaded' });
+    expect(h.toast.success).toHaveBeenCalledWith('This chat now uses the app default', { message: 'No chat model is selected in Settings → Models & AI → Models & Roles' });
   });
 
   it('says why the default could not be restored', async () => {

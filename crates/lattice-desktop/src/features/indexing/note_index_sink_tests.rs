@@ -287,7 +287,7 @@ async fn index_defers_when_the_embedding_model_is_not_ready() {
 
     assert_eq!(
         error,
-        "Service not available: AI embedding model is not ready yet. Activate an embedding model in Settings → Downloaded and try again."
+        "Service not available: AI embedding model is not ready yet. Activate an embedding model in Settings → Models & AI → Models & Roles and try again."
     );
     assert_eq!(f.index.last_path(), None, "use case must not run");
 }

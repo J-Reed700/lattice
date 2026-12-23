@@ -29,7 +29,7 @@ pub fn lens_not_found() -> AppError {
 /// of the build does not have yet.
 pub fn needs_code_host() -> AppError {
     AppError::InvalidInput(
-        "Linking a pull or merge request needs a code host; add one in Settings → Review."
+        "Linking a pull or merge request needs a code host; add one in Settings → Studio & Review → Code hosts."
             .to_owned(),
     )
 }

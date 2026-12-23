@@ -285,7 +285,7 @@ async fn work_that_needs_a_larger_window_than_the_model_has_is_refused() {
             window: 8_192,
             window_is_saved: false,
         }),
-        "Settings → Models can say what the refused work needed"
+        "Settings → Models & AI → Catalog can say what the refused work needed"
     );
 }
 
@@ -443,7 +443,7 @@ async fn a_floor_above_the_trained_window_is_refused_before_loading() {
         message,
         "Learning work needs a context window of at least 20,000 tokens. Your Learning model, \
          Short-8K, was trained for 8,192 tokens. Set its context window to 20,000 or more in \
-         Settings → Downloaded (a stretched window costs some quality), or choose a larger Learning \
+         Settings → Models & AI → Models & Roles (a stretched window costs some quality), or choose a larger Learning \
          model."
     );
     assert!(models.instances.snapshot().is_empty(), "nothing was loaded");
@@ -474,7 +474,7 @@ async fn the_verifier_runs_on_its_own_model_and_refuses_unset_without_loading() 
     let refused = unset.llm_for(&verifier()).await;
     assert!(
         matches!(&refused, Err(AppError::InvalidConfig(message))
-            if message == "No Verifier model is set. Choose one in Settings → Downloaded."),
+            if message == "No Verifier model is set. Choose one in Settings → Models & AI → Models & Roles."),
         "never the chat default or the Learning model: {:?}",
         refused.err()
     );

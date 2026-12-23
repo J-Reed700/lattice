@@ -61,7 +61,7 @@ describe('Verifier audit switch', () => {
 
   it('tells an unset Verifier to choose one on the Downloaded tab', async () => {
     show({ ...off, destination: null, consentRequiredFor: null });
-    expect(await screen.findByText('No Verifier model is set. Choose one in Settings → Models & Roles.')).toBeInTheDocument();
+    expect(await screen.findByText('No Verifier model is set. Choose one in Settings → Models & AI → Models & Roles.')).toBeInTheDocument();
   });
 
   it('describes audit progress in batches and tokens', () => {

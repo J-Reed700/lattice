@@ -35,7 +35,7 @@ const WAITING_TURN: &str = "Waiting for its turn";
 pub const REPEATED_FAILURE: &str = "repeated_failure";
 /// The error code of a job whose handler panicked.
 pub const INTERNAL_ERROR: &str = "internal_error";
-const INTERNAL_ERROR_MESSAGE: &str = "Lattice hit an internal error while working on this. Retry it; if it happens again, Settings → Logs has the details.";
+const INTERNAL_ERROR_MESSAGE: &str = "Lattice hit an internal error while working on this. Retry it; if it happens again, Settings → System → Logs has the details.";
 
 type Observer = Arc<dyn Fn(&JobDto) + Send + Sync>;
 type Subjects = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;

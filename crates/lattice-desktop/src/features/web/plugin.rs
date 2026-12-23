@@ -98,7 +98,7 @@ pub async fn list_web_page_snapshots(
         .map_err(ApiError::from)
 }
 
-/// Settings → Sources: every finder with its need, disclosure, switch, gate
+/// Settings → Search & Indexing → Web Sources: every finder with its need, disclosure, switch, gate
 /// and health, and which key services have a key stored (never the key).
 #[tauri::command]
 #[specta::specta]
@@ -162,7 +162,7 @@ pub async fn saved_web_article(
         .map(SavedWebArticleDto::from))
 }
 
-/// Settings → Sources: whether `value` is an address the setting `field`
+/// Settings → Search & Indexing → Web Sources: whether `value` is an address the setting `field`
 /// accepts, by the rule the settings check applies on save.
 #[tauri::command]
 #[specta::specta]
