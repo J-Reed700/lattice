@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Performance & hot-path hardening**: NEON/AVX SIMD cosine similarity on unaligned slices, O(N) SSE stream buffering, compiled static regexes, split-GGUF memory estimation, persistent Whisper thread pool, and removal of arbitrary internal truncation caps in favor of pagination/streaming
 - **Rust safety & lifecycle hardening**: workspace-wide `#![deny(unsafe_code)]` and clippy panic/indexing denials, safe UTF-8 char-boundary chunking, durable shutdown flushing, and cleaner process/Wasmtime lifecycle boundaries
+- **Opening Lattice no longer loads the chat and utility models**: each loads when something first needs it, so a large local model takes no memory until then. The first answer after opening waits for the load, and suggested questions in an empty chat wait for a model that is already loaded
 - The navigation rail can be collapsed to icons on a wide window (**Collapse** at its bottom); the choice is remembered
 - **Study left the rail**: flashcard decks moved into Learning Studio; the `study` backend stays and powers Recall
   - Explorer took Study's ⌘6 slot

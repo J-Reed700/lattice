@@ -560,6 +560,13 @@ impl LlmInstances {
         }
     }
 
+    /// Whether `model` is loaded and would be handed out again.
+    pub(crate) fn is_loaded(&self, model: &ModelRef) -> bool {
+        self.pool.snapshot().iter().any(|entry| {
+            entry.key.model == *model && !entry.stats.retired && entry.value.is_alive()
+        })
+    }
+
     /// Every model loaded now, with who holds it.
     pub(crate) fn snapshot(&self) -> Vec<LoadedInstance> {
         self.pool

@@ -41,9 +41,9 @@ struct Slot<V> {
     live: Weak<V>,
 
     /// Held across the start for this key so concurrent misses start one
-    /// value rather than one each. Boot is exactly this case: the roles
-    /// prewarm in parallel, so without the gate the first request from each
-    /// role misses simultaneously and every one of them spawns.
+    /// value rather than one each. A model loads on first use, and one turn
+    /// can ask for it from several roles at once: without the gate each of
+    /// them misses and spawns its own.
     gate: Arc<AsyncMutex<()>>,
 }
 
@@ -254,7 +254,7 @@ mod tests {
         let pool: SharedProcesses<&str, Proc> = SharedProcesses::new();
         let spawner = Spawner::new();
 
-        // What boot does: every role misses at the same moment.
+        // What one turn can do: several roles miss at the same moment.
         let (first, second, third) = tokio::join!(
             pool.get_or_start("a", || spawner.start()),
             pool.get_or_start("a", || spawner.start()),

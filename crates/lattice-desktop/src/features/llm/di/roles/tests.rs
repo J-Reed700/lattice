@@ -603,3 +603,54 @@ async fn active_models_name_a_remote_utility_row_under_auto_with_llama_cpp() {
     assert_eq!(active.ollama, Some(ollama_model("chat-model")));
     assert_eq!(active.ollama_utility_tag.as_deref(), Some("utility-model"));
 }
+
+#[tokio::test]
+async fn unprompted_work_never_loads_a_local_model() {
+    let server = ollama().await;
+    let settings = LLMSettingsDto {
+        utility_model: Some(ModelRef::Local {
+            model_id: "gemma-4-12b".into(),
+        }),
+        ..on_ollama(&server, "default-model")
+    };
+    let models = role_models(settings, None).await;
+
+    let llm = models.unprompted_llm().await.unwrap();
+
+    assert!(
+        llm.is_none(),
+        "the utility model is not loaded, and the chat model was not picked for this work"
+    );
+    assert!(models.instances.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn unprompted_work_runs_on_a_default_that_loads_nothing_here() {
+    let server = ollama().await;
+    let models = role_models(on_ollama(&server, "default-model"), None).await;
+
+    let llm = models
+        .unprompted_llm()
+        .await
+        .unwrap()
+        .expect("the default chat model");
+
+    assert_eq!(llm.model_name(), "default-model");
+}
+
+/// Under Auto a local model comes first, so a server behind it does not make
+/// the list safe to try.
+#[tokio::test]
+async fn one_unloaded_local_candidate_is_enough_to_load_a_model() {
+    let models = role_models(LLMSettingsDto::default(), None).await;
+    let candidates = |models: Vec<ModelRef>| Candidates { models, auto: true };
+    let local = ModelRef::Local {
+        model_id: "gemma-4-12b".into(),
+    };
+
+    assert!(models.would_load(&candidates(vec![local, llama_cpp_model("qwen")])));
+    assert!(!models.would_load(&candidates(vec![
+        llama_cpp_model("qwen"),
+        ollama_model("qwen")
+    ])));
+}

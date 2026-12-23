@@ -52,8 +52,8 @@ impl PreflightOutcome {
 /// Preflight verdicts, per build, with a TTL and explicit invalidation.
 pub(super) struct PreflightCache {
     pub(super) entries: SyncMutex<Vec<(SidecarBinary, Instant, PreflightOutcome)>>,
-    /// Serializes the `--version` runs so two concurrent model loads (chat and
-    /// utility prewarm start together) share one.
+    /// Serializes the `--version` runs so two concurrent model loads (a chat
+    /// and its utility work) share one.
     pub(super) running: tokio::sync::Mutex<()>,
 }
 

@@ -1353,3 +1353,40 @@ async fn unload_local_model_drops_idle_instance_and_refuses_busy_instance() {
     // Unloading again is a no-op returning false.
     assert!(!instances.unload_local_model(&local.name).unwrap());
 }
+
+#[tokio::test]
+async fn a_model_counts_as_loaded_until_it_is_unloaded_or_retired() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = local_model(&dir, "ornith", 1_000);
+    let model = local_key("ornith").model;
+    let instances = LlmInstances::new();
+    let budget = FakeBudget::always(fits());
+    let unloaded = Arc::new(AtomicBool::new(false));
+    assert!(!instances.is_loaded(&model));
+
+    let idle = acquire_local(&instances, &budget, &local, None, &unloaded)
+        .await
+        .unwrap();
+    assert!(instances.is_loaded(&model));
+    assert!(!instances.is_loaded(&local_key("another").model));
+    drop(idle);
+    assert!(instances.unload_local_model("ornith").unwrap());
+    assert!(!instances.is_loaded(&model));
+
+    let pinned = acquire_local(
+        &instances,
+        &budget,
+        &local,
+        Some(chat_holder("Notes")),
+        &unloaded,
+    )
+    .await
+    .unwrap();
+    instances.pool.invalidate(|_| true);
+    assert_eq!(instances.snapshot().len(), 1, "still pinned by its chat");
+    assert!(
+        !instances.is_loaded(&model),
+        "asking for it again would start another server"
+    );
+    drop(pinned);
+}

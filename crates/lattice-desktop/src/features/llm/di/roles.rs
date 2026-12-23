@@ -344,14 +344,7 @@ impl RoleModels {
             tuning: Tuning::Standard,
             must_list_model,
         };
-        let row = self.utility_row(&settings).await;
-        let candidates = utility_candidates(
-            &settings,
-            row.as_ref().map(|row| UtilityRow {
-                model_id: row.model_id(),
-                local: row.location().is_local(),
-            }),
-        );
+        let candidates = self.utility_models(&settings).await;
         for model in &candidates.models {
             match self
                 .pin(model, &settings, epoch, &want(candidates.must_list(model)))
@@ -367,6 +360,45 @@ impl RoleModels {
             }
         }
         Ok(None)
+    }
+
+    /// The utility model, else the default chat model, for work the user did
+    /// not ask for. `None` when the one Settings names is a local model that
+    /// is not loaded: such work never takes this machine's memory, and never
+    /// moves to a model the user did not pick for it.
+    pub(crate) async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        let settings = self.llm_settings().await?;
+        if self.would_load(&self.utility_models(&settings).await) {
+            return Ok(None);
+        }
+        if let Some(utility) = self.utility_llm().await? {
+            return Ok(Some(utility));
+        }
+        let active_local = self.loader.active_local_chat_model().await?;
+        if self.would_load(&default_chat_model(&settings, active_local.as_deref()).0?) {
+            return Ok(None);
+        }
+        let default = self.llm_for(&ModelRequest::default_chat()).await?;
+        Ok(Some(default.llm))
+    }
+
+    /// Whether trying `candidates` could start a local model.
+    fn would_load(&self, candidates: &Candidates) -> bool {
+        candidates.models.iter().any(|model| {
+            matches!(model, ModelRef::Local { .. }) && !self.instances.is_loaded(model)
+        })
+    }
+
+    /// The models utility work tries now, from Settings and the active row.
+    async fn utility_models(&self, settings: &LLMSettingsDto) -> Candidates {
+        let row = self.utility_row(settings).await;
+        utility_candidates(
+            settings,
+            row.as_ref().map(|row| UtilityRow {
+                model_id: row.model_id(),
+                local: row.location().is_local(),
+            }),
+        )
     }
 
     /// The row active for the utility role, or `None` when a utility model is
@@ -396,19 +428,12 @@ impl RoleModels {
     pub(crate) async fn active_models(&self) -> Result<ActiveModels> {
         let settings = self.llm_settings().await?;
         let active_local = self.loader.active_local_chat_model().await?;
-        let row = self.utility_row(&settings).await;
+        let utility = self.utility_models(&settings).await;
         let (chat, chat_unset) = match default_chat_model(&settings, active_local.as_deref()).0 {
             Ok(candidates) => (candidates.models, None),
             Err(AppError::AiModelsNotInstalled(message)) => (Vec::new(), Some(message)),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
-        let utility = utility_candidates(
-            &settings,
-            row.as_ref().map(|row| UtilityRow {
-                model_id: row.model_id(),
-                local: row.location().is_local(),
-            }),
-        );
         Ok(ActiveModels {
             chat,
             chat_unset,

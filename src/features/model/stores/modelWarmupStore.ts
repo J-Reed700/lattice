@@ -36,7 +36,8 @@ interface ModelWarmupStore {
    * Record that `modelId` now holds `role`. A state left by a different
    * model is dropped: without this, a failure recorded for model A stayed
    * on the role, and the row of model B — never loaded — reported A's error.
-   * Boot-time state has no model id, so the current holder adopts it.
+   * State from before anything claimed the role has no model id, so the
+   * current holder adopts it.
    */
   claimRole: (role: WarmupRole, modelId: string) => void;
   reset: () => void;
@@ -66,7 +67,7 @@ export const useModelWarmupStore = create<ModelWarmupStore>((set, get) => ({
       const prev = state[role];
       if (prev.modelId === modelId) return {};
       if (prev.modelId === null) {
-        // Boot-time state belongs to whoever holds the role now.
+        // State nothing claimed belongs to whoever holds the role now.
         return { [role]: { ...prev, modelId } } as Pick<ModelWarmupStore, WarmupRole>;
       }
       return { [role]: { ...idleState, modelId, revision: prev.revision } } as Pick<

@@ -44,6 +44,9 @@ pub trait ChatModels: Send + Sync {
     /// work that outlives the turn can load it later; this is the eager form
     /// for callers that need the model now.
     async fn get_or_load_utility_llm(&self) -> Result<Option<Arc<dyn LLMPort>>>;
+    /// The utility model, else the Settings default, for work the user did not
+    /// ask for: `None` when using it would load a model on this machine.
+    async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>>;
     /// Loads the utility model, or `None` when none is configured. Owned, so
     /// work that outlives the turn can load it later.
     fn utility_llm_loader(&self) -> OptionalLlmLoader;
