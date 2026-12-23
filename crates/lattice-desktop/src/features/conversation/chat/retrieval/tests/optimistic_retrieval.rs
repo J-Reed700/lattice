@@ -308,6 +308,8 @@ async fn run_turn_in_conversation(
     let conversations: Arc<dyn ConversationServiceTrait> = runtime.conversations.clone();
     let llm: Arc<dyn LLMPort> = Scripted::new([]);
     let recorder = TurnRecorder::silent(conversation_id, request_id);
+    let mut settings = SettingsDto::default();
+    settings.llm.router.enabled = true;
     run_retrieval_pipeline(
         runtime,
         ChatTurn {
@@ -325,7 +327,7 @@ async fn run_turn_in_conversation(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
             ),
         },
-        &SettingsDto::default(),
+        &settings,
         decision,
         flags,
         doc_context,
@@ -543,6 +545,70 @@ async fn use_last_document_skips_kb_when_reopened_and_falls_back_when_missing() 
     assert!(missing_outcome.kb_attempted);
     assert_eq!(missing_runtime.loader_counts.embedding_calls(), 1);
     assert!(!missing_outcome.sources.is_empty());
+}
+
+/// A strict turn that asked for the library and read its recent document goes
+/// on to answer from it, though the search beside it found nothing. Only when
+/// the document can't be read does it ask which one was meant.
+#[tokio::test]
+async fn a_strict_turn_asks_which_document_only_when_it_read_none() {
+    let doc_ref = lattice_core::domain::conversation::DocumentReference {
+        document_id: "doc-1".to_string(),
+        chunk_id: None,
+        relevance_score: Some(0.9),
+        added_at: chrono::Utc::now(),
+    };
+    let decision = RouterDecisionOutcome {
+        action: RouterAction::UseLastDocument,
+        recent_doc_meta: Some(RecentDocumentMetadata {
+            title: "Guide.md".to_string(),
+        }),
+        clarify_message: None,
+        router_may_search: true,
+    };
+    for readable in [true, false] {
+        let documents = readable.then(|| {
+            Arc::new(OneDocRepo(sample_document("doc-1", "Guide.md")))
+                as Arc<dyn DocumentRepository>
+        });
+        let runtime = FakeRuntime {
+            documents,
+            vault: Some(TestVault {
+                records: records_with_documents(true).await,
+                search: Arc::new(FixedSearch {
+                    passages: Vec::new(),
+                }),
+            }),
+            embedding: Some(Arc::new(FakeEmbedding)),
+            ..FakeRuntime::default()
+        };
+
+        let outcome = run_turn(
+            &runtime,
+            "req-strict-recent",
+            "Tell me more about the layers",
+            None,
+            &decision,
+            SearchFlags {
+                force_kb_search: true,
+                user_requested_kb: true,
+                strict_sources: true,
+                ..SearchFlags::default()
+            },
+            std::slice::from_ref(&doc_ref),
+            None,
+        )
+        .await;
+
+        assert!(outcome.kb_attempted, "readable: {readable}");
+        assert_eq!(outcome.followup_context.is_some(), readable);
+        assert_eq!(
+            outcome.short_circuit_response.is_none(),
+            readable,
+            "{:?}",
+            outcome.short_circuit_response
+        );
+    }
 }
 
 #[tokio::test]

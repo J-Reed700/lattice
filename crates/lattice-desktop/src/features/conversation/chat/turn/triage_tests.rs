@@ -958,3 +958,43 @@ async fn pressing_stop_during_routing_closes_route_step_as_cancelled_failure() {
     assert_eq!(steps[0].state, TurnStepState::Failed);
     assert_eq!(steps[0].result, None);
 }
+
+/// Stop also ends a turn while the model that decides is still loading, in a
+/// chat with a recent document to route to and in one without.
+#[tokio::test]
+async fn pressing_stop_while_the_deciding_model_loads_ends_the_turn() {
+    for has_recent_document in [true, false] {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let runtime = FakeRuntime {
+            utility_load_hangs: Some(Arc::clone(&started)),
+            ..FakeRuntime::default()
+        };
+        let mut turn = turn_with_recent_doc(&runtime, Scripted::new([]), "Tell me more");
+        if !has_recent_document {
+            turn.document_context.clear();
+            turn.scope.recent_document = None;
+        }
+        let mut metrics = ConversationFlowTimingMetrics::default();
+
+        let stop = async {
+            started.notified().await;
+            assert!(runtime
+                .turn_cancellation
+                .request_cancel("triage-conv", Some("triage-turn")));
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(
+                classify::triage_turn(&runtime, &turn, None, &mut metrics),
+                stop
+            )
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Stop ignored, recent document: {has_recent_document}"));
+
+        let error = result.err().expect("a stopped triage must cancel");
+        assert!(
+            matches!(error, lattice_core::shared::error::AppError::Cancelled(_)),
+            "{error}"
+        );
+    }
+}

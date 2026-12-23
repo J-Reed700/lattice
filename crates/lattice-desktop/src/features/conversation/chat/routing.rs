@@ -118,58 +118,6 @@ impl InferredIntent {
     }
 }
 
-/// Ask the utility model what an unflagged turn needs, and fold the answer
-/// into the search flags. Triage asks only for a turn the user left on its
-/// defaults (`should_infer_turn_intent`) that is more than a greeting:
-/// inference fills in defaults, it does not second-guess a decision.
-async fn infer_turn_intent(
-    container: &dyn ChatRuntime,
-    chat_llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
-    search_flags: SearchFlags,
-    validated_message: &str,
-    context: &[String],
-    tangent_focus: Option<&ports::TangentFocus>,
-    cancel: tokio_util::sync::CancellationToken,
-) -> InferredIntent {
-    // Resolved the way the grounding judge below resolves its model: the
-    // utility LLM when one is configured, the chat LLM otherwise, and no
-    // classification at all when loading one fails.
-    let classifier_llm = match (container.utility_llm_loader())().await {
-        Ok(Some(utility)) => utility,
-        Ok(None) => Arc::clone(chat_llm),
-        Err(e) => {
-            warn!(
-                error = %e,
-                "Utility LLM load failed — skipping turn-intent classification"
-            );
-            return InferredIntent::as_requested(search_flags);
-        }
-    };
-
-    // As much recent history as the classifier's window gives it, newest
-    // first, rather than a fixed number of turns.
-    let classifier = IntentClassifier::new(classifier_llm).with_cancellation(cancel);
-    let input = classifier.input_for_with_tangent(validated_message, context, tangent_focus);
-    let intent = classifier.classify(&input).await;
-
-    let merged = apply_turn_intent(search_flags, &intent);
-    // `web_fallback` is what the turn does with `needs_web`: the web is asked
-    // only if the vault falls short, and the turn record says when it was.
-    info!(
-        needs_knowledge_base = intent.needs_knowledge_base,
-        needs_web = intent.needs_web,
-        is_followup = intent.is_followup,
-        confidence = intent.confidence,
-        skip_auto_kb = merged.skip_auto_kb,
-        web_fallback = merged.web_fallback,
-        "chat_with_conversation: inferred turn intent"
-    );
-    InferredIntent {
-        flags: merged,
-        standalone_question: intent.standalone_question,
-    }
-}
-
 /// Inference runs only when every routing control is on its default. Any
 /// forced flag — including the ones `from_preferences` derives from an
 /// explicit turn mode — means the user already decided this turn.

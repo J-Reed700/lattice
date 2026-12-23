@@ -102,6 +102,8 @@ impl TurnRetrieval<'_> {
             && !plan.should_search_web
             && !plan.should_search_wiki
             && outcome.short_circuit_response.is_none()
+            // With the recent document read, there is nothing to ask about it.
+            && outcome.followup_context.is_none()
             && self.router_decision.recent_doc_meta.is_some()
         {
             outcome.short_circuit_response = Some(build_router_clarify_response(

@@ -3,6 +3,8 @@
 //! separately.
 
 use super::*;
+use crate::features::conversation::chat::cancellation::cancelled_error;
+use lattice_core::application::ports::LLMPort;
 
 /// One turn being triaged: what the caller handed in, and what was read off it
 /// once.
@@ -100,16 +102,10 @@ impl Triage<'_> {
         can_route_recent_doc: bool,
         metrics: &mut ConversationFlowTimingMetrics,
     ) -> Result<TurnTriageOutcome> {
-        let inferred = infer_turn_intent(
-            self.container,
-            self.input.chat_llm,
-            self.input.requested_flags,
-            self.input.validated_message,
-            self.input.context,
-            self.input.tangent_focus,
-            self.input.cancel.clone(),
-        )
-        .await;
+        let inferred = match self.load_deciding_model().await? {
+            Some(classifier_llm) => self.infer_intent(classifier_llm).await?,
+            None => InferredIntent::as_requested(self.input.requested_flags),
+        };
 
         if !can_route_recent_doc {
             let recent_doc_meta = if inferred.flags.skip_auto_kb || inferred.flags.web_planned() {
@@ -123,5 +119,69 @@ impl Triage<'_> {
         }
 
         self.route(inferred, metrics).await
+    }
+
+    /// The utility model when one is configured, the chat model otherwise.
+    /// `None` when loading it failed; an error when the turn was stopped.
+    pub(super) async fn load_deciding_model(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        let cancel = &self.input.cancel;
+        let loaded = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(cancelled_error()),
+            loaded = (self.container.utility_llm_loader())() => loaded,
+        };
+        match loaded {
+            Ok(Some(utility)) => Ok(Some(utility)),
+            Ok(None) => Ok(Some(Arc::clone(self.input.chat_llm))),
+            Err(e) => {
+                if cancel.is_cancelled() {
+                    return Err(cancelled_error());
+                }
+                warn!(
+                    error = %e,
+                    "Utility LLM load failed — the turn goes ahead as requested"
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// Asks what a turn left on its defaults needs, and folds the answer into
+    /// the search flags. An error when the turn was stopped.
+    async fn infer_intent(&self, classifier_llm: Arc<dyn LLMPort>) -> Result<InferredIntent> {
+        let cancel = &self.input.cancel;
+        // As much recent history as the classifier's window gives it, newest
+        // first, rather than a fixed number of turns.
+        let classifier = IntentClassifier::new(classifier_llm).with_cancellation(cancel.clone());
+        let input = classifier.input_for_with_tangent(
+            self.input.validated_message,
+            self.input.context,
+            self.input.tangent_focus,
+        );
+        let intent = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(cancelled_error()),
+            intent = classifier.classify(&input) => intent,
+        };
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+
+        let flags = apply_turn_intent(self.input.requested_flags, &intent);
+        // `web_fallback` is what the turn does with `needs_web`: the web is asked
+        // only if the vault falls short, and the turn record says when it was.
+        info!(
+            needs_knowledge_base = intent.needs_knowledge_base,
+            needs_web = intent.needs_web,
+            is_followup = intent.is_followup,
+            confidence = intent.confidence,
+            skip_auto_kb = flags.skip_auto_kb,
+            web_fallback = flags.web_fallback,
+            "chat_with_conversation: inferred turn intent"
+        );
+        Ok(InferredIntent {
+            flags,
+            standalone_question: intent.standalone_question,
+        })
     }
 }
