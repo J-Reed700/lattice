@@ -454,7 +454,7 @@ impl RunClusteringUseCase {
         // If labeling fell back inside (LLM failed / parse failed), we still
         // mark the source as "Llm" because an attempt was made — the
         // fallback path surfaces as a "Cluster of N" label, which is visible
-        // to Josh.
+        // to the user.
         Ok(LabelOutcome {
             label,
             source: LabelSource::Llm,

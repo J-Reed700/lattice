@@ -1,6 +1,6 @@
 # Embeddings on the bundled llama.cpp sidecar
 
-Date: 2026-10-20. Status: design, ready to build; Josh's decisions recorded in §18 (2026-10-20). Code read on `design/llama-embeddings` at main `bffb28c3`; the Activity drawer (#142) read on `feat/activity-panel` in `/Users/josh/Code/lattice-activity`. `path:line` is under `crates/lattice-desktop/src/` unless prefixed `crates/`, `scripts/`, `evals/` or `.github/`. Anything not checked in code, in a log, or by running the pinned binary is marked **unverified**.
+Date: 2026-10-20. Status: design, decisions recorded in §18 (2026-10-20). Code read on `design/llama-embeddings` at main `bffb28c3` alongside the Activity drawer (#142, `feat/activity-panel`). `path:line` is under `crates/lattice-desktop/src/` unless prefixed `crates/`, `scripts/`, `evals/` or `.github/`. Anything not checked in code, in a log, or by running the pinned binary is marked **unverified**.
 
 ## 0. One screen for Josh
 
@@ -39,7 +39,7 @@ Date: 2026-10-20. Status: design, ready to build; Josh's decisions recorded in �
 
 ## 2. What was measured (M3 Max, 36 GB; Qwen3-Embedding-0.6B)
 
-Raw material: `/private/tmp/claude-501/-Users-josh-Code-lattice-temp/92a5efd0-704e-4be8-b2c3-a11600bad2a8/scratchpad/embed-bench/` (`scripts/serve.sh`, `llama_bench.py`, `compare.py`, `out/*.log`). Server launched with `--embedding --pooling last -ngl 99 -fa on -np N -c C -b UB -ub UB`; requests to `/v1/embeddings`.
+Server launched with `--embedding --pooling last -ngl 99 -fa on -np N -c C -b UB -ub UB`; requests to `/v1/embeddings`.
 
 | Measurement | Result |
 |---|---|
@@ -63,7 +63,7 @@ Goals: embeddings on every platform through the bundled llama-server; F16 vector
 
 Non-goals (named so nobody builds them by accident): reranker and Whisper on llama.cpp/whisper.cpp (§11); a remote `/v1/embeddings` backend (§10, deferred, port ready); per-token embeddings (`--pooling none`); Q8_0 as a shipped option (§18 Q1); any converter code in the app.
 
-Rules the design obeys: (1) not built for one machine; (2) no probing a server for capabilities, local device detection through the sidecar's `--list-devices` is allowed; (3) no arbitrary limits or timeouts, every number is traced to the chunker, the model header, a measurement or a user setting, and no new wait constants are added; (4) no machine-fitted context sizing (§5.1 shows the embedding window is the chunker's limit, not the machine's); (5) pre-release, no shims, schema changes in a new dated migration; (6) the owner converts his data by hand; (7) every PR that touches storage opens with "What changes for you on first start" (§13); (8) at most three builders running `cargo check` only (§14); (9) a Windows checklist (§15).
+Rules the design obeys: (1) not built for one machine; (2) no probing a server for capabilities, local device detection through the sidecar's `--list-devices` is allowed; (3) no arbitrary limits or timeouts, every number is traced to the chunker, the model header, a measurement or a user setting, and no new wait constants are added; (4) no machine-fitted context sizing (§5.1 shows the embedding window is the chunker's limit, not the machine's); (5) pre-release, no shims, schema changes in a new dated migration; (6) existing local indexes can be converted in place (§7.4); (7) every PR that touches storage opens with "What changes for you on first start" (§13); (8) a Windows checklist (§15).
 
 ## 4. Architecture
 
@@ -207,7 +207,7 @@ DELETE FROM models WHERE model_type = 'embedding' AND storage_kind = 'local_dir'
 
 ### 7.4 The owner's hand conversion (outside the repo)
 
-Josh runs this once, on a copy first, then on his data. Inputs: `OLD = sha256:<today's identity>` (from `SELECT embedding_artifact_identity FROM models WHERE is_active_for_embedding = 1`), `NEW = sha256:421a27e58d165478cc7acb984a688c2aa41404968b0203e7cd743ece44c54340`. Steps:
+Run this migration once — on a backup copy first, then on the live database. Inputs: `OLD = sha256:<previous identity>` (from `SELECT embedding_artifact_identity FROM models WHERE is_active_for_embedding = 1`), `NEW = sha256:421a27e58d165478cc7acb984a688c2aa41404968b0203e7cd743ece44c54340`. Steps:
 
 1. Download `Qwen3-Embedding-0.6B-f16.gguf` and `tokenizer.json` into `~/.cache/lattice/models/qwen3-embedding-0.6b/` (the GGUF from `Qwen/Qwen3-Embedding-0.6B-GGUF` at `370f27d7…`, the tokenizer from `Qwen/Qwen3-Embedding-0.6B`); check the hash.
 2. `lattice.db`: `UPDATE embedding_generation_vectors SET model_identity = NEW WHERE model_identity = OLD; UPDATE text_embeddings SET model_name = NEW WHERE model_name = OLD;` then insert the `models` row for the GGUF (`storage_kind = 'local_file'`, `storage_path` = the file, `model_type = 'embedding'`, `architecture = 'qwen3'`, `is_active_for_embedding = 1`, `embedding_artifact_identity = NEW`) and let the migration delete the safetensors row (or delete it by hand).
@@ -293,18 +293,16 @@ With the hand conversion (§7.4) every re-embed number is zero, and the PR says 
 
 ## 14. Delivery
 
-Three builders at most, each in its own worktree with a private target dir, running only `cargo check`. The coordinator runs the full gates once after the last builder finishes, then the live parity test, the benchmark, the eval and the §13 measurement.
-
-| PR | Builder | Owns (files) | Depends on |
+| PR | Track | Owns (files) | Depends on |
 |---|---|---|---|
-| **0 Reference vectors** | coordinator (small) | `evals/embedding/reference/**` generated with today's Candle path on main; `evals/embedding/README.md` describing how. No app code. | nothing; **merges first**, before Candle goes. |
+| **0 Reference vectors** | baseline | `evals/embedding/reference/**` generated with today's Candle path on main; `evals/embedding/README.md` describing how. No app code. | nothing; **merges first**, before Candle goes. |
 | **1 Adapter and server** | A | new `features/embedding/llama_cpp/*` (§4.2); `features/embedding/{loading,di,runtime}.rs`; `features/llm/engine/sidecar_manager/{config,readiness}.rs` (`embedding` field, args branch); `features/llm/engine/gguf_metadata.rs` (two fields); `features/llm/instances.rs` + `instances/admission.rs` (`make_room_for`, `IdleServer`, `with_evictable`); `features/llm/loading.rs` (drop in-app bytes); new `interfaces/di/modules/embedding.rs`; `interfaces/di/container.rs` (wire the starter; constructor at `:215`); `features/embedding/activity.rs` (#142 branch or after its merge); `infrastructure/ml/artifact_identity.rs` (file hash). Port: remove `accelerator_bytes`; shrink `bind_first`. | PR 0. |
 | **2 Catalog, download, migration, settings, UI** | B | `crates/lattice-core/.../curated/embedding.rs`, `embedding_defaults.rs`, `checkpoint.rs`; `features/llm/use_cases/download_model/{metadata,multi_file}.rs`; `features/model_management/**` (search results for GGUF embeddings, `set_active_embedding_model.rs`); `features/download/saga.rs`; `features/initialization/use_cases/first_run_setup.rs`, `interfaces/commands/model_setup.rs` (GPU rule via `BackendDevices`); `migrations/20261020120000_llama_cpp_embeddings.sql`; settings contract (`retrieval.rs`), `src/features/settings/components/{SearchTab.tsx, ModelCatalog/*}` and bindings export. | PR 0; builds against PR 1's `EmbeddingModelFacts` and `space_identity` names (fixed in §4.2) without needing its code. |
 | **3 Deletion and callers** | C | delete `candle_service/**`, `qwen3_encoder.rs`, `sparse_head.rs`, `late_chunking.rs`, `generator.rs`; `features/embedding/{mod,commands,plugin,dto}.rs`; port methods (`embedding_port.rs`, `sparse_term_store_port.rs`, `value_objects/sparse_embedding.rs`, `mock_embedding_port.rs`) and every fake implementor; `search/engine/sparse_search/**`, `search/engine/vector_search/runtime_index.rs` (`bind_first` signature), `interfaces/di/modules/search.rs` (`index_identity` via `space_identity`, `backfill_model`, strategy removal); `indexing/use_cases/{embedding_input.rs, index_file.rs, index_file/prepare.rs, reindex_document.rs}`; `web/services/ingestion/service.rs`; `examples/retrieval_eval/**`; `infrastructure/ml/README.md`, `ports/mod.rs` doc; `Cargo.toml` (nothing removed: candle stays). | **PR 1 merged** (needs the adapter in `loading.rs` and the search module). |
 
 Order: PR 0 → PR 1 and PR 2 in parallel → PR 3. Shared touch points, and who wins: `features/embedding/loading.rs` and `di.rs` are PR 1's; PR 3 only removes the `strategy` plumbing from them after PR 1 merges. `interfaces/di/container.rs` is PR 1's (one constructor line); PR 2 does not touch it. `interfaces/di/modules/search.rs` is PR 3's; PR 1 provides `space_identity` and PR 3 calls it. `embedding_port.rs` is PR 3's except the two removals PR 1 needs (`accelerator_bytes`, `bind_first`'s argument), which PR 1 makes first; PR 3 rebases on it. `set_active_embedding_model.rs` is PR 2's; it calls `artifact_identity::establish`, whose signature PR 1 keeps.
 
-Gates the coordinator runs once (`.github/workflows/ci.yml`): `cargo check --workspace --all-targets`, `cargo test --workspace --lib --bins --tests`, clippy, `export_bindings --check`, fmt, `rust-architecture-check` (feature-edge zero, file-length ratchet: the new module files stay small), layer boundaries, repository barrier, data-contract check, `npm run type-check`, `contracts:check`. Then: parity test (§12.2), bench (§12.3), eval (§12.4), §13 measurement, and the `binaries/README.md` bump-procedure line.
+Verification gates (`.github/workflows/ci.yml`): `cargo check --workspace --all-targets`, `cargo test --workspace --lib --bins --tests`, clippy, `export_bindings --check`, fmt, `rust-architecture-check` (feature-edge zero, file-length ratchet: the new module files stay small), layer boundaries, repository barrier, data-contract check, `npm run type-check`, `contracts:check`. Then: parity test (§12.2), bench (§12.3), eval (§12.4), §13 measurement, and the `binaries/README.md` bump-procedure line.
 
 ## 15. Windows test checklist (Josh's PC)
 

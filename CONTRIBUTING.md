@@ -17,9 +17,13 @@ first build), and the platform prerequisites listed by Tauri. Then run:
 
 ```bash
 npm ci
-bash crates/lattice-desktop/scripts/fetch-llama-binaries.sh
-npm run tauri:dev
+npm run dev
 ```
+
+`npm run dev` and `npm run tauri:dev` run `scripts/ensure-sidecar.mjs` first,
+which installs or updates the pinned `llama-server` sidecar automatically. To
+pre-fetch or verify it manually, run
+`bash crates/lattice-desktop/scripts/fetch-llama-binaries.sh`.
 
 ## Code organization
 
@@ -44,8 +48,11 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-desktop/scripts/` | Sidecar, migration and SQLx-cache maintenance scripts |
 | `crates/lattice-forge/src/` | GitHub and GitLab HTTPS adapters for Review |
 | `crates/lattice-git/src/` | Pure-Rust read-only git and diff adapters (`gix`, `imara-diff`) |
+| `crates/lattice-hub/src/` | Headless memory hub domain, authorization policy, ports, and use cases |
 | `crates/lattice-index/src/` | SQLite FTS5 passage index and USearch HNSW vector index |
 | `crates/lattice-learning/src/` | Learning Studio engine (curriculum, labs, practice, FSRS recall) |
+| `crates/lattice-mcp/src/` | Stateless Streamable HTTP MCP transport, bearer auth, and origin/host guard for the memory hub |
+| `crates/lattice-mcp-stdio/src/` | Standalone stdio-to-Streamable-HTTP bridge for the memory hub |
 | `crates/lattice-store/src/` | Shared SQLite workspace-notes repository adapter |
 | `crates/lattice-sync/src/` | Optional sync service, organized into HTTP, sync, and persistence modules |
 | `scripts/` | Repository checks and evaluation runners |

@@ -457,7 +457,7 @@ Frontend: `src/types/conversation.ts` (`ChatImageSchema`, `images`, `'find_image
 PR 1 `feat: render mermaid diagrams in chat answers` — frontend only, Track A, wave 1.
 PR 2 `feat: web pictures in chat answers (find_image, lattice-image scheme)` — Tracks B and C in wave 1, Track A in wave 2 (after PR 1 is merged or at least its files are final, since the same frontend files move again). Both branch from `feat/chat-images-diagrams`; PR 2 builds on PR 1.
 
-At most three agents at once; each owns the files listed and touches no other. Rust work runs `cargo check` and targeted `--lib` tests only, integration tests once at the end; changed files are formatted with `rustfmt <file>` (not `cargo fmt`, which rewrites files other tracks own). Frontend commands run from the repo root.
+Each track owns the files listed below. Rust work is verified with `cargo check` and targeted `--lib` tests, with integration tests run once at the end. Frontend commands run from the repo root.
 
 Track A — frontend (wave 1: PR 1; wave 2: PR 2 frontend)
 
@@ -477,7 +477,7 @@ Track C — chat loop, prompting, interactions (PR 2 backend, conversation + fun
 - Depends on: B's `contracts/images.rs`, `ports/chat_images.rs`, `shared/markdown_media.rs` (exact signatures in §7.2) and `Container::chat_images()`; until B's container accessor exists, C compiles against the port through `chat/ports.rs` and its fake in `test_runtime.rs`.
 - Verify: `… cargo check` · `… cargo test --lib features::conversation::chat::tool_loop` · `… cargo test --lib features::conversation::chat::verification` · `… cargo test --lib features::conversation::memory features::conversation::handoff` · `… cargo test --lib features::function_calling` · `… cargo run --features bindings-export --bin export_bindings` then `… -- --check` · `bash scripts/check-rust-layer-boundaries.sh` (`feature-edge features::conversation features::web` stays 2, `features::function_calling features::web` stays 1, `too_many_arguments` 0, no file over 800 lines).
 
-Integration (owner or last agent, once): `… cargo test --test '*' features::web::images` (the wiremock round-trip), `npm run type-check && npm run lint && npx vitest run`, one rig pass, then the PR.
+Integration (once): `cargo test --test '*' features::web::images` (the wiremock round-trip), `npm run type-check && npm run lint && npx vitest run`, and final UI verification.
 
 ## 13. Decisions and rejected alternatives
 

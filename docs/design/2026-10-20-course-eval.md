@@ -291,7 +291,7 @@ model; the first 9B run establishes it and is written into the history.
 
 `scripts/course-eval.sh run <recipe> <label>` is the driver (WP-A):
 
-- takes `artifacts/course-eval/.lock` with `lockf -t 0`; a second run refuses
+- takes `artifacts/course-eval/.lock` with an exclusive non-blocking file lock; a second run refuses
   to start. The model server is single-slot; the chat eval must not run at the
   same time, and the doc says so;
 - runs under `caffeinate -i`; stdout/stderr per request to `<run>/<id>.log`;
@@ -567,18 +567,15 @@ with reason `too long for the judge window` and counted in the summary.
 - `docs/development/course-generation-testing.md` §7 "Scored course eval"
   (WP-C): the run procedure, pointing at the README; §2's stale "the live test
   does not wait out outages" line corrected; the 9B lesson-window note.
-- `docs/development/course-generation-history.md` (WP-C adds the rule; the
-  coordinator adds entries): each eval run gets a row with label, commit,
+- `docs/development/course-generation-history.md`: each eval run gets a row with label, commit,
   binary, model, requests, slots passed, lessons Ready, claim rates, minutes,
   web hits/misses, and the `compare` verdict against the previous run.
 
 ## 7. Work packages
 
-Three packages, disjoint files, buildable in parallel against the shapes in
-sections 2.2 and 6.2. Builders run only `cargo check --lib --tests` through
-`~/.local/bin/cargo-slot` (the harness is `#[cfg(test)]` code, which a plain
-`cargo check` does not compile), write tests and never run them; the
-coordinator runs the gates once at the end. Files stay under 800 lines
+Three packages with disjoint files, buildable in parallel against the shapes in
+sections 2.2 and 6.2. The Rust harness is `#[cfg(test)]` code (checked via
+`cargo check --lib --tests`). Files stay under 800 lines
 (the ratchet exempts `*_tests.rs` by name, but keep every new file under the
 limit anyway). No new crates, no new Python packages (stdlib `urllib`, `json`,
 `hashlib`, as the existing scripts).
@@ -608,10 +605,10 @@ Tests it writes (not runs):
 - `live_web_trace_tests.rs`: record through `MockWebService` (`features/web/mocks/web.rs`) then replay with the inner set to a mock that errors on every call, asserting identical outputs and zero misses; a miss in `replay` fills and counts; a miss in `replay-strict` returns `InvalidInput` and counts; an error entry replays as `InvalidInput` with the recorded text; the key is stable across field order and ignores nulls; `fetch_reference_content` and `fetch_reference_page` share one entry; `index_sha256` changes when an entry is added.
 - `live_course_eval_tests.rs`: recipe parsing (url vs url_env exclusivity, missing `model_revision` without `gguf`, unknown settings key refused, thinking disagreement refused); lesson selector parsing (`m1.l1`, bad forms); `metrics.json` extraction from a fixture `report_json` and lesson DTO (verdict counts, general-knowledge count, unmatched supporting quote detected, unresolved source id detected); resume state decision table (section 3.4) from a fixture of program status and job status.
 
-Done when: `cargo-slot cargo check --lib --tests` in `crates/lattice-desktop`
+Done when: `cargo check --lib --tests` in `crates/lattice-desktop`
 is clean; the files above exist with the names and signatures here; the
-driver's `--help` matches section 6.1; the coordinator can point the test at
-a recipe and a request and see the section 6.2 files appear.
+driver's `--help` matches section 6.1; pointing the test at
+a recipe and a request produces the section 6.2 files.
 
 ### WP-B: scorer (Python)
 
@@ -693,7 +690,7 @@ links it.
   `metrics.json` keys (section 1.1). WP-B builds its fixtures from this
   design, not from WP-A's code.
 - WP-C → WP-A, WP-B: the set file (Appendix B) and recipe (section 4).
-- All three start at once. Integration: the coordinator runs WP-B's tests,
+- Integration runs WP-B's tests,
   `cargo test --lib` for the new unit tests, the ratchet and layer checks,
   then one outline-only run on the 9B as the smoke, then the first full
   baseline.
@@ -709,8 +706,6 @@ links it.
   reads tables as they are; no schema change.
 - **No paid services, anonymity**: searches and fetches go through the app's
   own `WebService`; the trace is a local file.
-- **cargo check only** for builders: all Rust is `#[cfg(test)]`, checked with
-  `--lib --tests`; Python has no build step.
 - **800 lines, layers**: new Rust files are test modules under
   `features/learning/lessons`, depend on `lattice_core` ports and on the
   `WebService` construction the sibling live tests already do; the ratchet

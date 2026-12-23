@@ -1,6 +1,6 @@
 # Rework design for 8f01c13e "Improve retrieval bridging and memory robustness"
 
-Worktree `/Users/josh/Code/lattice-retrieval-pr`. Read-only review; no code.
+Design review of `8f01c13e`.
 
 Principle applied throughout: the planner (a model) does every "hop" and every intent call; the app keeps only
 language-neutral structure (chunk 0, breadcrumbs, line starts, token identity with a document's own title,

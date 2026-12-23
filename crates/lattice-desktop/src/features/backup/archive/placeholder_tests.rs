@@ -88,7 +88,7 @@ fn classify_with_home_recognises_every_cloud_root() {
                 "u",
                 "Library",
                 "CloudStorage",
-                "pCloud-josh",
+                "pCloud-example",
                 "b",
             ]),
             CloudProvider::Other("pCloud".to_string()),

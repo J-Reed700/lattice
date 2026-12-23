@@ -415,13 +415,14 @@ index is finished, Lattice also finishes any paused folder's index in the
 background, the most recently opened first, one at a time; opening a folder
 pauses that until the new folder's index is done. A folder inside one
 that already has an index uses that index. Lattice doesn't index your home
-folder itself, the root of your disk, or folders with more than 20,000 files;
-Explorer still works in those, just without the index. Indexing needs an
+folder itself, the root of your disk, or Lattice's own data folder; Explorer
+still works in those, just without the index. Large folders have no fixed
+file-count cap and are indexed incrementally in batches. Indexing needs an
 embedding model.
 
 **Your folders.** Every folder you open stays on the start screen until you
 remove it. Each row shows the folder's index (Indexed, Paused at a percentage,
-Not indexed, Too large, or Folder missing when it has moved), how many threads
+Not indexed, or Folder missing when it has moved), how many threads
 it has, the index's size and when you last opened it. Pin a folder to keep it
 at the top; the **⋯** menu has **Rename**, **Settings…**, **Delete index**
 (frees the space; the next open builds it again) and **Remove…**, which deletes

@@ -174,7 +174,7 @@ It stays inside the folder, and it skips anything the folder's `.gitignore` excl
 - It's stored in Lattice's app data under `folder-index/`, outside both your folder and `lattice.db`, and isn't part of backups.
 - The pill beside the folder path shows the percentage done and the time left; its panel gives the passage and file counts, the rate and **Rebuild index**, and **Retry** appears if indexing failed. A line above the chat composer shows while it builds.
 - A folder inside one that already has an index uses that index, limited to the sub-folder.
-- Lattice won't index a drive's root folder, your whole home folder or Lattice's own data folder, and folders with more than 20,000 files aren't indexed. Explorer still opens them, and the chat falls back to text search.
+- Lattice won't index a drive's root folder, your whole home folder or Lattice's own data folder. Explorer still opens them, and the chat falls back to text search. Large repositories have no fixed file-count cap and are indexed incrementally in batches.
 - On the start screen, each folder's **⋯** menu has **Delete index** (the next open builds it again) and **Remove…**, which also asks whether to delete the folder's threads. Lattice never deletes an index on its own.
 
 ---

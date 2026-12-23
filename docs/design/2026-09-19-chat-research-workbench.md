@@ -1,6 +1,6 @@
 # Chat as a research workbench
 
-2026-09-19. Branch `ui/craft-pass`, uncommitted. Four parallel tracks plus an integration pass.
+Date: 2026-09-19.
 
 ## 1. Why
 
@@ -20,56 +20,32 @@ Slice 1 is built and is the pattern to extend, not replace:
 | `src/components/Chat/EvidenceMargin.tsx` | Cited passages as margin notes beside the answer when `.chat-panel` is ≥1100px wide and the thread is non-empty. Hover links notes ↔ chips ↔ sentences via `.is-lit`. |
 | `src/index.css` (`.chat-panel`, `.chat-column`, `.chat-beside-margin`, `.evidence-*`, `.claim*`) | `.chat-panel` is a CSS container; the margin layout is a container query, so anything that narrows the panel (a docked reader) folds the margin away by itself. |
 
-## 2. Rules that apply to every track
+## 2. Architectural invariants and conventions
 
-1. **One owner per file.** The ownership table in §3 is binding. Never edit a file you do not own,
-   not even to fix a type error or a lint error in it. If another track's file blocks you, work on
-   a later step, retry in a few minutes, and if it is still blocked say so in your final report.
-2. **Shared working tree.** All four tracks edit the same checkout at the same time. Whole-project
-   `tsc` and the dev server will sometimes show another track's half-finished state. Judge your
-   work by errors in files you own. Never `git stash`, `git checkout`, `git restore`, `git reset`,
-   `git add` or commit. Never revert a change you did not make.
-3. **No legacy support.** Pre-release; no compatibility shims, no dual code paths, no deprecated
+1. **No legacy support.** Pre-release; no compatibility shims, no dual code paths, no deprecated
    aliases. Schema changes go into the single squashed migration
    `crates/lattice-desktop/migrations/20260916000000_init_schema.sql`.
-4. **Space isolation is a hard invariant.** Any path that hands documents or document names to a
+2. **Space isolation is a hard invariant.** Any path that hands documents or document names to a
    model or to the user as "what this chat can use" derives its allow-list from
    `ConversationRepository::retrieval_document_scope` / `space_document_scope`. It may narrow that
    scope. It may never widen it. It fails closed.
-5. **Two design rules are encoded as tests. Do not edit those tests.** Message actions stay visible
+3. **Two design rules are encoded as tests. Do not edit those tests.** Message actions stay visible
    without hover (`MessageActions.test.tsx`). Search rows show raw `vec · bm25` scores
    (`search-flow.integration.test.tsx`).
-6. **Match the codebase.** Tokens and primitives from the craft pass: `--chrome < --bg < --surface
+4. **Match the codebase.** Tokens and primitives from the craft pass: `--chrome < --bg < --surface
    < --surface-raised`, `--surface-overlay` for floating things; border tokens already carry alpha
    (never `hsl(var(--border-x) / n)`); `.surface-pop` for Radix floating surfaces; `text-ui` (13px)
    is the chrome size; `.kbd`, `.pressable`, `.row-hover`. Comments say why, in the register of the
    surrounding code. Tests are named as sentences about behaviour.
-7. **Tailwind purges class names it cannot read.** A class defined in `@layer components` and
+5. **Tailwind purges class names it cannot read.** A class defined in `@layer components` and
    assembled at runtime (`` `claim-${verdict}` ``) is deleted from the build. Spell names out.
    `block` and `line-clamp-*` both set `display`; do not combine them.
-8. **CSS.** Only Track B edits `src/index.css`. Every other track puts its CSS in a file beside its
-   component (`import './turn-record.css'`, as `TiptapViewer` does with `tiptap.css`), plain CSS
-   using the `hsl(var(--token))` variables, no `@layer`.
-9. **Only Track A runs `cargo` and `npm run bindings:generate`.** `src/lib/bindings.ts`,
-   `src/lib/api.ts` and `src/types/` belong to Track A.
-10. **Seeing your work.** One vite dev server is already running on `127.0.0.1:5173`. Do not start
-    another, and never kill anything listening on 5173. The screenshot rig is at
-    `~/.claude/projects/-Users-josh-Code-lattice-temp/ui-rig/` (`shots.mjs`, `tauri-mock.js`,
-    `typeof.mjs`, `contact-sheet.mjs`). Copy those four files into your own folder
-    `<scratchpad>/rig-<track letter>/`, symlink `node_modules` beside them
-    (`ln -s /Users/josh/Code/lattice-temp/node_modules .`), and run
-    `node shots.mjs both <filter>` from there (`SHOTS_WIDTH=1728 SHOTS_HEIGHT=1000` for the wide
-    layout). Add fixtures and shots for your feature to your copy; do not copy it back, and list
-    what you added in your final report. Look at the images in both themes before calling anything
-    done. Fixture gotchas: message `status` is `completed`; metadata is a JSON string.
-11. **Done means:** `npx tsc --noEmit -p .` has no errors in your files; `npx eslint <your files>`
-    is clean; your new tests and the existing tests for the files you touched pass
-    (`npx vitest run <paths>`); rig shots of your feature are clean in both themes and you have
-    looked at them. Track A also: `cargo test --lib` for the modules touched, `cargo clippy
-    --all-targets -- -D warnings`, `npm run bindings:check`.
-12. **Final report** (this is what the integrator reads): what you built, file by file; what you
-    verified and how; what you could not do and why; the exact JSX and props needed to mount your
-    components in files you do not own (§4); rig fixtures and shots you added.
+6. **CSS.** Component-local styles live beside their component (`import './turn-record.css'`, as
+   `TiptapViewer` does with `tiptap.css`), plain CSS using the `hsl(var(--token))` variables, no
+   `@layer`. Shared layout primitives belong in `src/index.css`.
+7. **Verification:** `npx tsc --noEmit -p .`, `npx eslint` on touched files, `npx vitest run` for
+   new and touched tests, plus `cargo test --lib` for touched Rust modules, `cargo clippy
+   --all-targets -- -D warnings`, and `npm run bindings:check` for backend/contract changes.
 
 ## 3. Tracks and file ownership
 

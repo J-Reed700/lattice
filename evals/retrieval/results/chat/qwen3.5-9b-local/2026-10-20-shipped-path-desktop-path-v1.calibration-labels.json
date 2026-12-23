@@ -882,5 +882,5 @@
     }
   ],
   "scored_run": "evals/retrieval/results/chat/qwen3.5-9b-local/2026-10-20-shipped-path-desktop-path-v1.scored.jsonl",
-  "scored_sha256": "efb27591661f01071b73ebb01182b5ad3380525d41c5ae10aa977927f975cf5e"
+  "scored_sha256": "2dca29be1895f290979d2294d1c86b066c9d41d123a242daa739fb888a1341e5"
 }

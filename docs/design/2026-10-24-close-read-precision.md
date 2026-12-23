@@ -1,6 +1,6 @@
 # Close read: precision diagnosis and fix design (2026-10-24)
 
-Scope: the close read built from §10 of docs/design/2026-10-23-answer-coverage.md (worktree /Users/josh/Code/lattice-coverage, fix/reading-misses, 7503dcc8). Sources: short6-r1 and long8-r1 call logs, the first six items of long8-r2, and the A/B's A3 records (`2026-10-24-reading-misses-ab-pass3-a3.jsonl`). Analysis scripts: `ana/close_calls.py`, `ana/passes.py` beside this file.
+Scope: the close read built from §10 of `docs/design/2026-10-23-answer-coverage.md` (`fix/reading-misses`, `7503dcc8`). Sources: short6-r1 and long8-r1 call logs, the first six items of long8-r2, and the A/B's A3 records (`2026-10-24-reading-misses-ab-pass3-a3.jsonl`). Analysis scripts: `ana/close_calls.py`, `ana/passes.py` beside this file.
 
 ## 0. Summary
 

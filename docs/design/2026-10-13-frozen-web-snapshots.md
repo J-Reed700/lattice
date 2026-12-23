@@ -4,7 +4,7 @@
 
 ## 0. The ask, and the answer in one paragraph
 
-Josh: when a cited web source is opened, today it shows "a weird mock of the website, just the markdown text", plus a link to the live web. He wants the opposite: a near-perfect replica of the page, without the ads and pop-ups, captured as a snapshot frozen in time, opened in "a really nice browser" inside the app, working forever even if the site goes down, and "really fucking secure".
+Goal: when a cited web source is opened, avoid showing only a stripped markdown approximation alongside a live link. Instead, capture a faithful, ad-free replica of the page frozen in time, open it inside the app's sandboxed reader so it keeps working even if the site goes down, and isolate it strictly for security.
 
 The answer: at citation time the app captures the page into **one self-contained HTML file** (every stylesheet, image and font inlined as `data:` URIs; every script, frame, form and tracker removed; every link made inert and routed through the app), records its SHA-256, and serves it back to a **fully sandboxed iframe through a private `lattice-snapshot://` URL scheme** whose response carries a `default-src 'none'` Content Security Policy. The viewer gets browser chrome (address pill, frozen-on date, Reader/Page toggle, clean-view toggle, zoom, integrity line) and a link bar that offers to open a clicked link in the real browser. Nothing inside the frozen page can run code, reach the network, reach the app, or navigate anywhere. Snapshots are durable background jobs, are swept with their conversation, and travel in the encrypted backup.
 
@@ -347,7 +347,7 @@ Errors are tiny static HTML pages with the same headers: `409` integrity mismatc
 
 ### 8.5 App CSP change
 
-`tauri.conf.json` `app.security.csp` gains `frame-src lattice-snapshot: http://lattice-snapshot.localhost;`. Nothing else changes. The UI rig does not load `tauri.conf.json`, so this line is verified by a real `tauri dev` run (Josh runs the branch live).
+`tauri.conf.json` `app.security.csp` gains `frame-src lattice-snapshot: http://lattice-snapshot.localhost;`. Nothing else changes. The UI rig does not load `tauri.conf.json`, so this line is verified by a real `tauri dev` run.
 
 ## 9. The viewer
 
@@ -440,27 +440,23 @@ Rust, unit (`cargo test --lib web::services::snapshot`, `web::snapshots`):
 
 Frontend, vitest: viewer renders each state; iframe has `sandbox=""` and the expected `src`; clean toggle changes the URL; zoom changes the transform; link bar appears on the event and "Open in browser" calls `openExternalUrl`; mode toggle defaults; `SourceReaderBody` shows the toggle only for web citations. Type-check, lint and the existing `SourceReaderBody` tests stay green.
 
-Live (Josh): a real `tauri dev` run confirms the `frame-src` line, the custom scheme in WKWebView, the 204 link behaviour, and that the hidden reader window cannot load the scheme.
+Live check: a real `tauri dev` run confirms the `frame-src` line, the custom scheme in WKWebView, the 204 link behaviour, and that the hidden reader window cannot load the scheme.
 
 ## 13. Delivery plan
 
-Branch `web/frozen-snapshots` in `/Users/josh/Code/lattice-snapshot` (worktree from `origin/main` at c35fd387). Shared `CARGO_TARGET_DIR=/Users/josh/Code/lattice-temp/target`; `.cargo/config.toml` caps jobs at 2. `node_modules` is a symlink to `lattice-temp`'s.
+Branch `web/frozen-snapshots` from `origin/main` at `c35fd387`.
 
-Wave 1, three Opus agents at once, disjoint files:
+Wave 1 — three independent tracks (disjoint files):
 
-| Agent | Scope | Contract it must satisfy | Verification |
+| Track | Scope | Contract it must satisfy | Verification |
 | --- | --- | --- | --- |
 | A, capture engine | `features/web/services/snapshot/*`, `traits/page_snapshot.rs`, `Cargo.toml` (+`lol_html = "3"`), `snapshot_client()` beside `WebService::new`, trait re-export in `web/mod.rs` | §6.2–6.6, `CapturedPage`, `PageCapturePort`, `CaptureOptions { snapshot_id }` | `cargo check --lib`, `cargo test --lib web::services::snapshot` |
 | B, storage/jobs/protocol | `features/web/snapshots/*`, migration, `main.rs` registration, `plugin.rs` + `export_bindings` command registration, `web/di.rs` wiring behind the trait with a `MockPageCapture` from `web/mocks/`, `source_snapshots.rs` hook (one call), `app.rs` sweep, `delete_conversation` sweep, backup prefix | §7, §8, §10, §11 | `cargo check --lib`, `cargo test --lib web::snapshots` |
-| C, viewer | `src/features/reading/snapshot/*`, `SourceReaderBody.tsx` edit, `src/types/events.ts`, `tauri.conf.json` CSP, hand-written stubs for the three commands and the DTO in `src/lib/bindings.ts` in the generated style (regenerated at integration) | §9, §11 | `npx vitest run src/features/reading`, `npx tsc --noEmit`, `npx eslint` on touched files |
+| C, viewer | `src/features/reading/snapshot/*`, `SourceReaderBody.tsx` edit, `src/types/events.ts`, `tauri.conf.json` CSP, typed stubs for the three commands and the DTO in `src/lib/bindings.ts` (regenerated at integration) | §9, §11 | `npx vitest run src/features/reading`, `npx tsc --noEmit`, `npx eslint` on touched files |
 
-Integration (main session): merge the three, regenerate bindings (`cargo run --features bindings-export --bin export_bindings`), `cargo check --all-targets`, `cargo test --lib --bins` for `web::`, `conversation::chat::source_snapshots`, vitest for `src/features/reading`, type-check, lint, architecture checker. Security read of `sanitize.rs`, `css.rs`, `protocol.rs` by the main session.
+Integration: merge the three tracks, regenerate bindings (`cargo run --features bindings-export --bin export_bindings`), `cargo check --all-targets`, `cargo test --lib --bins` for `web::`, `conversation::chat::source_snapshots`, vitest for `src/features/reading`, type-check, lint, architecture checker, and security review of `sanitize.rs`, `css.rs`, `protocol.rs`.
 
-Wave 2, one Opus agent: §6.7 browser capture, the thin-page fallback in the job handler, and `method = browser` in the viewer's status line.
-
-Then: PR to `main`, authored as Josh, no trailers.
-
-Budget rules for every agent brief: read only the sections of this document named in the brief and only the files listed; grep before reading; read line ranges; never re-read; at most four cargo invocations; pipe output through `tail -n 20`; report as a table plus verbatim failure text, ≤ 200 words.
+Wave 2: §6.7 browser capture, the thin-page fallback in the job handler, and `method = browser` in the viewer's status line.
 
 ## 14. Decisions and rejected alternatives
 
@@ -487,7 +483,7 @@ Budget rules for every agent brief: read only the sections of this document name
 
 ## 16. As built (2026-10-14)
 
-Wave 1 was built by three Opus agents from this document, then integrated and security-read in the main session. What differs from the sections above:
+Wave 1 was implemented from this design, then integrated and security-reviewed. What differs from the sections above:
 
 Capture engine (§6)
 

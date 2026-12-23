@@ -32,7 +32,7 @@ Check [Releases](https://github.com/J-Reed700/lattice/releases) for the latest *
 | **macOS (Apple Silicon)** | `Lattice_<version>_aarch64.dmg` | Open the `.dmg` and drag **Lattice** to **Applications**. On first launch, if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. |
 | **Ubuntu 24.04 (x64)** | `Lattice_<version>_amd64.deb` | Run `sudo apt install ./Lattice_<version>_amd64.deb`, then open **Lattice** from your apps menu. |
 
-> If there is no `Lattice_<version>` installer on the Releases page yet (or you want the very latest `main` build), use **Option B** below.
+> Prebuilt installers cover Windows (x64), macOS (Apple Silicon), and Ubuntu 24.04 (x64); Intel Macs are not included in release builds yet (see [platform support](docs/development/platform-support.md)). If there is no `Lattice_<version>` installer on the Releases page yet (or you want the very latest `main` build), use **Option B** below.
 
 #### Option B: Build from source
 
@@ -116,20 +116,22 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **7-crate Rust workspace** (Tauri v2) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **10-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
-        ┌─────────────────────┬───────────────────────────┼───────────────────────────┐
-        ▼                     ▼                           ▼                           ▼
-  lattice-index        lattice-learning             lattice-git /               lattice-llama-server
-  SQLite FTS5 +        Curriculum, labs             lattice-forge               (Metal / Vulkan / CPU,
-  USearch HNSW +       (Wasmtime/QuickJS),          Pure-Rust gix +             128-bit OsRng bearer
-  pread rescoring      FSRS flashcards              imara-diff; GitHub/GitLab   auth, SHA-256 locked)
-        └─────────────────────┴───────────────────────────┘
-                                        ▼
-                       lattice-core (domain, ports, contracts, SQLite RW lanes)
+     ┌───────────────────┬──────────────────┬─────────────┴───────┬────────────────────┐
+     ▼                   ▼                  ▼                     ▼                    ▼
+lattice-index      lattice-learning    lattice-git /         lattice-hub /        lattice-llama-server
+SQLite FTS5 +      Curriculum, labs    lattice-forge         lattice-mcp          (Metal / Vulkan / CPU,
+USearch HNSW +     (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  128-bit OsRng bearer
+pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP  auth, SHA-256 locked)
+     │             (+ lattice-store)   GitHub/GitLab              ▲
+     └───────────────────┴──────────────────┘                     │ (HTTP)
+                         ▼                                 lattice-mcp-stdio
+        lattice-core (domain, ports, contracts,            Standalone stdio bridge
+                      SQLite RW lanes)
 ```
 
 - **Local inference runtime:** Bundled `lattice-llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
@@ -169,37 +171,39 @@ Script flags:
 
 ### Set up by hand
 
-You'll need Node.js 20.19+ or 22.12+ (CI uses 24), `rustup` (`rust-toolchain.toml` pins the Rust version), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Local generation requires the bundled `llama-server` sidecar (see [crates/lattice-desktop/binaries](crates/lattice-desktop/binaries/README.md)).
+You'll need Node.js 20.19+ or 22.12+ (CI uses 24), `rustup` (`rust-toolchain.toml` pins the Rust version), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. `npm run dev` (or `npm run tauri:dev`) runs `scripts/ensure-sidecar.mjs` first, installing or updating the pinned `llama-server` sidecar automatically when missing or out of date (see [crates/lattice-desktop/binaries](crates/lattice-desktop/binaries/README.md)).
 
 ```bash
 npm ci
-bash crates/lattice-desktop/scripts/fetch-llama-binaries.sh
-npm run tauri:dev
+npm run dev
 ```
 
-The frontend can run on its own with `npx vite` (port 5173), but anything that talks to the Rust backend needs the Tauri dev process.
+To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-desktop/scripts/fetch-llama-binaries.sh`. The frontend can run on its own with `npx vite` (port 5173), but anything that talks to the Rust backend needs the Tauri dev process.
 
 ### Repository layout
 
 ```text
 .
 ├── crates/
-│   ├── lattice-core/      # Domain, application ports, contracts and shared runtime; no Tauri
-│   ├── lattice-desktop/   # The Tauri app: features, infrastructure, commands,
-│   │                      # migrations, sidecar binaries and app configuration
-│   ├── lattice-forge/     # GitHub and GitLab HTTPS adapters for Review
-│   ├── lattice-git/       # Read-only pure-Rust git & diff adapter (gix, imara-diff)
-│   ├── lattice-index/     # Passage (FTS5) and vector (USearch HNSW) indexes
-│   ├── lattice-learning/  # Learning Studio's engine; its plugin stays in the app
-│   ├── lattice-store/     # Shared workspace notes repository adapter
-│   ├── lattice-sync/      # Experimental PostgreSQL sync service (its own workspace)
-│   └── vendor/            # Vendored third-party crates, outside the workspace
-├── src/                   # React and TypeScript frontend
-├── e2e/                   # Playwright renderer journeys and native desktop tests
-├── evals/                 # Retrieval, grounding and memory eval sets and results
-├── docs/                  # Architecture, ADRs, design docs and user docs
-├── scripts/               # Repository checks and developer utilities
-└── Cargo.toml             # Rust workspace: every crate above except lattice-sync
+│   ├── lattice-core/       # Domain, application ports, contracts and shared runtime; no Tauri
+│   ├── lattice-desktop/    # The Tauri app: features, infrastructure, commands,
+│   │                       # migrations, sidecar binaries and app configuration
+│   ├── lattice-forge/      # GitHub and GitLab HTTPS adapters for Review
+│   ├── lattice-git/        # Read-only pure-Rust git & diff adapter (gix, imara-diff)
+│   ├── lattice-hub/        # Headless memory hub domain, authorization policy, ports and use cases
+│   ├── lattice-index/      # Passage (FTS5) and vector (USearch HNSW) indexes
+│   ├── lattice-learning/   # Learning Studio's engine; its plugin stays in the app
+│   ├── lattice-mcp/        # Stateless Streamable HTTP MCP transport and auth guard for the memory hub
+│   ├── lattice-mcp-stdio/  # Standalone stdio-to-Streamable-HTTP bridge for the memory hub
+│   ├── lattice-store/      # Shared workspace notes repository adapter
+│   ├── lattice-sync/       # Experimental PostgreSQL sync service (its own workspace)
+│   └── vendor/             # Vendored third-party crates, outside the workspace
+├── src/                    # React and TypeScript frontend
+├── e2e/                    # Playwright renderer journeys and native desktop tests
+├── evals/                  # Retrieval, grounding and memory eval sets and results
+├── docs/                   # Architecture, ADRs, design docs and user docs
+├── scripts/                # Repository checks and developer utilities
+└── Cargo.toml              # Rust workspace: the 10 crates above (excludes lattice-sync and vendor)
 ```
 
 See [Rust architecture](docs/RUST_ARCHITECTURE.md), [platform support](docs/development/platform-support.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules and checks.
@@ -245,7 +249,11 @@ python3 scripts/check-tauri-command-inventory.py
 
 ### Publishing a release
 
-In GitHub, open **Actions → Release → Run workflow** on `main`. It builds the Windows, macOS, and Ubuntu installers and creates a draft release. Verify the installer files, then publish it with **"Set as the latest release"** checked.
+In GitHub, open **Actions → Release → Run workflow** on `main`. It builds the Windows (x64), macOS (Apple Silicon), and Ubuntu 24.04 (x64) installers and creates a draft release. Verify the installer files, then publish it with **"Set as the latest release"** checked.
+
+## Contributing
+
+Contributions, bug reports, and pull requests are welcome. Inspect the code, run the local checks above, browse open issues, or open a pull request — see [CONTRIBUTING.md](CONTRIBUTING.md) for architecture conventions and setup details.
 
 ## License
 

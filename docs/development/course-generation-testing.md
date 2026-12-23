@@ -22,7 +22,7 @@ CARGO_INCREMENTAL=0 cargo test --lib features::learning -j 2
 
 The first runs the engine's tests in `lattice-learning`; the second runs the tests of the plugin and the stand-ins that stay in the app.
 
-At `09d5a552`, before the split, `features::learning` ran 448 tests, all passing (414 at `62b3151f`). Use a narrower filter while working, for example `outline_linking`, `outline_review`, `outline_repair`, `generation::evidence`, `content_verification::research`, `evidence_paging`, `content_caps`, `patient_model`, `course_generation`. Keep `-j 2` and `CARGO_INCREMENTAL=0`: the build cache has filled the disk before, and many agents may share the machine. A fresh worktree needs `crates/lattice-desktop/binaries/` (the sidecar stub) and `dist/` copied from another worktree before the lib test binary builds.
+At `09d5a552`, before the split, `features::learning` ran 448 tests, all passing (414 at `62b3151f`). Use a narrower filter while working, for example `outline_linking`, `outline_review`, `outline_repair`, `generation::evidence`, `content_verification::research`, `evidence_paging`, `content_caps`, `patient_model`, `course_generation`. Keep `-j 2` and `CARGO_INCREMENTAL=0` to bound build memory and disk cache usage. A fresh checkout or git worktree needs `crates/lattice-desktop/binaries/` (the sidecar stub) and `dist/` before the lib test binary builds.
 
 Where the tests live (paths under `crates/lattice-learning/src/`):
 

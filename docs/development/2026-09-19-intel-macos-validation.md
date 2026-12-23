@@ -20,8 +20,7 @@ minimum. No Windows ARM, Linux ARM or mobile target was added.
 
 ## Observed locally
 
-Host: Apple Silicon macOS. Logs and the built Intel sidecar are under
-`/private/tmp/lattice-intel-check/`.
+Host: Apple Silicon macOS (Rosetta cross-validation).
 
 | Check | Result |
 |---|---|

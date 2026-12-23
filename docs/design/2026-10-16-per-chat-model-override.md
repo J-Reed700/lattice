@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-16
 **Status:** design, decision-complete (Josh's four answers folded in, §14); no code changed
-**Base:** PR #66, branch `fix/overnight-wave-2026-10-16` at commit **df6029b8**. Every `file:line` below was re-verified with `git -C /Users/josh/Code/lattice-wave show df6029b8:<path>`. The worktree HEAD is `dad410df` (df6029b8 + main merged, which brings PR #61 `ae85a7d9`); line numbers in the #61-touched files (`chat/ports.rs`, `chat_runtime.rs`, `compaction.rs`, `finalize.rs`, `turn/mod.rs`, `test_runtime.rs`) are df6029b8's and may shift by a few lines on dad410df. Migrations must be dated after `20261016100000`.
+**Base:** PR #66, branch `fix/overnight-wave-2026-10-16` at commit **df6029b8** (merged with `main` at `dad410df`, which brings PR #61 `ae85a7d9`; line numbers in the #61-touched files `chat/ports.rs`, `chat_runtime.rs`, `compaction.rs`, `finalize.rs`, `turn/mod.rs`, `test_runtime.rs` are from `df6029b8` and may shift by a few lines on `dad410df`). Migrations must be dated after `20261016100000`.
 
 ## 0. The rule, in one paragraph
 
@@ -507,9 +507,9 @@ v1 refuses up front with the numbers and the fix. Rationale kept for the later c
 
 **Live manual script (Josh)** — superseded by the runnable checklist in §18, which follows what was built: 1) default chat 27B, Learning 27B; chat A (main), chat B (Explorer). 2) In B pick Ornith-9B → toast; Settings unchanged; A still "Default · 27B"; send in B → "Answering with Ornith-1.5-9B"; `list_loaded_models` shows both, B pinned. 3) While B streams, pick 27B in B → streaming keeps 9B; next message uses 27B. 4) Start a lesson prep with B on 9B → progress names 27B. Set Learning to Ornith-9B (window 8,704), start another → fails immediately with the §6.3 text; no relaunch in the log. Set 9B's window to Auto → runs, shares the process with B if B is on 9B (one instance id). 5) In A "Try with Ornith-9B" → answered with 9B, A still Default; "Use for this chat" → A shows 9B. 6) Delete Ornith-9B → A, B show unavailable; Learning banner "not downloaded any more"; sending in A fails with the text + "Use default"; lesson refuses with the Learning text; nothing in Settings changed by itself. 7) Change the Ollama URL → an Ollama-override chat follows it. 8) Force a GPU fallback (e.g. `n_gpu_layers=0` via a debug env the sidecar already honours, or a model that exceeds Metal's buffer limit) → "· on CPU" on the composer, the stream line, the turn record. 9) Quit with a research turn running in B; relaunch → resumes on B's model.
 
-## 13. Implementation plan (executable by Opus agents with no other context)
+## 13. Implementation plan
 
-Rules: at most 3 agents at once; every cargo invocation as `lockf -k /Users/josh/Code/.lattice-cargo.lock cargo <args>`; `cargo check -p lattice-core -p lattice` and lib tests only until integration; grep before read; `npm run type-check`, `npm run lint`, `npm run test:unit` for frontend. Base: `fix/overnight-wave-2026-10-16` at or after `dad410df`.
+Base: `fix/overnight-wave-2026-10-16` at or after `dad410df`.
 
 ### Order and dependencies
 
@@ -520,7 +520,7 @@ A0 (contract commit) ─┬─► A1 (instances, admission, loaders)
 A1 + B + C ─► I (integration: bindings regen, full cargo test, e2e, manual script)
 ```
 
-A0 is one agent, first, alone (small, ~2 h). Then A1, B, C concurrently. Then I (one agent).
+A0 lands first to establish the shared contracts, followed by A1, B, and C in parallel, and I for integration.
 
 ### A0 — contract commit (Track A, first)
 

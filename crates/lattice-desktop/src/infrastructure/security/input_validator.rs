@@ -683,7 +683,7 @@ mod tests {
         // Windows path only valid on Windows
         #[cfg(target_os = "windows")]
         assert!(validator
-            .validate_directory_path("C:\\Users\\josh\\Documents", false)
+            .validate_directory_path("C:\\Users\\example\\Documents", false)
             .is_ok());
 
         // Invalid: empty path
