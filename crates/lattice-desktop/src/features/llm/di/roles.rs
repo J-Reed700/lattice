@@ -367,26 +367,136 @@ impl RoleModels {
     /// is not loaded: such work never takes this machine's memory, and never
     /// moves to a model the user did not pick for it.
     pub(crate) async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        let epoch = self.instances.epoch();
         let settings = self.llm_settings().await?;
-        if self.would_load(&self.utility_models(&settings).await) {
-            return Ok(None);
-        }
-        if let Some(utility) = self.utility_llm().await? {
-            return Ok(Some(utility));
+        let utility = self.utility_models(&settings).await;
+        if !utility.models.is_empty() {
+            if let Some(llm) = self
+                .unprompted_candidate(&utility, &settings, epoch, ModelRole::Utility, None)
+                .await?
+            {
+                return Ok(Some(llm));
+            }
+            if utility
+                .models
+                .iter()
+                .any(|model| matches!(model, ModelRef::Local { .. }))
+            {
+                return Ok(None);
+            }
         }
         let active_local = self.loader.active_local_chat_model().await?;
-        if self.would_load(&default_chat_model(&settings, active_local.as_deref()).0?) {
-            return Ok(None);
-        }
-        let default = self.llm_for(&ModelRequest::default_chat()).await?;
-        Ok(Some(default.llm))
+        let default = match default_chat_model(&settings, active_local.as_deref()).0 {
+            Ok(candidates) => candidates,
+            Err(AppError::AiModelsNotInstalled(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let holder = Some(Holder {
+            role: ModelRole::Maintenance,
+            work: String::new(),
+        });
+        self.unprompted_candidate(&default, &settings, epoch, ModelRole::Maintenance, holder)
+            .await
     }
 
-    /// Whether trying `candidates` could start a local model.
-    fn would_load(&self, candidates: &Candidates) -> bool {
-        candidates.models.iter().any(|model| {
-            matches!(model, ModelRef::Local { .. }) && !self.instances.is_loaded(model)
-        })
+    /// Resolve the first usable candidate for unprompted work without ever
+    /// spawning a local model.
+    ///
+    /// Local candidates are looked up strictly via [`LlmInstances::get_loaded`]
+    /// on the exact [`ModelKey`] (including `projector_ready` and server
+    /// options), so an unloaded, retired, or differently configured local model
+    /// stops here and returns `Ok(None)` instead of spawning or silently
+    /// switching to another candidate behind it.
+    async fn unprompted_candidate(
+        &self,
+        candidates: &Candidates,
+        settings: &LLMSettingsDto,
+        epoch: u64,
+        role: ModelRole,
+        holder: Option<Holder>,
+    ) -> Result<Option<Arc<dyn LLMPort>>> {
+        let requirements = ModelRequirements::default();
+        let mut last_error = None;
+        for model in &candidates.models {
+            if let ModelRef::Local { model_id } = model {
+                let local = match self.loader.local_model(model_id).await {
+                    Ok(Some(local)) => local,
+                    Ok(None) | Err(AppError::ModelLoadFailed(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                let key = Self::model_key(model, settings, Some(&local), Tuning::Standard);
+                let Some(acquired) = self.instances.get_loaded(&key, holder.clone()) else {
+                    return Ok(None);
+                };
+                if role == ModelRole::Maintenance {
+                    self.instances.remember_default(&key);
+                }
+                return Ok(Some(acquired.into_port()));
+            }
+
+            let want = Want {
+                role,
+                origin: ModelOrigin::Default,
+                holder: holder.clone(),
+                requirements: &requirements,
+                tuning: Tuning::Standard,
+                must_list_model: candidates.must_list(model),
+            };
+            match self.pin(model, settings, epoch, &want).await {
+                Ok((key, acquired)) => {
+                    if role == ModelRole::Maintenance {
+                        self.instances.remember_default(&key);
+                    }
+                    return Ok(Some(acquired.into_port()));
+                }
+                Err(error) if role == ModelRole::Utility => {
+                    tracing::warn!(
+                        utility_model = %model,
+                        %error,
+                        "Failed to reach the utility model — trying the next, else the default chat model"
+                    );
+                }
+                Err(error) if candidates.auto => {
+                    tracing::warn!(
+                        model = %model,
+                        %error,
+                        "Failed to reach unprompted default candidate — trying the next"
+                    );
+                    last_error = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(error) = last_error {
+            return Err(error);
+        }
+        Ok(None)
+    }
+
+    /// Build the pool key for `model` under `settings` and `tuning`.
+    ///
+    /// A projector that finished downloading since this model's server started
+    /// makes a different server: the next request starts one that sees, and
+    /// the text-only one is evicted when its memory is wanted.
+    fn model_key(
+        model: &ModelRef,
+        settings: &LLMSettingsDto,
+        local: Option<&LocalModel>,
+        tuning: Tuning,
+    ) -> ModelKey {
+        let launch = launch_profile_for(model, settings).map(|launch| {
+            let projector_ready =
+                local.is_some_and(|local| local_vision(&local.path, launch.vision).is_some());
+            LocalServerOptions {
+                projector_ready,
+                ..launch
+            }
+        });
+        ModelKey {
+            model: model.clone(),
+            launch,
+            tuning,
+        }
     }
 
     /// The models utility work tries now, from Settings and the active row.
@@ -472,23 +582,7 @@ impl RoleModels {
             ),
             _ => None,
         };
-        // A projector that finished downloading since this model's server
-        // started makes a different server: the next request starts one that
-        // sees, and the text-only one is evicted when its memory is wanted.
-        let launch = launch_profile_for(model, settings).map(|launch| {
-            let projector_ready = local
-                .as_ref()
-                .is_some_and(|local| local_vision(&local.path, launch.vision).is_some());
-            LocalServerOptions {
-                projector_ready,
-                ..launch
-            }
-        });
-        let key = ModelKey {
-            model: model.clone(),
-            launch,
-            tuning: want.tuning,
-        };
+        let key = Self::model_key(model, settings, local.as_ref(), want.tuning);
         let floor = want
             .requirements
             .min_context_tokens

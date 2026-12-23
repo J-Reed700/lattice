@@ -560,10 +560,18 @@ impl LlmInstances {
         }
     }
 
-    /// Whether `model` is loaded and would be handed out again.
-    pub(crate) fn is_loaded(&self, model: &ModelRef) -> bool {
-        self.pool.snapshot().iter().any(|entry| {
-            entry.key.model == *model && !entry.stats.retired && entry.value.is_alive()
+    /// The live instance for `key`, pinned for `holder`, without loading one.
+    ///
+    /// Matches the full [`ModelKey`] (including launch options such as
+    /// `projector_ready`) under the pool lock, so unprompted callers can never
+    /// race an unload or trigger a fresh local server spawn.
+    pub(crate) fn get_loaded(&self, key: &ModelKey, holder: Option<Holder>) -> Option<Acquired> {
+        let loaded = self.pool.get_loaded(key, holder)?;
+        Some(Acquired {
+            loaded: loaded.value,
+            instance_id: loaded.instance_id,
+            reused: loaded.reused,
+            lease: loaded.lease,
         })
     }
 

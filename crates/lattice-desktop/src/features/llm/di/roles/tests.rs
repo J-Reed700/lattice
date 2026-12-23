@@ -638,19 +638,53 @@ async fn unprompted_work_runs_on_a_default_that_loads_nothing_here() {
     assert_eq!(llm.model_name(), "default-model");
 }
 
-/// Under Auto a local model comes first, so a server behind it does not make
-/// the list safe to try.
+/// Under Auto a local model comes first, so an unloaded local candidate stops
+/// unprompted work rather than silently moving to a remote server behind it.
 #[tokio::test]
-async fn one_unloaded_local_candidate_is_enough_to_load_a_model() {
-    let models = role_models(LLMSettingsDto::default(), None).await;
-    let candidates = |models: Vec<ModelRef>| Candidates { models, auto: true };
-    let local = ModelRef::Local {
-        model_id: "gemma-4-12b".into(),
+async fn unloaded_local_candidate_under_auto_stops_before_remote_fallback() {
+    let server = ollama().await;
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Auto,
+        ollama_url: server.uri(),
+        model: "fallback-model".into(),
+        ..LLMSettingsDto::default()
+    };
+    let models = role_models(settings.clone(), None).await;
+    let candidates = Candidates {
+        models: vec![
+            ModelRef::Local {
+                model_id: "gemma-4-12b".into(),
+            },
+            ollama_model("fallback-model"),
+        ],
+        auto: true,
     };
 
-    assert!(models.would_load(&candidates(vec![local, llama_cpp_model("qwen")])));
-    assert!(!models.would_load(&candidates(vec![
-        llama_cpp_model("qwen"),
-        ollama_model("qwen")
-    ])));
+    let picked = models
+        .unprompted_candidate(
+            &candidates,
+            &settings,
+            models.instances.epoch(),
+            ModelRole::Maintenance,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(picked.is_none());
+    assert!(models.instances.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn unprompted_work_returns_none_quietly_when_no_model_is_configured() {
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Auto,
+        ..LLMSettingsDto::default()
+    };
+    let models = role_models(settings, None).await;
+
+    let llm = models.unprompted_llm().await.unwrap();
+
+    assert!(llm.is_none());
+    assert!(models.instances.snapshot().is_empty());
 }

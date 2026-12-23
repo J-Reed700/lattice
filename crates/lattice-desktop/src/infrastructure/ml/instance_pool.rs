@@ -133,6 +133,11 @@ where
             .map(|slot| Arc::clone(&slot.value))
     }
 
+    /// The live instance for `key`, pinned for `holder`, without loading one.
+    pub(crate) fn get_loaded(&self, key: &K, holder: Option<H>) -> Option<Loaded<V, H>> {
+        self.hit(&mut self.lock(), key, &holder)
+    }
+
     /// The instance for `key`, loading it with `load` when there is none.
     ///
     /// Concurrent callers for one key share one load; callers for different

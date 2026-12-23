@@ -262,13 +262,14 @@ pub async fn generate_chat_starters_impl(
         }
     };
 
-    if let Ok(starters_json) = serde_json::to_string(&starters) {
-        // Cache even an empty result — it is worth not recomputing.
-        if let Err(error) = cache.put(&fingerprint, &starters_json, &now).await {
-            tracing::warn!(error = %error, "Failed to cache chat starters");
-        }
-        if let Err(error) = cache.prune(CACHE_KEEP_ROWS).await {
-            tracing::warn!(error = %error, "Failed to prune chat starter cache");
+    if !starters.is_empty() {
+        if let Ok(starters_json) = serde_json::to_string(&starters) {
+            if let Err(error) = cache.put(&fingerprint, &starters_json, &now).await {
+                tracing::warn!(error = %error, "Failed to cache chat starters");
+            }
+            if let Err(error) = cache.prune(CACHE_KEEP_ROWS).await {
+                tracing::warn!(error = %error, "Failed to prune chat starter cache");
+            }
         }
     }
 
@@ -498,5 +499,47 @@ mod tests {
 
         assert_eq!(written.starters[0].question, "What did the Romans eat?");
         assert_eq!(cache.rows.lock().unwrap().len(), 1);
+    }
+
+    struct FailingLlm;
+
+    #[async_trait::async_trait]
+    impl LLMPort for FailingLlm {
+        async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
+            Err(lattice_core::shared::error::AppError::InternalError(
+                "transient failure".into(),
+            ))
+        }
+        fn model_name(&self) -> &str {
+            "failing"
+        }
+        fn max_context_tokens(&self) -> usize {
+            8_704
+        }
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn enforces(
+            &self,
+            _: &lattice_core::application::services::model_contract::shape::Schema,
+        ) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn starters_do_not_cache_an_empty_list_after_generation_failure() {
+        let cache = Arc::new(OneDocument::default());
+        let mut runtime = FakeRuntime::default();
+        runtime.starter_cache = Some(cache.clone());
+        runtime.unprompted_llm = Some(Arc::new(FailingLlm));
+
+        let failed = generate_chat_starters_impl(&runtime, None).await.unwrap();
+
+        assert!(failed.starters.is_empty());
+        assert!(
+            cache.rows.lock().unwrap().is_empty(),
+            "a transient failure must not lock out starters until the library changes"
+        );
     }
 }
