@@ -10,8 +10,9 @@ use crate::features::indexing::dto::{
 };
 use crate::features::indexing::engine::IndexingState;
 use crate::features::indexing::note_index_sink::{
-    EmbeddingReadiness, NoteIndexPipeline, NoteRemovalPipeline,
+    EmbeddingReadiness, FileIndexPipeline, NoteRemovalPipeline,
 };
+use crate::features::indexing::use_cases::IndexRuns;
 use crate::infrastructure::security::FileAccessConfig;
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::document_scope::DocumentScopePort;
@@ -170,6 +171,7 @@ pub async fn index_file_impl(
         file_access: &file_access,
         embedding: &ContainerEmbedding(container),
         state: container.indexing.indexing_state(),
+        runs: Some(container.indexing.index_runs().as_ref()),
         pipeline: use_case.as_ref(),
     };
 
@@ -198,7 +200,10 @@ pub(crate) struct SingleFileIndexing<'a> {
     pub embedding: &'a dyn EmbeddingReadiness,
     /// The shared progress state the indexing UI reads.
     pub state: &'a IndexingState,
-    pub pipeline: &'a dyn NoteIndexPipeline,
+    /// Shared run coordinator so single-file imports never clobber an active
+    /// directory or watched-folder run's progress counters.
+    pub runs: Option<&'a IndexRuns>,
+    pub pipeline: &'a dyn FileIndexPipeline,
 }
 
 /// The space a command-initiated index files its new document into.
@@ -254,11 +259,20 @@ pub(crate) async fn index_single_file(
         }
     }
 
-    // 3. Update indexing state for progress tracking
+    // 3. Update indexing state for progress tracking only when no batch or
+    // watched-folder run holds the progress turn. Holding `_turn` prevents a
+    // watched run from racing `IndexingState` while this file is in flight.
     let state = indexing.state;
-    state.start_scanning();
-    state.set_total_files(1);
-    state.set_current_file(request.path.clone());
+    let _turn = indexing.runs.and_then(IndexRuns::try_lock_turn);
+    let owns_progress = match indexing.runs {
+        Some(_) => _turn.is_some(),
+        None => !state.get_snapshot().is_active(),
+    };
+    if owns_progress {
+        state.start_scanning();
+        state.set_total_files(1);
+        state.set_current_file(request.path.clone());
+    }
 
     // 4. Execute use case
     let result = indexing.pipeline.submit(request).await;
@@ -274,15 +288,19 @@ pub(crate) async fn index_single_file(
                 )
                 .await
                 {
-                    state.file_failed();
-                    state.error(e.to_string());
+                    if owns_progress {
+                        state.file_failed();
+                        state.error(e.to_string());
+                    }
                     tracing::error!(error = %e, space_id = %space.id, document_id = %response.document_id, "Command: index_file - SPACE_ASSIGNMENT_ERROR");
                     return Err(IndexFileFailure::new(ErrorCode::ProcessingError, e));
                 }
             }
 
-            state.file_processed();
-            state.complete();
+            if owns_progress {
+                state.file_processed();
+                state.complete();
+            }
 
             tracing::info!(
                 document_id = %response.document_id,
@@ -291,8 +309,10 @@ pub(crate) async fn index_single_file(
             Ok(response)
         }
         Err(e) => {
-            state.file_failed();
-            state.error(e.to_string());
+            if owns_progress {
+                state.file_failed();
+                state.error(e.to_string());
+            }
             tracing::error!(error = %e, "Command: index_file - ERROR");
             Err(IndexFileFailure::new(ErrorCode::ProcessingError, e))
         }

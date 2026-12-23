@@ -7,8 +7,8 @@ use lattice_core::shared::persistence::Database;
 use crate::features::indexing::content_extraction_adapter::ContentExtractionAdapter;
 use crate::features::indexing::engine::extraction::{ContentExtractor, ExtractionWorkers};
 use crate::features::indexing::use_cases::{
-    DeleteDocumentUseCase, IndexDirectoryUseCase, IndexFileUseCase, ReindexDocumentUseCase,
-    RenameDocumentUseCase,
+    DeleteDocumentUseCase, IndexDirectoryUseCase, IndexFileUseCase, IndexRuns,
+    ReindexDocumentUseCase, RenameDocumentUseCase,
 };
 use crate::features::indexing::LibraryGc;
 use crate::infrastructure::file_system::{FileSystemAdapter, SecureFileStorage};
@@ -37,6 +37,8 @@ pub struct IndexingDi {
 
     pub index_file_use_case: Arc<IndexFileUseCase>,
     pub index_directory_use_case: Arc<IndexDirectoryUseCase>,
+    /// The runs over many files, shared with the watched folders.
+    pub index_runs: Arc<IndexRuns>,
     pub reindex_document_use_case: Arc<ReindexDocumentUseCase>,
     pub delete_document_use_case: Arc<DeleteDocumentUseCase>,
     pub rename_document_use_case: Arc<RenameDocumentUseCase>,
@@ -138,10 +140,11 @@ pub fn build(
         .with_index_observer(Arc::clone(&index_observer))
         .with_library_gc(Arc::clone(&library_gc)),
     );
-    let index_directory_use_case = Arc::new(IndexDirectoryUseCase::new(
+    let index_runs = Arc::new(IndexRuns::new(
         index_file_use_case.clone(),
         indexing_state.clone(),
     ));
+    let index_directory_use_case = Arc::new(IndexDirectoryUseCase::new(Arc::clone(&index_runs)));
     let reindex_document_use_case = Arc::new(
         ReindexDocumentUseCase::new(
             file_storage.clone(),
@@ -173,6 +176,7 @@ pub fn build(
         library_gc,
         index_file_use_case,
         index_directory_use_case,
+        index_runs,
         reindex_document_use_case,
         delete_document_use_case,
         rename_document_use_case,

@@ -119,7 +119,11 @@ export function IndexingTab() {
       />
 
       <SettingsSection title="Behavior">
-        <SettingsRow label="Auto-index new files" htmlFor="autoIndex">
+        <SettingsRow
+          label="Auto-index new files"
+          hint="Import files as they appear in the folders below. Each file is imported once."
+          htmlFor="autoIndex"
+        >
           <Switch
             id="autoIndex"
             checked={autoIndex}
@@ -145,7 +149,7 @@ export function IndexingTab() {
       >
         {watchFolders.length === 0 ? (
           <div className="border-b border-border-subtle py-3 text-sm text-text-muted">
-            No folders watched. Add one to start indexing.
+            No folders watched. Add one to import its files.
           </div>
         ) : (
           watchFolders.map((folder) => (

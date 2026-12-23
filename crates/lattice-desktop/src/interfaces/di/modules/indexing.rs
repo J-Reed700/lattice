@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 // Application Use Cases - Indexing
 use crate::features::indexing::use_cases::{
-    DeleteDocumentUseCase, IndexDirectoryUseCase, IndexFileUseCase, ReindexDocumentUseCase,
-    RenameDocumentUseCase,
+    DeleteDocumentUseCase, IndexDirectoryUseCase, IndexFileUseCase, IndexRuns,
+    ReindexDocumentUseCase, RenameDocumentUseCase,
 };
 
 // Application Use Cases - Web
@@ -121,6 +121,11 @@ impl IndexingModule {
 
     pub fn index_directory_use_case(&self) -> &Arc<IndexDirectoryUseCase> {
         &self.indexing.index_directory_use_case
+    }
+
+    /// The runs over many files, shared with the watched folders.
+    pub fn index_runs(&self) -> &Arc<IndexRuns> {
+        &self.indexing.index_runs
     }
 
     pub fn reindex_document_use_case(&self) -> &Arc<ReindexDocumentUseCase> {

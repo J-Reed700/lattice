@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::features::function_calling::FunctionExecutorTrait;
+use crate::features::indexing::watched_folders::WatchedFolders;
 use crate::features::llm::instances::LlmInstances;
 use crate::features::vault::watcher::VaultWatcherHandle;
 use crate::features::vault::writeback::VaultWriterHandle;
@@ -45,6 +46,9 @@ pub(crate) struct ContainerSettingsSideEffects {
 
     /// Reconfigures external file watching when vault settings change.
     pub(crate) vault_watcher: VaultWatcherHandle,
+
+    /// Follows the watched folders as the indexing and vault settings ask.
+    pub(crate) watched_folders: Arc<WatchedFolders>,
 
     /// Re-registers its finders when the sourcing settings change. Same
     /// `Arc` as `Container::web_service`.
@@ -109,6 +113,7 @@ impl SettingsSideEffectsPort for ContainerSettingsSideEffects {
                     "failed to refresh file-access allowed roots after settings update"
                 );
             }
+            self.watched_folders.reconfigure().await;
         }
 
         if matches!(category, Some(SettingsCategory::Vault) | None) {

@@ -25,7 +25,7 @@ use crate::features::indexing::dto::{
     ChunkingStrategyDto, IndexFileRequestDto, IndexFileResponseDto,
 };
 use crate::features::indexing::engine::IndexingState;
-use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase};
+use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase, IndexRuns};
 use crate::infrastructure::security::FileAccessConfig;
 use lattice_core::application::ports::{DocumentRepository, NoteIndexSink};
 use lattice_core::shared::error::Result;
@@ -60,13 +60,13 @@ pub trait ChunkSizePreference: Send + Sync {
 /// the sink runs the exact pipeline a user-initiated index runs, and by the
 /// recording fakes in the tests below.
 #[async_trait]
-pub trait NoteIndexPipeline: Send + Sync {
+pub trait FileIndexPipeline: Send + Sync {
     /// Run the full index pipeline for one file.
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto>;
 }
 
 #[async_trait]
-impl NoteIndexPipeline for IndexFileUseCase {
+impl FileIndexPipeline for IndexFileUseCase {
     async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
         self.execute(request).await
     }
@@ -103,7 +103,7 @@ pub trait VaultNoteDocumentRepo: Send + Sync {
 /// never indexed twice concurrently and no queue sits between the mirror
 /// write and the corpus.
 pub struct NoteIndexSinkAdapter {
-    index_file: Arc<dyn NoteIndexPipeline>,
+    index_file: Arc<dyn FileIndexPipeline>,
     delete_document: Arc<dyn NoteRemovalPipeline>,
     document_repo: Arc<dyn DocumentRepository>,
     note_documents: Arc<dyn VaultNoteDocumentRepo>,
@@ -111,12 +111,13 @@ pub struct NoteIndexSinkAdapter {
     chunk_size: Arc<dyn ChunkSizePreference>,
     file_access: Arc<FileAccessConfig>,
     indexing_state: Arc<IndexingState>,
+    index_runs: Option<Arc<IndexRuns>>,
 }
 
 impl NoteIndexSinkAdapter {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        index_file: Arc<dyn NoteIndexPipeline>,
+        index_file: Arc<dyn FileIndexPipeline>,
         delete_document: Arc<dyn NoteRemovalPipeline>,
         document_repo: Arc<dyn DocumentRepository>,
         note_documents: Arc<dyn VaultNoteDocumentRepo>,
@@ -134,7 +135,14 @@ impl NoteIndexSinkAdapter {
             chunk_size,
             file_access,
             indexing_state,
+            index_runs: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_index_runs(mut self, runs: Arc<IndexRuns>) -> Self {
+        self.index_runs = Some(runs);
+        self
     }
 }
 
@@ -179,6 +187,7 @@ impl NoteIndexSink for NoteIndexSinkAdapter {
             file_access: &self.file_access,
             embedding: self.embedding.as_ref(),
             state: &self.indexing_state,
+            runs: self.index_runs.as_deref(),
             pipeline: self.index_file.as_ref(),
         };
         // The vault root is an allowed root once settings are readable; if

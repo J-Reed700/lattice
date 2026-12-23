@@ -57,7 +57,7 @@ impl IndexProgress {
     pub fn update(&mut self, current_file: Option<String>) {
         self.current_file = current_file;
         self.percentage = if self.total_files > 0 {
-            (self.processed as f32 / self.total_files as f32) * 100.0
+            ((self.processed as f32 / self.total_files as f32) * 100.0).min(100.0)
         } else {
             0.0
         };
@@ -122,8 +122,18 @@ impl ProgressTracker {
     }
 
     pub fn start_scanning(&mut self) {
+        self.start_scanning_with_failures(0);
+    }
+
+    pub fn start_scanning_with_failures(&mut self, failed: usize) {
         self.current = IndexProgress::scanning();
+        self.current.failed = failed;
         self.start_time = Some(std::time::Instant::now());
+        let _ = self.tx.send(self.current.clone());
+    }
+
+    pub fn set_failed(&mut self, failed: usize) {
+        self.current.failed = failed;
         let _ = self.tx.send(self.current.clone());
     }
 
@@ -175,7 +185,10 @@ impl ProgressTracker {
             if self.current.processed > 0 && self.current.total_files > 0 {
                 let elapsed = start_time.elapsed();
                 let avg_time_per_file = elapsed.as_millis() as f64 / self.current.processed as f64;
-                let remaining_files = self.current.total_files - self.current.processed;
+                let remaining_files = self
+                    .current
+                    .total_files
+                    .saturating_sub(self.current.processed);
                 let estimated_ms = (avg_time_per_file * remaining_files as f64) as u64;
                 self.current.estimated_remaining_ms = Some(estimated_ms);
             }
@@ -211,6 +224,18 @@ mod tests {
         assert_eq!(progress.failed, 0);
         assert_eq!(progress.status, IndexStatus::Idle);
         assert_eq!(progress.percentage, 0.0);
+    }
+
+    #[test]
+    fn tracker_does_not_underflow_when_processed_exceeds_total() {
+        let mut tracker = ProgressTracker::new(8);
+        tracker.start_scanning();
+        tracker.set_total(1);
+        tracker.increment_processed();
+        tracker.increment_processed();
+        let snapshot = tracker.get_current();
+        assert_eq!(snapshot.percentage, 100.0);
+        assert_eq!(snapshot.estimated_remaining_ms, Some(0));
     }
 
     #[test]

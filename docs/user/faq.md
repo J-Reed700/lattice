@@ -248,7 +248,11 @@ Local models are fastest on a GPU: Metal on Apple Silicon, Vulkan on Windows and
 
 ### Does Lattice watch folders for new files?
 
-Not in this version. The **Watched folders** list in **Settings → Search & Indexing → Indexing** doesn't scan folders or pick up new files. Import new files yourself. Explorer is different: while a folder is open there, its index is updated as its files change.
+Yes. Add a folder under **Watched folders** in **Settings → Search & Indexing → Indexing**, and keep **Auto-index new files** on. Lattice imports the supported files already in the folder and its subfolders, then new ones as they appear. Files added while Lattice was closed are imported the next time it starts. Exclude patterns on the same page apply.
+
+Each file is imported once. Editing it later doesn't change the document in your library, and deleting it from the folder leaves the document there. If you remove a document from your library, its file isn't imported again.
+
+Explorer is different: while a folder is open there, its index is updated as its files change.
 
 ---
 

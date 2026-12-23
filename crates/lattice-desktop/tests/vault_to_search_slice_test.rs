@@ -20,7 +20,7 @@ use lattice::features::indexing::content_extraction_adapter::ContentExtractionAd
 use lattice::features::indexing::engine::extraction::{ContentExtractor, ExtractionWorkers};
 use lattice::features::indexing::engine::IndexingState;
 use lattice::features::indexing::note_index_sink::{
-    ChunkSizePreference, EmbeddingReadiness, NoteIndexPipeline, NoteIndexSinkAdapter,
+    ChunkSizePreference, EmbeddingReadiness, FileIndexPipeline, NoteIndexSinkAdapter,
     NoteRemovalPipeline, VaultNoteDocumentRepo,
 };
 use lattice::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase};
@@ -268,7 +268,7 @@ impl VaultHarness {
         );
 
         let note_index_sink = NoteIndexSinkAdapter::new(
-            index_file as Arc<dyn NoteIndexPipeline>,
+            index_file as Arc<dyn FileIndexPipeline>,
             delete_document as Arc<dyn NoteRemovalPipeline>,
             doc_repo as Arc<dyn DocumentRepository>,
             Arc::new(SqliteVaultNoteDocumentRepo(database.clone())),
