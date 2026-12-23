@@ -8,10 +8,9 @@ use crate::{
 };
 use lattice_core::{
     application::{
-        ports::{llm_port::ANSWER_EFFORT, LLMPort},
+        ports::LLMPort,
         services::model_contract::{
             ask::{ask_new, Alone, Answered, Refusal, Says},
-            legacy,
             shape::{Authored, Fields, Form, New},
             shown::{Internal, Picked, Scope, Showing, Told},
             units::{Grain, Texts, Unit},
@@ -188,9 +187,9 @@ pub async fn independent_solution(
     let context = json!({
         "question":question,"sourceCatalog":catalog,"sourceEvidence":evidence,
     });
-    let mut independent = legacy::grounded(INDEPENDENT_SOLUTION, context.to_string());
-    *legacy::grounded_says(&mut independent).output_tokens = 1_800;
-    independent.call.reasoning_effort = Some(ANSWER_EFFORT.into());
+    let independent = Says::new(INDEPENDENT_SOLUTION, context.to_string())
+        .with_output_tokens(1_800)
+        .in_prose(model_call::answer_options());
     let call = ContractCall::of::<IndependentSolution>(&PromptInput {
         system: independent.instructions().to_owned(),
         prompt: independent.task().to_owned(),

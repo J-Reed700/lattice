@@ -19,7 +19,7 @@ use crate::shared::error::{AppError, Result};
 use crate::shared::text::group_digits;
 
 /// The one place a request is built from what a contract says.
-fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> GroundedRequest {
+pub(super) fn request_of(says: Says, schema: Option<Schema>, call: CallOptions) -> GroundedRequest {
     let mut request = GroundedRequest::of(says.instructions, says.task);
     request.evidence_heading = says.evidence_heading;
     request.evidence = says.evidence;
@@ -29,7 +29,7 @@ fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> Grounde
     request.output_tokens = says.output_tokens;
     request.output_fills_window = says.output_fills_window;
     request.schema = schema;
-    request.call = call.clone();
+    request.call = call;
     request
 }
 
@@ -93,7 +93,7 @@ pub(super) fn render_validated<'s, C: Answered>(
     let schemas = schema_for::<C>(llm, &showing);
     Ok((
         showing,
-        request_of(says, schemas.request, call),
+        request_of(says, schemas.request, call.clone()),
         schemas.validate,
     ))
 }

@@ -1,7 +1,8 @@
 //! Source snapshots as request evidence: the room a request leaves for them
 //! and the passages of each that a query retrieves.
 use super::*;
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::grounded_generation::CallOptions;
+use lattice_core::application::services::model_contract::ask::Says;
 
 /// The room a request built with an empty snapshot list leaves for passages,
 /// by the planner's estimate: how deep retrieval goes, and the first room a
@@ -12,8 +13,9 @@ pub(crate) fn snapshot_room(
     skeleton: &serde_json::Value,
     output_tokens: usize,
 ) -> usize {
-    let mut request = legacy::grounded(system, skeleton.to_string());
-    *legacy::grounded_says(&mut request).output_tokens = output_tokens;
+    let request = Says::new(system, skeleton.to_string())
+        .with_output_tokens(output_tokens)
+        .in_prose(CallOptions::default());
     crate::model_call::source_room(llm, &request, usize::MAX)
 }
 

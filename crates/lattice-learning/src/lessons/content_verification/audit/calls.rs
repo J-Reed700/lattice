@@ -10,13 +10,15 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::context_assembler::budget::{
     BudgetAllocation, BudgetRequest, ModelCapacity,
 };
-use lattice_core::application::services::grounded_generation::{self, GroundedRequest};
+use lattice_core::application::services::grounded_generation::{
+    self, CallOptions, GroundedRequest,
+};
 use lattice_core::application::services::model_contract::ask::{
-    send_error, Answered, Followup, Sent, Transport,
+    send_error, Answered, Followup, Says, Sent, Transport,
 };
 use lattice_core::application::services::model_contract::packed::Packed;
 use lattice_core::application::services::model_contract::shown::Scope;
-use lattice_core::application::services::model_contract::{legacy, Contract, ContractId};
+use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::shared::error::Result;
 
 use super::batches::{Item, Sizer};
@@ -130,8 +132,9 @@ impl Sizer for WindowSizer<'_> {
             .with_output_limit(reserve);
         let answer_kept = BudgetAllocation::plan(&capacity, &BudgetRequest::new(0, 0, 0))
             .is_ok_and(|allocation| allocation.output_reserved >= reserve);
-        let mut request = legacy::grounded(SYSTEM_PROMPT, task);
-        *legacy::grounded_says(&mut request).output_tokens = reserve;
+        let request = Says::new(SYSTEM_PROMPT, task)
+            .with_output_tokens(reserve)
+            .in_prose(CallOptions::default());
         answer_kept && grounded_generation::evidence_room(self.llm, &request).is_ok()
     }
 

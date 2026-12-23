@@ -2,7 +2,9 @@
 
 use super::*;
 use async_trait::async_trait;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::ports::llm_port::{
+    CompletionInput, CompletionRequest, CompletionResponse,
+};
 use lattice_core::domain::qa::hyde::SearchStrategy;
 
 #[test]
