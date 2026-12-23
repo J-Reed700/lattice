@@ -11,7 +11,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::ports::llm_port::{
+    CompletionInput, CompletionRequest, CompletionResponse,
+};
 use lattice_core::shared::persistence::Database;
 use parking_lot::Mutex;
 
@@ -60,6 +62,14 @@ impl ScriptedLlm {
 #[async_trait]
 impl LLMPort for ScriptedLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
+        // Asked to correct an answer, it gives the same one again.
+        let own = request.input().iter().rev().find_map(|item| match item {
+            CompletionInput::Message { role, content } if role == "assistant" => Some(content),
+            _ => None,
+        });
+        if let Some(own) = own {
+            return Ok(CompletionResponse::from_text(own.clone()));
+        }
         Ok(CompletionResponse::from_text(
             self.respond(request.user_text()).await?,
         ))
@@ -406,7 +416,7 @@ async fn disabled_is_a_no_op() {
     let (use_case, prompts) = use_case(
         false,
         Some(source_with_sections(4)),
-        &[r#"{"summary":"S.","topics":["a"]}"#],
+        &[r#"{"summary":"S.","topics":[{"name":"a"}]}"#],
         &db,
         Arc::clone(&index),
     );
@@ -419,8 +429,10 @@ async fn disabled_is_a_no_op() {
 async fn generates_document_and_section_summaries_and_indexes_them() {
     let db = pool_with_document().await;
     let index = memory_index();
-    let responses: Vec<&str> =
-        vec![r#"{"summary":"Three sentences.","topics":["preflight","engines"]}"#; 5];
+    let responses: Vec<&str> = vec![
+        r#"{"summary":"Three sentences.","topics":[{"name":"preflight"},{"name":"engines"},{"name":"  "},{"name":"engines"}]}"#;
+        5
+    ];
     let (use_case, prompts) = use_case(
         true,
         Some(source_with_sections(4)),
@@ -468,7 +480,8 @@ async fn a_long_document_is_summarized_from_all_of_it_part_by_part() {
         .map(|i| format!("w{i}"))
         .collect::<Vec<_>>()
         .join(" ");
-    let responses: Vec<&str> = vec![r#"{"summary":"Three sentences.","topics":["a"]}"#; 20];
+    let responses: Vec<&str> =
+        vec![r#"{"summary":"Three sentences.","topics":[{"name":"a"}]}"#; 20];
     let (use_case, prompts) = use_case(true, Some(source), &responses, &db, memory_index());
 
     assert_eq!(use_case.execute("doc-1").await.unwrap(), 1);
@@ -483,7 +496,7 @@ async fn a_long_document_is_summarized_from_all_of_it_part_by_part() {
     assert!(last.contains("Part 1: Three sentences."));
     assert!(prompts
         .iter()
-        .all(|prompt| prompt.ends_with("No prose before or after it.")));
+        .all(|prompt| prompt.ends_with("each hold one topic in `name`.")));
 }
 
 #[tokio::test]
