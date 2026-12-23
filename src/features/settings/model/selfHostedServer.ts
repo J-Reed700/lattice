@@ -31,7 +31,7 @@ export const SERVER_AUTH_MODE_OPTIONS: ReadonlyArray<{
   { value: 'custom_header', label: 'Custom header' },
 ];
 
-/** Top-level default chat source shown in `Settings -> Connections`. */
+/** Top-level default chat source shown in `Settings → Models & AI → Connections`. */
 export type DefaultChatSource =
   | 'auto'
   | 'local'

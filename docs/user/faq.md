@@ -172,7 +172,7 @@ Each local or connected model can take one or more roles in **Settings → Model
 
 Yes, for scanned PDF pages on macOS. Download the OCR model (PaddleOCR-VL, about 1.8 GB) from **Settings → Models & AI → Catalog**, then import the PDF. The pages are read on your computer.
 
-Without the model, and on Windows and Linux, pages that are only images are skipped and the rest of the document is imported. Run those scans through an OCR tool before importing them. Image files can't be imported on any system.
+Without the model, and on Windows and Linux, pages that are only images are skipped and the rest of the document is imported; a PDF that is all scans fails to import. Run those scans through an OCR tool before importing them. Image files can't be imported on any system.
 
 ### Can I get my notes as plain files?
 

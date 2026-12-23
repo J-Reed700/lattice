@@ -285,7 +285,7 @@ async fn work_that_needs_a_larger_window_than_the_model_has_is_refused() {
             window: 8_192,
             window_is_saved: false,
         }),
-        "Settings → Models & AI → Catalog can say what the refused work needed"
+        "Settings → Models & AI → Models & Roles can say what the refused work needed"
     );
 }
 

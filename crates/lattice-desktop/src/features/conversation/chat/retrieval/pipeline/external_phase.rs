@@ -229,7 +229,7 @@ async fn resolve_external_utility_llm(
         Ok(None) => {
             tracing::debug!(
                 "No utility LLM configured — external search rewriting may use the chat LLM \
-                 (set one in Settings → Models & AI → Catalog to speed up retrieval)"
+                 (set one in Settings → Models & AI → Models & Roles to speed up retrieval)"
             );
             Arc::clone(chat_llm)
         }

@@ -2393,7 +2393,7 @@ fn catalog_9b(projector_len: Option<u64>) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The launch arguments for `weights` under the saved per-model `vision`
-/// switch, as Settings → Models & AI → Catalog saves it.
+/// switch, as Settings → Models & AI → Models & Roles saves it.
 fn launch_args(weights: &std::path::Path, vision: Option<bool>) -> (SidecarConfig, Vec<String>) {
     use crate::features::llm::engine::factory::{sidecar_config, LocalServerOptions};
     use lattice_core::application::contracts::settings::{LLMSettingsDto, LocalModelConfigDto};

@@ -2610,7 +2610,7 @@ async deleteModel(modelId: string, deleteFile: boolean) : Promise<Result<null, A
 /**
  * Absolute path of the local models folder, created on first call.
  *
- * Shown in Settings › Models so the user knows where model files land.
+ * Shown in Settings → Models & AI → Catalog so the user knows where model files land.
  */
 async getModelDownloadPath() : Promise<Result<string, ApiError>> {
     try {

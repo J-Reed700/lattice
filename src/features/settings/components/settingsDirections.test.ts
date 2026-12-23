@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -25,23 +25,28 @@ const PLACES = SETTINGS_DOMAINS.flatMap((domain) => [
 const SYSTEM_PLACES = ['Privacy & Security', 'Apps → Installed apps'];
 
 function textFiles(directory: string): string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    if (statSync(path).isDirectory()) return SKIPPED_FOLDERS.has(name) ? [] : textFiles(path);
-    return /\.(rs|ts|tsx|md)$/.test(name) ? [path] : [];
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return SKIPPED_FOLDERS.has(entry.name) ? [] : textFiles(path);
+    return entry.isFile() && /\.(rs|ts|tsx|md)$/.test(entry.name) ? [path] : [];
   });
 }
 
 /** Where each "Settings → …" in `text` points, as far as the next few words. */
 function directions(text: string): string[] {
-  // An arrow may be written as its code, and a direction may wrap inside a comment or a Rust string.
-  const unwrapped = text.replace(/\\u(?:2192|\{2192\})/gi, '→').replace(/\s*\\?\r?\n\s*(?:\/\/[/!]?|\*)?\s*/g, ' ');
-  return [...unwrapped.matchAll(/Settings → ([^"'`]{0,60})/g)].map((match) => match[1] ?? '');
+  // An arrow may be written as its code or ASCII/chevron variant, and a direction may wrap inside a comment or a Rust string.
+  const unwrapped = text
+    .replace(/\\u(?:2192|\{2192\})/gi, '→')
+    .replace(/\s*\\?\r?\n\s*(?:\/\/[/!]?|\*)?\s*/g, ' ');
+  return [...unwrapped.matchAll(/\bSettings (?:→|->|›|>) ([^"'`]{0,60})/g)].map((match) =>
+    (match[1] ?? '').replace(/ (?:->|›|>) /g, ' → '),
+  );
 }
 
 /** Whether `direction` names a page, or a group of them, and no page that isn't there. */
 function isReal(direction: string): boolean {
-  if (SYSTEM_PLACES.some((label) => direction.startsWith(label))) return true;
+  const systemPlace = SYSTEM_PLACES.find((label) => direction.startsWith(label));
+  if (systemPlace) return !/^\w/.test(direction.slice(systemPlace.length));
   const place = PLACES.find((label) => direction.startsWith(label));
   if (!place) return false;
   const rest = direction.slice(place.length);
@@ -51,8 +56,8 @@ function isReal(direction: string): boolean {
 
 describe('directions to a settings page', () => {
   it('tells a real place from one that is not there', () => {
-    const real = ['Models & AI → Catalog, then import', 'General.', 'Search & Indexing → Indexing → Activity'];
-    const missing = ['Downloaded', 'Chat', 'Models & AI → Downloaded', 'Generally', 'System → Log'];
+    const real = ['Models & AI → Catalog, then import', 'General.', 'Search & Indexing → Indexing → Activity', 'Privacy & Security.'];
+    const missing = ['Downloaded', 'Chat', 'Models & AI → Downloaded', 'Generally', 'System → Log', 'Privacy & SecurityFoo'];
     expect(real.filter(isReal)).toEqual(real);
     expect(missing.filter(isReal)).toEqual([]);
   });
@@ -62,8 +67,11 @@ describe('directions to a settings page', () => {
     expect(directions('"pick one in Settings → Models & AI \\\n        → Catalog"')).toEqual(['Models & AI → Catalog']);
   });
 
-  it('follows an arrow written as its code', () => {
+  it('follows an arrow written as its code or ASCII/chevron variant', () => {
     expect(directions(String.raw`"Settings \u{2192} System \u2192 Logs"`)).toEqual(['System → Logs']);
+    expect(directions('`Settings -> Connections`')).toEqual(['Connections']);
+    expect(directions('Shown in Settings › Models.')).toEqual(['Models.']);
+    expect(directions('Open Settings > General.')).toEqual(['General.']);
   });
 
   it('always names a page the settings menu has', () => {
