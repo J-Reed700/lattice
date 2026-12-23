@@ -36,9 +36,8 @@ On the Search page (⌘1) you can switch between **Hybrid** (the default), **Sem
 | **Vector storage** | **Full precision**, or **Matryoshka truncation** to store shorter vectors. Truncation only works with an embedding model trained for it (Qwen3 Embedding) and is ignored otherwise. **Stored dimensions** and **Stored precision** (32-bit float or 8-bit integer) trade some accuracy for a smaller index. |
 | **Document summaries** | Summarizes each document and section with the utility model, so questions about a whole document start in the right place. Needs a utility model, and takes effect after a restart. |
 | **Embedding strategy** | **Chunk first** or **Late chunking**. Late chunking embeds each passage with its whole section as context. Changing it re-embeds your library. |
-| **Similarity threshold** | The minimum score (0 to 1) a passage needs to count as a match. |
 
-**Advanced retrieval tuning**, at the bottom of the page, exposes the numbers behind candidate shortlists, web and Wikipedia results, deep research depth, reranking and corrective retrieval. Leave them at their defaults unless you're measuring the effect of a change.
+**Advanced retrieval tuning**, at the bottom of the page, exposes the numbers behind web and Wikipedia results, deep research depth, reranking and corrective retrieval. Leave them at their defaults unless you're measuring the effect of a change.
 
 ---
 

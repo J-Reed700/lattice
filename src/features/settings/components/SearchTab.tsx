@@ -14,11 +14,7 @@ import {
   type Quantization,
   type VectorCompression,
 } from './searchSettingsOptions';
-import {
-  RangeStepperControl,
-  SettingsNumberField,
-  SettingsSelect,
-} from './SettingControls';
+import { SettingsNumberField, SettingsSelect } from './SettingControls';
 import { SWITCH_CLASS } from './settingsStyles';
 
 export { describeReranker, formatDownloadSize } from './rerankerStatus';
@@ -108,11 +104,6 @@ export function SearchTab() {
     );
 
   const maxResults = fieldValue('maxResults', searchSettings.maxResults);
-  const similarityThreshold = fieldValue(
-    'similarityThreshold',
-    searchSettings.similarityThreshold,
-  );
-  const hybridSearchAlpha = fieldValue('hybridSearchAlpha', searchSettings.hybridSearchAlpha);
 
   return (
     <>
@@ -217,48 +208,6 @@ export function SearchTab() {
             onDraftChange={(next) => setDraft('maxResults', next)}
             onCommit={(next) =>
               saveSearchUpdates({ maxResults: next }, ['maxResults'])
-            }
-          />
-        </SettingsRow>
-
-        <SettingsRow label="Similarity threshold" htmlFor="search-similarity">
-          <RangeStepperControl
-            id="search-similarity"
-            label="Similarity threshold"
-            min={0}
-            max={1}
-            step={0.01}
-            value={similarityThreshold}
-            onDraftChange={(next) => setDraft('similarityThreshold', next)}
-            onCommit={(next) =>
-              saveSearchUpdates(
-                { similarityThreshold: next },
-                ['similarityThreshold'],
-              )
-            }
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          label="Hybrid alpha"
-          hint="0 = keywords only, 1 = meaning only"
-          htmlFor="search-hybrid-alpha"
-        >
-          <RangeStepperControl
-            id="search-hybrid-alpha"
-            label="Hybrid alpha"
-            min={0}
-            max={1}
-            step={0.01}
-            minLabel="Keyword"
-            maxLabel="Meaning"
-            value={hybridSearchAlpha}
-            onDraftChange={(next) => setDraft('hybridSearchAlpha', next)}
-            onCommit={(next) =>
-              saveSearchUpdates(
-                { hybridSearchAlpha: next },
-                ['hybridSearchAlpha'],
-              )
             }
           />
         </SettingsRow>

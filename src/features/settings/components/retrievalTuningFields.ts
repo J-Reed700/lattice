@@ -22,30 +22,6 @@ export type TuningGroup = {
   fields: NumericFieldConfig[];
 };
 
-const CANDIDATE_FIELDS: NumericFieldConfig[] = [
-  {
-    key: 'docShortlistCandidateMin',
-    label: 'Doc shortlist candidate min',
-    min: 1,
-    step: 1,
-  },
-  {
-    key: 'docShortlistCandidateMax',
-    label: 'Doc shortlist candidate max',
-    min: 1,
-    step: 1,
-  },
-  { key: 'docShortlistDocMin', label: 'Doc shortlist doc min', min: 1, step: 1 },
-  { key: 'docShortlistDocMax', label: 'Doc shortlist doc max', min: 1, step: 1 },
-  {
-    key: 'shortlistGateMinCandidates',
-    label: 'Shortlist gate min candidates',
-    min: 1,
-    step: 1,
-  },
-  { key: 'shortlistGateMinDocs', label: 'Shortlist gate min docs', min: 1, step: 1 },
-];
-
 const EXTERNAL_SOURCE_FIELDS: NumericFieldConfig[] = [
   { key: 'wikiSearchMaxResults', label: 'Wiki search max results', min: 1, step: 1 },
   { key: 'webSearchMaxResults', label: 'Web search max results', min: 1, step: 1 },
@@ -82,12 +58,6 @@ const DEEP_RESEARCH_FIELDS: NumericFieldConfig[] = [
 const RERANK_FIELDS: NumericFieldConfig[] = [
   { key: 'rerankMaxCandidates', label: 'Rerank max candidates', min: 1, step: 1 },
   { key: 'rerankQueryMaxChars', label: 'Rerank query max chars', min: 1, step: 1 },
-  {
-    key: 'overlapMinHitsForMultiTerm',
-    label: 'Overlap min hits (multi-term)',
-    min: 1,
-    step: 1,
-  },
 ];
 
 const SUFFICIENCY_FIELDS: NumericFieldConfig[] = [
@@ -109,115 +79,9 @@ const SUFFICIENCY_FIELDS: NumericFieldConfig[] = [
   },
 ];
 
-const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
-  {
-    key: 'docSupportMultiHitRatioFactor',
-    label: 'Doc support multi-hit factor',
-    min: 0.01,
-    step: 0.01,
-    decimals: 2,
-  },
-  {
-    key: 'docSupportSingleHitRatioFactor',
-    label: 'Doc support single-hit factor',
-    min: 0.01,
-    step: 0.01,
-    decimals: 2,
-  },
-  {
-    key: 'docSupportMultiHitRatioMin',
-    label: 'Doc support multi-hit min',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    decimals: 2,
-  },
-  {
-    key: 'docSupportMultiHitRatioMax',
-    label: 'Doc support multi-hit max',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    decimals: 2,
-  },
-  {
-    key: 'docSupportSingleHitRatioMin',
-    label: 'Doc support single-hit min',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    decimals: 2,
-  },
-  {
-    key: 'docSupportSingleHitRatioMax',
-    label: 'Doc support single-hit max',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    decimals: 2,
-  },
-];
-
 export const TUNING_GROUPS: TuningGroup[] = [
-  { title: 'Candidates and shortlist', fields: CANDIDATE_FIELDS },
   { title: 'External sources', fields: EXTERNAL_SOURCE_FIELDS },
   { title: 'Deep research', fields: DEEP_RESEARCH_FIELDS },
-  { title: 'Rerank and overlap', fields: RERANK_FIELDS },
+  { title: 'Reranking', fields: RERANK_FIELDS },
   { title: 'Corrective retrieval', fields: SUFFICIENCY_FIELDS },
-  { title: 'Document support ratios', fields: DOC_SUPPORT_FIELDS },
 ];
-
-export function normalizeTuningPairBounds(
-  key: NumericTuningKey,
-  tuning: ApiRetrievalTuningSettings
-): ApiRetrievalTuningSettings {
-  const next = { ...tuning };
-
-  if (
-    key === 'docShortlistCandidateMin' &&
-    next.docShortlistCandidateMin > next.docShortlistCandidateMax
-  ) {
-    next.docShortlistCandidateMax = next.docShortlistCandidateMin;
-  }
-  if (
-    key === 'docShortlistCandidateMax' &&
-    next.docShortlistCandidateMax < next.docShortlistCandidateMin
-  ) {
-    next.docShortlistCandidateMin = next.docShortlistCandidateMax;
-  }
-
-  if (key === 'docShortlistDocMin' && next.docShortlistDocMin > next.docShortlistDocMax) {
-    next.docShortlistDocMax = next.docShortlistDocMin;
-  }
-  if (key === 'docShortlistDocMax' && next.docShortlistDocMax < next.docShortlistDocMin) {
-    next.docShortlistDocMin = next.docShortlistDocMax;
-  }
-
-  if (
-    key === 'docSupportMultiHitRatioMin' &&
-    next.docSupportMultiHitRatioMin > next.docSupportMultiHitRatioMax
-  ) {
-    next.docSupportMultiHitRatioMax = next.docSupportMultiHitRatioMin;
-  }
-  if (
-    key === 'docSupportMultiHitRatioMax' &&
-    next.docSupportMultiHitRatioMax < next.docSupportMultiHitRatioMin
-  ) {
-    next.docSupportMultiHitRatioMin = next.docSupportMultiHitRatioMax;
-  }
-
-  if (
-    key === 'docSupportSingleHitRatioMin' &&
-    next.docSupportSingleHitRatioMin > next.docSupportSingleHitRatioMax
-  ) {
-    next.docSupportSingleHitRatioMax = next.docSupportSingleHitRatioMin;
-  }
-  if (
-    key === 'docSupportSingleHitRatioMax' &&
-    next.docSupportSingleHitRatioMax < next.docSupportSingleHitRatioMin
-  ) {
-    next.docSupportSingleHitRatioMin = next.docSupportSingleHitRatioMax;
-  }
-
-  return next;
-}

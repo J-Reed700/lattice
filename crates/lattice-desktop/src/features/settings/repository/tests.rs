@@ -626,6 +626,42 @@ async fn a_settings_file_with_the_old_reranking_switch_still_loads() {
     }
 }
 
+/// A file saved while the unread search settings existed still loads, with
+/// the settings that remain as they were.
+#[tokio::test]
+async fn a_settings_file_with_the_removed_search_settings_still_loads() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut settings = SettingsDto::default();
+    settings.search.max_results = 42;
+    settings.search.retrieval_tuning.web_search_max_results = 9;
+    let mut stored = serde_json::to_value(SettingsFile {
+        version: SETTINGS_VERSION,
+        settings,
+    })
+    .unwrap();
+    stored["settings"]["indexing"]["chunkOverlap"] = serde_json::json!(120);
+    stored["settings"]["indexing"]["batchSize"] = serde_json::json!(100);
+    let search = &mut stored["settings"]["search"];
+    search["similarityThreshold"] = serde_json::json!(0.3);
+    search["hybridSearchAlpha"] = serde_json::json!(0.8);
+    search["retrievalTuning"]["docShortlistCandidateMin"] = serde_json::json!(16);
+    search["retrievalTuning"]["docSupportMultiHitRatioFactor"] = serde_json::json!(0.35);
+    fs::write(
+        temp_dir.path().join(SETTINGS_FILE_NAME),
+        serde_json::to_string(&stored).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let repo = SettingsRepository::new(temp_dir.path().to_path_buf())
+        .await
+        .unwrap();
+
+    let search = repo.get_all().await.unwrap().search;
+    assert_eq!(search.max_results, 42);
+    assert_eq!(search.retrieval_tuning.web_search_max_results, 9);
+}
+
 /// A version-2 document still judging the old 48 reranking candidates moves
 /// to the default pool; a count someone chose stays.
 #[tokio::test]
