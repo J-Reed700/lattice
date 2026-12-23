@@ -13,6 +13,7 @@ use lattice_core::application::contracts::search::{SearchResponseDto, SearchResu
 use lattice_core::application::contracts::settings::RetrievalTuningSettingsDto;
 use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::application::ports::EmbeddingPort;
+use lattice_core::application::services::grounded_generation::retrieval_depth;
 use lattice_core::domain::qa::hyde::{HyDEInterpretation, QueryType};
 
 use super::corpus_plan::{CorpusSearchPlan, PlannerTurn};
@@ -159,7 +160,7 @@ fn search_limit(
             None
         }
     };
-    super::reading_depth(evidence_tokens, passage_chars, chars_per_token)
+    retrieval_depth(evidence_tokens, passage_chars, chars_per_token)
 }
 
 /// Plans, searches and reranks, judges what came back, and retries once if

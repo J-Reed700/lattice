@@ -308,7 +308,7 @@ async fn run_turn_in_conversation(
     let conversations: Arc<dyn ConversationServiceTrait> = runtime.conversations.clone();
     let llm: Arc<dyn LLMPort> = Scripted::new([]);
     let recorder = TurnRecorder::silent(conversation_id, request_id);
-    run_retrieval_pipeline_with_scope(
+    run_retrieval_pipeline(
         runtime,
         ChatTurn {
             conv_service: &conversations,
