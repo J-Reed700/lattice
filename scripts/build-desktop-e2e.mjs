@@ -86,8 +86,16 @@ if (!bindingsTarget?.['required-features']?.includes('bindings-export')
 // pull requests build only the Linux package. The order is read from the file
 // because cargo metadata sorts it.
 const manifest = await readFile(path.join(root, 'crates/lattice-desktop/Cargo.toml'), 'utf8');
-const listed = [...manifest.matchAll(/^\[\[bin\]\]\r?\nname = "([^"]+)"/gm)].map(match => match[1]);
-const signedFirst = listed.slice(0, listed.indexOf('lattice-desktop'));
+const listed = manifest
+  .split(/^(?=\[)/m)
+  .filter(section => /^\[\[bin\]\]\s*(?:#.*)?$/m.test(section.split(/\r?\n/, 1)[0] ?? ''))
+  .map(section => section.match(/^\s*name\s*=\s*["']([^"']+)["']/m)?.[1])
+  .filter(Boolean);
+const mainIndex = listed.indexOf('lattice-desktop');
+if (mainIndex === -1) {
+  throw new Error('Cargo.toml must explicitly list [[bin]] name = "lattice-desktop" so its signing order can be checked');
+}
+const signedFirst = listed.slice(0, mainIndex);
 const signedLate = desktopPackage.targets
   .filter(target => target.kind.includes('bin') && !target['required-features']?.length)
   .map(target => target.name)
