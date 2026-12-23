@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { GitBranch } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { markHintSeen } from '@/shared/discoverability/hints';
 
 import { useAskCodeTangent } from '../api/queries';
 import { anchorProblem, describeAnchor, type CodeAnchor, type CodeTangent } from '../model/anchor';
@@ -26,6 +27,9 @@ export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftCha
   onDraftChange?: (question: string) => void;
 }) {
   const { ask, asking } = useAskCodeTangent();
+  useEffect(() => {
+    markHintSeen('explorer.codeTangent');
+  }, []);
   const [typed, setTyped] = useState('');
   const question = draft ?? typed;
   const setQuestion = (text: string) => {

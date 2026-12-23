@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 
-import { ChevronLeft, ChevronRight, FileQuestion, WrapText, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileQuestion, GitBranch, WrapText, X } from 'lucide-react';
 
+import { ContextualHint } from '@/components/Discoverability/ContextualHint';
 import { useExplorerFileQuery, useExplorerLocateQuery } from '@/features/explorer/api/queries';
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { EditToggle, whyNotEditable } from '@/features/file-edit';
 import { resolveLanguage } from '@/lib/code/languages';
 import { cn } from '@/lib/utils';
+import { useDiscoverabilityHint } from '@/shared/discoverability/hints';
 import { toast } from '@/stores/toastStore';
 import { formatBytes } from '@/utils/formatters';
 
@@ -103,6 +105,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   const canGoForward = useExplorerStore((state) => state.forward.length > 0);
   const goBack = useExplorerStore((state) => state.goBack);
   const goForward = useExplorerStore((state) => state.goForward);
+  const codeTangentHint = useDiscoverabilityHint('explorer.codeTangent');
   const [previewFor, setPreviewFor] = useState<string | null>(null);
 
   // ⌘[ and ⌘] step through the files opened, as in a browser or an editor. Pressed in a dialog that is open, they
@@ -264,6 +267,15 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           <EditToggle editing={editing} onToggle={toggle} disabledReason={notEditable} dirty={dirty} />
         </div>
       </div>
+      {!file.isPending && !file.isError && text !== null && !showingTextPreview && !selection && !editing && codeTangentHint.visible && (
+        <ContextualHint
+          onDismiss={codeTangentHint.dismiss}
+          icon={GitBranch}
+          className="shrink-0 border-b border-border-subtle bg-surface/25 px-3 py-1.5"
+        >
+          Tip: highlight code or click line numbers, then press T or right-click to start a Code Tangent.
+        </ContextualHint>
+      )}
       <div className="min-h-0 flex-1">
         {file.isPending ? (
           <p className="px-4 py-3 text-xs text-text-muted">Opening…</p>

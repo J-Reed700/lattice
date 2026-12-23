@@ -30,6 +30,14 @@ describe('KeyboardShortcutsModal', () => {
   it('lists Edit mode under Everywhere with Mod+Shift+E', () => {
     render(<KeyboardShortcutsModal isOpen onClose={vi.fn()} />);
     expect(rowOf(section('Everywhere'), 'Edit mode')).toMatch(/(⌘⇧|CtrlShift)E$/);
+    expect(rowOf(section('Everywhere'), 'Keyboard shortcuts')).toBe('Keyboard shortcuts?');
+  });
+
+  it('describes both highlighted code and picked lines for Explorer T', () => {
+    render(<KeyboardShortcutsModal isOpen onClose={vi.fn()} />);
+    expect(rowOf(section('Explorer'), 'Ask a tangent about highlighted code or picked lines')).toBe(
+      'Ask a tangent about highlighted code or picked linesT',
+    );
   });
 
   it('lists the group a surface added while it is mounted, and drops it when the surface goes', () => {
