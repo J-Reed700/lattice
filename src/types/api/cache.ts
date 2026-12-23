@@ -1,11 +1,8 @@
 /**
  * Cache API Types
  *
- * Type definitions for cache statistics and metrics.
- * These types match the Rust backend structures from commands/cache.rs
+ * Type definitions for LLM cache statistics.
  */
-
-export type CacheStats = import('../../lib/bindings').SearchCacheStats;
 
 export interface LLMCacheStats {
   hits: number;

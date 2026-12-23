@@ -7,11 +7,8 @@
 
 export type {
   BacklinksResultDto,
-  ExtractMentionsResultDto,
   GetMentionsForDocumentResultDto,
-  MentionDto,
   MentionWithContextDto,
-  SearchMentionsResultDto,
 } from '../../lib/bindings';
 
 export type MentionWithContext = import('../../lib/bindings').MentionWithContextDto;
