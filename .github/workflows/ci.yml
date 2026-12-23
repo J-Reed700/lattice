@@ -449,7 +449,7 @@ jobs:
   desktop-compatibility:
     name: Desktop compatibility (${{ matrix.name }})
     needs: changes
-    if: ${{ !(endsWith(github.head_ref, '-reds') || endsWith(github.head_ref, '-reds-windows')) && github.event.pull_request.draft != true && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.all == 'true') }}
+    if: ${{ !(endsWith(github.head_ref, '-reds') || endsWith(github.head_ref, '-reds-windows')) && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.all == 'true') }}
     runs-on: ${{ matrix.os }}
     # No cap of our own. A cold Intel release build runs 75-95 minutes, and a
     # job cancelled at a cap never saves its Rust cache, so main never got a
@@ -467,7 +467,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(format('[{0}{1}]',
-          '{"name": "Ubuntu-24.04-x64", "os": "ubuntu-24.04", "intel": false}',
+          '{"name": "Ubuntu-24.04-x64", "os": "ubuntu-24.04", "intel": false}, {"name": "macOS-Intel", "os": "macos-15-intel", "intel": true}',
           github.event_name == 'push'
           && ', {"name": "Windows-x64-Server-2025", "os": "windows-2025", "intel": false},
           {"name": "macOS-Apple-Silicon", "os": "macos-15", "intel": false},
