@@ -10,7 +10,7 @@ All times are local (UTC-5); dates are 2026-10-14 unless stated. "Request" is th
 |---|---|---|---|---|---|---|---|
 | baseline-1 | ~13:48-14:36 | cargo test on old pipeline (branch at 3410ab6b; exact commit not recorded) | .NET | NeedsRepair, 5 findings, 6 references | not reached | 48 | Failed: reproduced the stall |
 | wp1-1 | 15:05-15:37 | `bin/wp1-1bc508bd` (1bc508bd) | .NET | Passed, 0 findings, 31 references, 0 citations | Failed: claim coverage stopped | 32 | Failed at lesson |
-| lesson-fix-1 | 16:31-18:39 | cargo test in `../lattice-lesson` (learning/lesson-coverage, before 2885fd55 was committed) | retry of the wp1-1 lesson | reused | Ready: 70/70 claims supported | 128 | Passed |
+| lesson-fix-1 | 16:31-18:39 | cargo test on `learning/lesson-coverage` (before `2885fd55` was committed) | retry of the wp1-1 lesson | reused | Ready: 70/70 claims supported | 128 | Passed |
 | wp3-outline-2 | 18:16-18:26 | `bin/wp3-b21fcbaf` (b21fcbaf) | .NET | Unchecked: linker answer invalid, 18 references | not reached | 10 | Failed at outline |
 | final-1 | 19:01-19:29 | `bin/final-4aa1d3fb` (4aa1d3fb) | .NET | Passed, 35 references, 63/70 linked | Failed: 2 unmatched quotations | 27 | Failed at lesson |
 | final-2 | 19:29-19:46 | same | Postgres performance | NeedsRepair, 1 finding, 17 references | not reached | 16 | Failed at outline |
@@ -58,7 +58,7 @@ Every run of the scored course eval ([evals/courses/README.md](../../evals/cours
 ### lesson-fix-1
 - What it did: retried the failed lesson job of wp1-1 (job `ffa5f37f`, lesson "What's New in .NET 10 & ASP.NET Core 10"), not the final2-1 lesson. The new job `7905f3ac` has `retryOfJobId` set to the old job. It used a copy of the wp1-1 database, saved as `lesson-fix-1/lesson.sqlite`.
 - How: the ignored test `live_small_lesson_resumes_to_ready` (`crates/lattice-desktop/src/features/learning/lessons/live_small_lesson.rs`). It reads `LATTICE_LLAMACPP_SETTINGS` and `LATTICE_LESSON_CALLS` (the artifact directory holding `lesson.sqlite` and `job-id.txt`). It enqueues the retry, starts the production worker and waits. The exact command line was not recorded. The log shows the build reused (1.06 s) and the saved draft reused ("Reusing the saved lesson draft; continuing verification").
-- Code: worktree `../lattice-lesson`, branch `learning/lesson-coverage`. The fix, 2885fd55, was committed at 18:52, after the run ended at 18:39; the binary was not snapshotted.
+- Code: branch `learning/lesson-coverage`. The fix, `2885fd55`, was committed at 18:52, after the run ended at 18:39; the binary was not snapshotted.
 - Result: test passed. `LIVE PUBLICATION CONFIRMED`, preparation `ready`, 339 completed model calls in the directory, test time 7,657 s (128 min). Saved verification report: policy `lesson-evidence-v17`, 70 claims all `supported`, 0 issues, 56 sources.
 - This log shows 213 calls, 3.99M input and 69k output tokens, peak request 95,396 input tokens.
 - Next: 2885fd55 (adopt what the coverage audit finds missing; correction loop and progress guard deleted), merged as 4aa1d3fb.

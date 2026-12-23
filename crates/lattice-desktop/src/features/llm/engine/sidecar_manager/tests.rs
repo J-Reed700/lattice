@@ -159,7 +159,7 @@ const BROKEN: AttemptFailure = AttemptFailure::BinaryUnusable(UnusableReason::Br
 /// against dylibs which only existed on the build machine.
 const DYLD_LIBRARY_NOT_LOADED: &str = "\
 dyld[1006]: Library not loaded: @rpath/libllama-common.0.dylib
-  Referenced from: <E07A64A7-7995-3D31-9684-B8F16EF758A6> /Users/josh/Code/lattice-temp/src-tauri/binaries/llama-server-aarch64-apple-darwin
+  Referenced from: <E07A64A7-7995-3D31-9684-B8F16EF758A6> /Users/dev/lattice/src-tauri/binaries/llama-server-aarch64-apple-darwin
   Reason: tried: '/Users/runner/work/lattice/lattice/llama.cpp/build/bin/libllama-common.0.dylib' (no such file), '/System/Volumes/Preboot/Cryptexes/OS/Users/runner/work/lattice/lattice/llama.cpp/build/bin/libllama-common.0.dylib' (no such file), '/Users/runner/work/lattice/lattice/llama.cpp/build/bin/libllama-common.0.dylib' (no such file), '/System/Volumes/Preboot/Cryptexes/OS/Users/runner/work/lattice/lattice/llama.cpp/build/bin/libllama-common.0.dylib' (no such file)";
 
 const DYLD_SYMBOL_NOT_FOUND: &str = "\

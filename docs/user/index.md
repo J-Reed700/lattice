@@ -3,13 +3,15 @@
 Lattice is a local-first desktop knowledge base. You import documents and web
 pages, and Lattice indexes them on your computer so you can search them by
 keyword and by meaning, ask questions in a chat that cites its sources, keep a
-journal, save passages as references, work through a folder of code, and build
-learning programs with flashcards.
+journal, save passages as references, work through a folder of code, review Git
+diffs, pull/merge requests, documents and folders with domain Lenses and inline
+Edit mode, and build learning programs with flashcards.
 
 **What to expect:**
 - **Local by default.** Indexing and embeddings run on your machine. Chat uses a
   local model through a bundled llama.cpp server unless you choose another
-  provider (Ollama, a llama.cpp server you run yourself, OpenAI or Anthropic).
+  provider (Ollama, a llama.cpp server you run yourself, OpenAI, Anthropic or
+  Google Gemini).
 - **No account.** Your library, conversations and journal live in a database on
   your computer.
 - **Answers with citations.** Chat answers point back to the passages they came
@@ -22,8 +24,10 @@ learning programs with flashcards.
 1. **[Getting Started](getting-started.md)**: supported systems, installing,
    first launch and model setup, and a short first session.
 2. **[User Manual](user-manual.md)**: each part of the app (Home, Search,
-   Library, Journal, Chat, References, Explorer, Studio, Import), keyboard
-   shortcuts, settings, backup and export, and where your data is stored.
+   Library, Journal, Chat, References, Explorer, Studio, Review — Git diffs,
+   PRs/MRs, documents, folders, Lenses and inline Edit mode — and Import),
+   keyboard shortcuts, settings, backup and export, and where your data is
+   stored.
 3. **[Advanced Features](advanced-features.md)**: deeper detail for power users.
 4. **[Troubleshooting](troubleshooting.md)**: fixes for common problems.
 5. **[FAQ](faq.md)**: short answers to common questions.

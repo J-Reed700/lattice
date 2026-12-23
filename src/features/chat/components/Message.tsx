@@ -1,8 +1,9 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { Paperclip } from 'lucide-react';
+import { GitBranch, Paperclip } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ContextualHint } from '@/components/Discoverability/ContextualHint';
 import { TiptapViewer, textWithFormulas } from '@/components/TiptapEditor';
 import { ClaimActionsPopover } from '@/features/chat/components/actions/ClaimActionsPopover';
 import { ClaimHoverCard } from '@/features/chat/components/ClaimHoverCard';
@@ -16,7 +17,7 @@ import { VerificationDetails } from '@/features/chat/components/message/Verifica
 import { MessageActions } from '@/features/chat/components/MessageActions';
 import { MessageEditor } from '@/features/chat/components/MessageEditor';
 import { useCollapseTangentDock } from '@/features/chat/components/tangents/TangentDock';
-import { TangentSelection } from '@/features/chat/components/tangents/TangentSelection';
+import { TangentSelection, TangentSelectionContext } from '@/features/chat/components/tangents/TangentSelection';
 import { TurnRecord } from '@/features/chat/components/turn/TurnRecord';
 import { useMessageEvidence } from '@/features/chat/hooks/useMessageEvidence';
 import { useRevealStreamingRef } from '@/features/chat/hooks/useRevealStreamingRef';
@@ -32,6 +33,7 @@ import { useReaderStore } from '@/features/reading/stores/readerStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { useDrawnReply } from '@/shared/conversations/useDrawnReply';
+import { markHintSeen, useDiscoverabilityHint } from '@/shared/discoverability/hints';
 import type { DisplayMessage, SourceWithMetadata } from '@/types/conversation';
 import { withoutMarks } from '@/utils/replyPieces';
 
@@ -210,6 +212,8 @@ export const Message = memo(({
   } = verification;
 
   const collapseTangentDock = useCollapseTangentDock();
+  const tangents = useContext(TangentSelectionContext);
+  const replyTangentHint = useDiscoverabilityHint('chat.replyTangent');
   const drawn = useDrawnReply(message, !isUser, showsCodeRefs);
   const normalizedMarkdownContent = drawn ? drawn.readable : message.content;
   // A review (including a code tangent opened inside it) keeps the reader's place: its columns do not move while an answer streams.
@@ -303,6 +307,18 @@ export const Message = memo(({
     hour: '2-digit',
     minute: '2-digit',
   });
+
+  const tangentSource = !isUser && !isPending && !isFailed && message.status !== 'processing' && conversationId && messageId
+    ? {
+        conversationId,
+        messageId,
+        getText: () => {
+          const text = readAnswer(answerRef.current) || normalizedMarkdownContent;
+          if (text.trim()) markHintSeen('chat.replyTangent');
+          return text;
+        },
+      }
+    : undefined;
 
   return (
     <>
@@ -462,9 +478,7 @@ export const Message = memo(({
           onTryWithModel={handleTryWithModel}
           onEdit={() => setIsEditing(true)}
           onBranch={handleBranch}
-          tangentSource={!isUser && !isPending && !isFailed && message.status !== 'processing' && conversationId && messageId ? {
-            conversationId, messageId, getText: () => readAnswer(answerRef.current) || normalizedMarkdownContent,
-          } : undefined}
+          tangentSource={tangentSource}
           answerSources={isAssistantWithSources ? sources : undefined}
           answerMarkdown={isUser ? undefined : normalizedMarkdownContent}
           answerVerification={verificationSummary ?? null}
@@ -474,6 +488,15 @@ export const Message = memo(({
             ? { sourceId: `message:${messageId}`, markdown: normalizedMarkdownContent }
             : undefined}
         />
+        {isLastTurn && tangentSource && tangents && replyTangentHint.visible && (
+          <ContextualHint
+            onDismiss={replyTangentHint.dismiss}
+            icon={GitBranch}
+            className="mt-1.5"
+          >
+            Tip: highlight any text in a reply to branch a side Tangent without breaking this thread.
+          </ContextualHint>
+        )}
         </div>
         {showCitations && isAssistantWithSources && (
           <EvidenceMargin

@@ -258,8 +258,8 @@ of these hold:
 
 The claim-side rule (no digit, month or negation) still applies. Every other
 cited claim goes to the judge. The judge, its prompt, the 0.75 floor, the
-budget and the concurrency are unchanged. Notes:
-[`fix-grounding.md`](../../docs/design/2026-10-12-llm-stack-sota-audit-notes/fix-grounding.md).
+budget and the concurrency are unchanged. Audit context:
+[`2026-10-12-llm-stack-sota-audit.md`](../../docs/design/2026-10-12-llm-stack-sota-audit.md).
 
 | Lattice, lexical + 9B judge | 2026-10-12 | 2026-10-13 |
 | --- | ---: | ---: |

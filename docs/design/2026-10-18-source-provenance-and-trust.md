@@ -1,6 +1,6 @@
 # Source provenance and trust
 
-Architecture, decision-complete. No code changed. Verified against `lattice-temp` main (`f1b10852` + the uncommitted tree), `lattice-claims` `feat/claim-review` (L0, `38455cb7`) and `lattice-evidence` `fix/lesson-evidence-reach` (uncommitted diff) on 2026-10-18. Companion to `docs/design/2026-10-16-lesson-claim-review.md` (cited below as CR §n).
+Architecture, decision-complete. Verified against `main` (`f1b10852`), `feat/claim-review` (L0, `38455cb7`), and `fix/lesson-evidence-reach` on 2026-10-18. Companion to `docs/design/2026-10-16-lesson-claim-review.md` (cited below as CR §n).
 
 ## 0. The rule, in one paragraph
 
@@ -22,8 +22,8 @@ Trust is a relation between a source and the subject of a claim, not a label on 
 | The planner prefers "primary documentation" by prose only | `references/web_research.rs:12` |
 | The checker labels passages `[<source_version_id>]` and nothing else | `content_verification/evidence_checks.rs:192-195` |
 | The challenge applies "a source repeating a claim does not establish that the source is correct" to every Supported verdict and turns any question into a permanent `Unsupported` | `challenge.rs:11` (SYSTEM), `:186-196` (`apply_questions`), `:199-231` (`guard`) |
-| Consequence: 10 of 26 matched first-page failures in the function-calling lesson carried the challenge reason; at least 3 of the final 16 matched their source almost verbatim | scratchpad `lesson-failure-function-calling.md` §3 cause 4 |
-| Research-added pages never displaced old passages, so the official pages fetched never reached the claims that asked for them | same note, cause 2; fixed by `fix/lesson-evidence-reach` |
+| Consequence: 10 of 26 matched first-page failures in the function-calling lesson carried the challenge reason; at least 3 of the final 16 matched their source almost verbatim | function-calling lesson failure audit |
+| Research-added pages never displaced old passages, so the official pages fetched never reached the claims that asked for them | same audit; fixed by `fix/lesson-evidence-reach` |
 | General-knowledge labelling is a word list of absolutes plus "no figure" | `general_knowledge.rs:14-27, 50-55` |
 | Claim extraction yields `{quote, statement}` per unit, no kind or subject | `content_verification/mod.rs:99-102`, `inventory.rs:135, 301` |
 | Passages carry `source_id` (a version id), bytes, `retrieval_kind`, `score`; the collection holds `Vec<LearningSourceDto { id, title, url, excerpt, acquired_at }>` | `lessons/reference_collection.rs:31-39, 58-60`, `learning/dto.rs:53-59` |
@@ -34,8 +34,8 @@ Trust is a relation between a source and the subject of a claim, not a label on 
 | Learning already references the web feature 13 times; the ratchet fails CI if that count rises | `scripts/rust-architecture-check/baseline.txt:88`, `ratchet.rs:33, 109` |
 | Learning obtains the web service from the container in its own plugin, not in `interfaces/di` | `learning/plugin/generation.rs:70`, `lessons/generation_jobs.rs:42` |
 | Snapshots store the page HTML with its sha256 | `web/snapshots/job.rs:71`, `snapshots/dto.rs:38-63` |
-| L0 (lattice-claims): `VerdictKind`, `Check`/`CheckResult`, `UserAction`, `Provenance`, `SourceAddedBy`, `ClaimEvent`, `Ledger`, `EventProvenance`, `ClaimReviewStore`; migration `20261017150000_lesson_claim_reviews.sql` adds `added_by` and `snapshot_hash` | `domain/learning/claim_review.rs:132-150, 350-395, 412-461, 491-540, 610-616`, `claim_review/ledger.rs:21-28, 106-114`, `ports/claim_review.rs:19-49`, migration `:25-56, 59-61, 88-105` |
-| Fix PR: `research::Expansion { Saved, Exhausted, Unchanged }`, `Exhausted { claims, searched }` threaded into `RepairProgress::record`; `web_research.rs` touched (9 lines) | `lattice-evidence` diff of `research.rs`, `repair_loop.rs` |
+| L0 (`feat/claim-review`): `VerdictKind`, `Check`/`CheckResult`, `UserAction`, `Provenance`, `SourceAddedBy`, `ClaimEvent`, `Ledger`, `EventProvenance`, `ClaimReviewStore`; migration `20261017150000_lesson_claim_reviews.sql` adds `added_by` and `snapshot_hash` | `domain/learning/claim_review.rs:132-150, 350-395, 412-461, 491-540, 610-616`, `claim_review/ledger.rs:21-28, 106-114`, `ports/claim_review.rs:19-49`, migration `:25-56, 59-61, 88-105` |
+| Fix PR (`fix/lesson-evidence-reach`): `research::Expansion { Saved, Exhausted, Unchanged }`, `Exhausted { claims, searched }` threaded into `RepairProgress::record`; `web_research.rs` touched (9 lines) | `research.rs`, `repair_loop.rs` |
 
 ## 2. Decisions this design rests on
 
@@ -659,9 +659,9 @@ Tests:
 - Frontend: badge renders every level and reason; override menu shows the count of affected claims; claim card sufficiency line copy per `Missing` variant.
 - End-to-end (P7, manual script in the README): prepare the function-calling lesson again; expected: the OpenAI docs resolve the Structured Outputs claims as Primary; no claim is queued for a verbatim match of its own primary source; the queue holds standing problems with next steps shown.
 
-## 22. Implementation plan (Opus build agents)
+## 22. Implementation plan
 
-Rules: at most 3 agents at once; every cargo invocation as `lockf -k /Users/josh/Code/.lattice-cargo.lock cargo <args>`; `cargo check -p lattice-core -p lattice-desktop` and lib tests only until P7; `rustfmt <file>` never `cargo fmt`; grep before read; each worktree gets `src-tauri/binaries/`, `dist/` and a private target dir (memory: new-worktree prereqs); `bash scripts/check-rust-layer-boundaries.sh` before every PR; files ≤ 800 lines. Base: `main` for P1/P2; `feat/claim-review` for P5; the integration branch `feat/source-trust` in `/Users/josh/Code/lattice-trust`.
+Base: `main` for P1/P2; `feat/claim-review` for P5; integration branch `feat/source-trust`. Run `bash scripts/check-rust-layer-boundaries.sh` before every PR; keep files ≤ 800 lines.
 
 ```
 P1 core (now) ──┬─► P3 learning store + capture (after P1's contracts commit) ──┐
@@ -711,13 +711,11 @@ Concurrency: P1, P2, P3 now (P2 and P3 branch from P1's first commit, which is c
 
 Current tree: `references/source_library.rs:95-130, 112, 213, 318-339` · `references/source_library/{capture.rs:5, reads.rs:235-280}` · `references/source_workflows.rs:57-97` · `references/web_research.rs:12-30, 140-171` · `references/sources.rs:85-110, 124, 165-190, 240-260` · `references/source_selector.rs:1-40` · `content_verification/challenge.rs:11, 20-40, 180-231` · `content_verification/research.rs:25-80, 296-335` · `content_verification/evidence_checks.rs:148-235` · `content_verification/mod.rs:78-81, 99-102, 152-176, 239, 279-282` · `content_verification/general_knowledge.rs:14-27, 48-56` · `content_verification/inventory.rs:101-135, 301` · `lessons/reference_collection.rs:28-75, 175` · `lessons/lesson_evidence.rs:12-50` · `lessons/lesson_evidence/repository.rs:51` · `lessons/generation_jobs.rs:42, 252` · `learning/plugin/generation.rs:70` · `learning/plugin/sources.rs:5-296` · `learning/dto.rs:53-59` · `learning/dto/sources.rs:79-113` · `web/traits/web.rs:14-38, 81-141` · `web/services/web.rs:168-212, 247, 424-440` · `web/services/web/page.rs:161, 325-328` · `web/services/article_extractor.rs:17, 189-275` · `web/services/reference_text.rs:6-30` · `web/services/browser_reader.rs:63-93` · `web/mocks/web.rs:184` · `web/snapshots/{job.rs:71, 169-185; dto.rs:38-63; store.rs:17-58}` · `conversation/chat/verification/mod.rs:1-25` · `conversation/chat/source_snapshots.rs:1-30` · `qa/dto.rs:87-111` · `crates/lattice-core/src/application/contracts/web.rs:73-85, 146-161` · `crates/lattice-core/src/application/services/claim_verification.rs:1-23` · `crates/lattice-core/src/application/ports/{library_passages.rs:21-24, content_extraction_port.rs:12-27, embedding_port.rs:58-237}` · `crates/lattice-core/Cargo.toml` (deps: `url`, `sha2`, `serde`, `regex`, no `psl`) · `scripts/check-rust-layer-boundaries.sh` · `scripts/rust-architecture-check/{baseline.txt:1-20, 86-88; src/ratchet.rs:33, 109}` · `evals/grounding/{README.md, claim-pairs-v1.jsonl, lesson-claims-w1/LABEL-RULES.md, lesson-claims-w1/gold-w1.jsonl}` · `lessons/live_claim_pairs_eval.rs`.
 
-L0 (`lattice-claims`, `38455cb7`): `crates/lattice-core/src/domain/learning/{mod.rs; claim_review.rs:47-57, 132-150, 177-191, 215-290, 350-395, 412-461, 466-490, 491-560, 593-616}` · `domain/learning/claim_review/ledger.rs:21-28, 106-114` · `application/ports/claim_review.rs:19-49` · `migrations/20261017150000_lesson_claim_reviews.sql:12-56, 59-69, 71-105` · `learning/lessons/claim_reviews/{dto.rs:25-462, dto/history.rs, migration_tests.rs, fixtures/*}`.
+L0 (`feat/claim-review`, `38455cb7`): `crates/lattice-core/src/domain/learning/{mod.rs; claim_review.rs:47-57, 132-150, 177-191, 215-290, 350-395, 412-461, 466-490, 491-560, 593-616}` · `domain/learning/claim_review/ledger.rs:21-28, 106-114` · `application/ports/claim_review.rs:19-49` · `migrations/20261017150000_lesson_claim_reviews.sql:12-56, 59-69, 71-105` · `learning/lessons/claim_reviews/{dto.rs:25-462, dto/history.rs, migration_tests.rs, fixtures/*}`.
 
-Fix PR (`lattice-evidence`, uncommitted): `content_verification/research.rs` (`Exhausted`, `Expansion`, `expand`, `research`) · `repair_loop.rs:48-52, 104-121, 165-170, 241-268` · `references/web_research.rs` (9 lines) · `research_tests.rs`, `repair_progress_tests.rs`.
+Fix PR (`fix/lesson-evidence-reach`): `content_verification/research.rs` (`Exhausted`, `Expansion`, `expand`, `research`) · `repair_loop.rs:48-52, 104-121, 165-170, 241-268` · `references/web_research.rs` (9 lines) · `research_tests.rs`, `repair_progress_tests.rs`.
 
 Claim-review design: CR §0, §2.1-2.3, §3, §4, §5.1, §5.3, §5.4, §6.1, §7.1, §8.2, §14, §15, §16 (tracks R, L0, L1, S, F, V, I and the per-chat-model collision table).
-
-Scratchpad evidence: `/private/tmp/claude-501/-Users-josh-Code-lattice-temp/9f78b884-57bd-495c-8a76-b7447ad904e3/scratchpad/lesson-failure-function-calling.md` §1, §3 (causes 2-5, 7), §4 (fix 7: the policy decision).
 
 ## As-built notes: P2 web (2026-10-17)
 

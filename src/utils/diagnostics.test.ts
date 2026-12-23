@@ -14,8 +14,8 @@ describe('local diagnostics', () => {
     expect(exported).not.toContain('private document');
   });
   it('redacts secrets embedded in console messages', () => {
-    diagnostics.record('error', 'failed {"token":"supersecret"} Bearer abc123 /Users/josh/private', 'Console');
-    expect(diagnostics.export()).not.toMatch(/supersecret|abc123|josh/);
+    diagnostics.record('error', 'failed {"token":"supersecret"} Bearer abc123 /Users/alice/private', 'Console');
+    expect(diagnostics.export()).not.toMatch(/supersecret|abc123|alice/);
   });
   it('coalesces consecutive repeats while retaining occurrence counts', () => {
     diagnostics.capture('offline', 'network');

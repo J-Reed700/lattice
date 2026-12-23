@@ -1,6 +1,6 @@
 # Chat vision: the model sees pictures
 
-Status: design, 2026-10-17. Builds on `2026-10-17-chat-images-and-diagrams.md` (pictures in answers, `chat_images`, `lattice-image://`) and replaces its §9. Implemented by Opus agents straight from this document; every contract below is meant to be typed in as written.
+Status: design, 2026-10-17. Builds on `2026-10-17-chat-images-and-diagrams.md` (pictures in answers, `chat_images`, `lattice-image://`) and replaces its §9. Every contract below is decision-complete.
 
 ## 0. The ask, and the answer in one paragraph
 
@@ -492,7 +492,7 @@ PR 2 `feat: attached pictures the model sees` — §7, §10, §11 (prepare + cac
 PR 3 `feat: find_image keeps the picture that shows the subject` — §9. Depends on PR 2's `prepared`.
 PR 4 `feat: local sidecar vision (projector download, --mmproj)` — §12. Depends on PR 1; independent of 2 and 3.
 
-All branch from `feat/chat-vision`; PR 2 and PR 4 may open together once PR 1 is merged or its contract files are final. At most three agents at once, each owning the files listed and touching no other. Rust work runs `cargo check` and targeted `--lib` tests only, the integration test once at the end; changed files are formatted with `rustfmt <file>` (not `cargo fmt`, which rewrites files other tracks own). Frontend commands run from the repo root.
+All branch from `feat/chat-vision`; PR 2 and PR 4 may open together once PR 1 is merged or its contract files are final. Each track owns the files listed below; Rust work is verified with `cargo check` and targeted `--lib` tests, with integration tests run once at the end. Frontend commands run from the repo root.
 
 Track A — core contract and the model layer (PR 1, then PR 4)
 - Owns: `lattice-core/src/domain/models/vision*`, `domain/models/mod.rs`, `domain/models/curated/chat.rs`, `domain/models/selection/model_metadata.rs`, `domain/models/downloaded.rs`, `application/ports/llm_port.rs` (+tests), `application/services/completion_input.rs`, `application/services/context_assembler/{plan,anchor}.rs` (counters only), `application/contracts/settings/*`; all of `crates/lattice-desktop/src/features/llm/**`, `features/learning/patient_model.rs`, `features/model_management/**`, `features/download/**`, `features/ocr/launcher.rs`, `lattice-core/.../ocr_port.rs` (comments), `src/lib/bindings.ts` regeneration.
@@ -508,7 +508,7 @@ Track C — frontend (PR 1 settings + badge; PR 2 composer + bubble; PR 4 projec
 - Owns: everything under `src/` except `src/lib/bindings.ts` (reads it after A regenerates; codes against §5–§6 field names before that), plus rig fixtures.
 - Verify: `npx vitest run src/features/settings src/features/chat src/utils src/components/TiptapEditor` · `npm run type-check` · `npm run lint` · UI rig shots `both` for Settings → Models and a chat with an attached picture.
 
-Integration (owner or the last agent, once): `… cargo test --test vision_request_body`, `npm run type-check && npm run lint && npx vitest run`, `bash scripts/check-rust-layer-boundaries.sh`, then the PRs in order.
+Integration (once): `cargo test --test vision_request_body`, `npm run type-check && npm run lint && npx vitest run`, `bash scripts/check-rust-layer-boundaries.sh`, then the PRs in order.
 
 ## 17. Decisions and rejected alternatives
 
@@ -550,7 +550,7 @@ Integration (owner or the last agent, once): `… cargo test --test vision_reque
 
 ## 21. As built
 
-Filled in by the build agents: departures from §5–§16 and why; the geometry each catalog entry ended with and the header fields it was read from; the live results from §19.
+Departures from §5–§16 and why; the geometry each catalog entry ended with and the header fields it was read from; the live results from §19.
 
 ### 21.1 PR 1: capability contract, multimodal requests, token accounting
 

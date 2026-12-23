@@ -53,7 +53,7 @@
         "requested_model": "Qwen3.5-9B-Q4_K_M.gguf",
         "served_models": [
           {
-            "id": "/Users/josh/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
+            "id": "~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
             "meta": {
               "vocab_type": 2,
               "n_vocab": 248320,
@@ -72,5 +72,5 @@
     }
   },
   "harness_sha256": "3d05f057ac762dc1726130932d83d0308771e6ae1a6df70c8bd062aef845b8e5",
-  "run_id": "339207f34751c64bc5a87c42ffee815a95be3e1b9efaea9853ff38716204a995"
+  "run_id": "9ae4d56b7fae8ba01c848386b518dafb8ec911ccf8a90b39f12732c13f414021"
 }

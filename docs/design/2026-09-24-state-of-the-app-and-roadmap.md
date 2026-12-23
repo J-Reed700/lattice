@@ -1,6 +1,6 @@
 # Where Lattice stands, and the road to a 2026-grade release
 
-Date: 2026-09-24. Branch: `conversation-memory-release-readiness` (42 commits ahead of `main`, 16 files still uncommitted).
+Date: 2026-09-24.
 
 > **Status (2026-10-10).** Superseded as the plan of record by
 > `2026-10-09-architecture-audit.md`, whose §5 tracks which phases remain.
@@ -35,7 +35,7 @@ The architecture is current. The retrieval core, the evidence-first chat surface
 
 ## 3. Game plan
 
-Each phase has an exit criterion. Phases 2 through 5 are independent of each other and can run as parallel Opus tracks once Phase 0 and 1 are done (see the ownership pattern in `docs/design/2026-09-19-chat-research-workbench.md` §2).
+Each phase has an exit criterion. Phases 2 through 5 are independent of each other and can run in parallel once Phase 0 and 1 are done.
 
 ### Phase 0. Land the branch (a day)
 
@@ -123,4 +123,4 @@ Research from the 09-22 audit still holds: skip semantic and proposition chunkin
 | 3 | 2, 3, 4 in parallel | Independent code areas: llm engine, verification, context assembly |
 | 4 | 5, 6, 7 in parallel | Search, indexing, and build pipeline do not overlap |
 
-Estimated calendar: six to eight weeks with parallel Opus tracks on the independent phases, under the token-cap and no-sub-agent rules from `rust-robustness-audit-2026-09-19`.
+Estimated calendar: six to eight weeks with independent phases running in parallel.

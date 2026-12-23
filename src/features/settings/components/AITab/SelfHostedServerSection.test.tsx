@@ -154,7 +154,7 @@ describe('SelfHostedServerSection', () => {
     h.llm.llmSettings = {
       ...h.llm.llmSettings,
       llamaCpp: {
-        url: 'https://llama.vaulltt.org',
+        url: 'https://llama.example.com',
         model: '',
         authHeaderName: 'Authorization',
       },
@@ -192,7 +192,7 @@ describe('SelfHostedServerSection', () => {
     await waitFor(() =>
       expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
         llamaCpp: {
-          url: 'https://llama.vaulltt.org',
+          url: 'https://llama.example.com',
           model: 'qwen3.8-27b-ud-q4_k_xl',
           authHeaderName: 'Authorization',
         },

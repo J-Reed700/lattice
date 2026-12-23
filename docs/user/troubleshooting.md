@@ -39,7 +39,7 @@ When you import a file, Lattice copies it into its own library. Your original fi
 
 ## Installing and opening
 
-**Supported systems:** Windows 11 (x64), macOS 13.3 or later on Apple Silicon, and Ubuntu 24.04 LTS (x64). An Intel Mac build is still being qualified. When it's available it's a separate download, because the Apple Silicon build won't run on an Intel Mac. See [platform support](../development/platform-support.md).
+**Supported systems:** Windows 10/11 (x64), macOS 13.3 or later on Apple Silicon, and Ubuntu 24.04 LTS (x64). An Intel Mac build is still being qualified. When it's available it's a separate download, because the Apple Silicon build won't run on an Intel Mac. See [platform support](../development/platform-support.md).
 
 **macOS says the app can't be opened.** In Finder, Control-click Lattice and choose **Open**. Or try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
@@ -146,7 +146,7 @@ Start with the notice Lattice shows in the chat:
 When you open a folder in Explorer (⌘6), Lattice builds a search index of it so the folder's chat can find code and text by meaning. The index's status is shown beside the folder path.
 
 - **No embedding model.** The index needs an active embedding model. Set one in **Settings → Models & AI → Models & Roles**. Explorer still works without it, and the chat finds things by text matching.
-- **Not indexed or Too large.** Lattice won't index a drive's root folder, your whole home folder or its own data folder, and folders with more than 20,000 files aren't indexed either. Open a smaller sub-folder instead. The chat's text search still works across the whole folder.
+- **Not indexed.** Lattice won't index a drive's root folder, your whole home folder or its own data folder. Open a project folder inside it instead. Large repositories have no fixed file-count cap and are indexed incrementally in batches; the chat's text search also works across the whole folder.
 - **Indexing is slow.** The pill shows the percentage and the time left. Indexing shares the GPU with the chat model, so it slows down while a reply is being written. Closing the folder pauses it; reopening resumes where it stopped.
 - **The index failed.** Click the status and choose **Retry**. To start over for that folder, choose **Rebuild index**.
 - **Files are missing from answers.** Files ignored by the folder's `.gitignore` and binary files aren't indexed or searched.

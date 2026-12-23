@@ -1018,10 +1018,8 @@ Results per model (9B local, 27B remote) go under
 
 Contract first: Track A publishes the DTOs, enums and command signatures of
 6.3 as the first commit (stubs returning `InvalidState("not built")`),
-regenerates `src/lib/bindings.ts`, and Tracks B and C start from it. Three
-tracks, strict ownership, at most three agents at once, `cargo check` only
-(the coordinator runs gates once at the end; vitest with `--maxWorkers=2`,
-never alongside lint; `rustfmt` per file, not `cargo fmt`).
+regenerates `src/lib/bindings.ts`, and Tracks B and C start from it. Full gates
+and vitest (`--maxWorkers=2`) run once the tracks integrate.
 
 ### Track A: engine, storage, generation, jobs (backend)
 

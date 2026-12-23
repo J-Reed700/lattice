@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { EditorView } from '@codemirror/view';
+
 import {
   anchorProblem,
   AskTangentPopover,
@@ -14,16 +16,20 @@ import { useExplorerStore, type ExplorerLineRange } from '@/features/explorer/st
 import { toEditorText } from '@/features/file-edit';
 import type { GutterMark } from '@/lib/code/gutterMarks';
 import type { InlineBlock } from '@/lib/code/inlineBlocks';
+import { activeTextSelection } from '@/lib/code/textPicking';
+import { toast } from '@/stores/toastStore';
 import { describeLineRange } from '@/utils/codeRange';
 
-import { CodeViewer } from './CodeViewer';
+import { CodeContextMenu } from './CodeContextMenu';
+import { CodeViewer, type CodeContextMenuInfo } from './CodeViewer';
 import { SelectionActions } from './SelectionActions';
 import { useExplorerEdit } from '../hooks/useExplorerEdit';
 import { baseName } from '../model/describeLines';
 
-/** Whether a key press belongs to something else: a field being typed in, or a dialog. */
+/** Whether a key press belongs to something else: a field being typed in, a menu, or a dialog. */
 const ownedElsewhere = (target: EventTarget | null) =>
-  target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'));
+  target instanceof Element &&
+  Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"]'));
 
 /** The lines picked, as a range of the file's code to ask about. */
 function anchorOf(root: string, path: string, lines: readonly string[], picked: ExplorerLineRange): CodeAnchor {
@@ -85,6 +91,8 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
   /** The card just made, which takes the cursor. */
   const [fresh, setFresh] = useState<string | null>(null);
   const [asking, setAsking] = useState<CodeAnchor | null>(null);
+  const [contextMenu, setContextMenu] = useState<CodeContextMenuInfo | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
   // Where each tangent's lines are now: the file may have moved under them, or lost them.
   const placed = useMemo(
@@ -129,6 +137,11 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
 
   const picked = useMemo(() => (selection ? anchorOf(root, path, lines, selection) : null), [lines, path, root, selection]);
   const problem = picked ? anchorProblem(picked) : null;
+  const menuAnchor = useMemo(
+    () => (contextMenu ? anchorOf(root, path, lines, contextMenu.range) : null),
+    [contextMenu, lines, path, root],
+  );
+  const menuProblem = menuAnchor ? anchorProblem(menuAnchor) : null;
   // The question box belongs to the lines it was opened on: pick others and it goes.
   const questionFor =
     asking && asking.startLine === selection?.startLine && endLine(asking) === selection.endLine ? asking : null;
@@ -140,19 +153,37 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
     return true;
   }, [picked]);
 
-  // T asks a tangent about the lines picked, from anywhere in the file view or with nothing focused.
+  // T asks a tangent about the lines picked (or currently highlighted text in the code view),
+  // from anywhere in the file view or with nothing focused.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== 't' || ownedElsewhere(event.target)) return;
       const target = event.target;
-      const inFile = target === document.body || (target instanceof Element && target.closest('main[aria-label="File"]') !== null);
+      const inFile =
+        target === document.body ||
+        (target instanceof Element && target.closest('main[aria-label="File"], [data-explorer-code]') !== null);
       if (!inFile) return;
-      if (startAsking()) event.preventDefault();
+      if (startAsking()) {
+        event.preventDefault();
+        return;
+      }
+      if (!picked && target instanceof Element) {
+        const cmEditor = target.closest<HTMLElement>('.cm-editor');
+        const view = cmEditor ? EditorView.findFromDOM(cmEditor) : null;
+        const active = view ? activeTextSelection(view) : null;
+        if (!active) return;
+        const anchor = anchorOf(root, path, lines, active.range);
+        setSelection(active.range);
+        if (anchorProblem(anchor) === null) {
+          setAsking(anchor);
+          event.preventDefault();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [startAsking]);
+  }, [lines, path, picked, root, setSelection, startAsking]);
 
   const actions = picked && selection && (
     questionFor ? (
@@ -166,7 +197,7 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
           setOpen((current) => new Set(current).add(tangent.id));
         }}
       />
-    ) : (
+    ) : !editing && contextMenu ? null : (
       <SelectionActions
         label={`${describeLineRange(picked.startLine, picked.lineCount)} of ${baseName(path)}`}
         problem={problem}
@@ -177,24 +208,61 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
   );
 
   return (
-    <CodeViewer
-      path={path}
-      text={shownText}
-      editing={edit.extension}
-      wrap={wrap}
-      language={language}
-      selection={selection}
-      highlight={highlight?.path === path ? highlight.range : null}
-      highlightNonce={highlight?.path === path ? highlight.nonce : null}
-      onSelectLines={setSelection}
-      selectionActions={actions}
-      marks={marks}
-      onPressMark={toggle}
-      inlines={blocks}
-      renderInline={(id) => {
-        const found = tangents.find((tangent) => tangent.id === id);
-        return found ? <CodeTangentCard tangent={found} autoFocus={id === fresh} onClose={() => close(id)} /> : null;
-      }}
-    />
+    <>
+      <CodeViewer
+        path={path}
+        text={shownText}
+        editing={edit.extension}
+        wrap={wrap}
+        language={language}
+        selection={selection}
+        highlight={highlight?.path === path ? highlight.range : null}
+        highlightNonce={highlight?.path === path ? highlight.nonce : null}
+        onSelectLines={setSelection}
+        onCodeContextMenu={setContextMenu}
+        selectionActions={actions}
+        marks={marks}
+        onPressMark={toggle}
+        inlines={blocks}
+        renderInline={(id) => {
+          const found = tangents.find((tangent) => tangent.id === id);
+          return found ? <CodeTangentCard tangent={found} autoFocus={id === fresh} onClose={() => close(id)} /> : null;
+        }}
+      />
+      {!editing && contextMenu && menuAnchor && (
+        <CodeContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          label={`${describeLineRange(menuAnchor.startLine, menuAnchor.lineCount)} of ${baseName(path)}`}
+          problem={menuProblem}
+          onAskTangent={() => {
+            if (menuProblem !== null) return;
+            setContextMenu(null);
+            setSelection(contextMenu.range);
+            setAsking(menuAnchor);
+          }}
+          onAskInChat={
+            onAskInChat
+              ? () => {
+                  setSelection(contextMenu.range);
+                  setContextMenu(null);
+                  onAskInChat();
+                }
+              : undefined
+          }
+          onCopy={() => {
+            const textToCopy = contextMenu.selectedText;
+            setContextMenu(null);
+            const clipboard = navigator.clipboard;
+            if (clipboard) {
+              void clipboard.writeText(textToCopy).catch(() => {
+                toast.error("Couldn't copy code");
+              });
+            }
+          }}
+          onClose={closeContextMenu}
+        />
+      )}
+    </>
   );
 }

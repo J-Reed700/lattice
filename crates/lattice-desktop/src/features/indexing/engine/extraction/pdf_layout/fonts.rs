@@ -26,7 +26,7 @@ pub(super) fn glyph_width(character: char) -> f32 {
 ///
 /// This is the difference between guessing where a run ends and knowing. A PDF
 /// produced by a browser sets one glyph per positioned run with no space
-/// characters anywhere: the only way to tell "Joshua Reed" from "JoshuaReed"
+/// characters anywhere: the only way to tell "Jane Doe" from "JaneDoe"
 /// is to subtract the real glyph advance from the distance the producer moved.
 pub(super) struct FontWidths {
     /// Character code to advance in ems.

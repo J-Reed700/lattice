@@ -17,7 +17,7 @@ scripts/baseline-sweep.sh --only chat-answers,chat-score
 A baseline is one commit's numbers on every suite, committed next to the earlier runs. A later change (a candidate) is measured with the same procedure and compared with it using the suite's paired comparison. A comparison is fair only if the baseline is consistent, so the sweep:
 
 - refuses to start on a dirty tree, records the commit in `artifacts/baseline/<date>/commit`, and refuses to resume on another commit;
-- builds the binaries once, at the start, and runs every step on those copies (`bin/` with `SHA256SUMS`, checked again on every resume). The lib test binary is built with `cargo-slot cargo test --lib --no-run -j 6` from `crates/lattice-desktop`, as the course README does;
+- builds the binaries once, at the start, and runs every step on those copies (`bin/` with `SHA256SUMS`, checked again on every resume). The lib test binary is built with `cargo test --lib --no-run` from `crates/lattice-desktop`, as the course README does;
 - uses one local model (Qwen3.5-9B, weights hash checked by each runner) and one judge for the whole sweep;
 - stops if HEAD moves or the tree changes during the sweep, since the scorers are read from the tree.
 

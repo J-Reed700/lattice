@@ -4,6 +4,7 @@ import { Copy, GitBranch } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
 import { selectionText } from '@/components/TiptapEditor';
+import { markHintSeen } from '@/shared/discoverability/hints';
 import { toast } from '@/stores/toastStore';
 
 export interface TangentSelectionData {
@@ -130,6 +131,7 @@ export function TangentSelection({ conversationId, messageId, enabled, children 
             }
           }}>
           <button type="button" role={selection.mode === 'menu' ? 'menuitem' : undefined} disabled={tangents.creating} className="tangent-menu-item" onClick={() => {
+            markHintSeen('chat.replyTangent');
             tangents.create({ conversationId, messageId, selectedText: selection.text });
             window.getSelection()?.removeAllRanges();
             setSelection(null);

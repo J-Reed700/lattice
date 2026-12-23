@@ -1,6 +1,6 @@
 # Desktop platform scope
 
-The release target is Windows 11 x64, macOS 13.3 or later on Apple Silicon and
+The release target is Windows 10/11 x64 (release-tested on Windows 11), macOS 13.3 or later on Apple Silicon and
 Intel, and Ubuntu 24.04 LTS x64. Windows ARM, Linux ARM, other Linux distributions,
 phones and tablets are outside the initial support promise.
 

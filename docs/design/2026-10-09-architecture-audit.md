@@ -1,8 +1,7 @@
 # Architecture audit, 2026-10-09
 
-Scope: the whole tree at `codex/repair-ci-checks` (e2617393 plus a 15-file
-uncommitted diff): `crates/lattice-desktop/src` (≈379k lines, one crate), `src/` (≈125k
-lines), CI, and `crates/lattice-sync/`. Four read-only reviewers covered Rust structure,
+Scope: the repository at commit `e2617393`: `crates/lattice-desktop/src` (≈379k lines, one crate), `src/` (≈125k
+lines), CI, and `crates/lattice-sync/`. Four read-only audit passes covered Rust structure,
 the AI pipeline, Learning Studio plus the data model, and the renderer. Each
 claim marked [verified] was read in the code by a reviewer. The six claims
 this document leans on most were re-checked by hand (see §7). Counts come
@@ -583,8 +582,8 @@ Elsewhere:
 
 ## 7. Method and limits
 
-- **Reviewers.** Four Opus reviewers, read-only, no builds, about 75 tool calls
-  each (≈665k tokens in total).
+- **Scope of review.** Four read-only audit passes covering Rust structure,
+  the AI pipeline, Learning Studio plus the data model, and the renderer.
 - **Counts** are grep-based lower bounds. They exclude `#[cfg(test)]` modules
   where stated.
 - **Re-checked by hand:**
@@ -599,6 +598,3 @@ Elsewhere:
 - **Not covered:**
   - runtime behaviour, performance and memory under load
   - Windows paths
-  - the 15-file uncommitted diff, which a tool may still be editing
-  - the effect of the 27 commits on this branch that are not yet on
-    `origin/main`

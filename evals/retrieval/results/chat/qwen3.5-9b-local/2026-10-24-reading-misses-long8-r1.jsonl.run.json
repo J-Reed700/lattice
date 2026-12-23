@@ -1,13 +1,13 @@
 {
   "schema": "lattice-shipped-path-answers/1",
   "name": "reading-fix-qwen3.5-9b-local-long8",
-  "server_launch": "/Users/josh/Code/lattice-cap/crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin -m ~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 -np 1 --jinja",
-  "recipe_path": "/private/tmp/claude-501/-Users-josh-Code-lattice-temp/76b0ab5a-3922-4635-beac-5377f75e5f57/scratchpad/evals/readfix/recipe-long8.json",
-  "recipe_sha256": "d59c036f5d2922d50050379c73070ae4cc7278cafb3fd394085889fa72ce5c8c",
+  "server_launch": "crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin -m ~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 -np 1 --jinja",
+  "recipe_path": "<scratchpad>/evals/readfix/recipe-long8.json",
+  "recipe_sha256": "156b3d99a58319f0874effbacf3e04a4148f5f455b15f80ef1936c5d7a7c3e17",
   "recipe": {
     "name": "reading-fix-qwen3.5-9b-local-long8",
-    "corpus": "/Users/josh/Code/lattice-coverage/evals/retrieval/synthetic-library-v3.json",
-    "questions": "/private/tmp/claude-501/-Users-josh-Code-lattice-temp/76b0ab5a-3922-4635-beac-5377f75e5f57/scratchpad/evals/final/long8.json",
+    "corpus": "evals/retrieval/synthetic-library-v3.json",
+    "questions": "evals/retrieval/results/chat/qwen3.5-9b-local/2026-10-23-answer-coverage-long8.questions.json",
     "embedding_gguf": "~/.cache/lattice/models/qwen3-embedding-0.6b/Qwen3-Embedding-0.6B-f16.gguf",
     "embedding_model_id": "qwen3-embedding-0.6b",
     "utility_role": {
@@ -19,7 +19,7 @@
       "model": "Qwen3.5-9B-Q4_K_M.gguf",
       "gguf": "~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
       "gguf_sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
-      "launch": "/Users/josh/Code/lattice-cap/crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin -m ~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 -np 1 --jinja",
+      "launch": "crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin -m ~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 -np 1 --jinja",
       "expected_ctx": 16384,
       "expected_slots": 1,
       "thinking": "off"
@@ -40,12 +40,12 @@
   },
   "corpus_sha256": "a7efeeff89da754e1ce7e13d197d07690aab454ca2634234f84efc66d6df023c",
   "questions_sha256": "686ce5c9c4d4a55924484e0ba188cdd18d47bcbb0b3f77ab4accd527ff5427b2",
-  "questions_path": "/private/tmp/claude-501/-Users-josh-Code-lattice-temp/76b0ab5a-3922-4635-beac-5377f75e5f57/scratchpad/evals/final/long8.json",
+  "questions_path": "evals/retrieval/results/chat/qwen3.5-9b-local/2026-10-23-answer-coverage-long8.questions.json",
   "gguf_sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
   "server": {
     "n_ctx": 16384,
     "total_slots": 1,
-    "model_path": "/Users/josh/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
+    "model_path": "~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
     "build_info": "b11669-620d2225c",
     "modalities": {
       "vision": false,
