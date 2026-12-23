@@ -141,7 +141,7 @@ impl Container {
     }
 
     /// Re-registers the finders from the saved sourcing settings and the
-    /// keys in the keyring (Settings → Sources, design §3.14).
+    /// keys in the keyring (Settings → Search & Indexing → Web Sources, design §3.14).
     pub async fn reload_source_finders(&self) {
         crate::features::web::sources::reload(
             &self.web_service,
@@ -151,7 +151,7 @@ impl Container {
         .await;
     }
 
-    /// The settings and the keyring the Settings → Sources commands save to.
+    /// The settings and the keyring the Settings → Search & Indexing → Web Sources commands save to.
     pub(crate) fn sourcing_stores(
         &self,
     ) -> (

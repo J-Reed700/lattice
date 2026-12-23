@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod ask;
+pub mod conversation;
 pub mod edit;
 mod json_diag;
 pub mod kept;
@@ -43,7 +44,7 @@ const CUT_OFF: &str = "The model response was cut off before the learning materi
 pub const CUT_OFF_REFUSAL: &str =
     "The reply was cut off before it ended. Give the whole answer again, more briefly.";
 
-const DECLINED: &str = "The model declined to write this learning material. Try again, or choose another model in Settings → AI.";
+const DECLINED: &str = "The model declined to write this learning material. Try again, or choose another model in Settings → Models & AI → Models & Roles.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -324,18 +325,16 @@ impl Transport for Plain {
         refusal: &str,
     ) -> Result<CompletionRequest> {
         let mut next = request.clone();
-        legacy::says(&mut next)
-            .input
-            .push(CompletionInput::Message {
+        next.input.extend([
+            CompletionInput::Message {
                 role: "assistant".into(),
                 content: previous.text.clone(),
-            });
-        legacy::says(&mut next)
-            .input
-            .push(CompletionInput::Message {
+            },
+            CompletionInput::Message {
                 role: "user".into(),
                 content: format!("{CORRECTION_LEAD} {refusal}"),
-            });
+            },
+        ]);
         Ok(next)
     }
 

@@ -467,7 +467,7 @@ mod tests;
 fn credit_balance_error(shown: &str) -> AppError {
     AppError::InvalidConfig(format!(
         "{shown} refused the request because the account's credit balance is too low \
-         (HTTP 400): add credits to the account, or choose another model in Settings → AI"
+         (HTTP 400): add credits to the account, or choose another model in Settings → Models & AI → Models & Roles"
     ))
 }
 
@@ -510,7 +510,7 @@ fn classify_status(
             Verdict::Fail,
             AppError::InvalidConfig(format!(
                 "{shown} says the account has no credit or quota left (HTTP 429): add credit \
-                 to the account, or choose another model in Settings → AI"
+                 to the account, or choose another model in Settings → Models & AI → Models & Roles"
             )),
         );
     }
@@ -520,25 +520,25 @@ fn classify_status(
             AppError::InvalidConfig(format!(
                 "{shown} refused the request because the provider account reached its monthly \
                  spend limit (HTTP 429): raise the limit on the provider's account page, or \
-                 choose another model in Settings → AI"
+                 choose another model in Settings → Models & AI → Models & Roles"
             )),
         );
     }
     let description = match status.as_u16() {
         401 => format!(
-            "{shown} rejected the saved API key (HTTP {status}): replace it in Settings → AI"
+            "{shown} rejected the saved API key (HTTP {status}): replace it in Settings → Models & AI → Connections"
         ),
         403 => format!(
             "{shown} refused the saved API key access to this model (HTTP {status}): check the \
-             key's permissions, or choose another model in Settings → AI"
+             key's permissions, or choose another model in Settings → Models & AI → Models & Roles"
         ),
         404 => format!(
             "{shown} does not offer the configured model (HTTP {status}): choose another in \
-             Settings → AI"
+             Settings → Models & AI → Models & Roles"
         ),
         402 => format!(
             "{shown} needs the account's billing or payment details fixed (HTTP {status}): fix \
-             them on the provider's account page, or choose another model in Settings → AI"
+             them on the provider's account page, or choose another model in Settings → Models & AI → Models & Roles"
         ),
         408 | 429 | 500..=599 => format!("{name} API returned HTTP {status}"),
         _ => format!("{shown} rejected this request (HTTP {status})."),

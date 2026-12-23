@@ -50,7 +50,7 @@ it('points to the logs when the toast message is empty', () => {
   dispose = installGlobalDiagnostics();
   window.dispatchEvent(new ErrorEvent('error', { error: new Error('') }));
   expect(toast.error).toHaveBeenCalledWith('An unexpected error occurred', {
-    message: 'Open Settings → Logs for details.',
+    message: 'Open Settings → System → Logs for details.',
     duration: 8000,
   });
 });

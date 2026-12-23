@@ -309,6 +309,7 @@ async fn run_over(
         &[],
         EvidenceBudget::new(20_000),
         None,
+        None,
     )
     .await;
     let library_queries = library.queries.lock().unwrap().clone();

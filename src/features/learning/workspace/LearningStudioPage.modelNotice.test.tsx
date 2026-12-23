@@ -90,7 +90,7 @@ describe('Studio course builder with no Learning model', () => {
       const chat = data.llm.provider === 'anthropic' ? [CHAT_REF] : [];
       return ok({
         chat,
-        chat_unset: chat.length ? null : 'No chat model is selected in Settings → Downloaded, and no llama.cpp or Ollama server is configured in Settings → Chat',
+        chat_unset: chat.length ? null : 'No chat model is selected in Settings → Models & AI → Models & Roles, and no llama.cpp or Ollama server is configured in Settings → Models & AI → Connections',
         utility: [], llama_cpp: null, ollama: null, ollama_utility_tag: null,
       });
     });
@@ -106,7 +106,7 @@ describe('Studio course builder with no Learning model', () => {
     show();
     expect(await screen.findByText(NOTICE)).toBeVisible();
     await userEvent.click(await screen.findByRole('button', { name: `Use ${CHAT_MODEL}` }));
-    // The same write the banner in Settings → Downloaded makes.
+    // The same write the banner in Settings → Models & AI → Models & Roles makes.
     expect(mocks.updateSettings).toHaveBeenCalledWith({ category: 'llm', updates: { learningModel: CHAT_REF } });
     await waitFor(() => expect(screen.queryByText(NOTICE)).not.toBeInTheDocument());
     expect(screen.getByLabelText('Your goal')).toBeVisible();

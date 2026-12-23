@@ -24,7 +24,7 @@ pub(crate) async fn check_available(
         ModelRef::Local { model_id } => {
             let not_downloaded = |name: &str| {
                 AppError::InvalidInput(format!(
-                    "{name} is not downloaded any more. Download it in Settings → Models or pick another model"
+                    "{name} is not downloaded any more. Download it in Settings → Models & AI → Catalog or pick another model"
                 ))
             };
             let row = downloaded
@@ -42,7 +42,7 @@ pub(crate) async fn check_available(
                 .ok_or_else(|| not_downloaded(row.model_name()))?;
             if !path.exists() {
                 return Err(AppError::InvalidInput(format!(
-                    "{}'s file is missing from {}. Download it again in Settings → Models or pick another model",
+                    "{}'s file is missing from {}. Download it again in Settings → Models & AI → Catalog or pick another model",
                     row.model_name(),
                     path.display()
                 )));
@@ -51,19 +51,19 @@ pub(crate) async fn check_available(
         }
         ModelRef::Ollama { .. } if settings.ollama_url.trim().is_empty() => {
             Err(AppError::InvalidConfig(
-                "No Ollama connection is configured. Add one in Settings → Chat".into(),
+                "No Ollama connection is configured. Add one in Settings → Models & AI → Connections".into(),
             ))
         }
         ModelRef::Ollama { model } if model.trim().is_empty() => Err(AppError::InvalidConfig(
-            "The Ollama model is not configured. Choose one in Settings → Chat.".into(),
+            "The Ollama model is not configured. Choose one in Settings → Models & AI → Connections.".into(),
         )),
         ModelRef::LlamaCpp { .. } if settings.llama_cpp.url.trim().is_empty() => {
             Err(AppError::InvalidConfig(
-                "No llama.cpp connection is configured. Add one in Settings → Chat".into(),
+                "No llama.cpp connection is configured. Add one in Settings → Models & AI → Connections".into(),
             ))
         }
         ModelRef::LlamaCpp { model } if model.trim().is_empty() => Err(AppError::InvalidConfig(
-            "The llama.cpp model is not configured. Choose one in Settings → Chat.".into(),
+            "The llama.cpp model is not configured. Choose one in Settings → Models & AI → Connections.".into(),
         )),
         ModelRef::Ollama { .. } | ModelRef::LlamaCpp { .. } => Ok(()),
         ModelRef::Cloud { provider, .. } => {
@@ -73,7 +73,7 @@ pub(crate) async fn check_available(
                 Ok(())
             } else {
                 Err(AppError::InvalidConfig(format!(
-                    "No {label} API key is saved. Add it in Settings → Chat"
+                    "No {label} API key is saved. Add it in Settings → Models & AI → Connections"
                 )))
             }
         }

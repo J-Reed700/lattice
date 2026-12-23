@@ -143,9 +143,11 @@ role in its **Configure model** menu under **Settings → Models & AI → Models
   on your computer, then indexes the transcript. Install a transcription model
   from **Settings → Models & AI → Catalog** first.
 
-Images, video, archives, executables and WMA audio can't be imported. Lattice
-doesn't run OCR, so a scanned PDF needs a text layer before its text can be
-searched.
+Images, video, archives, executables and WMA audio can't be imported.
+
+On macOS, Lattice can read scanned PDF pages. Install the OCR model
+(PaddleOCR-VL) from **Settings → Models & AI → Catalog** first. On Windows and
+Linux, a scanned PDF needs a text layer before its text can be searched.
 
 ---
 
@@ -940,9 +942,8 @@ defaults.
 - **Retrieval**: retrieval options, including reranking, a corrective retry
   when the first search comes back thin, document summaries, how vectors are
   stored, and maximum results.
-- **Indexing**: indexing options and a list of folders and exclude patterns.
-  Lattice doesn't watch these folders for new files; use Import or **Add
-  folder** to bring files in.
+- **Indexing**: the folders Lattice watches, whether it imports the new files
+  that appear in them, and patterns for files to leave out.
 - **Web Sources**: the search engines and source finders web search uses, your
   own SearXNG instance, a contact email for Crossref and Unpaywall, and
   whether to read a page from the Internet Archive when it won't load.

@@ -232,7 +232,7 @@ fn an_account_out_of_quota_is_a_setting_to_fix_not_an_outage() {
         };
         assert_eq!(
             text,
-            "OpenAI says the account has no credit or quota left (HTTP 429): add credit to the account, or choose another model in Settings → AI"
+            "OpenAI says the account has no credit or quota left (HTTP 429): add credit to the account, or choose another model in Settings → Models & AI → Models & Roles"
         );
         assert!(!ErrorClass::of(&error).is_temporary(), "{body}");
     }

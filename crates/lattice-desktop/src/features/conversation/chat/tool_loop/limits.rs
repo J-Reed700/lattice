@@ -7,8 +7,8 @@ use super::calls::ToolCalls;
 use super::clock::TurnClock;
 use super::final_round::{self, LastRound};
 use super::room::{self, Window};
-use lattice_core::application::ports::llm_port::{CompletionInput, CompletionRequest};
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::ports::llm_port::CompletionInput;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::shared::error::{AppError, Result};
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
@@ -27,7 +27,7 @@ pub(super) fn ran_out(clock: &TurnClock, cancel: &CancellationToken) -> bool {
 pub(super) fn recover(
     error: AppError,
     last_round: Option<LastRound>,
-    request: &mut CompletionRequest,
+    conversation: &mut Conversation,
     loop_start: usize,
     sent_chars: usize,
     window: &mut Window,
@@ -39,7 +39,7 @@ pub(super) fn recover(
     // The round asked again says only what holds for it. Its instruction can
     // sit at the end of the newest result, which shedding replaces.
     if let Some(last_round) = last_round {
-        final_round::take_back(request, last_round);
+        final_round::take_back(conversation, last_round);
     }
     let next = match &error {
         _ if !out_of_time && ran_out(clock, cancel) => Some(LastRound::OutOfTime),
@@ -55,7 +55,7 @@ pub(super) fn recover(
             } else {
                 sent_chars.saturating_sub(window.chars())
             };
-            shed(legacy::says(request).input, loop_start, excess, calls)
+            shed(conversation.transcript_mut(), loop_start, excess, calls)
                 .is_some()
                 .then_some(if out_of_time {
                     LastRound::OutOfTime

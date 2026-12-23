@@ -39,7 +39,7 @@ impl DownloadModelUseCase {
             }
             Ok(_) if !meta.requires_auth => Ok(None),
             Ok(_) => Err(AppError::InvalidInput(format!(
-                "Model '{}' requires HuggingFace authentication. Please set your HuggingFace token in Settings → HuggingFace.",
+                "Model '{}' requires HuggingFace authentication. Please set your HuggingFace token in Settings → Models & AI → Catalog.",
                 meta.name
             ))),
             Err(_) if !meta.requires_auth => Ok(None),

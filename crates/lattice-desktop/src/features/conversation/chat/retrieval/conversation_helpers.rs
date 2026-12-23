@@ -10,7 +10,7 @@ use lattice_core::application::contracts::tools::FunctionResult;
 use lattice_core::application::contracts::tools::{GetDocumentOutput, SemanticSearchOutput};
 use lattice_core::shared::error::Result;
 
-pub(super) async fn load_space_document_scope(
+pub(in crate::features::conversation::chat) async fn load_space_document_scope(
     container: &dyn ChatRuntime,
     conversation_id: &str,
 ) -> Option<super::SpaceDocumentScope> {
@@ -231,7 +231,7 @@ pub(super) async fn persist_document_references(
     Ok(())
 }
 
-pub(super) async fn record_tool_document_references(
+pub(in crate::features::conversation::chat) async fn record_tool_document_references(
     conv_service: &Arc<dyn ConversationServiceTrait>,
     conversation_id: &str,
     tool_name: &str,
@@ -317,7 +317,7 @@ pub(super) fn followup_reference(
         })
 }
 
-pub(super) async fn load_recent_document_metadata(
+pub(in crate::features::conversation::chat) async fn load_recent_document_metadata(
     container: &dyn ChatRuntime,
     document_context: &[lattice_core::domain::conversation::DocumentReference],
 ) -> Option<super::RecentDocumentMetadata> {

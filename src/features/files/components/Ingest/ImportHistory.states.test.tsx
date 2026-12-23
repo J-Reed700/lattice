@@ -56,7 +56,7 @@ describe('ImportHistory states', () => {
   });
 
   it.each([
-    ['Scanned page has no selectable text', 'Choose a PDF with selectable text, or run OCR on it first.'],
+    ['Scanned page has no selectable text', 'Download the OCR model in Settings → Models & AI → Catalog (macOS), or run OCR on the PDF first.'],
     ['File not found', 'Choose the file again if it has moved or been renamed.'],
     ['Extraction timed out', 'Retry the file. If it times out again, choose a smaller or re-exported PDF.'],
     [null, 'Retry this file, or choose a corrected copy to replace it.'],

@@ -109,9 +109,16 @@ pub async fn extract_pdf(
     let (text, page_ranges) = assemble(&pages);
 
     if is_unreadable(&text, &pages) {
-        return Err(IndexingError::ContentExtraction {
-            path: path.display().to_string(),
-            reason: unreadable_reason(&ocr_outcome),
+        let reason = unreadable_reason(&ocr_outcome);
+        return Err(match ocr_outcome {
+            // The file may well be readable once OCR can run.
+            OcrOutcome::NotConfigured | OcrOutcome::Unavailable(_) => {
+                IndexingError::ServiceNotAvailable(reason)
+            }
+            OcrOutcome::NotAsked | OcrOutcome::Attempted => IndexingError::ContentExtraction {
+                path: path.display().to_string(),
+                reason,
+            },
         });
     }
 
@@ -291,7 +298,7 @@ fn unreadable_reason(outcome: &OcrOutcome) -> String {
             "No selectable text found. This PDF may need OCR before it can be indexed.".into()
         }
         OcrOutcome::NotConfigured => "No selectable text found: this PDF is scanned. Download \
-             the OCR model (PaddleOCR-VL) in Settings → AI → Models to index it."
+             the OCR model (PaddleOCR-VL) in Settings → Models & AI → Catalog to index it."
             .into(),
         OcrOutcome::Unavailable(reason) => {
             format!("No selectable text found, and OCR could not run: {reason}")

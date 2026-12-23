@@ -1,4 +1,4 @@
-//! Settings → Sources (design §3.14, §3.15, §3.17): every finder in the
+//! Settings → Search & Indexing → Web Sources (design §3.14, §3.15, §3.17): every finder in the
 //! catalogue with what it needs, where its query goes, the user's switch, why
 //! it cannot run and how it is doing, plus whether each key service has a key
 //! stored. Never a key itself: the panel learns only that one is stored.
@@ -257,7 +257,7 @@ pub struct KeyStatusDto {
     pub stored: bool,
 }
 
-/// Everything Settings → Sources shows.
+/// Everything Settings → Search & Indexing → Web Sources shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SourcesStatusDto {

@@ -165,7 +165,7 @@ describe('useConversationsController optimistic cleanup', () => {
 
   it("throws the backend's reason when a chat's model cannot be used", async () => {
     api.setConversationModelChoice = vi.fn().mockResolvedValue({
-      ok: false, error: 'Ornith-1.5-9B is not downloaded any more. Download it in Settings → Models or pick another model.',
+      ok: false, error: 'Ornith-1.5-9B is not downloaded any more. Download it in Settings → Models & AI → Catalog or pick another model.',
     });
     const { result } = renderHook(() => useConversationsStore(selectAll), { wrapper: createWrapper() });
     await act(async () => {

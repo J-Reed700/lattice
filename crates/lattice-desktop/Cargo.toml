@@ -19,12 +19,15 @@ name = "lattice"
 # executable doctest corpus; unit and integration targets provide the test gate.
 doctest = false
 
-[[bin]]
-name = "lattice-desktop"
-
+# Tauri signs the programs of the macOS app in this order. Signing
+# lattice-desktop fails while a program beside it is unsigned, which on Intel is
+# how the linker leaves them, so it comes after every other one that ships.
 [[bin]]
 name = "lattice-hub"
 path = "src/bin/lattice-hub.rs"
+
+[[bin]]
+name = "lattice-desktop"
 
 [[bin]]
 name = "export_bindings"

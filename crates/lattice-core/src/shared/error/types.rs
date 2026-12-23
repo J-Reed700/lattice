@@ -439,7 +439,7 @@ impl fmt::Display for AppError {
             ),
             AppError::AiModelsNotInstalled(e) => write!(
                 f,
-                "AI models not installed: {}. Download models from Settings → Models to enable AI features.",
+                "AI models not installed: {}. Download models from Settings → Models & AI → Catalog to enable AI features.",
                 e
             ),
             AppError::ModelLoadFailed(e) => write!(f, "{}", e),

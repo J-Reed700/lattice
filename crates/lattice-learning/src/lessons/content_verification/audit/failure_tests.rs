@@ -391,7 +391,7 @@ fn every_stop_says_what_is_wrong_and_the_fix() {
     assert_eq!(unset.message, "Audit cannot run: no Verifier model is set.");
     assert_eq!(
         unset.fix,
-        "Choose one in Settings → Downloaded, or turn the audit off for this course."
+        "Choose one in Settings → Models & AI → Models & Roles, or turn the audit off for this course."
     );
     assert_eq!(unset.at, 7);
 
@@ -405,7 +405,7 @@ fn every_stop_says_what_is_wrong_and_the_fix() {
     assert_eq!(no_key.code(), StopCode::VerifierUnavailable);
     assert_eq!(
         no_key.fix(),
-        "Fix the Verifier in Settings → Downloaded, or turn the audit off for this course."
+        "Fix the Verifier in Settings → Models & AI → Models & Roles, or turn the audit off for this course."
     );
 
     let missing = AuditStop::ConsentMissing {

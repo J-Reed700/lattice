@@ -11,7 +11,7 @@ use super::room::{self, Window};
 use super::stagnation::{LoopAction, LoopStopReason, StagnationGuard};
 use super::written_calls::WrittenCalls;
 use super::{
-    chars_in_flight, elapsed_ms, limits, request_input, research_notes, round_result_line,
+    chars_in_flight, elapsed_ms, limits, research_notes, round_result_line,
     window_has_room_for_a_result, with_pictures, RequestedCall, ToolLoopOutcome,
     ToolLoopTimingMetrics,
 };
@@ -20,11 +20,10 @@ use crate::features::conversation::chat::turn::{ResearchJournal, ResearchRound};
 use crate::features::conversation::chat::turn_record::{StepGuard, TurnRecorder, TurnStepKind};
 use crate::features::conversation::chat::RetrievalTraceDto;
 use lattice_core::application::contracts::sources::SourceDto;
-use lattice_core::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, ThinkingMode,
-};
+use lattice_core::application::ports::llm_port::{CompletionInput, ThinkingMode};
 use lattice_core::application::ports::{LLMPort, ToolDefinition};
 use lattice_core::application::services::harness::observation_masking::ObservationMasker;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::shared::error::{AppError, Result};
 use std::sync::Arc;
@@ -34,7 +33,7 @@ use tracing::{info, warn};
 
 /// What the rounds of one turn change, and what they read.
 pub(super) struct LoopRun<'a> {
-    pub(super) native_request: CompletionRequest,
+    pub(super) conversation: Conversation,
     pub(super) calls: ToolCalls<'a>,
     pub(super) window: Window,
     pub(super) timings: ToolLoopTimingMetrics,
@@ -104,7 +103,7 @@ impl<'a> LoopRun<'a> {
             let reply = reply::settle(
                 response,
                 ending,
-                request_input(&mut self.native_request),
+                self.conversation.transcript_mut(),
                 self.emitter,
                 self.conv_id,
             )?;
@@ -135,15 +134,15 @@ impl<'a> LoopRun<'a> {
         // window follows what this turn has read, and a prompt already past
         // it sheds its newest results and answers.
         if self.iteration > 0 && self.forced.is_none() && self.llm.counts_tokens_exactly() {
-            let tokens = room::prompt_tokens(self.llm.as_ref(), &self.native_request).await;
+            let tokens = room::prompt_tokens(self.llm.as_ref(), &self.conversation).await;
             self.window.measured(
-                chars_in_flight(self.native_request.input()) + self.tool_schema_chars,
+                chars_in_flight(self.conversation.input()) + self.tool_schema_chars,
                 tokens,
             );
             self.calls.set_window_chars(self.window.chars());
             if tokens > self.window.tokens() {
                 if let Some(shed_ids) = limits::shed(
-                    request_input(&mut self.native_request),
+                    self.conversation.transcript_mut(),
                     self.planned_len,
                     self.window.chars_in(tokens - self.window.tokens()),
                     &mut self.calls,
@@ -168,7 +167,7 @@ impl<'a> LoopRun<'a> {
             && self.forced.is_none()
             && research_notes::should_condense(
                 self.window.chars(),
-                self.native_request.input(),
+                self.conversation.input(),
                 self.planned_len,
                 self.condensed,
             );
@@ -179,7 +178,7 @@ impl<'a> LoopRun<'a> {
         let condense_start = Instant::now();
         match research_notes::condense(
             self.llm.as_ref(),
-            &mut self.native_request,
+            &mut self.conversation,
             self.planned_len,
             self.recorder,
             self.cancel,
@@ -225,9 +224,9 @@ impl<'a> LoopRun<'a> {
             && !ran_condense_this_round
             && self.successful_condenses >= research_notes::MAX_CONDENSES_PER_TURN
         {
-            let in_flight = chars_in_flight(self.native_request.input()) + self.tool_schema_chars;
+            let in_flight = chars_in_flight(self.conversation.input()) + self.tool_schema_chars;
             let masked = self.observation_masker.mask_oldest_batch(
-                request_input(&mut self.native_request),
+                self.conversation.transcript_mut(),
                 self.planned_len,
                 self.window.chars(),
                 in_flight,
@@ -253,7 +252,7 @@ impl<'a> LoopRun<'a> {
         let window_full = self.iteration > 0
             && !window_has_room_for_a_result(
                 self.window.chars(),
-                chars_in_flight(self.native_request.input()) + self.tool_schema_chars,
+                chars_in_flight(self.conversation.input()) + self.tool_schema_chars,
             );
         // A forced round says what forced it. Out of rounds is named before a
         // full window: the last round skips condensing, so its window can
@@ -282,17 +281,17 @@ impl<'a> LoopRun<'a> {
             // tool calls as text; verified interleaved-thinking models keep
             // tools with `tool_choice: none` so the KV prefix cache stays warm.
             if (self.answer_thinking && !interleaved_thinking)
-                || self.native_request.tools().is_empty()
+                || self.conversation.tools().is_empty()
             {
-                final_round::ask_for_answer_without_tools(&mut self.native_request, last_round);
+                final_round::ask_for_answer_without_tools(&mut self.conversation, last_round);
             } else {
-                final_round::ask_for_answer(&mut self.native_request, last_round);
+                final_round::ask_for_answer(&mut self.conversation, last_round);
             }
         }
-        self.native_request.thinking = ThinkingMode::for_round(
+        self.conversation.thinking = ThinkingMode::for_round(
             self.answer_thinking,
             interleaved_thinking,
-            &self.native_request,
+            &self.conversation,
         );
         Ending {
             last_round,
@@ -312,8 +311,8 @@ impl<'a> LoopRun<'a> {
         // Past the deadline the answering round alone runs on, bounded by
         // Stop and its output limit.
         let deadline = (ending.last_round != Some(LastRound::OutOfTime)).then_some(self.clock);
-        let sent = chars_in_flight(self.native_request.input())
-            + if self.native_request.tools().is_empty() {
+        let sent = chars_in_flight(self.conversation.input())
+            + if self.conversation.tools().is_empty() {
                 0
             } else {
                 self.tool_schema_chars
@@ -365,8 +364,8 @@ impl<'a> LoopRun<'a> {
             None,
             Some("the model called tools in the last round".into()),
         );
-        final_round::insist_on_answer(&mut self.native_request, last_round);
-        let sent = chars_in_flight(self.native_request.input());
+        final_round::insist_on_answer(&mut self.conversation, last_round);
+        let sent = chars_in_flight(self.conversation.input());
         self.attempt(Attempt {
             last_round: Some(last_round),
             deadline,
@@ -382,7 +381,7 @@ impl<'a> LoopRun<'a> {
     async fn attempt(&mut self, attempt: Attempt<'a>) -> Result<Option<Generation<'a>>> {
         match generation::generate(
             self.llm.as_ref(),
-            &mut self.native_request,
+            &mut self.conversation,
             self.emitter,
             self.recorder,
             self.cancel,
@@ -397,7 +396,7 @@ impl<'a> LoopRun<'a> {
                 self.forced = Some(limits::recover(
                     error,
                     attempt.last_round,
-                    &mut self.native_request,
+                    &mut self.conversation,
                     self.planned_len,
                     attempt.sent,
                     &mut self.window,
@@ -481,7 +480,7 @@ impl<'a> LoopRun<'a> {
         self.emitter.discard_round_partial();
         // Where this round's results start, for pairing each call with its
         // exact appended ToolResult fingerprint so paginated reads stay progress.
-        let round_input = request_input(&mut self.native_request);
+        let round_input = self.conversation.transcript_mut();
         let results_from = round_input.len();
         match self
             .calls
@@ -527,7 +526,7 @@ impl<'a> LoopRun<'a> {
                     tool = %notice.tool,
                     "Tool loop stagnation warning; injecting mid-loop steering hint"
                 );
-                final_round::say_last(request_input(&mut self.native_request), &notice.message);
+                final_round::say_last(self.conversation.transcript_mut(), &notice.message);
             }
             LoopAction::Stop(LoopStopReason::RepeatedResult { tool, occurrences }) => {
                 warn!(
@@ -548,7 +547,7 @@ impl<'a> LoopRun<'a> {
                 .round(&ResearchRound {
                     completed: self.iteration + 1,
                     transcript: self
-                        .native_request
+                        .conversation
                         .input()
                         .get(self.planned_len..)
                         .map(<[CompletionInput]>::to_vec)

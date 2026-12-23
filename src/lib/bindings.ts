@@ -2886,7 +2886,7 @@ async deleteModel(modelId: string, deleteFile: boolean) : Promise<Result<null, A
 /**
  * Absolute path of the local models folder, created on first call.
  *
- * Shown in Settings › Models so the user knows where model files land.
+ * Shown in Settings → Models & AI → Catalog so the user knows where model files land.
  */
 async getModelDownloadPath() : Promise<Result<string, ApiError>> {
     try {
@@ -5396,7 +5396,7 @@ async listWebPageSnapshots(conversationId: string) : Promise<Result<WebPageSnaps
 }
 },
 /**
- * Settings → Sources: every finder with its need, disclosure, switch, gate
+ * Settings → Search & Indexing → Web Sources: every finder with its need, disclosure, switch, gate
  * and health, and which key services have a key stored (never the key).
  */
 async getSourcesStatus() : Promise<Result<SourcesStatusDto, ApiError>> {
@@ -5443,7 +5443,7 @@ async savedWebArticle(path: string) : Promise<Result<SavedWebArticleDto | null, 
 }
 },
 /**
- * Settings → Sources: whether `value` is an address the setting `field`
+ * Settings → Search & Indexing → Web Sources: whether `value` is an address the setting `field`
  * accepts, by the rule the settings check applies on save.
  */
 async checkSourcingAddress(field: SourcingAddress, value: string) : Promise<Result<boolean, ApiError>> {
@@ -11455,7 +11455,7 @@ consentAt: number | null;
  */
 consentProvider: string | null;
 /**
- * The Verifier set in Settings → Downloaded; null when none is.
+ * The Verifier set in Settings → Models & AI → Models & Roles; null when none is.
  */
 verifier: ModelRef | null;
 /**
@@ -11478,7 +11478,7 @@ blocked: string | null; usage: LearningAuditUsageDto }
 /**
  * The last learning work refused because the Learning model's window was
  * too small, while that model has not covered the window since. Settings →
- * Models shows it beside the model that holds the Learning role.
+ * Models & AI → Models & Roles shows it beside the model that holds the Learning role.
  */
 export type LearningWindowShortfallDto = { model: ModelRef;
 /**
@@ -11491,7 +11491,7 @@ needed_tokens: number;
 window_tokens: number;
 /**
  * Whether that window was the one saved for the model in Settings →
- * Models, rather than the one it was trained for or its server reports.
+ * Models & AI → Models & Roles, rather than the one it was trained for or its server reports.
  */
 window_is_saved: boolean }
 /**
@@ -13777,7 +13777,7 @@ export type SourceRefDto = {
  */
 sourceId: string; sourceVersionId: string; title: string; url: string | null; addedBy: SourceAddedByDto }
 /**
- * Everything Settings → Sources shows.
+ * Everything Settings → Search & Indexing → Web Sources shows.
  */
 export type SourcesStatusDto = { finders: FinderStatusDto[]; keys: KeyStatusDto[] }
 /**

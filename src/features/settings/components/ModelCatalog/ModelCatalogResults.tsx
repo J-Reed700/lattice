@@ -15,7 +15,7 @@ const PREVIEW_SIZE = 3;
 const SECTIONS = [
   { category: 'LLM', title: 'Chat & writing', description: 'Conversations, drafting, and reasoning.', icon: MessageSquare },
   { category: 'Embedding', title: 'Search & retrieval', description: 'Find related ideas across your library.', icon: Search },
-  { category: 'OCR', title: 'Document reading', description: 'Extract text from images and scans.', icon: FileText },
+  { category: 'OCR', title: 'Document reading', description: 'Read scanned PDF pages on macOS.', icon: FileText },
   { category: 'Transcription', title: 'Audio transcription', description: 'Turn recordings into searchable text.', icon: AudioLines },
 ] as const;
 
