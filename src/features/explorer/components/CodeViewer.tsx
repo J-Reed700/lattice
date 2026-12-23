@@ -143,6 +143,8 @@ export function CodeViewer({
   // The gutter reads the latest callbacks, and a rebuilt view the latest editing, without rebuilding the editor.
   const onSelectRef = useRef(onSelectLines);
   const onContextMenuRef = useRef(onCodeContextMenu);
+  /** Whether the current line pick came from highlighting code text (cleared by clicking elsewhere). */
+  const pickedByTextRef = useRef(false);
   // A new editor starts from the latest language; a change of it alone is
   // applied to the open editor, below.
   const languageRef = useRef(language);
@@ -185,38 +187,74 @@ export function CodeViewer({
         extensions: [
           gutterMarks({ onPress: (id) => onPressMarkRef.current?.(id), shape: icons.gitBranch }),
           lineSelection({
-            onSelect: (range) => onSelectRef.current(range),
+            onSelect: (range) => {
+              pickedByTextRef.current = false;
+              onSelectRef.current(range);
+            },
             className: 'cm-explorer-selected',
             // A line an answer points at shows as pointed at, not as picked.
             exclude: rangeHighlightField,
           }),
-          textPicking((range) => onSelectRef.current(range)),
+          textPicking(
+            (range) => {
+              pickedByTextRef.current = true;
+              onSelectRef.current(range);
+            },
+            {
+              readOnlyOnly: true,
+              onClear: () => {
+                if (!pickedByTextRef.current) return;
+                pickedByTextRef.current = false;
+                onSelectRef.current(null);
+              },
+            },
+          ),
           EditorView.domEventHandlers({
             contextmenu(event, view) {
               const handler = onContextMenuRef.current;
-              if (!handler) return false;
+              // Leave the native context menu (Cut, Copy, Paste, etc.) intact in Edit mode.
+              if (!handler || view.state.facet(EditorView.editable)) return false;
               if (event.target instanceof Element && event.target.closest(CONTEXT_MENU_IGNORED)) {
                 return false;
               }
+              const existing = selectedLines(view.state);
+              const clickedLine = contextMenuLine(view, event);
+              const active = activeTextSelection(view);
+              const inRange = (line: number | null, r: ExplorerLineRange) =>
+                line === null || (line >= r.startLine && line <= r.endLine);
+
               let range: ExplorerLineRange;
               let selectedText: string;
-              const active = activeTextSelection(view);
-              if (active) {
+
+              // Preserve an existing picked range when right-clicking inside it:
+              // - Gutter picks stay whole-line even when macOS WebKit auto-selects the word under the pointer.
+              // - Broader multi-line picks are never shrunk by WebKit's auto-selected single word.
+              const keepExisting =
+                existing !== null &&
+                inRange(clickedLine, existing) &&
+                (!pickedByTextRef.current ||
+                  !active ||
+                  !inRange(clickedLine, active.range) ||
+                  existing.startLine < active.range.startLine ||
+                  existing.endLine > active.range.endLine);
+
+              if (keepExisting) {
+                range = existing;
+                selectedText = linesText(view.state.doc, existing);
+              } else if (active && inRange(clickedLine, active.range)) {
                 range = active.range;
                 selectedText = active.text;
-                onSelectRef.current(range);
-              } else {
-                const existing = selectedLines(view.state);
-                const clickedLine = contextMenuLine(view, event);
-                if (existing && (clickedLine === null || (clickedLine >= existing.startLine && clickedLine <= existing.endLine))) {
-                  range = existing;
-                  selectedText = linesText(view.state.doc, existing);
-                } else {
-                  const line = clickedLine ?? 1;
-                  range = { startLine: line, endLine: line };
-                  selectedText = linesText(view.state.doc, range);
+                if (existing?.startLine !== range.startLine || existing.endLine !== range.endLine) {
+                  pickedByTextRef.current = true;
                   onSelectRef.current(range);
                 }
+              } else {
+                // Right-click landed outside any existing pick or highlight: target only the clicked line.
+                const line = clickedLine ?? 1;
+                range = { startLine: line, endLine: line };
+                selectedText = linesText(view.state.doc, range);
+                pickedByTextRef.current = false;
+                onSelectRef.current(range);
               }
               event.preventDefault();
               handler({ x: event.clientX, y: event.clientY, range, selectedText });
@@ -286,6 +324,7 @@ export function CodeViewer({
   }, [editor, wrap]);
 
   useEffect(() => {
+    if (selection === null) pickedByTextRef.current = false;
     editor?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });
   }, [editor, selection, highlight]);
 

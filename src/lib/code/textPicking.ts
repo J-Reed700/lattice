@@ -90,26 +90,38 @@ export function activeTextSelection(view: EditorView): { range: LineRange; text:
   return fromState() ?? fromDom();
 }
 
+export interface TextPickingOptions {
+  /** When true, ignore pointer selections while the editor is editable (e.g. Edit mode). */
+  readOnlyOnly?: boolean;
+  /** Called when a primary click inside the editor leaves an empty selection (clearing a highlight). */
+  onClear?: () => void;
+}
+
 /**
  * Text picked with the pointer picks its lines, as the line numbers do. The pick is made when the pointer is let go,
  * and the window hears that wherever it happens: a drag can end over another column or outside the window, which
  * the editor itself never hears.
  */
-export function textPicking(pick: (_range: LineRange) => void): Extension {
+export function textPicking(pick: (_range: LineRange) => void, options?: TextPickingOptions): Extension {
+  const readOnlyOnly = options?.readOnlyOnly ?? false;
+  const onClear = options?.onClear;
   return ViewPlugin.fromClass(
     class {
       private readonly controller = new AbortController();
       /** Whether the pointer made the selection and has not been let go since. */
       private dragging = false;
-      /** Where a primary press began inside `contentDOM`, for WebKit read-only selection fallback. */
+      /** Where a primary press began inside the code pane, for read-only selection and click-to-clear. */
       private pointerDown: { x: number; y: number } | null = null;
 
       constructor(private readonly view: EditorView) {
-        view.contentDOM.addEventListener(
+        view.scrollDOM.addEventListener(
           'mousedown',
           (event) => {
             if (event.button !== 0) return;
-            if (event.target instanceof Node && inInlineBlock(event.target)) return;
+            if (readOnlyOnly && this.view.state.facet(EditorView.editable)) return;
+            if (event.target instanceof Element && event.target.closest('.cm-gutters, .cm-inline-block, .cm-tooltip')) {
+              return;
+            }
             this.pointerDown = { x: event.clientX, y: event.clientY };
           },
           { signal: this.controller.signal },
@@ -127,6 +139,11 @@ export function textPicking(pick: (_range: LineRange) => void): Extension {
       }
 
       update(update: ViewUpdate) {
+        if (readOnlyOnly && update.state.facet(EditorView.editable)) {
+          this.dragging = false;
+          this.pointerDown = null;
+          return;
+        }
         if (update.selectionSet && update.transactions.some((transaction) => transaction.isUserEvent('select.pointer'))) {
           this.dragging = true;
         }
@@ -139,17 +156,26 @@ export function textPicking(pick: (_range: LineRange) => void): Extension {
       private release(event: MouseEvent) {
         const down = this.pointerDown;
         this.pointerDown = null;
+        if (readOnlyOnly && this.view.state.facet(EditorView.editable)) {
+          this.dragging = false;
+          return;
+        }
         if (this.dragging) {
           this.dragging = false;
           const active = activeTextSelection(this.view);
           if (active) pick(active.range);
+          else onClear?.();
           return;
         }
         if (!down) return;
         const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y) >= DRAG_THRESHOLD_PX;
-        if (event.detail < 2 && !moved) return;
         const active = activeTextSelection(this.view);
-        if (active) pick(active.range);
+        if (event.detail >= 2 || moved) {
+          if (active) pick(active.range);
+          else onClear?.();
+          return;
+        }
+        if (!active) onClear?.();
       }
     },
   );

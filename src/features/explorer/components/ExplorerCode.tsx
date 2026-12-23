@@ -197,7 +197,7 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
           setOpen((current) => new Set(current).add(tangent.id));
         }}
       />
-    ) : contextMenu ? null : (
+    ) : !editing && contextMenu ? null : (
       <SelectionActions
         label={`${describeLineRange(picked.startLine, picked.lineCount)} of ${baseName(path)}`}
         problem={problem}
@@ -229,7 +229,7 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
           return found ? <CodeTangentCard tangent={found} autoFocus={id === fresh} onClose={() => close(id)} /> : null;
         }}
       />
-      {contextMenu && menuAnchor && (
+      {!editing && contextMenu && menuAnchor && (
         <CodeContextMenu
           x={contextMenu.x}
           y={contextMenu.y}

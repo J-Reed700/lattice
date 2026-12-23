@@ -3,7 +3,7 @@
   "name": "reading-fix-qwen3.5-9b-local-long8",
   "server_launch": "crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin -m ~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 -np 1 --jinja",
   "recipe_path": "<scratchpad>/evals/readfix/recipe-long8.json",
-  "recipe_sha256": "d59c036f5d2922d50050379c73070ae4cc7278cafb3fd394085889fa72ce5c8c",
+  "recipe_sha256": "156b3d99a58319f0874effbacf3e04a4148f5f455b15f80ef1936c5d7a7c3e17",
   "recipe": {
     "name": "reading-fix-qwen3.5-9b-local-long8",
     "corpus": "evals/retrieval/synthetic-library-v3.json",

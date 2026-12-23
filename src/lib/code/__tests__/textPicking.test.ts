@@ -183,4 +183,40 @@ describe('textPicking', () => {
     fireEvent.mouseUp(window, { button: 0, detail: 2, clientX: 10, clientY: 10 });
     expect(pick).not.toHaveBeenCalled();
   });
+
+  it('ignores pointer selections in editable views when readOnlyOnly is set and calls onClear on empty click', () => {
+    const pick = vi.fn();
+    const onClear = vi.fn();
+    const editableView = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: DOC,
+        extensions: [EditorView.editable.of(true), textPicking(pick, { readOnlyOnly: true, onClear })],
+      }),
+    });
+    views.add(editableView);
+
+    editableView.dispatch({
+      selection: { anchor: editableView.state.doc.line(1).from, head: editableView.state.doc.line(2).to },
+      userEvent: 'select.pointer',
+    });
+    fireEvent.mouseUp(window);
+    expect(pick).not.toHaveBeenCalled();
+    expect(onClear).not.toHaveBeenCalled();
+
+    const readOnlyView = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: DOC,
+        extensions: [EditorView.editable.of(false), textPicking(pick, { readOnlyOnly: true, onClear })],
+      }),
+    });
+    views.add(readOnlyView);
+
+    const line1 = readOnlyView.dom.querySelectorAll('.cm-line')[0]!;
+    fireEvent.mouseDown(line1, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(window, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    expect(pick).not.toHaveBeenCalled();
+    expect(onClear).toHaveBeenCalledOnce();
+  });
 });

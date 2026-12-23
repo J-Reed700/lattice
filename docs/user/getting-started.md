@@ -195,7 +195,7 @@ For more, see the [Troubleshooting](troubleshooting.md) guide and the [FAQ](faq.
 
 Once you have imported a few files or opened a project folder, five workflows show where Lattice goes beyond a standard chat window:
 
-- **Reply Tangents.** Highlight any passage in a chat answer and choose **Ask in a tangent** to explore a follow-up in a side thread without derailing the main conversation. Promote any tangent into its own conversation in the sidebar with **Make conversation**.
+- **Reply Tangents.** Highlight any passage in a chat answer and choose **Ask in a tangent** to explore a follow-up in a side thread without derailing the main conversation. Copy any tangent into its own conversation in the sidebar with **Copy to new conversation**.
 - **Code Tangents.** Select lines in **Explorer** or **Review**, then press **T** (or right-click and choose **Ask a tangent**) to start a side thread anchored to those exact lines.
 - **Explorer ↔ Review switch.** Use the **Explorer | Reviewer** switch to jump directly from a file and line in Explorer to its Git diff in Review, and back again.
 - **Review zoom, map & inline Edit mode.** In **Review**, press **Z** to toggle the all-files change map, press **Ctrl+E** (**⌘E** on macOS) to edit uncommitted files inline without leaving the diff, and apply domain **Lenses** for focused reviews.

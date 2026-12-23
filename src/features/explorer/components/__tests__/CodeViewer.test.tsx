@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { editingExtension } from '@/features/file-edit';
+
 import { CodeViewer, type CodeViewerProps } from '../CodeViewer';
 
 const SOURCE = [
@@ -337,5 +339,126 @@ describe('CodeViewer', () => {
     const searchInput = screen.getByRole('textbox', { name: 'Find in file' });
     expect(fireEvent.contextMenu(searchInput, { clientX: 60, clientY: 20 })).toBe(true);
     expect(onCodeContextMenu).not.toHaveBeenCalled();
+  });
+
+  it('preserves a multi-line gutter pick when WebKit auto-selects a word on right-click', () => {
+    const onCodeContextMenu = vi.fn();
+    const { onSelectLines } = showViewer({
+      selection: { startLine: 3, endLine: 6 },
+      onCodeContextMenu,
+    });
+
+    // Simulate macOS WebKit auto-selecting a single word on line 4 before firing contextmenu.
+    const line4 = document.querySelectorAll('.cm-line')[3]!;
+    const walker = document.createTreeWalker(line4, NodeFilter.SHOW_TEXT);
+    let wordNode: Text | null = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (node.data.trim().length > 0) {
+        wordNode = node;
+        break;
+      }
+    }
+    expect(wordNode).not.toBeNull();
+    const domRange = document.createRange();
+    domRange.setStart(wordNode!, 0);
+    domRange.setEnd(wordNode!, wordNode!.data.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(domRange);
+
+    const allowed = fireEvent.contextMenu(line4, { clientX: 90, clientY: 110 });
+    sel.removeAllRanges();
+
+    expect(allowed).toBe(false);
+    expect(onSelectLines).not.toHaveBeenCalled();
+    expect(onCodeContextMenu).toHaveBeenCalledExactlyOnceWith({
+      x: 90,
+      y: 110,
+      range: { startLine: 3, endLine: 6 },
+      selectedText: [
+        'int sum(const std::vector<int>& values) {',
+        '  int total = 0;',
+        '  for (int value : values) total += value;',
+        '  return total;',
+      ].join('\n'),
+    });
+  });
+
+  it('targets the right-clicked line when right-clicking outside an existing text highlight', () => {
+    const onCodeContextMenu = vi.fn();
+    const { onSelectLines } = showViewer({ onCodeContextMenu });
+    const current = view();
+    const from = current.state.doc.line(3).from;
+    const to = current.state.doc.line(5).to;
+    current.dispatch({ selection: { anchor: from, head: to } });
+
+    const line7 = document.querySelectorAll('.cm-line')[6]!;
+    const allowed = fireEvent.contextMenu(line7, { clientX: 40, clientY: 200 });
+
+    expect(allowed).toBe(false);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 7, endLine: 7 });
+    expect(onCodeContextMenu).toHaveBeenCalledExactlyOnceWith({
+      x: 40,
+      y: 200,
+      range: { startLine: 7, endLine: 7 },
+      selectedText: '}',
+    });
+  });
+
+  it('leaves the native context menu and disables text picking in Edit mode', () => {
+    const onCodeContextMenu = vi.fn();
+    const { onSelectLines } = showViewer({
+      editing: editingExtension({ onSave: vi.fn(), onChange: vi.fn() }),
+      onCodeContextMenu,
+    });
+    const current = view();
+
+    // Selecting text while editing must not pick lines.
+    current.dispatch({
+      selection: { anchor: current.state.doc.line(3).from, head: current.state.doc.line(5).to },
+      userEvent: 'select.pointer',
+    });
+    fireEvent.mouseUp(window);
+    expect(onSelectLines).not.toHaveBeenCalled();
+
+    // Right-clicking in Edit mode must allow the system menu (Cut / Copy / Paste).
+    const line4 = document.querySelectorAll('.cm-line')[3]!;
+    expect(fireEvent.contextMenu(line4, { clientX: 80, clientY: 90 })).toBe(true);
+    expect(onCodeContextMenu).not.toHaveBeenCalled();
+  });
+
+  it('clears a text-highlighted pick when clicking elsewhere, while keeping gutter picks', () => {
+    const { onSelectLines, rerender } = showViewer();
+    const current = view();
+
+    // Highlight lines 3–5 via pointer drag.
+    current.dispatch({
+      selection: { anchor: current.state.doc.line(3).from, head: current.state.doc.line(5).to },
+      userEvent: 'select.pointer',
+    });
+    fireEvent.mouseUp(window);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 3, endLine: 5 });
+    rerender({ selection: { startLine: 3, endLine: 5 } });
+
+    // Click plain code on line 1 (collapsing the selection) -> clears the text-highlight pick.
+    const line1 = document.querySelectorAll('.cm-line')[0]!;
+    fireEvent.mouseDown(line1, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    current.dispatch({ selection: { anchor: current.state.doc.line(1).from }, userEvent: 'select.pointer' });
+    fireEvent.mouseUp(window, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    expect(onSelectLines).toHaveBeenLastCalledWith(null);
+
+    // A deliberate gutter pick stays when clicking inside code.
+    onSelectLines.mockClear();
+    rerender({ selection: null });
+    pressNumber(3);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 3, endLine: 3 });
+    rerender({ selection: { startLine: 3, endLine: 3 } });
+    onSelectLines.mockClear();
+
+    fireEvent.mouseDown(line1, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    current.dispatch({ selection: { anchor: current.state.doc.line(1).from }, userEvent: 'select.pointer' });
+    fireEvent.mouseUp(window, { button: 0, detail: 1, clientX: 10, clientY: 10 });
+    expect(onSelectLines).not.toHaveBeenCalled();
   });
 });
