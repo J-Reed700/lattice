@@ -99,6 +99,9 @@ pub(crate) struct FakeRuntime {
     pub(super) learning_model: Option<ModelRef>,
     pub(crate) router_llm: Option<Arc<dyn LLMPort>>,
     pub(crate) utility_llm: Option<Arc<dyn LLMPort>>,
+    /// Set, the utility model never finishes loading, and this is notified
+    /// when a load starts.
+    pub(super) utility_load_hangs: Option<Arc<tokio::sync::Notify>>,
     pub(super) embedding: Option<Arc<dyn EmbeddingPort>>,
     pub(super) documents: Option<Arc<dyn lattice_core::application::ports::DocumentRepository>>,
     pub(super) loader_counts: Arc<LoaderCounts>,
@@ -153,6 +156,7 @@ impl Default for FakeRuntime {
             learning_model: None,
             router_llm: None,
             utility_llm: None,
+            utility_load_hangs: None,
             embedding: None,
             documents: None,
             loader_counts: Arc::default(),
@@ -530,11 +534,17 @@ impl ChatModels for FakeRuntime {
     fn utility_llm_loader(&self) -> lattice_core::application::ports::llm_port::OptionalLlmLoader {
         let counts = Arc::clone(&self.loader_counts);
         let utility_llm = self.utility_llm.clone();
+        let hangs = self.utility_load_hangs.clone();
         Arc::new(move || {
             let counts = Arc::clone(&counts);
             let utility_llm = utility_llm.clone();
+            let hangs = hangs.clone();
             Box::pin(async move {
                 counts.utility_loader_calls.fetch_add(1, Ordering::SeqCst);
+                if let Some(started) = hangs {
+                    started.notify_one();
+                    std::future::pending::<()>().await;
+                }
                 Ok(utility_llm)
             })
         })

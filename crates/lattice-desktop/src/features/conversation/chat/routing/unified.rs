@@ -40,31 +40,6 @@ impl Triage<'_> {
         Ok(outcome)
     }
 
-    /// The utility model when one is configured, the chat model otherwise.
-    /// `None` when loading it failed; an error when the turn was stopped.
-    async fn load_deciding_model(&self) -> Result<Option<Arc<dyn LLMPort>>> {
-        let cancel = &self.input.cancel;
-        let loaded = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(cancelled_error()),
-            loaded = (self.container.utility_llm_loader())() => loaded,
-        };
-        match loaded {
-            Ok(Some(utility)) => Ok(Some(utility)),
-            Ok(None) => Ok(Some(Arc::clone(self.input.chat_llm))),
-            Err(e) => {
-                if cancel.is_cancelled() {
-                    return Err(cancelled_error());
-                }
-                warn!(
-                    error = %e,
-                    "Utility LLM load failed — skipping unified turn triage"
-                );
-                Ok(None)
-            }
-        }
-    }
-
     /// Asks the one question about both the turn and its recent document.
     async fn ask(&self, classifier_llm: Arc<dyn LLMPort>) -> Result<UnifiedTurnTriage> {
         let cancel = &self.input.cancel;
