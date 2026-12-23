@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -254,5 +255,131 @@ describe('ExplorerCode: asking about the lines picked', () => {
     const ask = screen.getByRole('button', { name: /Ask a tangent/ });
     expect(ask).toBeDisabled();
     expect(ask).toHaveAttribute('title', 'The selected lines are blank.');
+  });
+
+  it('picks highlighted code text and opens the question box when pressing T while focused in the code view', () => {
+    showCode();
+    const cmEditor = document.querySelector<HTMLElement>('.cm-editor')!;
+    const cmView = EditorView.findFromDOM(cmEditor)!;
+
+    act(() => {
+      cmView.dispatch({
+        selection: { anchor: cmView.state.doc.line(2).from + 4, head: cmView.state.doc.line(3).to },
+        userEvent: 'select.pointer',
+      });
+      fireEvent.mouseUp(window);
+    });
+
+    expect(useExplorerStore.getState().selection).toEqual({ startLine: 2, endLine: 3 });
+
+    cmView.contentDOM.focus();
+    fireEvent.keyDown(cmView.contentDOM, { key: 't' });
+
+    expect(screen.getByRole('dialog', { name: 'Ask about lines' })).toBeInTheDocument();
+    expect(screen.getByText('asking from 2 for 2')).toBeInTheDocument();
+  });
+
+  it('opens the question box on T directly from an active non-pointer text selection in read-only code', () => {
+    showCode();
+    const cmEditor = document.querySelector<HTMLElement>('.cm-editor')!;
+    const cmView = EditorView.findFromDOM(cmEditor)!;
+
+    act(() => {
+      cmView.dispatch({
+        selection: { anchor: cmView.state.doc.line(2).from, head: cmView.state.doc.line(2).to },
+      });
+    });
+
+    cmView.contentDOM.focus();
+    fireEvent.keyDown(cmView.contentDOM, { key: 't' });
+
+    expect(useExplorerStore.getState().selection).toEqual({ startLine: 2, endLine: 2 });
+    expect(screen.getByRole('dialog', { name: 'Ask about lines' })).toBeInTheDocument();
+    expect(screen.getByText('asking from 2 for 1')).toBeInTheDocument();
+  });
+});
+
+describe('ExplorerCode: right-click context menu', () => {
+  it('opens a custom context menu on highlighted code with Ask a tangent, Ask in the chat, and Copy', () => {
+    const onAskInChat = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    try {
+      showCode({ onAskInChat });
+      const cmEditor = document.querySelector<HTMLElement>('.cm-editor')!;
+      const cmView = EditorView.findFromDOM(cmEditor)!;
+
+      act(() => {
+        cmView.dispatch({
+          selection: { anchor: cmView.state.doc.line(2).from + 4, head: cmView.state.doc.line(3).from + 8 },
+        });
+      });
+
+      const line2 = document.querySelectorAll('.cm-line')[1]!;
+      const allowed = fireEvent.contextMenu(line2, { clientX: 160, clientY: 140 });
+      expect(allowed).toBe(false);
+
+      const menu = screen.getByRole('menu', { name: 'Actions for lines 2–3 of main.rs' });
+      const askTangent = within(menu).getByRole('menuitem', { name: /Ask a tangent/ });
+      const askChat = within(menu).getByRole('menuitem', { name: 'Ask in the chat' });
+      const copy = within(menu).getByRole('menuitem', { name: /Copy/ });
+
+      // First enabled item receives focus and arrow keys move through items.
+      expect(askTangent).toHaveFocus();
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      expect(askChat).toHaveFocus();
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      expect(copy).toHaveFocus();
+      fireEvent.keyDown(menu, { key: 'ArrowUp' });
+      expect(askChat).toHaveFocus();
+
+      // Choosing Copy writes the exact highlighted text and closes the menu.
+      fireEvent.click(copy);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('run();\n    done');
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+      // Re-open and choose Ask in the chat.
+      fireEvent.contextMenu(line2, { clientX: 160, clientY: 140 });
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Ask in the chat' }));
+      expect(onAskInChat).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+      // Re-open and choose Ask a tangent.
+      fireEvent.contextMenu(line2, { clientX: 160, clientY: 140 });
+      fireEvent.click(screen.getByRole('menuitem', { name: /Ask a tangent/ }));
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Ask about lines' })).toBeInTheDocument();
+      expect(screen.getByText('asking from 2 for 2')).toBeInTheDocument();
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('disables Ask a tangent on blank lines, omits Ask in the chat when absent, and dismisses on Escape or outside click', () => {
+    showCode({ text: '   \n\t\n' });
+    const line1 = document.querySelectorAll('.cm-line')[0]!;
+
+    fireEvent.contextMenu(line1, { clientX: 80, clientY: 90 });
+    const menu = screen.getByRole('menu', { name: 'Actions for line 1 of main.rs' });
+    const askTangent = within(menu).getByRole('menuitem', { name: /Ask a tangent/ });
+    expect(askTangent).toBeDisabled();
+    expect(askTangent).toHaveAttribute('title', 'The selected lines are blank.');
+    expect(within(menu).queryByRole('menuitem', { name: 'Ask in the chat' })).not.toBeInTheDocument();
+    // Copy is the first enabled item, so it gets initial focus.
+    expect(within(menu).getByRole('menuitem', { name: /Copy/ })).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(line1, { clientX: 80, clientY: 90 });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 });

@@ -244,4 +244,98 @@ describe('CodeViewer', () => {
     expect(editor()).toBe(mounted);
     expect(view().contentDOM).not.toHaveClass('cm-lineWrapping');
   });
+
+  it('picks lines when selecting code text with the pointer', () => {
+    const { onSelectLines } = showViewer();
+    const current = view();
+    current.dispatch({
+      selection: { anchor: current.state.doc.line(3).from + 4, head: current.state.doc.line(5).from + 6 },
+      userEvent: 'select.pointer',
+    });
+    expect(onSelectLines).not.toHaveBeenCalled();
+
+    fireEvent.mouseUp(window);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 3, endLine: 5 });
+
+    // A drag ending at column 0 of line 6 does not include line 6.
+    current.dispatch({
+      selection: { anchor: current.state.doc.line(3).from, head: current.state.doc.line(6).from },
+      userEvent: 'select.pointer',
+    });
+    fireEvent.mouseUp(document.body);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 3, endLine: 5 });
+  });
+
+  it('reports right-click on highlighted text, syncing line selection and suppressing the native menu', () => {
+    const onCodeContextMenu = vi.fn();
+    const { onSelectLines } = showViewer({ onCodeContextMenu });
+    const current = view();
+    const from = current.state.doc.line(4).from + 2;
+    const to = current.state.doc.line(5).from + 12;
+    current.dispatch({ selection: { anchor: from, head: to } });
+
+    const line4 = document.querySelectorAll('.cm-line')[3]!;
+    const allowed = fireEvent.contextMenu(line4, { clientX: 180, clientY: 220 });
+
+    expect(allowed).toBe(false);
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 4, endLine: 5 });
+    expect(onCodeContextMenu).toHaveBeenCalledExactlyOnceWith({
+      x: 180,
+      y: 220,
+      range: { startLine: 4, endLine: 5 },
+      selectedText: current.state.sliceDoc(from, to),
+    });
+  });
+
+  it('uses an existing line pick when right-clicking within it, or picks the clicked line otherwise', () => {
+    const onCodeContextMenu = vi.fn();
+    const { onSelectLines } = showViewer({
+      selection: { startLine: 3, endLine: 5 },
+      onCodeContextMenu,
+    });
+
+    // Right-click on line 4 (inside picked range 3–5): keeps the whole picked range.
+    const line4 = document.querySelectorAll('.cm-line')[3]!;
+    fireEvent.contextMenu(line4, { clientX: 90, clientY: 110 });
+    expect(onSelectLines).not.toHaveBeenCalled();
+    expect(onCodeContextMenu).toHaveBeenLastCalledWith({
+      x: 90,
+      y: 110,
+      range: { startLine: 3, endLine: 5 },
+      selectedText: [
+        'int sum(const std::vector<int>& values) {',
+        '  int total = 0;',
+        '  for (int value : values) total += value;',
+      ].join('\n'),
+    });
+
+    // Right-click on line 1 (outside picked range): selects line 1.
+    const line1 = document.querySelectorAll('.cm-line')[0]!;
+    fireEvent.contextMenu(line1, { clientX: 50, clientY: 40 });
+    expect(onSelectLines).toHaveBeenLastCalledWith({ startLine: 1, endLine: 1 });
+    expect(onCodeContextMenu).toHaveBeenLastCalledWith({
+      x: 50,
+      y: 40,
+      range: { startLine: 1, endLine: 1 },
+      selectedText: '#include <vector>',
+    });
+  });
+
+  it('ignores right-clicks inside inline blocks and the search panel', async () => {
+    const onCodeContextMenu = vi.fn();
+    showViewer({
+      inlines: [{ id: 'card', afterLine: 4 }],
+      renderInline: () => <p>inline card text</p>,
+      onCodeContextMenu,
+    });
+
+    const inlineText = await screen.findByText('inline card text');
+    expect(fireEvent.contextMenu(inlineText, { clientX: 60, clientY: 80 })).toBe(true);
+    expect(onCodeContextMenu).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'f', metaKey: true });
+    const searchInput = screen.getByRole('textbox', { name: 'Find in file' });
+    expect(fireEvent.contextMenu(searchInput, { clientX: 60, clientY: 20 })).toBe(true);
+    expect(onCodeContextMenu).not.toHaveBeenCalled();
+  });
 });
