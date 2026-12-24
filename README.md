@@ -10,11 +10,13 @@ Lattice has been in development for about two years. It moved to this repository
 
 Screenshots from the desktop app (dark theme). Click any image to view it at full size.
 
-| Home dashboard | Learning Studio |
+| Home dashboard | Chat with citations |
 | --- | --- |
-| [![Home dashboard with library stats, today's journal, recent chats, and indexed files](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![Learning Studio showing an active course with modules, lessons, citations, and study timer](docs/screenshots/studio.png)](docs/screenshots/studio.png) |
-| **Journal** | **Explorer** |
-| [![Journal with pages, sidebar conversations, and synthesis tools](docs/screenshots/journal.png)](docs/screenshots/journal.png) | [![Explorer with a folder tree, syntax-highlighted code viewer, and side-by-side chat](docs/screenshots/explorer.png)](docs/screenshots/explorer.png) |
+| [![Home dashboard with library stats, spaces, today's journal, and saved references](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![Chat answering with clickable footnoted citations beside the highlighted source document](docs/screenshots/chat.png)](docs/screenshots/chat.png) |
+| **Review** | **Explorer** |
+| [![Review showing unified Git diffs, inline suggested changes, Lenses, and side-by-side AI chat](docs/screenshots/review.png)](docs/screenshots/review.png) | [![Explorer with a Rust folder tree, selected lines offering Ask a tangent, and side-by-side chat](docs/screenshots/explorer.png)](docs/screenshots/explorer.png) |
+| **Learning Studio** | **Journal** |
+| [![Learning Studio showing an active course with spaced-recall warm-up, citations, and lesson outline](docs/screenshots/studio.png)](docs/screenshots/studio.png) | [![Journal with rich notes, linked conversations, and side-by-side context rail](docs/screenshots/journal.png)](docs/screenshots/journal.png) |
 
 ## Quickstart
 
