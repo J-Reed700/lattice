@@ -9,6 +9,7 @@ pub mod constants;
 pub mod edits;
 pub mod encoding;
 pub mod error;
+pub mod extraction;
 pub mod fs;
 pub mod hash;
 pub mod http;

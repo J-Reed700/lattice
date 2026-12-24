@@ -428,6 +428,7 @@ impl Container {
         // One service for the whole process: its page cache and its per-site
         // request queue are only worth anything if every caller shares them.
         let web_service = Arc::new(WebService::new(core.data_dir())?);
+        web_service.attach_pdf_extractor(Arc::new(ContentPdfExtractor));
 
         let function_executor = Arc::new(FunctionExecutor::new_with_custom_tools(
             FunctionExecutorServices {
@@ -624,10 +625,13 @@ impl Container {
         self.vault_writer.set_app_handle(handle.clone());
         self.vault_watcher.set_app_handle(handle.clone());
         self.allowed_roots.set_app_handle(handle.clone());
-        self.web_snapshot_events.attach(handle.clone());
+        crate::features::web::snapshots::attach_tauri_events(
+            &self.web_snapshot_events,
+            handle.clone(),
+        );
         // A page that refuses the HTTP client is read in a hidden window of
         // the app's own browser engine, which exists only from here on.
-        let browser = Arc::new(
+        let browser: Arc<dyn crate::features::web::traits::BrowserPageReader> = Arc::new(
             crate::features::web::services::browser_reader::BrowserReader::new(handle.clone()),
         );
         self.web_service.attach_browser(Arc::clone(&browser));
@@ -858,5 +862,41 @@ impl crate::features::indexing::note_index_sink::VaultNoteDocumentRepo
 
     async fn delete_mapping(&self, note_id: &str) -> Result<()> {
         crate::features::vault::repository::delete_note_document_mapping(&self.0, note_id).await
+    }
+}
+
+/// Adapts the library's PDF extractor to `lattice_web::traits::PdfTextExtractor`
+/// so web page reads share the same PDF extractor without coupling `lattice-web`
+/// to `indexing`.
+struct ContentPdfExtractor;
+
+#[async_trait::async_trait]
+impl crate::features::web::traits::PdfTextExtractor for ContentPdfExtractor {
+    async fn extract_pdf_text(&self, body: Vec<u8>) -> Result<String> {
+        let file = tokio::task::spawn_blocking(move || -> std::io::Result<tempfile::TempPath> {
+            let mut file = tempfile::Builder::new().suffix(".pdf").tempfile()?;
+            std::io::Write::write_all(&mut file, &body)?;
+            Ok(file.into_temp_path())
+        })
+        .await
+        .map_err(|error| {
+            lattice_core::shared::error::AppError::Other(format!(
+                "Could not hold the PDF to read it: {error}"
+            ))
+        })?
+        .map_err(|error| {
+            lattice_core::shared::error::AppError::Other(format!(
+                "Could not hold the PDF to read it: {error}"
+            ))
+        })?;
+        let extracted = crate::features::indexing::engine::extraction::ContentExtractor::new()
+            .extract_from_file(&file)
+            .await
+            .map_err(|error| {
+                lattice_core::shared::error::AppError::Other(format!(
+                    "Could not read the PDF's text: {error}"
+                ))
+            })?;
+        Ok(extracted.text.trim().to_string())
     }
 }

@@ -50,6 +50,7 @@ lattice-index = { path = "../lattice-index" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-store = { path = "../lattice-store" }
+lattice-web = { path = "../lattice-web" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 tauri = { version = "=2.11.1", features = ["protocol-asset"] }
 tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
@@ -105,7 +106,6 @@ hex = { workspace = true }
 # feature. The learner guests are lattice-learning's.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
 lopdf = { version = "0.44", default-features = false }
-encoding_rs = "0.8"
 zip = "9"
 unicode-segmentation = "1.10"
 unicode-normalization = { workspace = true }  # quiz answer normalisation (diacritics)
@@ -114,13 +114,6 @@ dirs = { workspace = true }
 opener = "0.7"
 # Native persistent stores must be explicitly enabled; keyring otherwise uses a mock.
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-infer = "0.15"
-# Header-only width/height of a fetched chat picture (no decoding), for the
-# decode-bomb bound in features/web/images.
-imagesize = "0.13"
-# Decode, orient, fit and re-encode a chat picture a model will see
-# (features/web/images/prepare.rs); decoders for the stored formats only.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = "0.2"
@@ -149,12 +142,7 @@ rand = { workspace = true }
 
 # LLM and web ingestion dependencies
 sysinfo = "0.30"
-scraper = "0.18"
 url = { workspace = true }
-lol_html = "3"
-# Keep the reader and learner engine on one native QuickJS ABI. The vendored
-# upstream wrapper is unchanged except for its rquickjs dependency; see README.
-readability-js = { path = "../vendor/readability-js" }
 
 # Audio ingest. Symphonia decodes the container and codec; Rubato
 # resamples to the 16 kHz mono f32 whisper expects. default-features = false
@@ -225,6 +213,7 @@ webview2-com = "0.38"
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
+lattice-web = { path = "../lattice-web", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }

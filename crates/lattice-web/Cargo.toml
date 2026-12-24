@@ -1,0 +1,57 @@
+[package]
+name = "lattice-web"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Tauri-free web search, SSRF-guarded page fetching, Readability extraction, frozen web snapshots, source provenance, and chat image pipelines."
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[features]
+default = []
+test-support = ["dep:wiremock"]
+
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+async-trait = { workspace = true }
+base64 = "0.23"
+chrono = { workspace = true }
+dirs = { workspace = true }
+encoding_rs = "0.8"
+futures = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+imagesize = "0.13"
+infer = "0.15"
+lazy-regex = "3"
+lol_html = "3"
+once_cell = { workspace = true }
+parking_lot = { workspace = true }
+rand = { workspace = true }
+readability-js = { path = "../vendor/readability-js" }
+regex = { workspace = true }
+reqwest = { workspace = true }
+scraper = "0.18"
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true, features = ["serde"] }
+urlencoding = { workspace = true }
+uuid = { workspace = true }
+wiremock = { version = "0.6", optional = true }
+
+[dev-dependencies]
+lattice-core = { path = "../lattice-core", features = ["test-support"] }
+wiremock = "0.6"

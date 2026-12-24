@@ -21,6 +21,7 @@ SOURCE_ROOTS = (
     'crates/lattice-index/src',
     'crates/lattice-learning/src',
     'crates/lattice-store/src',
+    'crates/lattice-web/src',
 )
 
 def prepare(connection, sql):

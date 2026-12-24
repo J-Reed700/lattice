@@ -9,8 +9,8 @@
 //! `features/indexing/engine/extraction/` and are consumed via
 //! `crate::features::indexing::engine::extraction`.
 
-pub mod html_text;
+pub use lattice_core::shared::extraction::html_text;
 pub mod link_parser;
-pub(crate) mod markup;
+pub(crate) use lattice_core::shared::extraction::markup;
 
 pub use link_parser::{DocumentInfo, LinkParser, WikiLink};
