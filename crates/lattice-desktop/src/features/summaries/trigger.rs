@@ -11,28 +11,15 @@ use std::sync::Arc;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_util::sync::CancellationToken;
 
-struct ActiveGeneration {
-    document_id: String,
-    cancel: CancellationToken,
-}
-
-struct ActiveGenerationGuard<'a> {
-    slot: &'a SyncMutex<Option<ActiveGeneration>>,
-}
-
-impl Drop for ActiveGenerationGuard<'_> {
-    fn drop(&mut self) {
-        *self.slot.lock() = None;
-    }
-}
-
 struct Hook {
     use_case: Arc<GenerateDocumentSummariesUseCase>,
     database: Database,
     wake: Notify,
     cancel: CancellationToken,
     operation: AsyncMutex<()>,
-    active_generation: SyncMutex<Option<ActiveGeneration>>,
+    /// Stops the run in progress, or the next one when none is. A delete
+    /// cancels it; the worker replaces it after each run.
+    generation_cancel: SyncMutex<CancellationToken>,
 }
 
 /// Where indexing reports to the summary tier: the post-index hook the tier's
@@ -60,9 +47,9 @@ impl SummaryTrigger {
             use_case,
             database,
             wake: Notify::new(),
-            cancel,
+            cancel: cancel.clone(),
             operation: AsyncMutex::new(()),
-            active_generation: SyncMutex::new(None),
+            generation_cancel: SyncMutex::new(cancel.child_token()),
         });
         *self.hook.lock() = Some(hook.clone());
         background.spawn(run(hook));
@@ -132,17 +119,10 @@ impl SummaryTrigger {
         let Some(hook) = self.hook() else {
             return;
         };
-        // A delete must not wait through every section's model timeout when
-        // the deleted document itself is actively being summarized, and must
-        // not interrupt an unrelated document's summary run.
-        {
-            let active = hook.active_generation.lock();
-            if let Some(current) = active.as_ref() {
-                if current.document_id == document_id {
-                    current.cancel.cancel();
-                }
-            }
-        }
+        // A delete must not wait through every section's model timeout, so it
+        // interrupts model work whichever document that is for. The
+        // unacknowledged job stays durable for later retry.
+        hook.generation_cancel.lock().cancel();
         let _operation = hook.operation.lock().await;
         if let Err(error) = super::repository::remove_work(&hook.database, document_id).await {
             tracing::warn!(%error, "Could not clear summary request");
@@ -193,19 +173,9 @@ async fn run(hook: Arc<Hook>) {
                     _ = hook.cancel.cancelled() => break,
                     guard = hook.operation.lock() => guard,
                 };
-                let generation_cancel = {
-                    let token = hook.cancel.child_token();
-                    *hook.active_generation.lock() = Some(ActiveGeneration {
-                        document_id: id.clone(),
-                        cancel: token.clone(),
-                    });
-                    token
-                };
-                let _active_guard = ActiveGenerationGuard {
-                    slot: &hook.active_generation,
-                };
+                let generation_cancel = hook.generation_cancel.lock().clone();
                 let result = hook.use_case.run(&id, &revision, &generation_cancel).await;
-                drop(_active_guard);
+                *hook.generation_cancel.lock() = hook.cancel.child_token();
                 match result {
                     Ok(super::use_cases::generate_summaries::SummaryRun::Paused) => {
                         // Its share done: to the back of the queue, so other
@@ -386,15 +356,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleting_unrelated_document_does_not_cancel_active_summary_run() {
+    async fn deleting_another_document_does_not_wait_for_the_running_summary() {
         let db = test_db().await;
         let index: Arc<dyn VectorSearchPort> =
             Arc::new(USearchVectorIndex::new(TEST_DIM, None).unwrap());
         let started = Arc::new(Notify::new());
-        let release = Arc::new(Notify::new());
         let llm = Arc::new(GatedLlm {
             started: Arc::clone(&started),
-            release: Arc::clone(&release),
+            release: Arc::new(Notify::new()),
         });
         let use_case = Arc::new(GenerateDocumentSummariesUseCase::new(
             true,
@@ -405,47 +374,29 @@ mod tests {
             Arc::new(StubRuntime { llm }),
         ));
         let background = BackgroundTasks::default();
-        let trigger = Arc::new(SummaryTrigger::new());
-        trigger.register_post_index_hook(use_case, db, &background);
+        let trigger = SummaryTrigger::new();
+        trigger.register_post_index_hook(use_case, db.clone(), &background);
 
         trigger.notify_document_indexed("doc-1").await;
         tokio::time::timeout(Duration::from_secs(5), started.notified())
             .await
             .expect("doc-1 summary run must start");
 
-        let active_token = {
-            let hook = trigger.hook().expect("hook registered");
-            let active = hook.active_generation.lock();
-            let current = active
-                .as_ref()
-                .expect("doc-1 must be tracked as active generation");
-            assert_eq!(current.document_id, "doc-1");
-            current.cancel.clone()
-        };
+        // The model call is never released, so the delete has to stop it.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            trigger.notify_document_deleted("doc-2"),
+        )
+        .await
+        .expect("a delete must not wait for another document's model calls");
 
-        let delete_unrelated = tokio::spawn({
-            let trigger = Arc::clone(&trigger);
-            async move {
-                trigger.notify_document_deleted("doc-2").await;
-            }
-        });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(
-            !active_token.is_cancelled(),
-            "deleting an unrelated document must not cancel doc-1's active summary run"
-        );
-
-        release.notify_one();
-        tokio::time::timeout(Duration::from_secs(5), delete_unrelated)
+        let mut read = db.begin_read().await.unwrap();
+        let queued: Vec<String> = sqlx::query_scalar("SELECT document_id FROM summary_work_queue")
+            .fetch_all(&mut *read)
             .await
-            .expect("unrelated delete must finish once active run releases operation lock")
             .unwrap();
-        assert!(!active_token.is_cancelled());
-        assert_eq!(
-            index.count(),
-            1,
-            "doc-1 summary must still publish after unrelated doc-2 deletion"
-        );
+        read.commit().await.unwrap();
+        assert_eq!(queued, ["doc-1"], "the interrupted work is kept for retry");
 
         trigger.clear_post_index_hook();
         background.close();
@@ -480,14 +431,13 @@ mod tests {
             .await
             .expect("doc-1 summary run must start");
 
-        // Deleting the actively-summarized document cancels its token so
-        // deletion does not block waiting for the gated LLM call.
+        // Deletion stops the run rather than waiting for the gated LLM call.
         tokio::time::timeout(
             Duration::from_secs(5),
             trigger.notify_document_deleted("doc-1"),
         )
         .await
-        .expect("deleting the active document must cancel its run promptly");
+        .expect("deleting the document being summarized must not wait for the model");
         assert_eq!(index.count(), 0);
 
         trigger.clear_post_index_hook();

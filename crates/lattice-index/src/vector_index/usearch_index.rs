@@ -105,6 +105,17 @@ impl DirtyState {
         self.dirty_since.get_or_insert(now);
         self.last_mutation = Some(now);
     }
+
+    /// Record a save of the index as it stood at `at`, when the newest write
+    /// seen was `last_mutation`. A write that landed during the save leaves a
+    /// save owed from `at`, because everything older is on disk.
+    fn saved_up_to(&mut self, last_mutation: Option<Instant>, at: Instant) {
+        if self.last_mutation == last_mutation {
+            *self = Self::default();
+        } else {
+            self.dirty_since = Some(at);
+        }
+    }
 }
 
 /// How long the index has owed a save, and how long it has been quiet.

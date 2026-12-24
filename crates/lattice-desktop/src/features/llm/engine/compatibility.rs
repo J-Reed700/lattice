@@ -219,7 +219,10 @@ fn inspect_prefix_for(bytes: &[u8], role: GgufRole) -> PrefixVerdict {
             let Some(file_type) = read_string(&mut reader) else {
                 return PrefixVerdict::Incomplete;
             };
-            if file_type != "model" {
+            // llama.cpp's converter writes "mmproj" on projector files.
+            let expected =
+                file_type == "model" || (role == GgufRole::Projector && file_type == "mmproj");
+            if !expected {
                 return PrefixVerdict::Rejected(AppError::InvalidInput(format!(
                     "This GGUF file is a '{file_type}' artifact rather than a standalone language model. The file was not downloaded."
                 )));

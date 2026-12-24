@@ -521,6 +521,34 @@ fn mmproj_projector_ggufs_allow_clip_and_sidecar_architectures_without_blk0() {
     ));
 }
 
+#[test]
+fn a_header_typed_mmproj_is_a_projector_and_never_a_primary_model() {
+    let typed = |architecture, tensor| {
+        gguf_custom(
+            Some(architecture),
+            tensor,
+            &[64],
+            1,
+            0,
+            &[("general.type", "mmproj")],
+            &[],
+        )
+    };
+
+    let projector = typed("clip", "v.blk.0.attn_q.weight");
+    assert!(matches!(
+        inspect_prefix_for(&projector, role_for_filename("mmproj-F16.gguf")),
+        PrefixVerdict::Compatible
+    ));
+
+    // An architecture and layout a primary model may have: the type refuses it.
+    let primary = typed("llama", "blk.0.attn_norm.weight");
+    assert!(matches!(
+        inspect_prefix(&primary),
+        PrefixVerdict::Rejected(err) if err.to_string().contains("'mmproj' artifact")
+    ));
+}
+
 #[tokio::test]
 async fn check_download_for_file_accepts_split_shards_and_projectors_over_http() {
     let server = MockServer::start().await;

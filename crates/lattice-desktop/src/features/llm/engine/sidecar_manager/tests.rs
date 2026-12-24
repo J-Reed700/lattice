@@ -1564,6 +1564,30 @@ fn build_server_args_checkpoint_the_prompt_cache_every_thousand_tokens() {
     );
 }
 
+/// Past 8k tokens the spacing grows with the window, so the server's fixed
+/// number of checkpoints still spans it.
+#[test]
+fn checkpoint_min_step_scales_with_context_size_above_floor() {
+    for (context_size, step) in [
+        (0, "1024"),
+        (8_192, "1024"),
+        (32_768, "4096"),
+        (131_072, "16384"),
+        (262_144, "32768"),
+    ] {
+        let config = SidecarConfig {
+            context_size,
+            ..SidecarConfig::for_model(PathBuf::from("/models/qwen.gguf"))
+        };
+        let args = build_server_args(&config, 12345);
+        assert_eq!(
+            flag_value(&args, "--checkpoint-min-step"),
+            Some(step),
+            "context size {context_size}"
+        );
+    }
+}
+
 /// MTP drafting needs both the user's opt-in and a GGUF with the head, and
 /// forces a single slot; every other combination launches as before.
 #[test]

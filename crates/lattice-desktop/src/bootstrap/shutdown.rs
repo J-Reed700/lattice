@@ -25,17 +25,40 @@ const WORKERS_STOP_TIMEOUT: Duration = Duration::from_secs(4);
 /// Bounded wait for `llama-server` sidecars to finish `SIGTERM` cleanup and
 /// reap (`GRACEFUL_KILL_TIMEOUT = 2s` plus reap headroom).
 const SIDECAR_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2_500);
-/// Bounded wait for each independent index flush (executed concurrently).
+/// Bounded wait for each of the summary, folder and course index closes. They
+/// run concurrently, alongside the vector flush, which has no limit of its own
+/// (see `flush_vector_index`).
 const INDEX_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Outer bound covering Phase 1 (concurrent sidecar/task/job/worker drain:
-/// max(2.5s, 4s, 5s + 2s, 4s) = 7s) + Phase 2 (concurrent index flushes: 2s)
-/// = 9s worst case, plus 3s scheduling margin. Bounding pre-DB phases ensures
+/// Outer bound on everything before the database closes, so that
 /// `database.close()` always receives its dedicated final `DB_CLOSE_TIMEOUT`.
+/// Phase 1 (concurrent sidecar/task/job/worker drain) takes at most
+/// max(2.5s, 4s, 5s + 2s, 4s) = 7s, which leaves Phase 2 (concurrent index
+/// flushes) at least 5s. The summary, folder and course closes are each held
+/// to 2s; the vector flush runs until this bound.
 const PRE_DB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 /// Process-wide hard safety net strictly greater than
 /// `PRE_DB_SHUTDOWN_TIMEOUT + DB_CLOSE_TIMEOUT` (12s + 10s = 22s), preventing
 /// earlier phases from ever starving `database.close()`.
 const TOTAL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Run the vector index flush with no limit of its own. The save removes the
+/// manifest before it writes, and the manifest is written again only after the
+/// save returns, in this same future. Dropping it part way leaves no manifest,
+/// so the next launch rebuilds the index from SQLite, and an index large enough
+/// to miss a short limit would miss it on every quit.
+/// `PRE_DB_SHUTDOWN_TIMEOUT` bounds it.
+async fn flush_vector_index(
+    flush: impl std::future::Future<Output = lattice_core::shared::error::Result<bool>>,
+) {
+    match flush.await {
+        Ok(true) => tracing::info!("Vector index flushed before shutdown"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            %error,
+            "Could not flush the vector index; it will be rebuilt on next launch"
+        ),
+    }
+}
 
 pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
     if SHUTDOWN_STARTED.swap(true, Ordering::AcqRel) {
@@ -164,25 +187,7 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
                         // the index is still correct — the next launch just
                         // rebuilds it from SQLite.
                         if let Some(persistence) = container.search.index_persistence() {
-                            match tokio::time::timeout(
-                                INDEX_CLOSE_TIMEOUT,
-                                persistence.flush_if_dirty(),
-                            )
-                            .await
-                            {
-                                Ok(Ok(true)) => {
-                                    tracing::info!("Vector index flushed before shutdown")
-                                }
-                                Ok(Ok(false)) => {}
-                                Ok(Err(error)) => tracing::warn!(
-                                    %error,
-                                    "Could not flush the vector index; it will be rebuilt on next launch"
-                                ),
-                                Err(_) => tracing::warn!(
-                                    timeout_secs = INDEX_CLOSE_TIMEOUT.as_secs(),
-                                    "Vector index flush timed out"
-                                ),
-                            }
+                            flush_vector_index(persistence.flush_if_dirty()).await;
                         }
                     };
 
@@ -302,6 +307,18 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_vector_flush_slower_than_the_other_index_closes_runs_to_completion() {
+        let finished = AtomicBool::new(false);
+        flush_vector_index(async {
+            tokio::time::sleep(INDEX_CLOSE_TIMEOUT * 2).await;
+            finished.store(true, Ordering::SeqCst);
+            Ok(true)
+        })
+        .await;
+        assert!(finished.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn shutdown_timeout_budget_never_starves_database_close() {

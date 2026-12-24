@@ -9,7 +9,7 @@
 //! second unusable answer, or a request the window cannot hold, yields the
 //! honest fallback (`Unknown` standing or relation, a `General` profile) with
 //! the cause as its reason, so the row is stored and not retried on every
-//! pass. A failed model call is an error and is not stored.
+//! pass. A model that cannot be reached is an error and is not stored.
 //!
 //! Design: docs/design/2026-10-18-source-provenance-and-trust.md §12.
 
@@ -25,7 +25,7 @@ pub use claim_profile::{
 };
 pub use ownership_judgement::{
     judge_ownership, ownership_input, ownership_key, OwnershipRequest, OWNERSHIP_POLICY,
-    OWNERSHIP_SYSTEM,
+    OWNERSHIP_SYSTEM, PREVIOUS_OWNERSHIP_POLICY,
 };
 pub use standing_judgement::{
     judge_standing, standing_input, standing_key, STANDING_POLICY, STANDING_SYSTEM,

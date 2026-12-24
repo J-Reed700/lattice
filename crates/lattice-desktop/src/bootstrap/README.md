@@ -70,7 +70,10 @@ background task admission and cancels workers, then in order:
 
 1. stops every `llama-server` sidecar and waits for it to exit
    (`SidecarRegistry::kill_all_and_wait`), while tasks, jobs and workers finish;
-2. flushes the search indexes;
+2. flushes the search indexes. The vector index flush has no time limit of its
+   own, because one cut off part way leaves no manifest and the next launch
+   rebuilds the index; only the limit on everything before the database close
+   holds it;
 3. closes the database, in a window of its own that the earlier phases cannot
    use up;
 4. flushes tracing.

@@ -16,6 +16,7 @@ use crate::domain::provenance::{
     SourceDates, Standing, SubjectKind, SubjectRelation, TemporalScope, TrackRecord,
     PAGE_SIGNALS_VERSION,
 };
+use crate::shared::error::{AppError, ErrorClass};
 use serde_json::json;
 
 /// Answers with each scripted text in turn and records every request.
@@ -58,14 +59,24 @@ impl LLMPort for Scripted {
         self.sent.lock().unwrap().push(request.clone());
         let answer = self.answers.lock().unwrap().pop_front().unwrap_or_default();
         if answer == REFUSED_BY_THE_BACKEND {
-            return Err(crate::shared::error::AppError::PromptExceedsWindow {
+            return Err(AppError::PromptExceedsWindow {
                 prompt_tokens: 251_588,
                 window: self.window,
                 counted_exactly: true,
                 message: "This request's prompt is 251588 tokens (counted exactly).".into(),
             });
         }
-        Ok(CompletionResponse::from_text(answer))
+        if answer == REJECTED_BY_THE_BACKEND {
+            return Err(AppError::ModelRejected("grammar not supported".into()));
+        }
+        if answer == BACKEND_UNREACHABLE {
+            return Err(AppError::Network("connection refused".into()));
+        }
+        Ok(CompletionResponse {
+            input_tokens: REPLY_INPUT_TOKENS,
+            output_tokens: REPLY_OUTPUT_TOKENS,
+            ..CompletionResponse::from_text(answer)
+        })
     }
     fn model_name(&self) -> &str {
         "scripted-9b"
@@ -85,6 +96,10 @@ impl LLMPort for Scripted {
 }
 
 const WINDOW: usize = 32_768;
+
+/// The usage every scripted reply reports.
+const REPLY_INPUT_TOKENS: u64 = 11;
+const REPLY_OUTPUT_TOKENS: u64 = 7;
 
 fn page(title: &str) -> ProvenanceSignals {
     ProvenanceSignals::Web(Box::new(PageSignals {
@@ -367,6 +382,10 @@ async fn unextracted_signals_are_never_sent() {
 /// A scripted answer that is the backend refusing the prompt, by its exact
 /// count, after the planner's estimate let it through.
 const REFUSED_BY_THE_BACKEND: &str = "<refused by the backend>";
+/// A scripted answer that is the backend rejecting the request outright.
+const REJECTED_BY_THE_BACKEND: &str = "<rejected by the backend>";
+/// A scripted answer that is the backend not being reached.
+const BACKEND_UNREACHABLE: &str = "<backend unreachable>";
 
 /// A dense prompt the estimate let through and the backend counts over its
 /// window shrinks the evidence shown rather than ending the lesson job.
@@ -465,6 +484,42 @@ async fn ownership_hints_are_kept_only_as_hostnames() {
         vec!["docs.python.org".to_string(), "python.org".to_string()]
     );
     assert_eq!(ownership_key(&request, "m").input_sha256.len(), 64);
+}
+
+#[tokio::test]
+async fn a_rejected_ownership_request_is_unknown_and_an_outage_is_an_error() {
+    let signals = page("asyncio");
+    let origin = Origin::of_url("https://docs.python.org/3/").unwrap();
+    let subject = python();
+    let request = OwnershipRequest {
+        subject: &subject,
+        origin: &origin,
+        signals: &signals,
+        course_topic: "Python",
+    };
+
+    let llm = Scripted::new(WINDOW, &[REJECTED_BY_THE_BACKEND]);
+    let judged = judge_ownership(&llm, &request).await.unwrap();
+    assert_eq!(judged.value.relation, SubjectRelation::Unknown);
+    assert_eq!(judged.value.basis[0].code, ReasonCode::JudgementFailed);
+    assert!(judged.value.basis[0]
+        .text
+        .starts_with("Judgement failed: grammar not supported"));
+    assert_eq!((judged.input_tokens, judged.output_tokens), (0, 0));
+
+    // The correction is rejected: the first reply's usage is still recorded.
+    let llm = Scripted::new(WINDOW, &["not json", REJECTED_BY_THE_BACKEND]);
+    let judged = judge_ownership(&llm, &request).await.unwrap();
+    assert_eq!(llm.calls(), 2);
+    assert_eq!(judged.value.basis[0].code, ReasonCode::JudgementFailed);
+    assert_eq!(
+        (judged.input_tokens, judged.output_tokens),
+        (REPLY_INPUT_TOKENS, REPLY_OUTPUT_TOKENS)
+    );
+
+    let llm = Scripted::new(WINDOW, &[BACKEND_UNREACHABLE]);
+    let error = judge_ownership(&llm, &request).await.unwrap_err();
+    assert_eq!(ErrorClass::of(&error), ErrorClass::Outage);
 }
 
 #[test]

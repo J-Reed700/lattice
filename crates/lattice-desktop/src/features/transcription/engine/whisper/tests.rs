@@ -2,10 +2,10 @@ use super::decode::{argmax, compression_ratio};
 use super::*;
 use candle_transformers::models::whisper;
 
-// Note: `prefer_float_weights()` and `limit_candle_threads()` mutate process-wide
-// environment variables and must only be invoked single-threaded at process startup
-// (verified in the standalone integration test binary `tests/candle_threads.rs`),
-// never inside multi-threaded unit tests under `cargo test`.
+// `prefer_float_weights()` and `limit_candle_threads()` set process-wide
+// environment variables, so each is tested in an integration binary of its own
+// (`tests/candle_float_weights.rs`, x86 only, and `tests/candle_threads.rs`),
+// never in a unit test under the multi-threaded harness.
 
 #[test]
 fn only_one_idle_unload_timer_can_be_active() {

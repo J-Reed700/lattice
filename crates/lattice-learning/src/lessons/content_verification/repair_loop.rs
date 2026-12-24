@@ -803,6 +803,14 @@ async fn stop(ledger: &mut ClaimLedger, raw: &str, reason: StopReason) -> Result
     Ok(error)
 }
 
+/// Draft, report, and mutable citation state updated by [`recite`].
+pub(super) struct ReciteTarget<'a> {
+    pub(super) candidate: &'a mut Value,
+    pub(super) report: &'a LessonVerificationReport,
+    pub(super) numbered: &'a mut Vec<LearningSourceDto>,
+    pub(super) tried: &'a mut HashSet<(usize, String, String)>,
+}
+
 /// A claim supported elsewhere in the course keeps its text; the citation of
 /// its sentence moves to the passage found, or is added where the sentence has
 /// none of its own or shares it with a live statement, and the next pass reads
@@ -812,14 +820,6 @@ async fn stop(ledger: &mut ClaimLedger, raw: &str, reason: StopReason) -> Result
 /// after it telling. A claim the user resolved, on a page their section does
 /// not cite, is cited there too, as the call goes: it takes no step and is not
 /// read. Whether any statement took its step or was cited.
-/// Draft, report, and mutable citation state updated by [`recite`].
-pub(super) struct ReciteTarget<'a> {
-    pub(super) candidate: &'a mut Value,
-    pub(super) report: &'a LessonVerificationReport,
-    pub(super) numbered: &'a mut Vec<LearningSourceDto>,
-    pub(super) tried: &'a mut HashSet<(usize, String, String)>,
-}
-
 pub(super) async fn recite(
     ledger: &mut ClaimLedger,
     policy: &dyn AcceptancePolicy,
