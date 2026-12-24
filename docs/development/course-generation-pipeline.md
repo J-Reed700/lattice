@@ -425,7 +425,7 @@ Why: a sample of 40 claims the failed final2-1 lesson left unsupported, judged a
 - **Batch sizes that drop nothing:** 8 items per linking call, 8 claims per check batch, 4 sections per extraction call.
 - **Display:** stored source previews of 2,400 characters (`references/sources.rs`, `source_library.rs`) and 180-character titles. Retrieval and verification read the full capture.
 
-The [caps audit](../design/2026-10-14-content-caps-audit.md) records the 36 fixed limits found on 2026-10-14. Its learning rows were removed in `569a76f7` and `f90f440c`. Its chat and web rows are on branch `fix/no-content-caps`. The Explorer folder-chat bounds (audit row 22) are outside this pipeline.
+The 36 fixed limits identified on 2026-10-14 were removed from the learning pipeline in `569a76f7` and `f90f440c`, with the remaining chat/web caps addressed in follow-up work. The Explorer folder-chat bounds are outside this pipeline.
 
 ## 7. Policy strings and what a bump invalidates
 

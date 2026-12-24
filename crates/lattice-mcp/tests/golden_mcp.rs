@@ -758,3 +758,147 @@ async fn host_and_origin_guard_and_jsonrpc_protocol_errors() {
     let health_resp = h.app.clone().oneshot(health_req).await.unwrap();
     assert_eq!(health_resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn cors_preflight_and_allowlisted_origin_headers() {
+    let policy = OriginHostPolicy::loopback()
+        .with_host("hub.example.com")
+        .unwrap()
+        .with_origin("https://app.example.com")
+        .unwrap();
+    let h = TestHarness::new(false, policy);
+    let auth = format!("Bearer {}", h.full_token);
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }).to_string();
+
+    // 1. Allowlisted OPTIONS preflight succeeds with 204 No Content without Authorization.
+    let preflight_req = Request::builder()
+        .method("OPTIONS")
+        .uri("/mcp")
+        .header(header::HOST, "hub.example.com")
+        .header(header::ORIGIN, "https://app.example.com")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+        .header(
+            header::ACCESS_CONTROL_REQUEST_HEADERS,
+            "Authorization, Content-Type",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let preflight_resp = h.app.clone().oneshot(preflight_req).await.unwrap();
+    assert_eq!(preflight_resp.status(), StatusCode::NO_CONTENT);
+    let pf_headers = preflight_resp.headers();
+    assert_eq!(
+        pf_headers
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.com")
+    );
+    assert_eq!(
+        pf_headers
+            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+            .and_then(|v| v.to_str().ok()),
+        Some("GET, POST, PUT, DELETE, OPTIONS")
+    );
+    let allow_headers = pf_headers
+        .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    for required in [
+        "Authorization",
+        "Content-Type",
+        "Accept",
+        "Mcp-Session-Id",
+        "Last-Event-ID",
+    ] {
+        assert!(
+            allow_headers.contains(required),
+            "Access-Control-Allow-Headers `{allow_headers}` missing `{required}`"
+        );
+    }
+    assert_eq!(
+        pf_headers
+            .get(header::ACCESS_CONTROL_MAX_AGE)
+            .and_then(|v| v.to_str().ok()),
+        Some("600")
+    );
+    assert_eq!(
+        pf_headers.get(header::VARY).and_then(|v| v.to_str().ok()),
+        Some("Origin")
+    );
+    let pf_body = preflight_resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(pf_body.is_empty());
+
+    // 2. Disallowed OPTIONS preflight is rejected with 403 Forbidden and no ACAO header.
+    let bad_preflight_req = Request::builder()
+        .method("OPTIONS")
+        .uri("/mcp")
+        .header(header::HOST, "hub.example.com")
+        .header(header::ORIGIN, "https://evil.example.com")
+        .body(Body::empty())
+        .unwrap();
+    let bad_preflight_resp = h.app.clone().oneshot(bad_preflight_req).await.unwrap();
+    assert_eq!(bad_preflight_resp.status(), StatusCode::FORBIDDEN);
+    assert!(bad_preflight_resp
+        .headers()
+        .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    // 3. Allowlisted POST returns Access-Control-Allow-Origin (exact origin, never *) + Vary: Origin.
+    let (post_status, post_headers, _) = h
+        .post_mcp(
+            Some("hub.example.com"),
+            Some("https://app.example.com"),
+            Some(&auth),
+            None,
+            ping.clone(),
+        )
+        .await;
+    assert_eq!(post_status, StatusCode::OK);
+    assert_eq!(
+        post_headers
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.com")
+    );
+    assert_eq!(
+        post_headers.get(header::VARY).and_then(|v| v.to_str().ok()),
+        Some("Origin")
+    );
+
+    // 4. Unauthenticated POST from an allowlisted origin still carries ACAO + Vary: Origin on 401.
+    let (unauth_status, unauth_headers, _) = h
+        .post_mcp(
+            Some("hub.example.com"),
+            Some("https://app.example.com"),
+            None,
+            None,
+            ping.clone(),
+        )
+        .await;
+    assert_eq!(unauth_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        unauth_headers
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.com")
+    );
+    assert_eq!(
+        unauth_headers
+            .get(header::VARY)
+            .and_then(|v| v.to_str().ok()),
+        Some("Origin")
+    );
+
+    // 5. Request without Origin header emits no Access-Control-Allow-Origin header.
+    let (no_origin_status, no_origin_headers, _) = h
+        .post_mcp(Some("127.0.0.1:7420"), None, Some(&auth), None, ping)
+        .await;
+    assert_eq!(no_origin_status, StatusCode::OK);
+    assert!(no_origin_headers
+        .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+}

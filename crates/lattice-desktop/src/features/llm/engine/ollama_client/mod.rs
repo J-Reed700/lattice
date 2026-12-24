@@ -11,13 +11,14 @@
 //! silence between chunks with `stream_timeout`, and the whole exchange with
 //! the request's time budget. Do not reintroduce a client-wide timeout.
 
-use std::collections::{BTreeMap, HashMap};
+mod stream;
+
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::StreamExt;
 use reqwest::{Client, StatusCode};
 use tracing::{debug, warn};
 
@@ -26,23 +27,27 @@ use crate::features::llm::engine::circuit_breaker::{
     CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError,
 };
 use crate::features::llm::engine::types::{
-    OllamaChatMessage, OllamaChatRequest, OllamaChatStreamResponse, OllamaTool, OllamaToolCall,
-    OllamaToolCallFunction,
+    OllamaChatMessage, OllamaChatRequest, OllamaTool, OllamaToolCall, OllamaToolCallFunction,
 };
 use crate::features::llm::engine::vision::{not_set_up_to_see, user_parts};
 use crate::features::llm::engine::GenerationConfig;
-use crate::features::llm::fitting::{Fitted, OutputLimits, ResponseBudget, StreamBudget, Thinking};
+#[cfg(test)]
+use crate::features::llm::fitting::ResponseBudget;
+use crate::features::llm::fitting::{Fitted, OutputLimits, Thinking};
 use crate::features::llm::resend::{retry_after, HttpFailure, Resend, Verdict};
-use crate::features::llm::scheduler::{rejection, ScheduledLlm, SchedulerRegistry};
+use crate::features::llm::scheduler::{ScheduledLlm, SchedulerRegistry};
 use lattice_core::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, CompletionResponse, ContentPart, RemoteHeader,
-    ServedTiming, ThinkingMode,
+    CompletionInput, CompletionRequest, CompletionResponse, ContentPart, RemoteHeader, ThinkingMode,
 };
 use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::models::vision::VisionGeometry;
 use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::http::{auth_header_map, reqwest_client_builder};
+
+use stream::call_id;
+#[cfg(test)]
+use stream::Answer;
 
 const DEFAULT_OLLAMA_MAX_CONCURRENCY: usize = 3;
 
@@ -477,78 +482,28 @@ impl OllamaClient {
                     Classified {
                         verdict: Verdict,
                         status: Option<u16>,
-                        kind: String,
                         error: AppError,
                         asked: Option<Duration>,
+                        backend_failure: bool,
                     },
-                    Raw(AppError),
+                    Raw {
+                        error: AppError,
+                        backend_failure: bool,
+                    },
                 }
 
-                let response = self
-                    .circuit_breaker
-                    .call(async {
-                        let send = self
-                            .client
-                            .post(format!("{}/api/chat", self.base_url))
-                            .json(&body)
-                            .send();
-                        let response = tokio::time::timeout(self.stream_timeout, send)
-                            .await
-                            .map_err(|_| AttemptFailure::Raw(self.silent()))?
-                            .map_err(|err| {
-                                let error = network_error(err);
-                                let verdict = if matches!(error, AppError::Network(_)) {
-                                    Verdict::Resend
-                                } else {
-                                    Verdict::Fail
-                                };
-                                AttemptFailure::Classified {
-                                    verdict,
-                                    status: None,
-                                    kind: String::new(),
-                                    error,
-                                    asked: None,
-                                }
-                            })?;
-                        if response.status().is_success() {
-                            Ok(response)
-                        } else {
-                            let status = response.status();
-                            let asked = retry_after(response.headers());
-                            let (verdict, error) = classify_status(status);
-                            Err(AttemptFailure::Classified {
-                                verdict,
-                                status: Some(status.as_u16()),
-                                kind: String::new(),
-                                error,
-                                asked,
-                            })
+                impl AttemptFailure {
+                    fn is_backend_failure(&self) -> bool {
+                        match self {
+                            Self::Classified {
+                                backend_failure, ..
+                            }
+                            | Self::Raw {
+                                backend_failure, ..
+                            } => *backend_failure,
                         }
-                    })
-                    .await;
-                let response = match response {
-                    Ok(response) => response,
-                    Err(CircuitBreakerError::Open) => {
-                        return Err(AppError::ServiceNotAvailable(
-                            "Ollama API unavailable (circuit breaker open)".into(),
-                        ));
                     }
-                    Err(CircuitBreakerError::CallFailed(AttemptFailure::Raw(error))) => {
-                        return Err(error);
-                    }
-                    Err(CircuitBreakerError::CallFailed(AttemptFailure::Classified {
-                        verdict,
-                        status,
-                        kind,
-                        error,
-                        asked,
-                    })) => {
-                        resend
-                            .after_classified(verdict, status, &kind, error, asked, false)
-                            .await?;
-                        continue;
-                    }
-                };
+                }
 
                 let delivered = AtomicBool::new(false);
                 let tracked_text = |piece: String| {
@@ -559,19 +514,94 @@ impl OllamaClient {
                     delivered.store(true, Ordering::Relaxed);
                     on_reasoning(piece)
                 };
+
+                // Run both the HTTP exchange and full stream consumption inside
+                // the circuit breaker so success is recorded only after the
+                // stream completes cleanly, mid-stream drops/timeouts count as
+                // backend failures, and 4xx client errors never trip the breaker.
                 let outcome = self
-                    .read_stream(response, budget, &tracked_text, &tracked_reasoning)
+                    .circuit_breaker
+                    .call_classified(
+                        async {
+                            let send = self
+                                .client
+                                .post(format!("{}/api/chat", self.base_url))
+                                .json(&body)
+                                .send();
+                            let response = tokio::time::timeout(self.stream_timeout, send)
+                                .await
+                                .map_err(|_| AttemptFailure::Raw {
+                                    error: self.silent(),
+                                    backend_failure: true,
+                                })?
+                                .map_err(|err| {
+                                    let error = network_error(err);
+                                    let verdict = if matches!(error, AppError::Network(_)) {
+                                        Verdict::Resend
+                                    } else {
+                                        Verdict::Fail
+                                    };
+                                    AttemptFailure::Classified {
+                                        verdict,
+                                        status: None,
+                                        error,
+                                        asked: None,
+                                        backend_failure: true,
+                                    }
+                                })?;
+                            if !response.status().is_success() {
+                                let status = response.status();
+                                let asked = retry_after(response.headers());
+                                let (verdict, error) = classify_status(status);
+                                let code = status.as_u16();
+                                return Err(AttemptFailure::Classified {
+                                    verdict,
+                                    status: Some(code),
+                                    error,
+                                    asked,
+                                    backend_failure: code >= 500,
+                                });
+                            }
+                            self.read_stream(response, budget, &tracked_text, &tracked_reasoning)
+                                .await
+                                .map_err(|failure| {
+                                    let backend_failure = failure.is_backend_failure();
+                                    AttemptFailure::Classified {
+                                        verdict: failure.verdict,
+                                        status: None,
+                                        error: failure.error,
+                                        asked: None,
+                                        backend_failure,
+                                    }
+                                })
+                        },
+                        AttemptFailure::is_backend_failure,
+                    )
                     .await;
                 match outcome {
                     Ok(response) => return Ok(response),
-                    Err((verdict, status, kind, error)) => {
+                    Err(CircuitBreakerError::Open) => {
+                        return Err(AppError::ServiceNotAvailable(
+                            "Ollama API unavailable (circuit breaker open)".into(),
+                        ));
+                    }
+                    Err(CircuitBreakerError::CallFailed(AttemptFailure::Raw { error, .. })) => {
+                        return Err(error);
+                    }
+                    Err(CircuitBreakerError::CallFailed(AttemptFailure::Classified {
+                        verdict,
+                        status,
+                        error,
+                        asked,
+                        ..
+                    })) => {
                         resend
                             .after_classified(
                                 verdict,
                                 status,
-                                &kind,
+                                "",
                                 error,
-                                None,
+                                asked,
                                 delivered.load(Ordering::Relaxed),
                             )
                             .await?;
@@ -584,90 +614,12 @@ impl OllamaClient {
         })?
     }
 
-    async fn read_stream(
-        &self,
-        response: reqwest::Response,
-        budget: ResponseBudget,
-        on_text: &(dyn Fn(String) -> Result<()> + Send + Sync),
-        on_reasoning: &(dyn Fn(String) -> Result<()> + Send + Sync),
-    ) -> std::result::Result<CompletionResponse, (Verdict, Option<u16>, String, AppError)> {
-        let mut bytes = response.bytes_stream();
-        let mut answer = Answer::with_budget(budget);
-        while !answer.done {
-            let next = tokio::time::timeout(self.stream_timeout, bytes.next())
-                .await
-                .map_err(|_| (Verdict::Fail, None, String::new(), self.silent()))?;
-            let Some(chunk) = next else { break };
-            let chunk = chunk.map_err(|err| {
-                let error = network_error(err);
-                let verdict = if matches!(error, AppError::Network(_)) {
-                    Verdict::Resend
-                } else {
-                    Verdict::Fail
-                };
-                (verdict, None, String::new(), error)
-            })?;
-            answer
-                .budget
-                .push_bytes(&chunk)
-                .map_err(|error| (Verdict::Fail, None, String::new(), error))?;
-            // Lines are split at the byte level, so a character divided
-            // between two network chunks is decoded whole.
-            while let Some(line) = answer
-                .budget
-                .next_line()
-                .map_err(|error| (Verdict::Fail, None, String::new(), error))?
-            {
-                answer
-                    .push_line(&line, on_text, on_reasoning)
-                    .map_err(|error| {
-                        let verdict = match &error {
-                            AppError::Network(_) | AppError::RateLimitExceeded(_) => {
-                                Verdict::Resend
-                            }
-                            AppError::ServiceNotAvailable(_) => Verdict::ResendOnce,
-                            _ => Verdict::Fail,
-                        };
-                        (verdict, None, String::new(), error)
-                    })?;
-            }
-            answer
-                .budget
-                .check_pending_event(0)
-                .map_err(|error| (Verdict::Fail, None, String::new(), error))?;
-        }
-        if !answer.done {
-            // A last line the server did not terminate.
-            let remaining = answer
-                .budget
-                .take_remainder()
-                .map_err(|error| (Verdict::Fail, None, String::new(), error))?;
-            answer
-                .push_line(&remaining, on_text, on_reasoning)
-                .map_err(|error| (Verdict::Fail, None, String::new(), error))?;
-        }
-        answer.into_response().map_err(|error| {
-            let verdict = if matches!(error, AppError::Network(_)) {
-                Verdict::Resend
-            } else {
-                Verdict::Fail
-            };
-            (verdict, None, String::new(), error)
-        })
-    }
-
-    fn silent(&self) -> AppError {
+    pub(super) fn silent(&self) -> AppError {
         AppError::ServiceNotAvailable(format!(
             "Ollama sent nothing for {}s",
             self.stream_timeout.as_secs()
         ))
     }
-}
-
-/// The synthetic id of the `index`-th call in one reply: Ollama gives calls
-/// no ids of their own.
-fn call_id(index: usize) -> String {
-    format!("ollama-call-{index}")
 }
 
 /// An HTTP failure as a resend verdict and an error that is safe to show: the
@@ -698,9 +650,29 @@ impl ShowLimits {
             .get("model_info")
             .and_then(serde_json::Value::as_object)
             .and_then(|info| {
-                info.iter()
-                    .find(|(key, _)| key.ends_with(".context_length"))
-                    .and_then(|(_, value)| value.as_u64())
+                // Prefer `{general.architecture}.context_length` so multimodal
+                // keys such as `clip.vision.context_length` never shadow the
+                // language model's own context length.
+                let arch_key = info
+                    .get("general.architecture")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|arch| !arch.is_empty())
+                    .map(|arch| format!("{arch}.context_length"));
+                arch_key
+                    .as_deref()
+                    .and_then(|wanted| info.get(wanted))
+                    .and_then(serde_json::Value::as_u64)
+                    .or_else(|| {
+                        info.iter()
+                            .find(|(key, _)| {
+                                key.ends_with(".context_length") && !key.contains(".vision.")
+                            })
+                            .or_else(|| {
+                                info.iter()
+                                    .find(|(key, _)| key.ends_with(".context_length"))
+                            })
+                            .and_then(|(_, value)| value.as_u64())
+                    })
             })
             .and_then(|tokens| usize::try_from(tokens).ok());
         let pinned = show
@@ -718,195 +690,13 @@ impl ShowLimits {
     }
 }
 
-fn network_error(error: reqwest::Error) -> AppError {
+pub(super) fn network_error(error: reqwest::Error) -> AppError {
     if error.is_connect() {
         AppError::Network("Ollama is not reachable; check that it is running".into())
     } else if error.is_timeout() {
         AppError::ServiceNotAvailable("Ollama request timed out".into())
     } else {
         AppError::Network("Ollama request failed; check the server connection".into())
-    }
-}
-
-/// One streamed reply as it accumulates.
-struct Answer {
-    budget: StreamBudget,
-    content: String,
-    reasoning: String,
-    tool_calls: BTreeMap<usize, OllamaToolCall>,
-    done: bool,
-    done_reason: Option<String>,
-    prompt_eval_count: Option<u32>,
-    eval_count: Option<u32>,
-    prompt_eval_duration: Option<u64>,
-    eval_duration: Option<u64>,
-}
-
-impl Default for Answer {
-    fn default() -> Self {
-        Self::with_budget(ResponseBudget::default())
-    }
-}
-
-impl Answer {
-    fn with_budget(budget: ResponseBudget) -> Self {
-        Self {
-            budget: budget.stream("Ollama"),
-            content: String::new(),
-            reasoning: String::new(),
-            tool_calls: BTreeMap::new(),
-            done: false,
-            done_reason: None,
-            prompt_eval_count: None,
-            eval_count: None,
-            prompt_eval_duration: None,
-            eval_duration: None,
-        }
-    }
-
-    fn push_line(
-        &mut self,
-        line: &[u8],
-        on_text: &(dyn Fn(String) -> Result<()> + Send + Sync),
-        on_reasoning: &(dyn Fn(String) -> Result<()> + Send + Sync),
-    ) -> Result<()> {
-        let line = line.trim_ascii();
-        let line = line.strip_prefix(b"data:").map_or(line, <[u8]>::trim_ascii);
-        if line.is_empty() {
-            return Ok(());
-        }
-        let value: serde_json::Value = serde_json::from_slice(line).map_err(|_| {
-            AppError::InvalidState("Ollama returned an invalid typed stream chunk".into())
-        })?;
-        // A failure after the headers arrives as a line of its own. Its text
-        // can quote the prompt, so only the fact of it is reported.
-        if let Some(error_value) = value.get("error") {
-            let error_kind = error_value
-                .get("type")
-                .or_else(|| error_value.get("code"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let explicit_status = error_value
-                .get("code")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|code| u16::try_from(code).ok());
-            let message = error_value
-                .as_str()
-                .or_else(|| {
-                    error_value
-                        .get("message")
-                        .and_then(serde_json::Value::as_str)
-                })
-                .unwrap_or_default();
-            if let Some(typed) =
-                rejection::structured_output_error(error_kind, message, "Ollama", None)
-            {
-                return Err(typed);
-            }
-            let (_, error) = HttpFailure::classify(
-                explicit_status,
-                error_kind,
-                "Ollama reported an error while generating".into(),
-            );
-            return Err(error);
-        }
-        let chunk = serde_json::from_value::<OllamaChatStreamResponse>(value).map_err(|_| {
-            AppError::InvalidState("Ollama returned an invalid typed stream chunk".into())
-        })?;
-        let mut emitted_token = false;
-        if !chunk.message.content.is_empty() {
-            emitted_token = true;
-            self.content.push_str(&chunk.message.content);
-            on_text(chunk.message.content)?;
-        }
-        if let Some(thinking) = chunk.message.thinking.filter(|text| !text.is_empty()) {
-            emitted_token = true;
-            self.reasoning.push_str(&thinking);
-            on_reasoning(thinking)?;
-        }
-        for call in chunk.message.tool_calls.into_iter().flatten() {
-            emitted_token = true;
-            let index = call.function.index.unwrap_or_else(|| {
-                self.tool_calls
-                    .keys()
-                    .next_back()
-                    .map_or(0, |k| k.saturating_add(1))
-            });
-            if !self.tool_calls.contains_key(&index) {
-                self.budget.check_tool_calls(self.tool_calls.len() + 1)?;
-            }
-            self.tool_calls.insert(index, call);
-        }
-        if emitted_token {
-            self.budget.record_token_event()?;
-        }
-        if chunk.done {
-            self.done = true;
-            self.done_reason = chunk.done_reason;
-            self.prompt_eval_count = chunk.prompt_eval_count;
-            self.eval_count = chunk.eval_count;
-            self.prompt_eval_duration = chunk.prompt_eval_duration;
-            self.eval_duration = chunk.eval_duration;
-        }
-        Ok(())
-    }
-
-    /// What Ollama reported the request cost: the prompt tokens it evaluated
-    /// (a prefix it reused from its cache is not counted) and the tokens it
-    /// generated, each with the nanoseconds it spent. `None` when the final
-    /// chunk left either out.
-    fn timing(&self) -> Option<ServedTiming> {
-        let seconds = |nanos: u64| nanos as f64 / 1e9;
-        Some(ServedTiming {
-            prompt_tokens: u64::from(self.prompt_eval_count?),
-            prompt_seconds: seconds(self.prompt_eval_duration?),
-            output_tokens: u64::from(self.eval_count?),
-            output_seconds: seconds(self.eval_duration?),
-        })
-    }
-
-    fn into_response(self) -> Result<CompletionResponse> {
-        if !self.done {
-            return Err(AppError::Network(
-                "Ollama typed stream ended before completion".into(),
-            ));
-        }
-        let timing = self.timing();
-        let calls: Vec<OllamaToolCall> = self.tool_calls.into_values().collect();
-        let tool_calls = calls
-            .iter()
-            .enumerate()
-            .map(|(index, call)| CompletionInput::ToolCall {
-                id: call_id(index),
-                name: call.function.name.clone(),
-                arguments: call.function.arguments.clone(),
-            })
-            .collect();
-        // Replayed as Ollama's own assistant message, so the calls go back in
-        // its native shape with the thinking that led to them.
-        let assistant = OllamaChatMessage {
-            role: "assistant".into(),
-            content: self.content.clone(),
-            thinking: (!self.reasoning.is_empty()).then(|| self.reasoning.clone()),
-            images: None,
-            tool_calls: (!calls.is_empty()).then_some(calls),
-            tool_name: None,
-        };
-        Ok(CompletionResponse {
-            text: self.content,
-            reasoning: (!self.reasoning.is_empty()).then_some(self.reasoning),
-            tool_calls,
-            input_tokens: u64::from(self.prompt_eval_count.unwrap_or(0)),
-            output_tokens: u64::from(self.eval_count.unwrap_or(0)),
-            finish_reason: self.done_reason.unwrap_or_else(|| "stop".into()),
-            replay: vec![CompletionInput::Native {
-                value: serde_json::to_value(assistant).map_err(|error| {
-                    AppError::InternalError(format!("Ollama reply is not serialisable: {error}"))
-                })?,
-            }],
-            first_token_logprobs: None,
-            timing,
-        })
     }
 }
 

@@ -7,7 +7,7 @@ use candle_core::{Device, Tensor};
 use candle_transformers::models::whisper::{self as whisper, quantized_model, Config};
 use candle_transformers::quantized_var_builder::VarBuilder;
 use tokenizers::Tokenizer;
-use tracing::info;
+use tracing::{info, warn};
 
 use super::{
     LoadedWhisper, ResolvedModel, BUNDLED_MEL_FILTERS_80, MEL_FILTER_WIDTH, SUPPORTED_MEL_BINS,
@@ -96,6 +96,18 @@ fn best_device() -> Device {
     crate::compute_device::best_available_compute_device("transcription")
 }
 
+fn load_model_on_device(
+    weights_path: &Path,
+    config: &Config,
+    suppress: &[f32],
+    device: &Device,
+) -> candle_core::Result<(quantized_model::Whisper, Tensor)> {
+    let var_builder = VarBuilder::from_gguf(weights_path, device)?;
+    let model = quantized_model::Whisper::load(&var_builder, config.clone())?;
+    let suppress = Tensor::new(suppress, device)?;
+    Ok((model, suppress))
+}
+
 pub(super) fn load_whisper(resolved: &ResolvedModel) -> Result<LoadedWhisper, AppError> {
     let model_id = resolved.model_id.as_str();
     let dir = resolved.dir.as_path();
@@ -126,12 +138,6 @@ pub(super) fn load_whisper(resolved: &ResolvedModel) -> Result<LoadedWhisper, Ap
         )));
     }
 
-    let device = best_device();
-    let var_builder = VarBuilder::from_gguf(&weights_path, &device)
-        .map_err(|e| AppError::ModelLoadFailed(format!("whisper weights failed to load: {e}")))?;
-    let model = quantized_model::Whisper::load(&var_builder, config.clone())
-        .map_err(|e| AppError::ModelLoadFailed(format!("whisper weights failed to load: {e}")))?;
-
     let sot = token_id(&tokenizer, whisper::SOT_TOKEN, model_id)?;
     let eot = token_id(&tokenizer, whisper::EOT_TOKEN, model_id)?;
     let transcribe = token_id(&tokenizer, whisper::TRANSCRIBE_TOKEN, model_id)?;
@@ -147,7 +153,7 @@ pub(super) fn load_whisper(resolved: &ResolvedModel) -> Result<LoadedWhisper, Ap
 
     // Suppressed logits, built once. `no_timestamps` is suppressed because we
     // always decode *with* timestamps — the timestamps are the whole point.
-    let suppress: Vec<f32> = (0..config.vocab_size as u32)
+    let suppress_values: Vec<f32> = (0..config.vocab_size as u32)
         .map(|token| {
             if config.suppress_tokens.contains(&token) || token == no_timestamps {
                 f32::NEG_INFINITY
@@ -156,8 +162,35 @@ pub(super) fn load_whisper(resolved: &ResolvedModel) -> Result<LoadedWhisper, Ap
             }
         })
         .collect();
-    let suppress = Tensor::new(suppress.as_slice(), &device)
-        .map_err(|e| AppError::ModelLoadFailed(format!("whisper weights failed to load: {e}")))?;
+
+    let preferred = best_device();
+    let (device, model, suppress) =
+        match load_model_on_device(&weights_path, &config, &suppress_values, &preferred) {
+            Ok((model, suppress)) => (preferred, model, suppress),
+            Err(err) if !matches!(preferred, Device::Cpu) => {
+                warn!(
+                    model_id,
+                    device = ?preferred,
+                    error = %err,
+                    "Failed to load whisper model on accelerator; falling back to CPU"
+                );
+                let cpu = Device::Cpu;
+                let (model, suppress) =
+                    load_model_on_device(&weights_path, &config, &suppress_values, &cpu).map_err(
+                        |e| {
+                            AppError::ModelLoadFailed(format!(
+                                "whisper weights failed to load: {e}"
+                            ))
+                        },
+                    )?;
+                (cpu, model, suppress)
+            }
+            Err(e) => {
+                return Err(AppError::ModelLoadFailed(format!(
+                    "whisper weights failed to load: {e}"
+                )));
+            }
+        };
 
     let language_tokens = collect_language_tokens(&tokenizer);
 

@@ -60,6 +60,7 @@ impl InputPolicy {
             .min(RETRIEVAL_CHUNK_TARGET_TOKENS.saturating_add(prefix_tokens));
         let mut chunks = Vec::new();
         let mut start = 0;
+        let mut density_hint: Option<DensityHint> = None;
         while start < text.len() {
             let tail = slice(text, start, text.len())?;
             // Bound tokenization work per chunk, including for multi-megabyte documents.
@@ -70,33 +71,18 @@ impl InputPolicy {
                 .map(|(i, c)| i + c.len_utf8())
                 .unwrap_or(tail.len());
             let remaining = slice(tail, 0, window_end)?;
-            let candidate = format!("{prefix}{remaining}");
-            let mut end = start + remaining.len();
-            if counter.count(&candidate).await? > limit {
-                let boundaries: Vec<usize> = remaining
-                    .char_indices()
-                    .map(|(i, c)| i + c.len_utf8())
-                    .collect();
-                // A fitting candidate is always validated, even when BPE counts are non-monotonic.
-                let (mut low, mut high, mut fit) = (0, boundaries.len(), 0);
-                while low < high {
-                    let mid = low + (high - low) / 2;
-                    let offset = boundaries.get(mid).copied().unwrap_or(remaining.len());
-                    let probe = format!("{prefix}{}", slice(remaining, 0, offset)?);
-                    if counter.count(&probe).await? <= limit {
-                        fit = offset;
-                        low = mid + 1;
-                    } else {
-                        high = mid;
-                    }
-                }
-                if fit == 0 {
-                    return Err(AppError::InvalidInput(
-                        "Embedding context prefix leaves no room for the passage".into(),
-                    ));
-                }
-                end = start + fit;
-            }
+            let is_final_window = start + remaining.len() == text.len();
+            let (fit_len, mut token_count) = find_fitting_prefix(
+                counter,
+                prefix,
+                prefix_tokens,
+                limit,
+                remaining,
+                is_final_window,
+                density_hint,
+            )
+            .await?;
+            let mut end = start + fit_len;
             // Prefer a boundary a reader would recognize over an arbitrary token
             // edge, checking each class against the real tokenizer before it is
             // accepted so the budget still holds.
@@ -107,14 +93,25 @@ impl InputPolicy {
                         continue;
                     }
                     let probe = format!("{prefix}{}", slice(fitted, 0, proposed)?);
-                    if counter.count(&probe).await? <= limit {
+                    let probe_tokens = counter.count(&probe).await?;
+                    if probe_tokens <= limit {
                         end = start + proposed;
+                        token_count = probe_tokens;
                         break;
                     }
                 }
             }
             let slice = slice(text, start, end)?;
-            let token_count = counter.count(&format!("{prefix}{slice}")).await?;
+            let chunk_passage_tokens = token_count.saturating_sub(prefix_tokens);
+            if chunk_passage_tokens > 0 {
+                let chunk_chars = slice.chars().count();
+                if chunk_chars > 0 {
+                    density_hint = Some(DensityHint {
+                        chars: chunk_chars,
+                        passage_tokens: chunk_passage_tokens,
+                    });
+                }
+            }
             chunks.push(EmbeddingTextChunk {
                 text: slice.to_owned(),
                 start,
@@ -172,6 +169,224 @@ impl InputPolicy {
         }
         Ok(())
     }
+}
+
+/// Observed passage density from the previous chunk, used to seed the first
+/// probe of the next chunk without re-tokenizing an oversized window.
+#[derive(Clone, Copy)]
+struct DensityHint {
+    chars: usize,
+    passage_tokens: usize,
+}
+
+impl DensityHint {
+    fn estimate_chars(self, passage_budget: usize) -> usize {
+        if self.passage_tokens == 0 || passage_budget == 0 {
+            return 1;
+        }
+        let est = (self.chars as u128).saturating_mul(passage_budget as u128)
+            / (self.passage_tokens as u128);
+        usize::try_from(est).unwrap_or(usize::MAX).max(1)
+    }
+}
+
+struct SearchBracket {
+    low: usize,
+    low_tokens: usize,
+    fit: usize,
+    fit_tokens: usize,
+    high: usize,
+    high_tokens: usize,
+    tolerance: usize,
+}
+
+async fn count_prefix(
+    counter: &dyn TokenCounter,
+    prefix: &str,
+    remaining: &str,
+    offset: usize,
+) -> Result<usize> {
+    let probe = format!("{prefix}{}", slice(remaining, 0, offset)?);
+    counter.count(&probe).await
+}
+
+/// Finds a character-boundary prefix of `remaining` whose total token count
+/// (with `prefix`) is at most `limit`, returning `(byte_len, token_count)`.
+///
+/// Uses proportional interpolation (seeded by the prior chunk's density when
+/// available) with a bisection safeguard to converge in a few `/tokenize`
+/// round-trips instead of blind binary search over thousands of characters.
+/// Every accepted candidate is directly validated against `counter`.
+async fn find_fitting_prefix(
+    counter: &dyn TokenCounter,
+    prefix: &str,
+    prefix_tokens: usize,
+    limit: usize,
+    remaining: &str,
+    is_final_window: bool,
+    density_hint: Option<DensityHint>,
+) -> Result<(usize, usize)> {
+    let passage_budget = limit.saturating_sub(prefix_tokens);
+    // Accept a verified fit within ~1% (at most 4 tokens) of the passage budget
+    // once past small windows, avoiding extra round-trips for the last couple
+    // of characters before `cut_candidates` trims to a reader boundary.
+    let tolerance = (passage_budget / 100).min(4);
+
+    if density_hint.is_none() || is_final_window {
+        let full_tokens = count_prefix(counter, prefix, remaining, remaining.len()).await?;
+        if full_tokens <= limit {
+            return Ok((remaining.len(), full_tokens));
+        }
+        let boundaries: Vec<usize> = remaining
+            .char_indices()
+            .map(|(i, c)| i + c.len_utf8())
+            .collect();
+        return interpolate_bracket(
+            counter,
+            prefix,
+            limit,
+            remaining,
+            &boundaries,
+            SearchBracket {
+                low: 0,
+                low_tokens: prefix_tokens,
+                fit: 0,
+                fit_tokens: 0,
+                high: boundaries.len(),
+                high_tokens: full_tokens,
+                tolerance,
+            },
+        )
+        .await;
+    }
+
+    let boundaries: Vec<usize> = remaining
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .collect();
+    let total_chars = boundaries.len();
+    let mut est = density_hint
+        .map(|hint| hint.estimate_chars(passage_budget))
+        .unwrap_or(total_chars)
+        .clamp(1, total_chars.max(1));
+
+    let (mut low, mut low_tokens, mut fit, mut fit_tokens) =
+        (0usize, prefix_tokens, 0usize, 0usize);
+    let (high, high_tokens) = loop {
+        let offset = boundaries
+            .get(est.saturating_sub(1))
+            .copied()
+            .unwrap_or(remaining.len());
+        let tokens = count_prefix(counter, prefix, remaining, offset).await?;
+        if tokens > limit {
+            break (est, tokens);
+        }
+        low = est;
+        low_tokens = tokens;
+        fit = offset;
+        fit_tokens = tokens;
+        if est == total_chars || limit.saturating_sub(tokens) <= tolerance {
+            return Ok((fit, fit_tokens));
+        }
+        let observed_passage = tokens.saturating_sub(prefix_tokens);
+        let next = if observed_passage > 0 {
+            let projected =
+                (est as u128).saturating_mul(passage_budget as u128) / (observed_passage as u128);
+            // Slight 10% overshoot so the next probe either fills the window
+            // or establishes a tight upper bracket in one call.
+            let nudged = projected.saturating_mul(11) / 10;
+            usize::try_from(nudged).unwrap_or(total_chars)
+        } else {
+            est.saturating_mul(2)
+        };
+        est = next.clamp(est + 1, total_chars);
+    };
+
+    interpolate_bracket(
+        counter,
+        prefix,
+        limit,
+        remaining,
+        &boundaries,
+        SearchBracket {
+            low,
+            low_tokens,
+            fit,
+            fit_tokens,
+            high,
+            high_tokens,
+            tolerance,
+        },
+    )
+    .await
+}
+
+async fn interpolate_bracket(
+    counter: &dyn TokenCounter,
+    prefix: &str,
+    limit: usize,
+    remaining: &str,
+    boundaries: &[usize],
+    mut bracket: SearchBracket,
+) -> Result<(usize, usize)> {
+    let mut same_side_steps = 0u8;
+    let mut last_was_low: Option<bool> = None;
+
+    // A fitting candidate is always validated, even when BPE counts are non-monotonic.
+    while bracket.low + 1 < bracket.high {
+        let use_bisect = same_side_steps >= 2
+            || bracket.high_tokens <= bracket.low_tokens
+            || limit <= bracket.low_tokens;
+        let probe = if use_bisect {
+            same_side_steps = 0;
+            bracket.low + (bracket.high - bracket.low) / 2
+        } else {
+            let span = (bracket.high - bracket.low) as u128;
+            let num = span.saturating_mul(limit.saturating_sub(bracket.low_tokens) as u128);
+            let den = (bracket.high_tokens - bracket.low_tokens) as u128;
+            let step = usize::try_from(num / den).unwrap_or(1);
+            bracket
+                .low
+                .saturating_add(step)
+                .clamp(bracket.low + 1, bracket.high - 1)
+        };
+        let offset = boundaries
+            .get(probe.saturating_sub(1))
+            .copied()
+            .unwrap_or(remaining.len());
+        let probe_tokens = count_prefix(counter, prefix, remaining, offset).await?;
+        if probe_tokens <= limit {
+            bracket.low = probe;
+            bracket.low_tokens = probe_tokens;
+            bracket.fit = offset;
+            bracket.fit_tokens = probe_tokens;
+            if limit.saturating_sub(probe_tokens) <= bracket.tolerance {
+                break;
+            }
+            if last_was_low == Some(true) {
+                same_side_steps = same_side_steps.saturating_add(1);
+            } else {
+                same_side_steps = 1;
+                last_was_low = Some(true);
+            }
+        } else {
+            bracket.high = probe;
+            bracket.high_tokens = probe_tokens;
+            if last_was_low == Some(false) {
+                same_side_steps = same_side_steps.saturating_add(1);
+            } else {
+                same_side_steps = 1;
+                last_was_low = Some(false);
+            }
+        }
+    }
+
+    if bracket.fit == 0 {
+        return Err(AppError::InvalidInput(
+            "Embedding context prefix leaves no room for the passage".into(),
+        ));
+    }
+    Ok((bracket.fit, bracket.fit_tokens))
 }
 
 /// Byte offsets inside `fitted` where a chunk could end, best first: a
@@ -475,5 +690,50 @@ mod tests {
             assert!(!chunks.is_empty());
             assert_tiles(&policy, &text, "doc ", &chunks).await;
         }
+    }
+
+    #[tokio::test]
+    async fn interpolation_slashes_tokenize_round_trips_on_multi_chunk_documents() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingWords(AtomicUsize);
+
+        #[async_trait]
+        impl TokenCounter for CountingWords {
+            async fn count(&self, text: &str) -> Result<usize> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Words.count(text).await
+            }
+        }
+
+        // Varying word lengths prevent a trivial constant stride from hitting
+        // every boundary by accident while remaining realistic prose.
+        let mut text = String::new();
+        for i in 0..2_500 {
+            match i % 5 {
+                0 => text.push_str("alpha "),
+                1 => text.push_str("extraordinary "),
+                2 => text.push_str("to "),
+                3 => text.push_str("document. "),
+                _ => text.push_str("implementation\n\n"),
+            }
+        }
+
+        let counter = CountingWords(AtomicUsize::new(0));
+        let policy = policy(4096);
+        let chunks = policy.split(&counter, &text, "heading: ").await.unwrap();
+        assert_tiles(&policy, &text, "heading: ", &chunks).await;
+        assert!(chunks.len() >= 5);
+
+        let calls = counter.0.load(Ordering::Relaxed);
+        // Blind binary search over 3,840 chars took ~14-16 calls per chunk
+        // (~75-85 calls total); interpolation + density seeding needs <= 5/chunk.
+        assert!(
+            calls <= chunks.len() * 5 + 2,
+            "expected <= {} tokenize calls for {} chunks, got {}",
+            chunks.len() * 5 + 2,
+            chunks.len(),
+            calls
+        );
     }
 }

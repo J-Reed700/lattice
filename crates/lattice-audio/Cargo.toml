@@ -44,7 +44,7 @@ symphonia = { version = "=0.5.5", default-features = false, features = [
 # with `.static_crt(true)` (/MT). That collides with cxx/usearch using /MD on
 # Windows MSVC and the linker fails with LNK1319 "RuntimeLibrary mismatch".
 tokenizers = { version = "0.15", default-features = false, features = ["progressbar", "onig"] }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }

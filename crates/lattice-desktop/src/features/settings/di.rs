@@ -16,10 +16,7 @@ use std::path::Path;
 pub struct SettingsDi {
     pub settings_repo: Arc<dyn SettingsRepositoryPort>,
     pub get_settings_use_case: Arc<GetSettingsUseCase>,
-    pub update_settings_use_case: Arc<UpdateSettingsUseCase>,
-    pub reset_settings_use_case: Arc<ResetSettingsUseCase>,
     pub export_settings_use_case: Arc<ExportSettingsUseCase>,
-    pub import_settings_use_case: Arc<ImportSettingsUseCase>,
     pub validate_settings_use_case: Arc<ValidateSettingsUseCase>,
 }
 
@@ -33,10 +30,7 @@ pub async fn build(
 
     Ok(SettingsDi {
         get_settings_use_case: Arc::new(GetSettingsUseCase::new(settings_repo.clone())),
-        update_settings_use_case: Arc::new(UpdateSettingsUseCase::new(settings_repo.clone())),
-        reset_settings_use_case: Arc::new(ResetSettingsUseCase::new(settings_repo.clone())),
         export_settings_use_case: Arc::new(ExportSettingsUseCase::new(settings_repo.clone())),
-        import_settings_use_case: Arc::new(ImportSettingsUseCase::new(settings_repo.clone())),
         validate_settings_use_case: Arc::new(ValidateSettingsUseCase::new(settings_repo.clone())),
         settings_repo,
     })
@@ -50,15 +44,12 @@ impl Container {
     }
 
     /// Settings update use case, wired with the side-effects port so
-    /// LLM cache invalidation fires after a successful write.
+    /// LLM cache invalidation, allowed-roots refresh, and watcher
+    /// reconfiguration fire after a successful write.
     ///
-    /// Constructs a fresh use case on each call rather than returning
-    /// the pre-built `Arc` from `SystemModule`. SystemModule's stored
-    /// instance is built before the side-effects port exists
-    /// (bootstrap order: System → AI → side-effects), so it has only
-    /// noop side effects. Production code paths should always go
-    /// through Container, never directly through SystemModule.
-    /// Audit P0-3 fix.
+    /// Mutating settings use cases are intentionally constructed only on
+    /// `Container` (never stored without side effects on `SystemModule`) so
+    /// no caller can accidentally bypass `settings_side_effects`.
     pub fn update_settings_use_case(&self) -> Arc<UpdateSettingsUseCase> {
         Arc::new(UpdateSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),
@@ -67,8 +58,7 @@ impl Container {
     }
 
     /// Settings reset use case, wired with the side-effects port so a reset
-    /// invalidates the LLM caches. See `update_settings_use_case` for the
-    /// bootstrap order.
+    /// invalidates the LLM caches and refreshes dependent state.
     pub fn reset_settings_use_case(&self) -> Arc<ResetSettingsUseCase> {
         Arc::new(ResetSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),
@@ -80,6 +70,8 @@ impl Container {
         Arc::clone(self.system.export_settings_use_case())
     }
 
+    /// Settings import use case, wired with the side-effects port so imported
+    /// settings trigger the same invalidation and reconfiguration hooks.
     pub fn import_settings_use_case(&self) -> Arc<ImportSettingsUseCase> {
         Arc::new(ImportSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),

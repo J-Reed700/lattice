@@ -276,7 +276,7 @@ pub trait LLMPort: Send + Sync {
     /// Whether this backend is verified to support turn-scoped interleaved
     /// thinking across tool rounds AND thinking with `tool_choice: none` on
     /// the answering round (without writing tool calls as text, as Qwen 3.5
-    /// does per `track-a.md`).
+    /// templates do when thinking is active alongside tool definitions).
     ///
     /// Default: `false` (conservative — holds tool rounds off and withdraws
     /// tools on a thinking answering round unless explicitly supported).
@@ -437,7 +437,7 @@ pub enum ThinkingMode {
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPolicy {
     /// Each request's [`ThinkingMode`], held off while tools can be called
-    /// (safe default per `track-a.md`: prevents Qwen 3.5 and similar templates
+    /// (conservative default: prevents Qwen 3.5 and similar chat templates
     /// from stalling or leaking tool calls inside thinking blocks).
     #[default]
     PerRequest,
@@ -455,8 +455,8 @@ pub enum ThinkingPolicy {
 }
 
 /// Whether `model_name` identifies any Qwen 3.5 model (across all parameter
-/// sizes and providers — both llama.cpp and Ollama). Per `track-a.md`, Qwen
-/// 3.5 conflicts with thinking during tool rounds and writes tool calls as
+/// sizes and providers — both llama.cpp and Ollama). Qwen 3.5 chat templates
+/// conflict with thinking during tool rounds and emit tool calls as plain
 /// text when `tool_choice: "none"` is sent with thinking enabled.
 pub fn is_qwen35_model(model_name: &str) -> bool {
     let lower = model_name.to_ascii_lowercase();
@@ -576,7 +576,8 @@ pub const ANSWER_EFFORT: &str = "low";
 pub use crate::application::services::model_contract::request::CompletionRequest;
 
 /// Tool-use policy for one request, mirroring the OpenAI `tool_choice` field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolChoice {
     Auto,
     None,
@@ -616,33 +617,6 @@ impl ToolChoice {
             Self::Auto => "auto",
             Self::None => "none",
             Self::Required => "required",
-        }
-    }
-}
-
-// Written by hand rather than derived so the enum's declaration stays the one
-// shared with the other tracks that add it; requests serialize with it.
-impl Serialize for ToolChoice {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ToolChoice {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        match String::deserialize(deserializer)?.as_str() {
-            "auto" => Ok(Self::Auto),
-            "none" => Ok(Self::None),
-            "required" => Ok(Self::Required),
-            other => Err(serde::de::Error::unknown_variant(
-                other,
-                &["auto", "none", "required"],
-            )),
         }
     }
 }

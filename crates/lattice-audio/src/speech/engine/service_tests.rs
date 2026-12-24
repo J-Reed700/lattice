@@ -128,6 +128,31 @@ async fn a_voice_in_the_pack_reads_in_its_own_accent() {
 }
 
 #[test]
+fn only_one_speech_idle_unload_timer_can_be_active() {
+    let active = Arc::new(AtomicBool::new(false));
+    let barrier = Arc::new(std::sync::Barrier::new(16));
+    let workers: Vec<_> = (0..16)
+        .map(|_| {
+            let active = Arc::clone(&active);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                claim_idle_timer(&active)
+            })
+        })
+        .collect();
+    let claims = workers
+        .into_iter()
+        .map(|worker| worker.join().unwrap())
+        .filter(|claimed| *claimed)
+        .count();
+
+    assert_eq!(claims, 1);
+    active.store(false, Ordering::Release);
+    assert!(claim_idle_timer(&active));
+}
+
+#[test]
 #[ignore = "needs the downloaded speech bundle in LATTICE_KOKORO_DIR"]
 fn the_first_download_alone_loads_and_speaks() {
     let dir = PathBuf::from(std::env::var_os("LATTICE_KOKORO_DIR").expect("LATTICE_KOKORO_DIR"));

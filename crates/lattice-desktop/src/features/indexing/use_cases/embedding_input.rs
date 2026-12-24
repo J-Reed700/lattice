@@ -42,7 +42,11 @@ pub async fn prepare_structured(
     let spans = structure_spans(&text, pages, by_sections)?;
     let mut chunks = Vec::new();
     for span in spans {
-        let passage = &text[span.start..span.end];
+        let Some(passage) = text.get(span.start..span.end) else {
+            return Err(AppError::InvalidData(
+                "Extracted structure span falls outside valid UTF-8 boundaries".into(),
+            ));
+        };
         if passage.trim().is_empty() {
             continue;
         }
@@ -188,21 +192,21 @@ fn structure_spans(
     let mut headings: Vec<(usize, String)> = Vec::new();
     let mut fence = CodeFence::default();
     for (page, start, end) in ranges {
-        if start != covered
-            || end < start
-            || !text.is_char_boundary(start)
-            || !text.is_char_boundary(end)
-            || end > text.len()
-        {
+        let page_text = if start != covered {
+            None
+        } else {
+            text.get(start..end)
+        };
+        let Some(page_text) = page_text else {
             return Err(AppError::InvalidData(
                 "Extracted page ranges do not cover the source text correctly".into(),
             ));
-        }
+        };
         covered = end;
         let mut segment_start = start;
         let mut offset = start;
         let mut has_body = false;
-        for line in text[start..end].split_inclusive('\n') {
+        for line in page_text.split_inclusive('\n') {
             if sections && fence.track(line) {
                 has_body = true;
                 offset += line.len();
@@ -287,7 +291,7 @@ impl CodeFence {
                 if !indented
                     && m == open
                     && run >= len
-                    && trimmed[run * m.len_utf8()..].trim().is_empty() =>
+                    && trimmed.trim_start_matches(m).trim().is_empty() =>
             {
                 self.open = None;
                 true

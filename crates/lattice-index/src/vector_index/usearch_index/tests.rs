@@ -362,6 +362,40 @@ fn a_save_replaces_the_index_atomically() {
 }
 
 #[test]
+fn a_search_does_not_wait_for_a_save_that_a_writer_is_waiting_for() {
+    let index = std::sync::Arc::new(make_test_index(4));
+    index
+        .add_embedding("a".into(), vec![1.0, 0.0, 0.0, 0.0])
+        .unwrap();
+
+    // What a save holds while it writes the graph.
+    let save = index.state.read();
+    let writer = std::thread::spawn({
+        let index = std::sync::Arc::clone(&index);
+        move || index.add_embedding("b".into(), vec![0.0, 1.0, 0.0, 0.0])
+    });
+    // An ordinary read is refused from the moment the writer is waiting.
+    while index.state.try_read().is_some() {
+        std::thread::yield_now();
+    }
+
+    let (found, results) = std::sync::mpsc::channel();
+    let search = std::thread::spawn({
+        let index = std::sync::Arc::clone(&index);
+        move || {
+            let hits = VectorSearchPort::search(&*index, &[1.0, 0.0, 0.0, 0.0], 1, 0.0);
+            found.send(hits.unwrap().len())
+        }
+    });
+    let during_the_save = results.recv_timeout(std::time::Duration::from_secs(10));
+    drop(save);
+    writer.join().unwrap().unwrap();
+    search.join().unwrap().unwrap();
+    assert_eq!(during_the_save, Ok(1));
+    assert_eq!(index.state.read().id_to_key.len(), 2);
+}
+
+#[test]
 fn test_concurrent_add_no_desync() {
     use std::sync::Arc;
     use std::thread;

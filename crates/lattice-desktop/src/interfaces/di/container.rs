@@ -46,12 +46,29 @@ mod port_bindings;
 /// field per service: each module constructor gets and releases its own stack
 /// frame, which is what keeps boot inside the 2MB thread stack.
 ///
+/// All fields live behind a single `Arc<ContainerInner>`, so `Container::clone()`
+/// is a single atomic refcount increment rather than cloning 44 fields.
+///
 /// Commands can use either:
 /// - `State<'_, Container>` (the common case; feature registrars supply the
 ///   getters, see the module docs above)
 /// - `State<'_, SearchModule>` for direct module access
 #[derive(Clone)]
 pub struct Container {
+    inner: Arc<ContainerInner>,
+}
+
+impl std::ops::Deref for Container {
+    type Target = ContainerInner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+/// Inner state of [`Container`], shared across all clones via `Arc`.
+#[derive(Clone)]
+pub struct ContainerInner {
     /// Core infrastructure (DB, security, runtime, credentials)
     pub core: Arc<super::modules::CoreModule>,
 
@@ -136,9 +153,6 @@ pub struct Container {
 
     /// Frozen copies of cited web pages; its captures run on `jobs`.
     pub(crate) web_page_snapshots: Arc<crate::features::web::snapshots::WebPageSnapshotService>,
-    /// Where the snapshot service sends its events; attached to the main
-    /// window in [`Container::with_app_handle`].
-    web_snapshot_events: Arc<crate::features::web::snapshots::AppEvents>,
 
     /// Pictures shown inline in chat answers; fetched through `web_service`.
     pub(crate) chat_images: Arc<crate::features::web::images::ChatImageService>,
@@ -206,8 +220,8 @@ pub struct Container {
     /// artifacts known not to start, and the sidecar's device probe.
     pub(crate) llm_runtime: crate::features::llm::loading::LlmRuntime,
 
-    /// Tauri AppHandle, populated at app boot via
-    /// `with_app_handle()`. Required by the LLM factory's sidecar
+    /// Tauri AppHandle, populated at app boot when `Container::new` receives
+    /// `Some(app_handle)`. Required by the LLM factory's sidecar
     /// dispatch, which registers the bundled `llama-server` child
     /// process with the shutdown sweep. `None` only in test fixtures
     /// (MockAppContainer covers most test paths); LLM-load-time
@@ -235,8 +249,6 @@ impl Container {
     pub async fn new(
         database: Database,
         app_handle: Option<tauri::AppHandle>,
-        llm_endpoint: &str,
-        llm_model: &str,
         data_dir: PathBuf,
         background: Arc<lattice_core::shared::runtime::background::BackgroundTasks>,
     ) -> Result<Self> {
@@ -282,7 +294,7 @@ impl Container {
             dyn crate::features::embedding::llama_cpp::EmbeddingServerStarter,
         > = Arc::new(crate::features::embedding::activity::WatchedStarter::new(
             Arc::new(super::modules::embedding::SidecarEmbeddingStarter::new(
-                app_handle,
+                app_handle.clone(),
                 llm_instances.clone(),
                 llm_runtime.clone(),
                 current_embedding,
@@ -331,6 +343,7 @@ impl Container {
             super::modules::SearchModule::new(
                 database.clone(),
                 core.clone(),
+                system.settings_repo().as_ref(),
                 embedding_runtime.clone(),
                 embedding_starter.clone(),
                 rerank_starter,
@@ -364,8 +377,6 @@ impl Container {
                 database.clone(),
                 core.clone(),
                 llm_instances.clone(),
-                llm_endpoint,
-                llm_model,
                 backend_devices,
                 tag_service,
             )
@@ -533,60 +544,141 @@ impl Container {
             Arc::new(crate::features::learning::outline_draft::DraftRunRegistry::new());
         let practical_run_registry =
             Arc::new(crate::features::learning::practical_runs::PracticalRunRegistry::new());
-        let corpus = super::modules::corpus::corpus_service(
-            &core,
-            &file_ops,
-            Arc::clone(indexing.web_archive())
-                as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
-            None,
-        );
+        let (corpus, folder_index, course_indexes, index_turns) = if let Some(handle) =
+            app_handle.as_ref()
+        {
+            vault_writer.set_app_handle(handle.clone());
+            vault_watcher.set_app_handle(handle.clone());
+            allowed_roots.set_app_handle(handle.clone());
+            web_snapshot_events.attach(handle.clone());
+            // A page that refuses the HTTP client is read in a hidden window of
+            // the app's own browser engine, which exists only from here on.
+            let browser = Arc::new(
+                crate::features::web::services::browser_reader::BrowserReader::new(handle.clone()),
+            );
+            web_service.attach_browser(Arc::clone(&browser));
+            web_page_snapshots.attach_browser(browser);
 
-        Ok(Self {
-            core,
-            system,
-            file_ops,
-            library,
-            ai,
-            indexing,
-            search,
-            function_registry,
-            function_executor,
-            web_service,
-            llm_instances,
-            warmups: Arc::new(WarmupBoard::default()),
-            embedding_runtime,
-            embedding_starter,
-            swappable_embedding_starter,
-            hub_spoke_trigger: Arc::new(SwappableHubSpokeTrigger::default()),
-            embedding_servers,
-            vault_writer,
-            vault_watcher,
-            watched_folders,
-            vault_write_suppression,
-            vault_rescan_lock,
-            settings_side_effects,
-            jobs,
-            content_edits,
-            web_page_snapshots,
-            web_snapshot_events,
-            chat_images,
-            sweep_gate,
-            turn_cancellation,
-            research_waiters,
-            outline_run_registry,
-            draft_run_registry,
-            practical_run_registry,
-            query_cache,
-            summary_tier,
-            llm_runtime,
-            git_review,
-            corpus,
-            folder_index: None,
-            course_indexes: None,
-            index_turns: None,
-            app_handle: None,
-            allowed_roots,
-        })
+            let events = handle.clone();
+            jobs.observe(move |job| {
+                use tauri::Emitter;
+                if let Err(error) =
+                    events.emit(lattice_core::shared::runtime::jobs::STATUS_EVENT, job)
+                {
+                    tracing::debug!(%error, "Could not publish a job status to the window");
+                }
+            });
+
+            let embedders: Arc<dyn crate::infrastructure::passage_index::EmbedderSource> = Arc::new(
+                crate::features::embedding::di::AppEmbedders::new(handle.clone()),
+            );
+            let (folder_index, course_indexes, turns) =
+                build_passage_indexes(&core, &jobs, embedders);
+            let corpus = super::modules::corpus::corpus_service(
+                &core,
+                &file_ops,
+                Arc::clone(indexing.web_archive())
+                    as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
+                Some(Arc::clone(&folder_index)),
+            );
+            (
+                corpus,
+                Some(folder_index),
+                Some(course_indexes),
+                Some(turns),
+            )
+        } else {
+            let corpus = super::modules::corpus::corpus_service(
+                &core,
+                &file_ops,
+                Arc::clone(indexing.web_archive())
+                    as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
+                None,
+            );
+            (corpus, None, None, None)
+        };
+
+        let has_app_handle = app_handle.is_some();
+        let container = Self {
+            inner: Arc::new(ContainerInner {
+                core,
+                system,
+                file_ops,
+                library,
+                ai,
+                indexing,
+                search,
+                function_registry,
+                function_executor,
+                web_service,
+                llm_instances,
+                warmups: Arc::new(WarmupBoard::default()),
+                embedding_runtime,
+                embedding_starter,
+                swappable_embedding_starter,
+                hub_spoke_trigger: Arc::new(SwappableHubSpokeTrigger::default()),
+                embedding_servers,
+                vault_writer,
+                vault_watcher,
+                watched_folders,
+                vault_write_suppression,
+                vault_rescan_lock,
+                settings_side_effects,
+                jobs,
+                content_edits,
+                web_page_snapshots,
+                chat_images,
+                sweep_gate,
+                turn_cancellation,
+                research_waiters,
+                outline_run_registry,
+                draft_run_registry,
+                practical_run_registry,
+                query_cache,
+                summary_tier,
+                llm_runtime,
+                git_review,
+                corpus,
+                folder_index,
+                course_indexes,
+                index_turns,
+                app_handle,
+                allowed_roots,
+            }),
+        };
+
+        if has_app_handle {
+            // The vault writer starts before the container exists, so its corpus
+            // sink is installed here, once the indexing pipeline is built. Until
+            // then — and in tests that pass `None` — the writer defers its
+            // outbox entries and retries on the next pass. The sink gets only the
+            // pieces it uses, never the container: the container owns the writer,
+            // so a container handle inside the sink would be a reference cycle
+            // that keeps the writer's lifetime guard from ever dropping.
+            use crate::features::indexing::note_index_sink::NoteIndexSinkAdapter;
+            let note_index_sink = NoteIndexSinkAdapter::new(
+                container.index_file_use_case(),
+                container.delete_document_use_case(),
+                Arc::clone(container.indexing.document_repo()),
+                Arc::new(ContainerVaultNoteDocuments(
+                    container.core.database().clone(),
+                )),
+                Arc::new(container.active_embedding()),
+                container.get_settings_use_case(),
+                container.file_access_config(),
+                Arc::clone(container.indexing.indexing_state()),
+            )
+            .with_index_runs(Arc::clone(container.indexing.index_runs()));
+            container
+                .vault_writer
+                .set_note_index_sink(Arc::new(note_index_sink));
+            container.vault_watcher.trigger_reconfigure();
+            container
+                .watched_folders
+                .start(Arc::new(container.active_embedding()));
+        }
+
+        Ok(container)
     }
 
     /// Serve embeddings through `starter` instead of the bundled sidecar.
@@ -618,105 +710,62 @@ impl Container {
         self
     }
 
-    /// Attach the Tauri `AppHandle` post-construction. Real callers chain
-    /// `.with_app_handle(handle)`; tests skip it.
-    pub fn with_app_handle(mut self, handle: tauri::AppHandle) -> Self {
-        self.vault_writer.set_app_handle(handle.clone());
-        self.vault_watcher.set_app_handle(handle.clone());
-        self.allowed_roots.set_app_handle(handle.clone());
-        self.web_snapshot_events.attach(handle.clone());
-        // A page that refuses the HTTP client is read in a hidden window of
-        // the app's own browser engine, which exists only from here on.
-        let browser = Arc::new(
-            crate::features::web::services::browser_reader::BrowserReader::new(handle.clone()),
-        );
-        self.web_service.attach_browser(Arc::clone(&browser));
-        self.web_page_snapshots.attach_browser(browser);
-        // The vault writer starts before the container exists, so its corpus
-        // sink is installed here, once the indexing pipeline is built. Until
-        // then — and in tests that skip this step — the writer defers its
-        // outbox entries and retries on the next pass. The sink gets only the
-        // pieces it uses, never the container: the container owns the writer,
-        // so a container handle inside the sink would be a reference cycle
-        // that keeps the writer's lifetime guard from ever dropping.
-        use crate::features::indexing::note_index_sink::NoteIndexSinkAdapter;
-        let note_index_sink = NoteIndexSinkAdapter::new(
-            self.index_file_use_case(),
-            self.delete_document_use_case(),
-            Arc::clone(self.indexing.document_repo()),
-            Arc::new(ContainerVaultNoteDocuments(self.core.database().clone())),
-            Arc::new(self.active_embedding()),
-            self.get_settings_use_case(),
-            self.file_access_config(),
-            Arc::clone(self.indexing.indexing_state()),
-        )
-        .with_index_runs(Arc::clone(self.indexing.index_runs()));
-        self.vault_writer
-            .set_note_index_sink(Arc::new(note_index_sink));
-        self.vault_watcher.trigger_reconfigure();
-        self.watched_folders
-            .start(Arc::new(self.active_embedding()));
-
-        let events = handle.clone();
-        self.jobs.observe(move |job| {
-            use tauri::Emitter;
-            if let Err(error) = events.emit(lattice_core::shared::runtime::jobs::STATUS_EVENT, job)
-            {
-                tracing::debug!(%error, "Could not publish a job status to the window");
-            }
-        });
-
-        let embedders: Arc<dyn crate::infrastructure::passage_index::EmbedderSource> = Arc::new(
-            crate::features::embedding::di::AppEmbedders::new(handle.clone()),
-        );
-        self.app_handle = Some(handle);
-        self.with_passage_indexes(embedders)
-    }
-
     /// The folder and course indexes, embedding through `embedders`. The app
-    /// attaches them with its handle; an eval with no app passes its own.
+    /// wires them during [`Container::new`] when given an `AppHandle`; an eval
+    /// with no app passes its own here.
     pub fn with_passage_indexes(
         mut self,
         embedders: Arc<dyn crate::infrastructure::passage_index::EmbedderSource>,
     ) -> Self {
-        let searches: Arc<
-            dyn lattice_core::application::ports::hybrid_search::HybridSearchFactory,
-        > = Arc::new(crate::features::search::trait_def::HybridSearchUseCaseFactory);
-        // One turn order for every index's embedding, so a course someone
-        // waits on goes ahead of folder builds as well as other courses'.
-        let turns: Arc<crate::infrastructure::passage_index::EmbedTurns> = Arc::default();
-        let folder_index = crate::features::explorer::index::manager::FolderIndexManager::new(
-            crate::features::explorer::index::manager::ManagerConfig::for_data_dir(
-                self.core.data_dir(),
-            ),
-            Arc::clone(&embedders),
-            Arc::clone(&searches),
-            Arc::clone(&self.jobs),
-            Arc::clone(self.core.background()),
-            Arc::clone(&turns),
-        );
-        self.corpus = super::modules::corpus::corpus_service(
-            &self.core,
-            &self.file_ops,
-            Arc::clone(self.indexing.web_archive())
+        let inner = Arc::make_mut(&mut self.inner);
+        let (folder_index, course_indexes, turns) =
+            build_passage_indexes(&inner.core, &inner.jobs, embedders);
+        inner.corpus = super::modules::corpus::corpus_service(
+            &inner.core,
+            &inner.file_ops,
+            Arc::clone(inner.indexing.web_archive())
                 as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
             Some(Arc::clone(&folder_index)),
         );
-        self.folder_index = Some(folder_index);
-        self.course_indexes = Some(
-            crate::features::learning::references::course_index::CourseIndexes::new(
-                self.core.data_dir().join("course-index"),
-                self.core.database().clone(),
-                embedders,
-                searches,
-                Arc::clone(&self.jobs),
-                Arc::clone(self.core.background()),
-                Arc::clone(&turns),
-            ),
-        );
-        self.index_turns = Some(turns);
+        inner.folder_index = Some(folder_index);
+        inner.course_indexes = Some(course_indexes);
+        inner.index_turns = Some(turns);
         self
     }
+}
+
+fn build_passage_indexes(
+    core: &Arc<super::modules::CoreModule>,
+    jobs: &Arc<lattice_core::shared::runtime::jobs::JobRuntime>,
+    embedders: Arc<dyn crate::infrastructure::passage_index::EmbedderSource>,
+) -> (
+    Arc<crate::features::explorer::index::manager::FolderIndexManager>,
+    Arc<crate::features::learning::references::course_index::CourseIndexes>,
+    Arc<crate::infrastructure::passage_index::EmbedTurns>,
+) {
+    let searches: Arc<dyn lattice_core::application::ports::hybrid_search::HybridSearchFactory> =
+        Arc::new(crate::features::search::trait_def::HybridSearchUseCaseFactory);
+    // One turn order for every index's embedding, so a course someone
+    // waits on goes ahead of folder builds as well as other courses'.
+    let turns: Arc<crate::infrastructure::passage_index::EmbedTurns> = Arc::default();
+    let folder_index = crate::features::explorer::index::manager::FolderIndexManager::new(
+        crate::features::explorer::index::manager::ManagerConfig::for_data_dir(core.data_dir()),
+        Arc::clone(&embedders),
+        Arc::clone(&searches),
+        Arc::clone(jobs),
+        Arc::clone(core.background()),
+        Arc::clone(&turns),
+    );
+    let course_indexes = crate::features::learning::references::course_index::CourseIndexes::new(
+        core.data_dir().join("course-index"),
+        core.database().clone(),
+        embedders,
+        searches,
+        Arc::clone(jobs),
+        Arc::clone(core.background()),
+        Arc::clone(&turns),
+    );
+    (folder_index, course_indexes, turns)
 }
 
 struct SwappableHubSpokeTrigger {

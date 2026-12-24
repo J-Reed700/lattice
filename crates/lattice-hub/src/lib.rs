@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::expect_used))]
 #![cfg_attr(test, allow(clippy::unwrap_in_result))]
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
+#![cfg_attr(test, allow(clippy::string_slice))]
 #![cfg_attr(test, allow(clippy::panic))]
 
 //! Lattice Memory Hub core crate.
@@ -24,10 +25,13 @@ pub mod policy;
 pub mod ports;
 pub mod use_cases;
 
-pub use hub::{Hub, HubBuilder, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
+pub use hub::{
+    AvailableOperations, Hub, HubBuilder, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts,
+    UplinkPorts,
+};
 pub use policy::{
-    Action, ActionKind, EffectiveScope, Import, Permit, Policy, Propose, Read, Recall, Revise,
-    Search, Sync,
+    Action, EffectiveScope, Import, ImportTarget, Permit, Policy, Propose, Read, Recall, Revise,
+    Search, Stage, Sync, Withdraw, WriteScope,
 };
 
 use crate::domain::{ClientId, InstanceId, ProposalId};

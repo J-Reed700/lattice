@@ -35,9 +35,8 @@ sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
 tar = "0.4"
-tauri-utils = "2.9.3"
 tempfile = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util", "io-std"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }

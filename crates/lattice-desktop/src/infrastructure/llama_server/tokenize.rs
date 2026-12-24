@@ -12,7 +12,7 @@ use std::time::Duration;
 use lru::LruCache;
 use parking_lot::Mutex;
 use reqwest::StatusCode;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use lattice_core::shared::error::{AppError, Result};
 
@@ -123,21 +123,68 @@ impl ServerTokenizer {
                 "The model server's tokenizer returned HTTP {status}"
             )));
         }
-        let body: Value = response.json().await.map_err(|_| {
+        let reply: TokenizeReply = response.json().await.map_err(|_| {
             AppError::Network("The model server's tokenizer returned an unreadable body".into())
         })?;
-        let tokens = parse_token_count(&body)?;
+        let tokens = reply.token_count()?;
         self.cache.lock().put(key, tokens);
         Ok(tokens)
     }
 }
 
+/// Counts elements of a JSON array while streaming deserialization without
+/// allocating a `Vec<serde_json::Value>`.
+struct CountedSeq(usize);
+
+impl<'de> serde::Deserialize<'de> for CountedSeq {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = CountedSeq;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON array of tokens")
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut count = 0usize;
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(CountedSeq(count))
+            }
+        }
+
+        deserializer.deserialize_seq(Visitor)
+    }
+}
+
 /// `{"tokens": [...]}`, with ids or (`with_pieces`) `{id, piece}` objects.
-fn parse_token_count(body: &Value) -> Result<usize> {
-    body.get("tokens")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .ok_or_else(|| AppError::InvalidData("The tokenizer response had no token list".into()))
+#[derive(serde::Deserialize)]
+struct TokenizeReply {
+    tokens: Option<CountedSeq>,
+}
+
+impl TokenizeReply {
+    fn token_count(self) -> Result<usize> {
+        self.tokens
+            .map(|CountedSeq(count)| count)
+            .ok_or_else(|| AppError::InvalidData("The tokenizer response had no token list".into()))
+    }
+}
+
+#[cfg(test)]
+fn parse_token_count(body: &serde_json::Value) -> Result<usize> {
+    let reply: TokenizeReply = serde::Deserialize::deserialize(body)
+        .map_err(|_| AppError::InvalidData("The tokenizer response had no token list".into()))?;
+    reply.token_count()
 }
 
 /// Hash plus length: two different texts colliding on both is not a

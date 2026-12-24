@@ -67,7 +67,7 @@ pub async fn resolve_evidence_trust(
 
         if let Some(ref passage_id) = citation.passage_id {
             qb.push(
-                " AND EXISTS (SELECT 1 FROM document_chunks c \
+                " AND EXISTS (SELECT 1 FROM text_chunks c \
                   WHERE c.id = ",
             );
             qb.push_bind(passage_id.as_str().to_owned());

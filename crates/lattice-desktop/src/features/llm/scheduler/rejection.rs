@@ -389,8 +389,9 @@ pub(crate) fn classify_structured_output(
     let msg_trimmed = msg_lower.trim_start();
 
     if matches_model_output_validation_prefix(msg_trimmed, true) {
-        let prefix_end = msg_trimmed.find(['{', '[']).unwrap_or(msg_trimmed.len());
-        let server_prefix = &msg_trimmed[..prefix_end];
+        let server_prefix = msg_trimmed
+            .split_once(['{', '['])
+            .map_or(msg_trimmed, |(prefix, _)| prefix);
         if CUT_OFF_NEEDLES
             .iter()
             .any(|needle| server_prefix.contains(needle))

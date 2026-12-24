@@ -4,6 +4,7 @@
 //! Point it at a model directory and an audio file and run it by hand:
 //!
 //! ```text
+//! CANDLE_NUM_THREADS=4 \
 //! LATTICE_WHISPER_E2E_DIR=/path/to/{model.gguf,config.json,tokenizer.json,melfilters.bytes} \
 //! LATTICE_WHISPER_E2E_AUDIO=/path/to/speech.wav \
 //!   cargo test -p lattice-audio --lib transcription -- --ignored --nocapture
@@ -27,9 +28,10 @@ fn env_path(key: &str) -> PathBuf {
 }
 
 /// Load the model straight from a directory, no repository lookup.
+/// Avoids mutating process-wide environment variables inside multi-threaded
+/// `cargo test`; pass `CANDLE_NUM_THREADS` / `CANDLE_DEQUANTIZE_ALL` in the
+/// shell environment when running these e2e tests.
 fn load_from_dir(dir: PathBuf) -> LoadedWhisper {
-    prefer_float_weights();
-    limit_candle_threads();
     let resolved = ResolvedModel {
         model_id: "e2e-whisper".to_string(),
         name: "Whisper (e2e)".to_string(),

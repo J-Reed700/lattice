@@ -14,11 +14,12 @@ use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::error::{AppError, Result};
 
 use crate::features::llm::engine::factory::{CreatedLlm, LocalServerOptions, ServerFacts};
-use crate::features::llm::engine::sidecar_manager::{resident_bytes_of, Admission, SidecarConfig};
+use crate::features::llm::engine::sidecar_manager::{
+    resident_bytes_of, Admission, ServerExit, SidecarConfig,
+};
 use crate::features::llm::engine::GenerationConfig;
 use crate::features::llm::loading::LocalModel;
 use crate::infrastructure::ml::instance_pool::{Alive, InstancePool, Lease, Loaded, UnloadOutcome};
-use lattice_core::domain::models::fit::ServerBuffers;
 
 mod admission;
 mod invalidation;
@@ -118,7 +119,7 @@ impl LoadedLlm {
             (Some(server), Some(local)) if server.n_gpu_layers > 0 => Some(resident_bytes_of(
                 &local.path,
                 server.context_size,
-                ServerBuffers::chat(server.kv_cache_quantization),
+                server.buffers,
             )),
             (Some(_), _) => Some(0),
             (None, _) => None,
@@ -375,8 +376,9 @@ impl LlmInstances {
         let evicted = match (first, claim) {
             (Admission::Short { .. }, GpuClaim::IdleServers) => {
                 self.evict_idle_servers(first.shortfall().unwrap_or(0), Vec::new())
+                    .await
             }
-            (Admission::Short { .. }, GpuClaim::IdleModels) => self.evict_for(first),
+            (Admission::Short { .. }, GpuClaim::IdleModels) => self.evict_for(first).await,
             _ => Vec::new(),
         };
         let outcome = if evicted.is_empty() {
@@ -609,7 +611,7 @@ impl LlmInstances {
     ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         let turn = self.admission.lock().await;
         let first = budget.admission(&local.path, launch).await;
-        let evicted = self.evict_for(first);
+        let evicted = self.evict_for(first).await;
         let outcome = if evicted.is_empty() {
             first
         } else {
@@ -621,8 +623,10 @@ impl LlmInstances {
 
     /// Unload idle models until a server that came out `outcome` would fit:
     /// idle LLMs first, then idle servers outside the pool. Nothing when it
-    /// already fits. Returns what was unloaded and the bytes each freed.
-    fn evict_for(&self, outcome: Admission) -> Vec<(String, u64)> {
+    /// already fits. Returns once the servers it stopped have exited, because
+    /// their GPU memory is only free then, with what was unloaded and the
+    /// bytes each freed.
+    async fn evict_for(&self, outcome: Admission) -> Vec<(String, u64)> {
         let Some(shortfall) = outcome.shortfall() else {
             return Vec::new();
         };
@@ -631,7 +635,9 @@ impl LlmInstances {
             |_, loaded| loaded.gpu_bytes.filter(|bytes| *bytes > 0),
             shortfall,
         );
-        for (key, bytes, stats) in &evicted {
+        let mut exits = Vec::new();
+        let mut unloaded = Vec::with_capacity(evicted.len());
+        for (key, bytes, stats, loaded) in evicted {
             tracing::info!(
                 model = %key.model,
                 instance_id = stats.instance_id,
@@ -642,17 +648,23 @@ impl LlmInstances {
                 reason = "admission",
                 "model.evicted"
             );
+            exits.extend(
+                loaded
+                    .server
+                    .as_ref()
+                    .and_then(|server| server.exit.clone()),
+            );
+            unloaded.push((key.model.to_string(), bytes));
+            // `loaded` drops here: the last client of a server stops it.
         }
-        let evicted: Vec<(String, u64)> = evicted
-            .into_iter()
-            .map(|(key, bytes, _)| (key.model.to_string(), bytes))
-            .collect();
-        self.evict_idle_servers(shortfall, evicted)
+        futures::future::join_all(exits.into_iter().map(ServerExit::after_release)).await;
+
+        self.evict_idle_servers(shortfall, unloaded).await
     }
 
     /// Stop idle servers outside the pool until `evicted`, what has been
     /// unloaded so far, and they free `shortfall` bytes between them.
-    fn evict_idle_servers(
+    async fn evict_idle_servers(
         &self,
         shortfall: u64,
         mut evicted: Vec<(String, u64)>,
@@ -668,7 +680,7 @@ impl LlmInstances {
             let Some(bytes) = server.idle_gpu_bytes() else {
                 continue;
             };
-            server.stop();
+            server.stop().await;
             let name = server.name();
             tracing::info!(model = %name, bytes, reason = "admission", "model.evicted");
             freed = freed.saturating_add(bytes);

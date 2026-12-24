@@ -52,6 +52,9 @@ impl Module for Conv {
         for start in (0..out_len).step_by(BLOCK) {
             let width = BLOCK.min(out_len - start);
             let mut columns = vec![0f32; channels * self.taps * width];
+            // Runs inside the bounded Rayon pool installed by
+            // `KokoroSpeech::synthesize` so im2col never saturates the
+            // process-wide global Rayon pool.
             columns
                 .par_chunks_mut(width)
                 .enumerate()

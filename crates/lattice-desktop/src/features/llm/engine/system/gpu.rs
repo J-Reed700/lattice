@@ -46,19 +46,74 @@ impl GPUVendor {
 /// Nvidia has no integrated desktop parts; Apple is unified, not "integrated".
 pub(super) fn is_integrated_gpu(vendor: GPUVendor, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let named = |models: &[&str]| models.iter().any(|model| name.contains(model));
     match vendor {
-        GPUVendor::Intel => !named(&[
-            "arc(tm) a",
-            "arc a",
-            "arc(tm) b5",
-            "arc b5",
-            "arc(tm) pro",
-            "arc pro",
-        ]),
-        GPUVendor::AMD => !named(&[" rx ", "(tm) rx", "radeon pro", "firepro"]),
+        GPUVendor::Intel => !is_intel_card(&name),
+        GPUVendor::AMD => !is_amd_card(&name),
         _ => false,
     }
+}
+
+/// Every Arc A-series part is a card. The B-series is not: `B5xx`, `B7xx` and
+/// the two-digit Arc Pro models are cards, while `B3xx` is the graphics inside
+/// a Core Ultra processor, as are `Arc 140V` and a bare `Arc Graphics`.
+fn is_intel_card(name: &str) -> bool {
+    has_token(name, "arc")
+        && tokens(name).any(|token| {
+            let Some((series, model)) = token.split_at_checked(1) else {
+                return false;
+            };
+            let model = model.strip_suffix('m').unwrap_or(model);
+            if model.is_empty() || !model.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            match series {
+                "a" => true,
+                "b" => model.len() == 2 || model.starts_with(['5', '7']),
+                _ => false,
+            }
+        })
+}
+
+/// `R7` and `HD` name both cards and processor graphics, so those two count
+/// only with the model number of a card.
+fn is_amd_card(name: &str) -> bool {
+    let after = |line: &'static str| {
+        tokens(name)
+            .zip(tokens(name).skip(1))
+            .filter(move |(token, _)| *token == line)
+            .map(|(_, model)| model)
+    };
+    [
+        "radeon pro",
+        "radeon(tm) pro",
+        "firepro",
+        "instinct",
+        "radeon vii",
+    ]
+    .iter()
+    .any(|line| name.contains(line))
+        || has_prefixed_model_token(name, "rx")
+        || has_token(name, "r9")
+        || after("r7").any(is_r7_card_model)
+        || after("hd").any(is_hd_card_model)
+}
+
+/// `R7 370` and `R7 M260` are cards; `R7 Graphics` is an APU.
+fn is_r7_card_model(model: &str) -> bool {
+    model
+        .strip_prefix('m')
+        .unwrap_or(model)
+        .starts_with(|ch: char| ch.is_ascii_digit())
+}
+
+/// The HD cards new enough to run Vulkan: `HD 77xx` to `79xx` and `85xx` to
+/// `89xx`. An APU in those ranges carries a `D` or `G` suffix (`HD 8670D`).
+fn is_hd_card_model(model: &str) -> bool {
+    model
+        .strip_suffix('m')
+        .unwrap_or(model)
+        .parse::<u16>()
+        .is_ok_and(|number| matches!(number, 7700..=7999 | 8500..=8999))
 }
 
 /// GPU information and capabilities.
@@ -232,15 +287,18 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
         GPUVendor::Nvidia
     } else if lower.contains("amd")
         || lower.contains("radeon")
-        || lower.contains("rx ")
+        || lower.contains("instinct")
+        || lower.contains("firepro")
+        || has_prefixed_model_token(&lower, "rx")
         || lower.contains("vega")
     {
         GPUVendor::AMD
-    } else if lower.contains("intel")
-        || lower.contains("arc")
-        || lower.contains("iris")
-        || lower.contains("uhd")
-        || lower.contains("xe")
+    } else if !lower.contains("xeon")
+        && (lower.contains("intel")
+            || has_token(&lower, "arc")
+            || has_token(&lower, "iris")
+            || has_token(&lower, "uhd")
+            || has_token(&lower, "xe"))
     {
         GPUVendor::Intel
     } else if lower.contains("apple") || has_apple_m_series_token(&lower) {
@@ -250,14 +308,30 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
     }
 }
 
+/// The words of a device name, without punctuation or gaps.
+fn tokens(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+}
+
+fn has_token(lower: &str, needle: &str) -> bool {
+    tokens(lower).any(|token| token == needle)
+}
+
+fn has_prefixed_model_token(lower: &str, prefix: &str) -> bool {
+    tokens(lower).any(|token| {
+        token
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(|ch: char| ch.is_ascii_digit()))
+    })
+}
+
 fn has_apple_m_series_token(lower: &str) -> bool {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| matches!(token, "m1" | "m2" | "m3" | "m4" | "m5"))
+    tokens(lower).any(|token| matches!(token, "m1" | "m2" | "m3" | "m4" | "m5"))
 }
 
 fn is_gpu_label(label: &str) -> bool {
-    let lower = label.to_lowercase();
+    let lower = label.to_ascii_lowercase();
     lower.contains("gpu")
         || lower.contains("nvidia")
         || lower.contains("geforce")
@@ -265,11 +339,12 @@ fn is_gpu_label(label: &str) -> bool {
         || lower.contains("gtx")
         || lower.contains("amd")
         || lower.contains("radeon")
-        || lower.contains("intel")
-        || lower.contains("arc")
-        || lower.contains("iris")
-        || lower.contains("uhd")
-        || lower.contains("xe")
+        || (!lower.contains("xeon")
+            && (lower.contains("intel")
+                || has_token(&lower, "arc")
+                || has_token(&lower, "iris")
+                || has_token(&lower, "uhd")
+                || has_token(&lower, "xe")))
         || lower.contains("apple")
 }
 
@@ -382,5 +457,72 @@ mod tests {
     fn a_vendorless_gpu_label_is_still_a_gpu_label() {
         assert!(is_gpu_label("GPU 1"));
         assert_eq!(map_vendor_from_name("GPU 1"), GPUVendor::Unknown);
+    }
+
+    #[test]
+    fn xeon_cpus_are_never_misclassified_as_intel_gpus() {
+        for label in [
+            "Intel(R) Xeon(R) Gold 6248 CPU",
+            "Intel(R) Xeon(R) W-2245",
+            "Xeon E5-2690 v4",
+        ] {
+            assert!(!is_gpu_label(label), "label={label}");
+            assert_eq!(map_vendor_from_name(label), GPUVendor::Unknown, "{label}");
+        }
+        assert!(is_gpu_label("Intel(R) Iris(R) Xe Graphics"));
+        assert_eq!(
+            map_vendor_from_name("Intel(R) Iris(R) Xe Graphics"),
+            GPUVendor::Intel
+        );
+        assert_eq!(map_vendor_from_name("Xe Graphics"), GPUVendor::Intel);
+    }
+
+    #[test]
+    fn expanded_amd_and_intel_discrete_cards_are_classified_as_dedicated() {
+        for (vendor, name) in [
+            (GPUVendor::AMD, "AMD Instinct MI300X"),
+            (GPUVendor::AMD, "AMD Radeon VII"),
+            (GPUVendor::AMD, "AMD Radeon R9 290X"),
+            (GPUVendor::AMD, "AMD Radeon R7 370"),
+            (GPUVendor::AMD, "AMD Radeon(TM) R7 M260"),
+            (GPUVendor::AMD, "AMD Radeon HD 7970"),
+            (GPUVendor::AMD, "RX 7900 XTX"),
+            (GPUVendor::AMD, "RX7800XT"),
+            (GPUVendor::AMD, "AMD Radeon(TM) PRO W7900"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B580 Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B770 Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) A370M Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Pro B60 Graphics"),
+        ] {
+            let info = gpu(vendor, name);
+            assert_eq!(
+                info.accelerator_kind(),
+                AcceleratorKind::Dedicated,
+                "{name}"
+            );
+            assert!(info.has_dedicated_memory(), "{name}");
+        }
+        // Processor graphics share those product names and stay integrated.
+        for (vendor, name) in [
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) 140V GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Pro 140T GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B390 GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B370 GPU"),
+            (GPUVendor::AMD, "AMD Radeon(TM) R7 Graphics"),
+            (GPUVendor::AMD, "AMD Radeon HD 8670D"),
+            (GPUVendor::AMD, "AMD Radeon HD 8400"),
+            (GPUVendor::AMD, "AMD Radeon(TM) Graphics"),
+            (GPUVendor::AMD, "AMD Radeon 780M Graphics"),
+            (GPUVendor::AMD, "AMD Radeon Vega 8 Graphics"),
+        ] {
+            let info = gpu(vendor, name);
+            assert_eq!(
+                info.accelerator_kind(),
+                AcceleratorKind::Integrated,
+                "{name}"
+            );
+            assert!(!info.has_dedicated_memory(), "{name}");
+        }
     }
 }

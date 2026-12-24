@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::panic)]
 #![allow(clippy::indexing_slicing)]
+#![allow(clippy::string_slice)]
 
 mod common;
 

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lattice_core::shared::error::Result;
+use lattice_core::shared::error::{AppError, Result};
 use serde_json::{json, Value};
 
 use super::super::EventDecoder;
@@ -87,7 +87,7 @@ impl EventDecoder for Events {
                         let text = append(block, delta, "text")?;
                         if !text.is_empty() {
                             self.token_events = self.token_events.saturating_add(1);
-                            on_text(text)?;
+                            on_text(text.to_owned())?;
                         }
                     }
                     Some("thinking_delta") => {
@@ -95,7 +95,7 @@ impl EventDecoder for Events {
                         if !text.is_empty() {
                             self.token_events = self.token_events.saturating_add(1);
                             self.reasoning
-                                .push((String::new(), index), &text, on_reasoning)?;
+                                .push((String::new(), index), text, on_reasoning)?;
                         }
                     }
                     Some("signature_delta") => {
@@ -225,12 +225,17 @@ fn block_index(event: &Value) -> Result<u64> {
         .ok_or_else(|| invalid("invalid content block index"))
 }
 
-fn append(block: &mut Value, delta: &Value, key: &str) -> Result<String> {
+fn append<'a>(block: &mut Value, delta: &'a Value, key: &str) -> Result<&'a str> {
     let text = field(delta, key)
         .as_str()
         .ok_or_else(|| invalid("missing text delta"))?;
-    let mut complete = field(block, key).as_str().unwrap_or_default().to_owned();
-    complete.push_str(text);
-    set_field(block, key, json!(complete))?;
-    Ok(text.to_owned())
+    let map = block
+        .as_object_mut()
+        .ok_or_else(|| AppError::InvalidState("Expected a JSON object".into()))?;
+    if let Some(Value::String(existing)) = map.get_mut(key) {
+        existing.push_str(text);
+    } else {
+        map.insert(key.to_owned(), Value::String(text.to_owned()));
+    }
+    Ok(text)
 }

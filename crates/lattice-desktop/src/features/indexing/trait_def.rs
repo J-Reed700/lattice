@@ -55,17 +55,6 @@ pub trait IndexStorageTrait: Send + Sync {
     /// Get total number of chunks.
     async fn get_total_chunks(&self) -> crate::features::indexing::engine::error::Result<i64>;
 
-    /// Store multiple documents in batch.
-    async fn batch_store_documents(
-        &self,
-        documents: Vec<(
-            std::path::PathBuf,
-            String,
-            Vec<crate::features::indexing::engine::chunker::TextChunk>,
-            Vec<Vec<f32>>,
-        )>,
-    ) -> crate::features::indexing::engine::error::Result<Vec<String>>;
-
     /// Chunk ids of a stored document, in chunk order. Importers that commit
     /// through this storage need them to publish the chunks to the live
     /// vector index, because the ids are minted inside the commit.

@@ -10,9 +10,9 @@ use crate::features::llm::engine::gguf_metadata::GgufModelInfo;
 #[cfg(test)]
 use crate::features::llm::engine::models::{ModelFamily, Quantization};
 use crate::features::llm::engine::sidecar_manager::{
-    memory_hint, SidecarConfig, SpeculativeDecoding,
+    memory_hint, ServerExit, SidecarConfig, SpeculativeDecoding,
 };
-use crate::features::llm::engine::system::{BackendDevices, SystemCapabilities};
+use crate::features::llm::engine::system::{BackendDevices, GPUInfo, SystemCapabilities};
 use crate::features::llm::engine::types::LLMError;
 use crate::features::llm::engine::vision::local_vision;
 #[cfg(test)]
@@ -24,6 +24,7 @@ use lattice_core::application::contracts::settings::{
 };
 use lattice_core::application::ports::llm_port::RemoteHeader;
 use lattice_core::application::ports::LLMPort;
+use lattice_core::domain::models::fit::ServerBuffers;
 use lattice_core::domain::models::selection::ModelFormat;
 use lattice_core::shared::error::AppError;
 
@@ -197,16 +198,22 @@ pub(crate) struct CreatedLlm {
 
 /// How a bundled server actually came up, which can differ from what was asked
 /// for: the sidecar falls back to the CPU when the GPU will not start it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ServerFacts {
     /// The window, in tokens, it was launched with.
     pub(crate) context_size: u32,
     /// Layers offloaded to the GPU; 0 runs on the CPU.
     pub(crate) n_gpu_layers: u32,
-    /// Whether its KV cache is quantized, which halves what the cache holds.
-    pub(crate) kv_cache_quantization: bool,
+    /// Buffer sizing used for GPU memory accounting (KV quantization, slot
+    /// count, and `for_dedicated_gpu()` on discrete cards), matching
+    /// `SidecarRegistry::gpu_bytes_where` and `config::hint_for`.
+    pub(crate) buffers: ServerBuffers,
     /// How it differs from the configuration asked for, when it does.
     pub(crate) degraded: Option<String>,
+    /// The end of its process, so whoever unloads the model can wait for the
+    /// GPU memory to come back before starting another; `None` when it has
+    /// already ended.
+    pub(crate) exit: Option<ServerExit>,
 }
 
 /// Creates a local-LLM client on the bundled `llama-server` sidecar: starts
@@ -306,7 +313,15 @@ async fn create_local_llm_sidecar(
             "The chosen context window may not fit in this machine's memory; starting it anyway"
         );
     }
-    let kv_cache_quantization = config.kv_cache_quantization;
+    let dedicated_gpu = capabilities
+        .gpu
+        .as_ref()
+        .is_some_and(GPUInfo::has_dedicated_memory);
+    let buffers = if dedicated_gpu {
+        config.buffers().for_dedicated_gpu()
+    } else {
+        config.buffers()
+    };
 
     // The server sees only when it was started with the projector.
     let vision = config
@@ -321,11 +336,12 @@ async fn create_local_llm_sidecar(
     let facts = ServerFacts {
         context_size: handle.context_size(),
         n_gpu_layers: handle.n_gpu_layers(),
-        kv_cache_quantization,
+        buffers,
         degraded: handle.degraded().map(|degraded| match hint {
             Some(hint) => format!("{degraded}. {}", hint.describe()),
             None => degraded.to_owned(),
         }),
+        exit: handle.exit(),
     };
     if let Some(degraded) = &facts.degraded {
         // The user asked for one configuration and got another: the CPU

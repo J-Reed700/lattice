@@ -450,13 +450,16 @@ pub(super) fn read_window(
         if numbered.len() > budget || tail > 0 {
             // One line longer than the whole room: the room's worth of it,
             // and how much more the line holds.
-            let kept = &numbered[..lattice_core::shared::text::floor_char_boundary(
+            let split = lattice_core::shared::text::floor_char_boundary(
                 &numbered,
                 budget.saturating_sub(80),
-            )];
+            );
+            let (kept, rest) = numbered
+                .split_at_checked(split)
+                .unwrap_or((numbered.as_str(), ""));
             body.push_str(&format!(
                 "{kept} […line continues: {} more characters not shown]\n",
-                numbered[kept.len()..].chars().count() + tail
+                rest.chars().count() + tail
             ));
             continue;
         }

@@ -141,9 +141,6 @@ impl SqliteSummaryRepository {
     }
 }
 
-const SELECT_COLUMNS: &str =
-    "SELECT id, document_id, section, level, summary_text, model_identity, created_at FROM document_summaries";
-
 #[async_trait]
 impl SummaryRepositoryPort for SqliteSummaryRepository {
     async fn replace_for_document(
@@ -212,23 +209,20 @@ impl SummaryRepositoryPort for SqliteSummaryRepository {
         if document_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut query = QueryBuilder::<Sqlite>::new(SELECT_COLUMNS);
-        query.push(" WHERE model_identity = ");
-        query.push_bind(model_identity.to_string());
-        query.push(" AND document_id IN (");
-        let mut ids: Vec<&String> = document_ids.iter().collect();
-        ids.sort();
-        let mut separated = query.separated(", ");
-        for id in ids {
-            separated.push_bind(id.clone());
-        }
-        query.push(") ORDER BY document_id, level, section");
+        let ids: Vec<&str> = document_ids.iter().map(String::as_str).collect();
+        let scope = serde_json::to_string(&ids)?;
         let mut read = self.db.begin_read().await?;
-        let rows = query
-            .build()
-            .fetch_all(&mut *read)
-            .await
-            .map_err(|e| AppError::Database(format!("list summaries: {e}")))?;
+        let rows = sqlx::query(
+            "SELECT id, document_id, section, level, summary_text, model_identity, created_at \
+             FROM document_summaries \
+             WHERE model_identity = ? AND document_id IN (SELECT value FROM json_each(?)) \
+             ORDER BY document_id, level, section",
+        )
+        .bind(model_identity)
+        .bind(&scope)
+        .fetch_all(&mut *read)
+        .await
+        .map_err(|e| AppError::Database(format!("list summaries: {e}")))?;
         read.commit().await?;
         rows.iter().map(Self::row_to_summary).collect()
     }
@@ -237,19 +231,17 @@ impl SummaryRepositoryPort for SqliteSummaryRepository {
         if summary_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut query = QueryBuilder::<Sqlite>::new(SELECT_COLUMNS);
-        query.push(" WHERE id IN (");
-        let mut separated = query.separated(", ");
-        for id in summary_ids {
-            separated.push_bind(id.clone());
-        }
-        query.push(")");
+        let scope = serde_json::to_string(summary_ids)?;
         let mut read = self.db.begin_read().await?;
-        let rows = query
-            .build()
-            .fetch_all(&mut *read)
-            .await
-            .map_err(|e| AppError::Database(format!("find summaries: {e}")))?;
+        let rows = sqlx::query(
+            "SELECT id, document_id, section, level, summary_text, model_identity, created_at \
+             FROM document_summaries \
+             WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(&scope)
+        .fetch_all(&mut *read)
+        .await
+        .map_err(|e| AppError::Database(format!("find summaries: {e}")))?;
         read.commit().await?;
         rows.iter().map(Self::row_to_summary).collect()
     }
@@ -320,22 +312,17 @@ impl SummaryRepositoryPort for SqliteSummaryRepository {
         if vector_ids.is_empty() {
             return Ok(());
         }
-        let mut query = QueryBuilder::<Sqlite>::new(
-            "DELETE FROM summary_vector_cleanup WHERE model_identity = ",
-        );
-        query.push_bind(model_identity);
-        query.push(" AND vector_id IN (");
-        let mut separated = query.separated(", ");
-        for id in vector_ids {
-            separated.push_bind(id);
-        }
-        query.push(")");
+        let scope = serde_json::to_string(vector_ids)?;
         let mut tx = self.db.begin_write().await?;
-        query
-            .build()
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::Database(format!("acknowledge summary vector cleanup: {e}")))?;
+        sqlx::query(
+            "DELETE FROM summary_vector_cleanup \
+             WHERE model_identity = ? AND vector_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(model_identity)
+        .bind(&scope)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::Database(format!("acknowledge summary vector cleanup: {e}")))?;
         tx.commit().await?;
         Ok(())
     }

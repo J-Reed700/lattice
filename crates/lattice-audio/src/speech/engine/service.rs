@@ -11,7 +11,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use candle_core::Device;
@@ -29,6 +30,17 @@ use lattice_core::shared::runtime::background::BackgroundTasks;
 
 /// How long the model stays loaded after the last sentence it spoke.
 pub const SPEECH_IDLE_TTL: Duration = Duration::from_secs(300);
+
+/// Threads one synthesis runs on, matching Whisper's `INFERENCE_THREADS`:
+/// bounds `par_chunks_mut` in `kokoro/conv.rs` and `kokoro/decoder.rs` so
+/// read-aloud never saturates the unbounded global Rayon pool.
+const SYNTHESIS_THREADS: usize = 4;
+
+fn claim_idle_timer(active: &AtomicBool) -> bool {
+    active
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+}
 
 /// Speech at Kokoro's sample rate.
 pub struct Clip {
@@ -159,6 +171,11 @@ pub struct KokoroSpeech {
     loaded: Arc<tokio::sync::Mutex<Option<Arc<Loaded>>>>,
     speaking: Arc<tokio::sync::Semaphore>,
     last_used: Arc<parking_lot::Mutex<Instant>>,
+    idle_timer_active: Arc<AtomicBool>,
+    /// Persistent bounded Rayon pool built lazily on first synthesis so
+    /// `par_chunks_mut` in `kokoro/conv.rs` and `kokoro/decoder.rs` never
+    /// contends on the unbounded global Rayon pool or spawns threads per clip.
+    synthesis_pool: Arc<OnceLock<rayon::ThreadPool>>,
     background: Arc<BackgroundTasks>,
 }
 
@@ -173,6 +190,8 @@ impl KokoroSpeech {
             loaded: Arc::new(tokio::sync::Mutex::new(None)),
             speaking: Arc::new(tokio::sync::Semaphore::new(1)),
             last_used: Arc::new(parking_lot::Mutex::new(Instant::now())),
+            idle_timer_active: Arc::new(AtomicBool::new(false)),
+            synthesis_pool: Arc::new(OnceLock::new()),
             background,
         }
     }
@@ -223,9 +242,12 @@ impl KokoroSpeech {
             *self.last_used.lock() = Instant::now();
             return Ok(Arc::clone(loaded));
         }
-        // Release any previous model weights before allocating the replacement
-        // so switching voice directories does not double peak memory usage.
-        let was_empty = slot.take().is_none();
+        // Release any previous model weights off the Tokio async executor before
+        // allocating the replacement so switching voice directories neither
+        // doubles peak memory usage nor stalls async worker threads.
+        if let Some(old) = slot.take() {
+            let _ = tokio::task::spawn_blocking(move || drop(old)).await;
+        }
         let loaded = tokio::task::spawn_blocking(move || Loaded::load(&dir))
             .await
             .map_err(|e| AppError::InternalError(format!("loading the voice failed: {e}")))??;
@@ -233,45 +255,61 @@ impl KokoroSpeech {
         slot.replace(Arc::clone(&loaded));
         *self.last_used.lock() = Instant::now();
         drop(slot);
-        if was_empty {
-            self.unload_when_idle();
-        }
+        self.unload_when_idle();
         Ok(loaded)
     }
 
     fn unload_when_idle(&self) {
+        if !claim_idle_timer(&self.idle_timer_active) {
+            return;
+        }
         let loaded = Arc::clone(&self.loaded);
         let speaking = Arc::clone(&self.speaking);
         let last_used = Arc::clone(&self.last_used);
+        let idle_timer_active = Arc::clone(&self.idle_timer_active);
         let cancel = self.background.token();
-        self.background.spawn(async move {
+        let task = async move {
             loop {
                 let deadline = *last_used.lock() + SPEECH_IDLE_TTL;
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => return,
+                    _ = cancel.cancelled() => {
+                        idle_timer_active.store(false, Ordering::Release);
+                        return;
+                    }
                     _ = tokio::time::sleep_until(deadline.into()) => {}
                 }
                 let _permit = tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => return,
+                    _ = cancel.cancelled() => {
+                        idle_timer_active.store(false, Ordering::Release);
+                        return;
+                    }
                     permit = speaking.acquire() => match permit {
                         Ok(permit) => permit,
-                        Err(_) => return,
+                        Err(_) => {
+                            idle_timer_active.store(false, Ordering::Release);
+                            return;
+                        }
                     },
                 };
                 let mut guard = loaded.lock().await;
                 if last_used.lock().elapsed() < SPEECH_IDLE_TTL {
                     continue;
                 }
-                if let Some(model) = guard.take() {
-                    drop(guard);
+                let model = guard.take();
+                idle_timer_active.store(false, Ordering::Release);
+                drop(guard);
+                if let Some(model) = model {
                     let _ = tokio::task::spawn_blocking(move || drop(model)).await;
                     info!("read-aloud voice unloaded after idle");
                 }
                 return;
             }
-        });
+        };
+        if self.background.spawn(task).is_none() {
+            self.idle_timer_active.store(false, Ordering::Release);
+        }
     }
 
     /// `text` read in `voice` at `speed` (1.0 is natural pace).
@@ -288,10 +326,25 @@ impl KokoroSpeech {
             .map_err(|e| AppError::InternalError(format!("read-aloud queue closed: {e}")))?;
         let dirs = self.dirs_for(voice).await?;
         let model = self.model().await?;
+        let synthesis_pool = Arc::clone(&self.synthesis_pool);
         *self.last_used.lock() = Instant::now();
-        let samples = tokio::task::spawn_blocking(move || model.speak(&text, voice, &dirs, speed))
-            .await
-            .map_err(|e| AppError::InternalError(format!("reading aloud failed: {e}")))??;
+        let samples = tokio::task::spawn_blocking(move || -> Result<Vec<f32>, AppError> {
+            let threads = if let Some(pool) = synthesis_pool.get() {
+                pool
+            } else {
+                let built = rayon::ThreadPoolBuilder::new()
+                    .num_threads(SYNTHESIS_THREADS)
+                    .build()
+                    .map_err(|e| AppError::Other(format!("read-aloud threads failed: {e}")))?;
+                let _ = synthesis_pool.set(built);
+                synthesis_pool.get().ok_or_else(|| {
+                    AppError::Other("read-aloud thread pool failed to initialize".into())
+                })?
+            };
+            threads.install(|| model.speak(&text, voice, &dirs, speed))
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("reading aloud failed: {e}")))??;
         *self.last_used.lock() = Instant::now();
         Ok(Clip {
             samples,

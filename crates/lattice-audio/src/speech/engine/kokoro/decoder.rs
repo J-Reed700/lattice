@@ -41,6 +41,9 @@ impl AdaIn {
         let h: Vec<f32> = self.fc.forward(style)?.flatten_all()?.to_vec1()?;
         let (gamma, beta) = h.split_at(channels.min(h.len()));
         let mut data: Vec<f32> = x.flatten_all()?.to_vec1()?;
+        // Runs inside the bounded Rayon pool installed by
+        // `KokoroSpeech::synthesize` so channel normalization never saturates
+        // the process-wide global Rayon pool.
         data.par_chunks_mut(len.max(1))
             .enumerate()
             .for_each(|(row, values)| {

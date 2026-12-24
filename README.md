@@ -148,21 +148,13 @@ pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP
 - **Local inference runtime:** Bundled `lattice-llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
 - **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with document-level FTS5 BM25 (with identifier phrase matching), `USearch` HNSW vector indexes, NEON/AVX SIMD hot paths, lock-free `pread` full-precision rescoring (`lattice-index`), and NQC-adaptive hybrid rank fusion.
 - **Pure-Rust git & sandboxed labs:** `lattice-git` reads repositories strictly read-only through `gix` + `imara-diff` (no `git` subprocess, in-memory lockdown of `.gitattributes` filter/diff drivers). Coding labs execute in isolated Wasmtime / QuickJS runtimes.
-- **Safety, testing & boundary enforcement:** Workspace-wide `unsafe_code = "deny"` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
+- **Safety, testing & boundary enforcement:** Workspace-wide `unsafe_code = "deny"` (with `#[allow(unsafe_code)]` restricted to audited OS FFI, SIMD, and Wasmtime precompiled-module boundaries), plus `unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, `indexing_slicing`, and `string_slice` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
 
 ### Local retrieval benchmarks
 
-Measured on the shipped first-stage hybrid pipeline (`Qwen3-Embedding-0.6B` on-device, NQC-adaptive RRF, **no cross-encoder reranker and no LLM query rewrites**) using the reproducible harness in [`evals/`](evals/):
+The shipped first-stage hybrid pipeline runs `Qwen3-Embedding-0.6B` on-device with NQC-adaptive hybrid rank fusion (`FusionStrategy::AdaptiveReciprocalRank` by default, alongside `TM2C2` convex combination in `lattice-core`, with **no cross-encoder reranker and no LLM query rewrites**).
 
-| Eval set | Queries | Recall@5 | nDCG@5 | MRR@5 | Passage@5 / @10 |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `synthetic-library-v3` (Split B) | 88 | `0.8902` | `0.7974` | `0.8028` | `0.7557` / `0.9205` |
-| `synthetic-library-v3-terse` | 163 | `0.8466` | `0.7621` | `0.7752` | `0.6871` / `0.7975` |
-| `section-context-v1` (structured headings) | 24 | `1.0000` | `1.0000` | `1.0000` | `0.8750` / `1.0000`\* |
-
-\* `section-context-v1` is scored at `--k 10` and `--k 20` ([protocol](evals/retrieval/SECTION_CONTEXT_V1.md)), so its figures are Passage@10 / @20.
-
-The fusion method was chosen on Split B, so that row is not a held-out result. See [`evals/retrieval/`](evals/retrieval/) for the datasets, scoring scripts, and commands to reproduce locally.
+Reproducible evaluation datasets (`synthetic-library-v3`, `synthetic-library-v3-terse`, and `section-context-v1`), scoring scripts, and local benchmark commands live in [`evals/retrieval/`](evals/retrieval/). Historical baseline JSON/JSONL runs committed in `evals/retrieval/results/` predate the NQC-adaptive fusion default; run the harness in [`evals/retrieval/`](evals/retrieval/) locally to measure the current pipeline on your hardware.
 
 ## Developer setup
 
@@ -240,9 +232,10 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; run `npx vite build` or `mkdir -p dist` once so the desktop binary target compiles):
+Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; on a fresh clone, run `bash scripts/prepare-dev-placeholders.sh` once to create the `dist/` and sidecar placeholder files Tauri's build script expects, or check all library crates without Tauri placeholders via `cargo check --workspace --exclude lattice-desktop`):
 
 ```bash
+bash scripts/prepare-dev-placeholders.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib

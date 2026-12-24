@@ -41,11 +41,11 @@ impl<'a> MarkupCursor<'a> {
     /// cursor moved past it. HTML `<script>`/`<style>` bodies are not markup,
     /// so they must be skipped whole rather than tokenised.
     pub(crate) fn skip_raw_text(&mut self, name: &str) -> &'a str {
-        let rest = &self.src[self.pos..];
-        match find_close_tag(rest, name) {
-            Some(at) => {
-                let body = &rest[..at];
-                let after = &rest[at..];
+        let rest = self.src.get(self.pos..).unwrap_or("");
+        match find_close_tag(rest, name)
+            .and_then(|at| rest.split_at_checked(at).map(|pair| (at, pair)))
+        {
+            Some((at, (body, after))) => {
                 let close = after.find('>').map_or(after.len(), |i| i + 1);
                 self.pos += at + close;
                 body
@@ -64,7 +64,7 @@ fn find_close_tag(text: &str, name: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let name = name.as_bytes();
     let mut from = 0;
-    while let Some(offset) = text[from..].find("</") {
+    while let Some(offset) = text.get(from..).and_then(|s| s.find("</")) {
         let at = from + offset;
         let name_end = at + 2 + name.len();
         let named = bytes
@@ -89,19 +89,19 @@ impl<'a> Iterator for MarkupCursor<'a> {
 
     fn next(&mut self) -> Option<Markup<'a>> {
         loop {
-            let rest = &self.src[self.pos..];
+            let rest = self.src.get(self.pos..).unwrap_or("");
             if rest.is_empty() {
                 return None;
             }
             if !rest.starts_with('<') {
                 let end = rest.find('<').unwrap_or(rest.len());
                 self.pos += end;
-                return Some(Markup::Text(&rest[..end]));
+                return Some(Markup::Text(rest.get(..end).unwrap_or(rest)));
             }
             if let Some(body) = rest.strip_prefix("<![CDATA[") {
                 let end = body.find("]]>").unwrap_or(body.len());
                 self.pos += "<![CDATA[".len() + (end + 3).min(body.len());
-                return Some(Markup::Text(&body[..end]));
+                return Some(Markup::Text(body.get(..end).unwrap_or(body)));
             }
             if rest.starts_with("<!--") {
                 self.pos += rest.find("-->").map_or(rest.len(), |i| i + 3);
@@ -128,7 +128,7 @@ impl<'a> Iterator for MarkupCursor<'a> {
                 self.pos = self.src.len();
                 return None;
             };
-            let tag = &rest[1..end];
+            let tag = rest.get(1..end)?;
             self.pos += end + 1;
             if tag.starts_with('!') || tag.starts_with('?') {
                 continue;
@@ -143,16 +143,12 @@ impl<'a> Iterator for MarkupCursor<'a> {
             let split = tag
                 .find(|c: char| c.is_ascii_whitespace())
                 .unwrap_or(tag.len());
-            let name = &tag[..split];
+            let (name, attrs) = tag.split_at_checked(split).unwrap_or((tag, ""));
             if name.is_empty() {
                 // A bare '<' in text (HTML is lenient about this).
-                return Some(Markup::Text(&rest[..end + 1]));
+                return Some(Markup::Text(rest.get(..end + 1).unwrap_or(rest)));
             }
-            return Some(Markup::Open {
-                name,
-                attrs: &tag[split..],
-                empty,
-            });
+            return Some(Markup::Open { name, attrs, empty });
         }
     }
 }
@@ -160,24 +156,24 @@ impl<'a> Iterator for MarkupCursor<'a> {
 /// The value of `key="…"` in a tag's raw attribute text, entity-decoded.
 pub(crate) fn attr(attrs: &str, key: &str) -> Option<String> {
     let mut rest = attrs;
-    while let Some(at) = rest.find(key) {
-        let before_ok = rest[..at]
+    while let Some((before, after_key)) = rest.split_once(key) {
+        let before_ok = before
             .chars()
             .next_back()
             .is_none_or(|c| c.is_ascii_whitespace());
-        let after = rest[at + key.len()..].trim_start();
+        let after = after_key.trim_start();
         if before_ok {
             if let Some(value) = after.strip_prefix('=') {
                 let value = value.trim_start();
                 let quote = value.chars().next()?;
                 if quote == '"' || quote == '\'' {
-                    let body = &value[1..];
-                    let end = body.find(quote)?;
-                    return Some(decode_entities(&body[..end]));
+                    let body = value.strip_prefix(quote)?;
+                    let (raw, _) = body.split_once(quote)?;
+                    return Some(decode_entities(raw));
                 }
             }
         }
-        rest = &rest[at + key.len()..];
+        rest = after_key;
     }
     None
 }
@@ -190,21 +186,20 @@ pub(crate) fn decode_entities(s: &str) -> String {
     }
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let decoded = tail[1..]
-            .find(';')
-            .filter(|&semi| semi <= 32)
-            .and_then(|semi| decode_entity(&tail[1..semi + 1]).map(|c| (c, semi + 2)));
+    while let Some((before, after_amp)) = rest.split_once('&') {
+        out.push_str(before);
+        let decoded = after_amp
+            .split_once(';')
+            .filter(|(entity, _)| entity.len() <= 32)
+            .and_then(|(entity, after_semi)| decode_entity(entity).map(|c| (c, after_semi)));
         match decoded {
-            Some((c, consumed)) => {
+            Some((c, after_semi)) => {
                 out.push(c);
-                rest = &tail[consumed..];
+                rest = after_semi;
             }
             None => {
                 out.push('&');
-                rest = &tail[1..];
+                rest = after_amp;
             }
         }
     }

@@ -21,18 +21,14 @@ use crate::features::embedding::llama_cpp::{
 };
 use crate::features::embedding::service::DynamicEmbedding;
 use crate::features::search::di::{BackfillModelLoader, VectorSpace};
-use crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository;
-use lattice_core::application::ports::EmbeddingPort;
+use lattice_core::application::ports::{EmbeddingPort, SettingsRepositoryPort};
 use lattice_core::domain::models::downloaded::{DownloadedModel, ModelLocation};
 
-/// Search module for semantic, hybrid, and file search
+/// Search module for semantic, hybrid, and BM25 search.
 ///
-/// **Fields**: ~15
-/// - 4 search use cases
-/// - 3 search services
-/// - Vector and text search ports
-/// - Embedding cache (read-only)
-/// - Document and recent docs repositories
+/// Wraps `SearchDi` (semantic and hybrid search use cases, search/BM25/enrichment
+/// services, vector search and runtime USearch index, reranker, and document
+/// repository).
 #[derive(Clone)]
 pub struct SearchModule {
     search: crate::features::search::di::SearchDi,
@@ -48,6 +44,7 @@ impl SearchModule {
     pub async fn new(
         database: Database,
         core: Arc<CoreModule>,
+        settings_repo: &dyn SettingsRepositoryPort,
         model_provider: Arc<dyn lattice_core::application::ports::LoadedEmbeddingModelPort>,
         embedding_starter: Arc<dyn EmbeddingServerStarter>,
         rerank_starter: Arc<
@@ -56,7 +53,8 @@ impl SearchModule {
     ) -> lattice_core::shared::error::Result<Self> {
         let usearch_index_path = core.data_dir().join("usearch_index.usearch");
         let models_path = core.data_dir().join("models");
-        let active = DownloadedModelRepository::new(database.clone())
+        let active = core
+            .downloaded_models()
             .get_active_embedding_model()
             .await?;
         let facts = match active.as_ref() {
@@ -64,8 +62,12 @@ impl SearchModule {
             None => None,
         };
         let active_dim = facts.as_ref().map(|facts| facts.dimension);
-        let search_settings = read_search_settings(core.data_dir()).await;
-        let compression = resolve_vector_compression(&database, &search_settings, active_dim).await;
+        let search_settings = read_search_settings(settings_repo).await;
+        let compression = resolve_vector_compression(
+            active.as_ref().map(|model| model.model_id()),
+            &search_settings,
+            active_dim,
+        );
         let search = crate::features::search::di::build_with_compression(
             database,
             usearch_index_path,
@@ -148,21 +150,12 @@ impl SearchModule {
 /// file this process cannot read: the defaults reproduce the historical
 /// behaviour exactly, so falling back costs nothing but a log line.
 async fn read_search_settings(
-    data_dir: &std::path::Path,
+    settings_repo: &dyn SettingsRepositoryPort,
 ) -> lattice_core::application::contracts::settings::SearchSettingsDto {
-    use crate::features::settings::repository::SettingsRepository;
-    use lattice_core::application::ports::SettingsRepositoryPort;
-
-    match SettingsRepository::new(data_dir.to_path_buf()).await {
-        Ok(repository) => match repository.get_all().await {
-            Ok(settings) => settings.search,
-            Err(e) => {
-                tracing::warn!(error = %e, "Could not read search settings; opening the vector index with defaults");
-                Default::default()
-            }
-        },
+    match settings_repo.get_all().await {
+        Ok(settings) => settings.search,
         Err(e) => {
-            tracing::warn!(error = %e, "Could not open the settings repository; opening the vector index with defaults");
+            tracing::warn!(error = %e, "Could not read search settings; opening the vector index with defaults");
             Default::default()
         }
     }
@@ -176,8 +169,8 @@ async fn read_search_settings(
 /// index — so the request is logged and dropped rather than honoured. Same for
 /// a `dims` the model cannot satisfy: the setting is a preference, and a
 /// preference must never leave the app unable to open its index.
-async fn resolve_vector_compression(
-    database: &Database,
+fn resolve_vector_compression(
+    active_model_id: Option<&str>,
     settings: &lattice_core::application::contracts::settings::SearchSettingsDto,
     active_embedding_dimension: Option<usize>,
 ) -> crate::infrastructure::vector_index::VectorIndexCompression {
@@ -191,14 +184,14 @@ async fn resolve_vector_compression(
         return VectorIndexCompression::None;
     }
 
-    let Some(model_id) = active_embedding_model_id(database).await else {
+    let Some(model_id) = active_model_id else {
         tracing::info!(
             "Vector compression is set to truncated but no embedding model is active; \
              storing full-precision vectors until one is"
         );
         return VectorIndexCompression::None;
     };
-    if !lattice_core::domain::models::curated::embedding_model_supports_matryoshka(&model_id) {
+    if !lattice_core::domain::models::curated::embedding_model_supports_matryoshka(model_id) {
         tracing::warn!(
             model_id = %model_id,
             "Ignoring truncated vector compression: this embedding model does not advertise \
@@ -226,13 +219,6 @@ async fn resolve_vector_compression(
         return VectorIndexCompression::None;
     }
     compression
-}
-
-/// The catalog id of the active embedding model, when there is one.
-async fn active_embedding_model_id(database: &Database) -> Option<String> {
-    let repo = DownloadedModelRepository::new(database.clone());
-    let active = repo.get_active_embedding_model().await.ok().flatten()?;
-    Some(active.model_id().to_owned())
 }
 
 /// What the active embedding model's row and GGUF header say, read as

@@ -37,8 +37,9 @@ const WASM_FUEL_PER_CPU_MILLISECOND: u64 = 2_000_000;
 const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
 const COMPILED_DIGEST_EXTENSION: &str = "sha256";
-/// Held by the run compiling the interpreter into the module cache. Its
-/// extension is neither of the above, so the stale-artifact sweep keeps it.
+/// Held by the run compiling the interpreter into the module cache (and shared
+/// by readers verifying the `.cwasm` and its digest). Its extension is neither of
+/// the above, so the stale-artifact sweep keeps it.
 const COMPILE_LOCK_NAME: &str = "compile.lock";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -315,17 +316,21 @@ fn engine() -> std::result::Result<Engine, String> {
 /// Runs that start together on a cold cache, such as a lesson's checks being
 /// verified in parallel, would each compile the interpreter, multiplying the
 /// slowest step of a run by the number of runs. One run compiles under the
-/// cache's lock; the others wait for it and load what it cached. Called from
-/// a blocking thread, so waiting on the lock holds no async worker.
+/// cache's exclusive lock; readers take a shared lock so they never see a torn
+/// `.cwasm` and digest pair while a writer persists an update. Called from a
+/// blocking thread, so waiting on the lock holds no async worker.
 fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Module, String> {
     let wasm = bundle.root.join(WASM_NAME);
     let Some(cached) = compiled_module_path(engine, bundle) else {
         return Module::from_file(engine, &wasm).map_err(|error| error.to_string());
     };
-    if let Some(module) = load_cached_module(engine, &cached) {
-        return Ok(module);
+    {
+        let _reading = lock_cache(&cached, true);
+        if let Some(module) = load_cached_module(engine, &cached) {
+            return Ok(module);
+        }
     }
-    let _compiling = lock_compile(&cached);
+    let _compiling = lock_cache(&cached, false);
     if let Some(module) = load_cached_module(engine, &cached) {
         return Ok(module);
     }
@@ -341,31 +346,60 @@ fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Mo
 fn load_cached_module(engine: &Engine, cached: &Path) -> Option<Module> {
     let bytes = read_verified_compiled_module(cached)?;
     // SAFETY: `bytes` was written by this executable's own Wasmtime engine
-    // from the digest-verified Python bundle into the user-owned app cache
-    // directory under a filename bound to that bundle digest and engine
-    // compatibility hash. The companion SHA-256 sidecar verified in memory
-    // above guards against disk corruption and truncated writes (security
-    // against local tampering rests on OS permissions on the cache dir,
-    // since anyone who can overwrite `.cwasm` can also rewrite `.sha256`).
-    // Wasmtime still validates engine/config compatibility on deserialize.
+    // from the digest-verified Python bundle, into the app cache directory
+    // (`0o700`, files `0o600` on Unix) under a filename bound to that bundle
+    // digest and engine compatibility hash. The digest beside it, checked in
+    // memory above, guards against corruption and torn writes. It is not a
+    // defence against tampering: whoever can write the `.cwasm` can write its
+    // digest, and any key kept in this directory too, so that rests on the
+    // permissions alone. Wasmtime still validates engine and configuration
+    // compatibility on deserialize.
     #[allow(unsafe_code)]
     let loaded = unsafe { Module::deserialize(engine, &bytes) };
     loaded.ok()
 }
 
-/// An exclusive lock on the cache directory's compile lock, released when the
-/// returned file drops. `None` when it cannot be taken: the run then compiles
-/// unguarded, as every run did before the lock.
-fn lock_compile(cached: &Path) -> Option<fs::File> {
+#[cfg(unix)]
+fn set_unix_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_unix_mode(_path: &Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+fn ensure_cache_dir(directory: &Path) -> io::Result<()> {
+    fs::create_dir_all(directory)?;
+    set_unix_mode(directory, 0o700)
+}
+
+fn write_atomic_private(directory: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    set_unix_mode(staged.path(), 0o600)?;
+    staged.write_all(bytes)?;
+    staged.persist(target).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn lock_cache(cached: &Path, shared: bool) -> Option<fs::File> {
     let directory = cached.parent()?;
-    fs::create_dir_all(directory).ok()?;
+    ensure_cache_dir(directory).ok()?;
+    let lock_path = directory.join(COMPILE_LOCK_NAME);
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
+        .read(true)
         .write(true)
-        .open(directory.join(COMPILE_LOCK_NAME))
+        .open(&lock_path)
         .ok()?;
-    file.lock().ok()?;
+    let _ = set_unix_mode(&lock_path, 0o600);
+    if shared {
+        file.lock_shared().ok()?;
+    } else {
+        file.lock().ok()?;
+    }
     Some(file)
 }
 
@@ -377,19 +411,14 @@ fn compiled_digest_path(compiled: &Path) -> PathBuf {
 }
 
 /// Reads the cached `.cwasm` into memory and verifies its SHA-256 against the
-/// companion digest file before any `unsafe` deserialization occurs.
+/// digest file beside it before any `unsafe` deserialization.
 fn read_verified_compiled_module(cached: &Path) -> Option<Vec<u8>> {
     if !cached.is_file() {
         return None;
     }
     let expected = fs::read_to_string(compiled_digest_path(cached)).ok()?;
-    let expected = expected.trim();
-    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
     let bytes = fs::read(cached).ok()?;
-    let actual = sha256_hex(&bytes);
-    if actual != expected {
+    if sha256_hex(&bytes) != expected.trim() {
         tracing::warn!(
             path = %cached.display(),
             "Compiled Python module cache digest mismatch; recompiling from verified bundle"
@@ -416,20 +445,13 @@ fn store_compiled_module(module: &Module, path: &Path) -> io::Result<()> {
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("The module cache path has no directory"))?;
-    fs::create_dir_all(directory)?;
+    ensure_cache_dir(directory)?;
     let bytes = module.serialize().map_err(io::Error::other)?;
-    let digest_hex = sha256_hex(&bytes);
+    let digest = sha256_hex(&bytes);
     let digest_path = compiled_digest_path(path);
 
-    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
-    staged.write_all(&bytes)?;
-    staged.persist(path).map_err(|error| error.error)?;
-
-    let mut staged_digest = tempfile::NamedTempFile::new_in(directory)?;
-    staged_digest.write_all(digest_hex.as_bytes())?;
-    staged_digest
-        .persist(&digest_path)
-        .map_err(|error| error.error)?;
+    write_atomic_private(directory, path, &bytes)?;
+    write_atomic_private(directory, &digest_path, digest.as_bytes())?;
 
     for entry in fs::read_dir(directory)?.flatten() {
         let stale = entry.path();
@@ -611,290 +633,4 @@ fn result(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::embedded_runtime::LearningBuiltinRuntime;
-    use crate::lab_runtime::{LearningLabFile, LearningLabLimits};
-
-    async fn execute_python_lab(
-        spec: &BuiltinLabExecutionSpec,
-        cancellation: CancellationToken,
-    ) -> Result<LearningLabExecutionResult> {
-        let bundle = python_runtime::test_bundle();
-        execute(spec, &bundle, cancellation, || {}).await
-    }
-
-    fn spec(solution: &str, checks: &str) -> BuiltinLabExecutionSpec {
-        BuiltinLabExecutionSpec {
-            run_id: uuid::Uuid::new_v4().to_string(),
-            runtime: LearningBuiltinRuntime::Python,
-            files: vec![
-                LearningLabFile {
-                    path: "solution.py".into(),
-                    content: solution.into(),
-                },
-                LearningLabFile {
-                    path: "checks.py".into(),
-                    content: checks.into(),
-                },
-            ],
-            read_only_paths: vec!["checks.py".into()],
-            limits: LearningLabLimits::default(),
-        }
-    }
-
-    #[tokio::test]
-    async fn executes_cpython_and_standard_library() -> Result<()> {
-        let input = spec(
-            "def answer():\n    return 42\n",
-            "import math, solution\nassert solution.answer() == 42\nassert math.gcd(24, 18) == 6\nprint('passed')\n",
-        );
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(
-            execution.status,
-            LearningLabRunStatus::Passed,
-            "{}",
-            execution.stderr
-        );
-        assert!(execution.stdout.contains("passed"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn failures_are_reported_and_filesystem_is_read_only() -> Result<()> {
-        let input = spec(
-            "def answer():\n    return 41\n",
-            "import solution\nassert solution.answer() == 42, 'wrong answer'\n",
-        );
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(execution.status, LearningLabRunStatus::Failed);
-        assert!(execution.stderr.contains("wrong answer"));
-
-        let input = spec(
-            "",
-            "import errno, os\nassert set(os.environ) <= {'PYTHONHOME', 'PYTHONDONTWRITEBYTECODE', 'PYTHONNOUSERSITE'}\ntry:\n open('/etc/passwd').read()\nexcept OSError:\n pass\nelse:\n raise AssertionError('host file visible')\ntry:\n open('/work/new.txt', 'w').write('no')\nexcept OSError:\n pass\nelse:\n raise AssertionError('workspace writable')\n# Probe the low-level API directly: this bypasses getaddrinfo, which WASI may not implement.\ntry:\n import _socket\nexcept ImportError:\n pass\nelse:\n denied = {getattr(errno, name) for name in ('EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EAFNOSUPPORT', 'EPROTONOSUPPORT', 'ENOPROTOOPT') if hasattr(errno, name)}\n try:\n  raw = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)\n except NotImplementedError:\n  pass\n except OSError as error:\n  assert error.errno in denied, f'socket creation failed for an unexpected reason: {error!r}'\n else:\n  try:\n   raw.connect(('192.0.2.1', 9))\n  except NotImplementedError:\n   pass\n  except OSError as error:\n   assert error.errno in denied, f'socket connect failed for an unexpected reason: {error!r}'\n  else:\n   raise AssertionError('network connection succeeded')\n  finally:\n   raw.close()\nprint('host access denied')\n",
-        );
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(
-            execution.status,
-            LearningLabRunStatus::Passed,
-            "{}",
-            execution.stderr
-        );
-        assert!(execution.stdout.contains("host access denied"));
-        Ok(())
-    }
-
-    /// `X:name` names `name` in drive X's current directory, which for the drive the process runs on is the
-    /// process's own current directory.
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn drive_prefixed_paths_stay_inside_the_sandbox() -> Result<()> {
-        struct Removed(PathBuf);
-        impl Drop for Removed {
-            fn drop(&mut self) {
-                let _ = fs::remove_file(&self.0);
-            }
-        }
-        let here = std::env::current_dir()?;
-        let name = format!("lattice-sandbox-probe-{}.txt", uuid::Uuid::new_v4());
-        let probe = Removed(here.join(&name));
-        let secret = uuid::Uuid::new_v4().to_string();
-        fs::write(&probe.0, &secret)?;
-        let dir = here.to_string_lossy();
-        let Some(drive) = dir.get(..2).filter(|drive| drive.ends_with(':')) else {
-            return Err(AppError::InternalError(format!(
-                "The current directory has no drive: {dir}"
-            )));
-        };
-        let paths: Vec<String> = ["/work", "/runtime"]
-            .iter()
-            .flat_map(|root| {
-                [
-                    format!("{root}/./{drive}{name}"),
-                    format!("{root}/{drive}{name}"),
-                ]
-            })
-            .collect();
-        let checks = format!(
-            "paths = {paths:?}\nfor path in paths:\n    try:\n        seen = open(path).read()\n    except OSError:\n        continue\n    if seen == {secret:?}:\n        raise AssertionError('host file visible through ' + path)\nprint('drive paths denied')\n"
-        );
-        let execution = execute_python_lab(&spec("", &checks), CancellationToken::new()).await?;
-        drop(probe);
-        assert_eq!(
-            execution.status,
-            LearningLabRunStatus::Passed,
-            "{}",
-            execution.stderr
-        );
-        assert!(execution.stdout.contains("drive paths denied"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn bounds_loop_output_and_cancellation() -> Result<()> {
-        let mut input = spec("while True:\n    pass\n", "import solution\n");
-        input.limits.timeout_seconds = 1;
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(execution.status, LearningLabRunStatus::TimedOut);
-
-        let mut input = spec("print('x' * 10000)\n", "import solution\n");
-        input.limits.output_bytes = 4_096;
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(
-            execution.status,
-            LearningLabRunStatus::Passed,
-            "output overflow should truncate cleanly rather than raising EIO: {}",
-            execution.stderr
-        );
-        assert_eq!(execution.exit_code, Some(0));
-        assert!(execution.output_truncated);
-        assert!(execution.stdout.len() + execution.stderr.len() <= 4_096);
-
-        let token = CancellationToken::new();
-        let cancel = token.clone();
-        let task = tokio::spawn(async move {
-            let input = spec("while True:\n    pass\n", "import solution\n");
-            execute_python_lab(&input, cancel).await
-        });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        token.cancel();
-        assert_eq!(
-            task.await
-                .map_err(|error| AppError::InternalError(error.to_string()))??
-                .status,
-            LearningLabRunStatus::Cancelled
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn compiled_module_cache_rejects_missing_or_tampered_digest() {
-        let dir = tempfile::tempdir().unwrap();
-        let cached = dir.path().join("python-test.cwasm");
-        let payload = b"compiled-module-bytes";
-        fs::write(&cached, payload).unwrap();
-
-        // Missing companion digest is rejected.
-        assert!(read_verified_compiled_module(&cached).is_none());
-
-        // Matching digest succeeds.
-        fs::write(compiled_digest_path(&cached), sha256_hex(payload)).unwrap();
-        assert_eq!(
-            read_verified_compiled_module(&cached).as_deref(),
-            Some(payload.as_slice())
-        );
-
-        // Tampered binary is rejected.
-        fs::write(&cached, b"tampered-module-bytes").unwrap();
-        assert!(read_verified_compiled_module(&cached).is_none());
-    }
-
-    #[test]
-    fn a_run_waits_while_another_compiles_into_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let cached = dir.path().join("modules").join("python-test.cwasm");
-        let compiling = lock_compile(&cached).expect("the first run takes the lock");
-
-        let (done, waited) = std::sync::mpsc::channel();
-        let waiter_path = cached.clone();
-        let waiter = std::thread::spawn(move || {
-            let _lock = lock_compile(&waiter_path);
-            done.send(()).unwrap();
-        });
-        assert!(
-            waited.recv_timeout(Duration::from_millis(200)).is_err(),
-            "a second run must wait while the first compiles"
-        );
-        drop(compiling);
-        waited
-            .recv_timeout(Duration::from_secs(10))
-            .expect("the waiting run goes on once the compile is done");
-        waiter.join().unwrap();
-    }
-
-    #[tokio::test]
-    async fn preserves_nonzero_exit_code_without_synthetic_stderr() -> Result<()> {
-        let input = spec(
-            "",
-            "import sys\nsys.stderr.write('boom\\n')\nsys.exit(42)\n",
-        );
-        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
-        assert_eq!(execution.status, LearningLabRunStatus::Failed);
-        assert_eq!(execution.exit_code, Some(42));
-        assert_eq!(execution.stderr, "boom\n");
-        assert!(
-            !execution.stderr.contains("Python exited with status"),
-            "normal I32Exit must not inject host status text into guest stderr"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn bounded_output_writer_discards_overflow_without_error() -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-
-        let shared = Arc::new(Mutex::new(BoundedOutput::new(8)));
-        let mut writer = BoundedOutputWriter::new(shared.clone(), OutputChannel::Stdout);
-        writer
-            .write_all(b"1234567890abcdef")
-            .await
-            .map_err(|error| AppError::InternalError(error.to_string()))?;
-        writer
-            .write_all(b"more")
-            .await
-            .map_err(|error| AppError::InternalError(error.to_string()))?;
-        let captured = shared
-            .lock()
-            .map_err(|_| AppError::InternalError("lock poisoned".into()))?;
-        assert_eq!(captured.stdout, b"12345678");
-        assert!(captured.truncated);
-        Ok(())
-    }
-
-    #[test]
-    fn classify_execution_preserves_exit_codes_and_trap_diagnostics() {
-        assert_eq!(
-            classify_execution(ExecutionOutcome::Completed(ModuleExit::Exited(0))),
-            (LearningLabRunStatus::Passed, Some(0), None)
-        );
-        assert_eq!(
-            classify_execution(ExecutionOutcome::Completed(ModuleExit::Exited(7))),
-            (LearningLabRunStatus::Failed, Some(7), None)
-        );
-        assert_eq!(
-            classify_execution(ExecutionOutcome::Completed(ModuleExit::FuelExhausted)),
-            (
-                LearningLabRunStatus::TimedOut,
-                None,
-                Some("Python instruction budget exceeded.".to_string()),
-            )
-        );
-        assert_eq!(
-            classify_execution(ExecutionOutcome::Completed(ModuleExit::Trapped(
-                "wasm trap: out of memory".into()
-            ))),
-            (
-                LearningLabRunStatus::Failed,
-                None,
-                Some("wasm trap: out of memory".to_string()),
-            )
-        );
-        assert_eq!(
-            classify_execution(ExecutionOutcome::TimedOut),
-            (
-                LearningLabRunStatus::TimedOut,
-                None,
-                Some("Python execution timed out.".to_string()),
-            )
-        );
-        assert_eq!(
-            classify_execution(ExecutionOutcome::Cancelled),
-            (
-                LearningLabRunStatus::Cancelled,
-                None,
-                Some("Python execution cancelled.".to_string()),
-            )
-        );
-    }
-}
+mod tests;

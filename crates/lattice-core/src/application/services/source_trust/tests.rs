@@ -4,12 +4,11 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use super::claim_profile::{Claim, Input as ProfileInput, ProfileCall};
-use super::ownership_judgement::{hostname_for_tests, SourceOwnership};
+use super::ownership_judgement::{hostname_for_tests, OwnershipReason};
 use super::standing_judgement::{Flag, Input as StandingInput, SourceStanding, StandingReason};
 use super::*;
-use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse, LLMPort};
 use crate::application::services::model_contract::shape::Vocabulary;
-use crate::application::services::model_contract::test_support::assert_round_trip;
 use crate::application::services::model_contract::test_support::taint::{holds, Marks};
 use crate::domain::provenance::{
     AddedBy, Chosen, ClaimKind, ClaimSubject, ContentEvidence, ContentNature, EditorialProcess,
@@ -17,6 +16,7 @@ use crate::domain::provenance::{
     SourceDates, Standing, SubjectKind, SubjectRelation, TemporalScope, TrackRecord,
     PAGE_SIGNALS_VERSION,
 };
+use crate::shared::error::{AppError, ErrorClass};
 use serde_json::json;
 
 /// Answers with each scripted text in turn and records every request.
@@ -59,14 +59,24 @@ impl LLMPort for Scripted {
         self.sent.lock().unwrap().push(request.clone());
         let answer = self.answers.lock().unwrap().pop_front().unwrap_or_default();
         if answer == REFUSED_BY_THE_BACKEND {
-            return Err(crate::shared::error::AppError::PromptExceedsWindow {
+            return Err(AppError::PromptExceedsWindow {
                 prompt_tokens: 251_588,
                 window: self.window,
                 counted_exactly: true,
                 message: "This request's prompt is 251588 tokens (counted exactly).".into(),
             });
         }
-        Ok(CompletionResponse::from_text(answer))
+        if answer == REJECTED_BY_THE_BACKEND {
+            return Err(AppError::ModelRejected("grammar not supported".into()));
+        }
+        if answer == BACKEND_UNREACHABLE {
+            return Err(AppError::Network("connection refused".into()));
+        }
+        Ok(CompletionResponse {
+            input_tokens: REPLY_INPUT_TOKENS,
+            output_tokens: REPLY_OUTPUT_TOKENS,
+            ..CompletionResponse::from_text(answer)
+        })
     }
     fn model_name(&self) -> &str {
         "scripted-9b"
@@ -86,6 +96,10 @@ impl LLMPort for Scripted {
 }
 
 const WINDOW: usize = 32_768;
+
+/// The usage every scripted reply reports.
+const REPLY_INPUT_TOKENS: u64 = 11;
+const REPLY_OUTPUT_TOKENS: u64 = 7;
 
 fn page(title: &str) -> ProvenanceSignals {
     ProvenanceSignals::Web(Box::new(PageSignals {
@@ -368,6 +382,10 @@ async fn unextracted_signals_are_never_sent() {
 /// A scripted answer that is the backend refusing the prompt, by its exact
 /// count, after the planner's estimate let it through.
 const REFUSED_BY_THE_BACKEND: &str = "<refused by the backend>";
+/// A scripted answer that is the backend rejecting the request outright.
+const REJECTED_BY_THE_BACKEND: &str = "<rejected by the backend>";
+/// A scripted answer that is the backend not being reached.
+const BACKEND_UNREACHABLE: &str = "<backend unreachable>";
 
 /// A dense prompt the estimate let through and the backend counts over its
 /// window shrinks the evidence shown rather than ending the lesson job.
@@ -448,7 +466,7 @@ fn python() -> ClaimSubject {
 
 #[tokio::test]
 async fn ownership_hints_are_kept_only_as_hostnames() {
-    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":["https://docs.python.org/3/","python.org","not a host","-bad.example","docs.python.org"]}"#;
+    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":[{"host":"https://docs.python.org/3/"},{"host":"python.org"},{"host":"not a host"},{"host":"-bad.example"},{"host":"docs.python.org"}]}"#;
     let llm = Scripted::new(WINDOW, &[answer]);
     let signals = page("asyncio");
     let origin = Origin::of_url("https://docs.python.org/3/").unwrap();
@@ -466,6 +484,42 @@ async fn ownership_hints_are_kept_only_as_hostnames() {
         vec!["docs.python.org".to_string(), "python.org".to_string()]
     );
     assert_eq!(ownership_key(&request, "m").input_sha256.len(), 64);
+}
+
+#[tokio::test]
+async fn a_rejected_ownership_request_is_unknown_and_an_outage_is_an_error() {
+    let signals = page("asyncio");
+    let origin = Origin::of_url("https://docs.python.org/3/").unwrap();
+    let subject = python();
+    let request = OwnershipRequest {
+        subject: &subject,
+        origin: &origin,
+        signals: &signals,
+        course_topic: "Python",
+    };
+
+    let llm = Scripted::new(WINDOW, &[REJECTED_BY_THE_BACKEND]);
+    let judged = judge_ownership(&llm, &request).await.unwrap();
+    assert_eq!(judged.value.relation, SubjectRelation::Unknown);
+    assert_eq!(judged.value.basis[0].code, ReasonCode::JudgementFailed);
+    assert!(judged.value.basis[0]
+        .text
+        .starts_with("Judgement failed: grammar not supported"));
+    assert_eq!((judged.input_tokens, judged.output_tokens), (0, 0));
+
+    // The correction is rejected: the first reply's usage is still recorded.
+    let llm = Scripted::new(WINDOW, &["not json", REJECTED_BY_THE_BACKEND]);
+    let judged = judge_ownership(&llm, &request).await.unwrap();
+    assert_eq!(llm.calls(), 2);
+    assert_eq!(judged.value.basis[0].code, ReasonCode::JudgementFailed);
+    assert_eq!(
+        (judged.input_tokens, judged.output_tokens),
+        (REPLY_INPUT_TOKENS, REPLY_OUTPUT_TOKENS)
+    );
+
+    let llm = Scripted::new(WINDOW, &[BACKEND_UNREACHABLE]);
+    let error = judge_ownership(&llm, &request).await.unwrap_err();
+    assert_eq!(ErrorClass::of(&error), ErrorClass::Outage);
 }
 
 #[test]
@@ -618,13 +672,6 @@ fn a_claims_key_follows_its_statement_and_the_class_vocabulary_not_its_order() {
     );
 }
 
-#[test]
-fn the_ownership_schema_is_closed() {
-    let schema = ownership_schema();
-    assert_eq!(schema["type"], "object");
-    assert_eq!(schema["additionalProperties"], false);
-}
-
 #[tokio::test]
 async fn a_source_trust_retry_quotes_why_the_reply_failed() {
     let llm = Scripted::new(WINDOW, &["not json", PSF]);
@@ -652,22 +699,6 @@ async fn a_source_trust_retry_quotes_why_the_reply_failed() {
     assert!(asked_again.contains("could not be read"), "{asked_again}");
 }
 
-#[test]
-fn the_ownership_contract_reads_what_it_renders() {
-    use super::ownership_judgement::Answer;
-    use crate::domain::provenance::Reason;
-    for relation in SubjectRelation::ALL {
-        assert_round_trip::<SourceOwnership>(&Answer {
-            relation: *relation,
-            basis: vec![Reason::new(
-                ReasonCode::PublisherIsOwner,
-                "It publishes it.",
-            )],
-            owner_origin_hints: vec!["example.org".into()],
-        });
-    }
-}
-
 fn spells<W: Vocabulary + PartialEq + std::fmt::Debug>(
     all: &[W],
     name: impl Fn(W) -> &'static str,
@@ -686,12 +717,17 @@ fn spells<W: Vocabulary + PartialEq + std::fmt::Debug>(
 fn the_vocabularies_spell_the_wire_names_and_cover_every_variant() {
     spells(ClaimKind::ALL, ClaimKind::as_str);
     spells(SubjectKind::ALL, SubjectKind::as_str);
+    spells(SubjectRelation::ALL, SubjectRelation::as_str);
     spells(Standing::ALL, Standing::as_str);
     spells(PublisherKind::ALL, PublisherKind::as_str);
     spells(EditorialProcess::ALL, EditorialProcess::as_str);
     spells(ContentNature::ALL, ContentNature::as_str);
     assert_eq!(StandingReason::WORDS.len(), 23);
     for (word, StandingReason(code)) in StandingReason::WORDS {
+        assert_eq!(serde_json::to_value(code).unwrap(), json!(word));
+    }
+    assert_eq!(OwnershipReason::WORDS.len(), 8);
+    for (word, OwnershipReason(code)) in OwnershipReason::WORDS {
         assert_eq!(serde_json::to_value(code).unwrap(), json!(word));
     }
 }
@@ -732,7 +768,7 @@ async fn prompt_snapshot_source_standing() {
 
 #[tokio::test]
 async fn prompt_snapshot_source_ownership() {
-    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":["python.org"]}"#;
+    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":[{"host":"python.org"}]}"#;
     let llm = Scripted::new(WINDOW, &[answer]);
     let signals = page("asyncio");
     let origin = Origin::of_url("https://docs.python.org/3/").unwrap();

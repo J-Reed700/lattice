@@ -3,6 +3,7 @@
 mod capture;
 mod capture_store;
 pub mod commands;
+pub mod di;
 pub mod dto;
 pub mod plugin;
 pub mod ports;

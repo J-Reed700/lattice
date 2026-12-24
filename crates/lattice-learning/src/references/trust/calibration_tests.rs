@@ -25,9 +25,10 @@ use lattice_core::domain::learning::claim_review::{
     TrustVerdict, UnitKind, UserAction,
 };
 use lattice_core::domain::provenance::{
-    decide, AddedBy, Available, ClaimKind, ClaimProfile, ClusterId, EffectiveBars, LabelSource,
-    OriginKey, Outcome, OutcomeRecord, PassageKind, SourceDates, StandingAssessment, StaticBars,
-    Support, TemporalScope, TemporalValidity, Trust, TrustLevel, TrustOverride, POLICY,
+    decide, AddedBy, AuthorityAssessment, Available, ClaimKind, ClaimProfile, ClaimSubject,
+    ClusterId, EffectiveBars, JudgementKey, LabelSource, OriginKey, Outcome, OutcomeRecord,
+    PassageKind, SourceDates, StandingAssessment, StaticBars, SubjectKind, Support, TemporalScope,
+    TemporalValidity, Trust, TrustLevel, TrustOverride, POLICY,
 };
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
@@ -498,6 +499,101 @@ async fn an_override_re_levels_from_stored_judgements_and_never_guesses() -> Res
             .state(),
         ClaimState::Queued { .. }
     ));
+    Ok(())
+}
+
+/// An ownership judgement saved before the policy changed still levels a
+/// claim when the user changes their trust in its source, with no model.
+#[tokio::test]
+async fn an_override_re_levels_from_an_ownership_judged_under_the_previous_policy() -> Result<()> {
+    let course = course().await?;
+    let lesson_id = waiting_lesson(&course).await?;
+    let url = "https://spec.example.org/json";
+    let saved = add_page(
+        &course,
+        url,
+        &article("spec", 8),
+        page_signals(url, json!({})),
+    )
+    .await?;
+    let record = course.store.provenance(&saved.version_id).await?.unwrap();
+    let content =
+        super::judgements::content_evidence(&course.database, &course.program_id, &record)
+            .await?
+            .unwrap();
+    let key = standing_key(&record.signals, &content, MODEL);
+    course
+        .store
+        .save_standing(&StoredJudgement {
+            value: institutional(&key.input_sha256),
+            key,
+            input_tokens: 0,
+            output_tokens: 0,
+            assessed_at: 0,
+        })
+        .await?;
+    let subject = ClaimSubject::new("JSON", SubjectKind::Standard, Vec::new(), Vec::new());
+    // The row as the previous policy stored it.
+    let owned: AuthorityAssessment = serde_json::from_value(json!({
+        "origin_key": record.origin.key,
+        "subject_key": subject.key,
+        "relation": "owner",
+        "basis": [{ "code": "publisher_is_owner", "text": "It issues the standard" }],
+        "owner_origin_hints": ["spec.example.org"],
+        "policy": "subject-ownership-v1",
+        "model": MODEL,
+    }))
+    .expect("a stored assessment");
+    course
+        .store
+        .save_authority(
+            &course.program_id,
+            &StoredJudgement {
+                key: JudgementKey {
+                    policy: owned.policy.clone(),
+                    model: MODEL.into(),
+                    input_sha256: "previous".into(),
+                },
+                value: owned,
+                input_tokens: 0,
+                output_tokens: 0,
+                assessed_at: 0,
+            },
+        )
+        .await?;
+    let mut trust = below_the_bar(&saved.version_id);
+    trust.profile.subject = Some(subject);
+    let claim = queued_below_the_bar(&course.database, &lesson_id, trust).await;
+
+    let change = overrides::set(
+        &course.database,
+        &TrustOverride::Source {
+            program_id: course.program_id.clone(),
+            source_id: saved.source_id.clone(),
+            level: TrustLevel::Distrusted,
+            note: None,
+            set_at: 0,
+        },
+    )
+    .await?;
+    let distrusted = override_changed(&course.database, &change).await?;
+    assert_eq!(
+        (distrusted.still_failing, distrusted.not_levelled),
+        (1, 0),
+        "{distrusted:?}"
+    );
+
+    // Without the override the owner's page is primary, which meets the bar.
+    let cleared = overrides::clear(&course.database, &change.scope)
+        .await?
+        .expect("an override was set");
+    let restored = override_changed(&course.database, &cleared).await?;
+    assert_eq!(restored.verified, 1, "{restored:?}");
+    let entry = claim_entry(&course.database, &lesson_id, &claim).await;
+    assert_eq!(
+        entry.trust().unwrap().supports[0].trust.level,
+        TrustLevel::Primary
+    );
     Ok(())
 }
 

@@ -7,6 +7,7 @@
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Extension, Path, State};
@@ -116,13 +117,21 @@ pub(crate) async fn handle_blob_get(
     match state.hub.open_blob(&principal, sha256).await {
         Ok(download) => {
             let content_type = sanitize_content_type(download.mime_type.as_deref());
-            let mut resp = Response::new(Body::from_stream(blob_read_stream(download.stream)));
+            let idle_timeout = state.hub.settings().upload_timeout;
+            let mut resp = Response::new(Body::from_stream(blob_read_stream(
+                download.stream,
+                idle_timeout,
+            )));
             *resp.status_mut() = StatusCode::OK;
             let headers = resp.headers_mut();
             headers.insert(header::CONTENT_TYPE, content_type);
             if let Ok(len_value) = HeaderValue::from_str(&download.size_bytes.to_string()) {
                 headers.insert(header::CONTENT_LENGTH, len_value);
             }
+            headers.insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment"),
+            );
             headers.insert(
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
@@ -137,16 +146,49 @@ pub(crate) async fn handle_blob_get(
     }
 }
 
-fn blob_read_stream(stream: BlobStream) -> impl Stream<Item = io::Result<Bytes>> + Send {
-    stream::try_unfold(stream, |mut reader| async move {
-        let mut buf = vec![0u8; BLOB_STREAM_BUFFER_BYTES];
-        let n = reader.read(&mut buf).await?;
-        if n == 0 {
-            return Ok(None);
-        }
-        buf.truncate(n);
-        Ok(Some((Bytes::from(buf), reader)))
-    })
+/// Streams `stream` in reusable [`BLOB_STREAM_BUFFER_BYTES`] chunks while
+/// enforcing `chunk_timeout` as a per-chunk idle deadline (slowloris /
+/// stalled-client and stalled-I/O file descriptor protection).
+fn blob_read_stream(
+    stream: BlobStream,
+    chunk_timeout: Duration,
+) -> impl Stream<Item = io::Result<Bytes>> + Send {
+    let initial = (
+        stream,
+        vec![0u8; BLOB_STREAM_BUFFER_BYTES],
+        tokio::time::Instant::now(),
+    );
+    stream::try_unfold(
+        initial,
+        move |(mut reader, mut buf, last_progress)| async move {
+            let elapsed = last_progress.elapsed();
+            if elapsed >= chunk_timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "blob download stream idle timeout exceeded",
+                ));
+            }
+            let remaining = chunk_timeout.saturating_sub(elapsed);
+            let n = match tokio::time::timeout(remaining, reader.read(&mut buf)).await {
+                Ok(Ok(n)) => n,
+                Ok(Err(err)) => return Err(err),
+                Err(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "blob download chunk read timed out",
+                    ));
+                }
+            };
+            if n == 0 {
+                return Ok(None);
+            }
+            let Some(slice) = buf.get(..n) else {
+                return Err(io::Error::other("blob read exceeded buffer capacity"));
+            };
+            let chunk = Bytes::copy_from_slice(slice);
+            Ok(Some((chunk, (reader, buf, tokio::time::Instant::now()))))
+        },
+    )
 }
 
 fn sanitize_content_type(raw: Option<&str>) -> HeaderValue {
@@ -157,7 +199,36 @@ fn sanitize_content_type(raw: Option<&str>) -> HeaderValue {
     if value.bytes().any(|b| b.is_ascii_control()) {
         return fallback();
     }
+    let essence = value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if is_active_content_mime(&essence) {
+        return fallback();
+    }
     HeaderValue::from_str(value).unwrap_or_else(|_| fallback())
+}
+
+/// Returns `true` for MIME types browsers may execute or render as active web
+/// content (HTML, SVG, XML, JS); downloaded blobs with these types are served
+/// as `application/octet-stream` alongside `Content-Disposition: attachment`
+/// and `X-Content-Type-Options: nosniff`.
+fn is_active_content_mime(essence: &str) -> bool {
+    matches!(
+        essence,
+        "text/html"
+            | "application/xhtml+xml"
+            | "image/svg+xml"
+            | "text/xml"
+            | "application/xml"
+            | "text/javascript"
+            | "application/javascript"
+            | "application/ecmascript"
+            | "text/ecmascript"
+    ) || essence.ends_with("+xml")
+        || essence.ends_with("+html")
 }
 
 /// Handles `PUT /v1/blobs/{sha256}` (streaming staged blob upload).
@@ -248,4 +319,69 @@ pub(crate) fn hub_error_response(err: &HubError, empty_body: bool) -> Response {
     };
 
     (status, Json(payload)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+
+    struct PendingReader;
+
+    impl AsyncRead for PendingReader {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    #[test]
+    fn sanitize_content_type_neutralizes_active_web_mimes() {
+        for active in [
+            "text/html",
+            "text/html; charset=utf-8",
+            "TEXT/HTML",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "application/javascript",
+            "text/javascript",
+            "application/xml",
+            "application/rss+xml",
+        ] {
+            assert_eq!(
+                sanitize_content_type(Some(active)).to_str().ok(),
+                Some("application/octet-stream"),
+                "expected active MIME `{active}` to downgrade"
+            );
+        }
+        assert_eq!(
+            sanitize_content_type(Some("application/pdf")).to_str().ok(),
+            Some("application/pdf")
+        );
+        assert_eq!(
+            sanitize_content_type(Some("text/plain; charset=utf-8"))
+                .to_str()
+                .ok(),
+            Some("text/plain; charset=utf-8")
+        );
+    }
+
+    #[tokio::test]
+    async fn blob_read_stream_times_out_when_reader_stalls() {
+        let mut s = Box::pin(blob_read_stream(
+            Box::new(PendingReader),
+            Duration::from_millis(25),
+        ));
+        let item = s.next().await;
+        match item {
+            Some(Err(err)) => assert_eq!(err.kind(), io::ErrorKind::TimedOut),
+            other => assert!(
+                matches!(other, Some(Err(_))),
+                "expected TimedOut error from stalled reader"
+            ),
+        }
+    }
 }

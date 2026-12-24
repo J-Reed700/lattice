@@ -245,18 +245,15 @@ pub fn fit_quotation(quotation: &str, max_chars: usize) -> Option<String> {
         return None;
     }
     let fence_break = quotation.find("\n\n```")?;
-    let after_header = &quotation[fence_break + 2..];
-    let first_newline = after_header.find('\n')?;
-    let open_fence_line = &after_header[..first_newline];
+    let after_header = quotation.get(fence_break + 2..)?;
+    let (open_fence_line, after_open_line) = after_header.split_once('\n')?;
     let fence: String = open_fence_line.chars().take_while(|&c| c == '`').collect();
-    if fence.len() < 3 || !quotation.ends_with(&fence) {
+    if fence.len() < 3 {
         return None;
     }
-    let body_end = quotation.len().checked_sub(fence.len())?;
-    let body = quotation[fence_break + 2 + first_newline + 1..body_end]
-        .strip_suffix('\n')
-        .unwrap_or(&quotation[fence_break + 2 + first_newline + 1..body_end]);
-    let header_and_open = &quotation[..fence_break + 2 + first_newline + 1];
+    let body_raw = after_open_line.strip_suffix(&fence)?;
+    let body = body_raw.strip_suffix('\n').unwrap_or(body_raw);
+    let header_and_open = quotation.get(..fence_break + 2 + open_fence_line.len() + 1)?;
     let lines: Vec<&str> = body.split('\n').collect();
     let total_lines = lines.len();
     let note_for = |omitted: usize| {

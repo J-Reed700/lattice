@@ -2,6 +2,7 @@ use super::*;
 use crate::features::conversation::chat::reply_text::markers;
 use crate::features::conversation::chat::ChatEventSink;
 use crate::features::conversation::chat::ChatStreamEventDto;
+use lattice_core::application::ports::llm_port::CompletionRequest;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ async fn a_retry_after_a_held_partial_call_marker_does_not_prepend_it_to_the_ret
         markers(None),
     );
     let recorder = TurnRecorder::silent("conversation", "request");
-    let mut request = CompletionRequest::probe();
+    let mut request = Conversation::new(Vec::new());
     generate(
         &RetriesOnce,
         &mut request,

@@ -18,10 +18,11 @@ use std::collections::{BTreeSet, VecDeque};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc::Receiver;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 // Sidecar names are INSTALLED file names, not `externalBin` source paths.
@@ -45,7 +46,7 @@ pub const SIDECAR_BIN: &str = "lattice-llama-server";
 /// architecture. Always reached through [`SidecarBinary::Cpu`].
 pub const SIDECAR_CPU_BIN: &str = "lattice-llama-server-cpu";
 /// Shared part of the b-series `server is listening on` and semver
-/// `llama_server: listening on` logs. A fast path only: `/health` decides
+/// `llama_server: listening on` logs. It only prompts a probe: `/health` decides
 /// readiness. `ready_needle_is_present` pins it to the bundled binaries.
 const READY_NEEDLE: &str = "listening on";
 
@@ -105,14 +106,15 @@ pub use config::{
     SidecarBinary, SidecarConfig, SpeculativeDecoding, ALL_GPU_LAYERS,
 };
 pub use preflight::spawn_binary_preflight;
+pub(crate) use process::ServerExit;
 pub use process::SidecarHandle;
 pub(super) use process::SpawnedChild;
 pub(crate) use readiness::build_server_args;
-pub use registry::{kill_registered_sidecars, Admission, SidecarRegistry};
+pub use registry::{Admission, SidecarRegistry};
 pub use startup::SidecarManager;
 
 use crate::infrastructure::security::auth::new_api_token;
-use child::{ServerEvent, ServerProcess};
+use child::{ExitReport, ServerEvent, ServerProcess};
 use failure::*;
 use preflight::*;
 use readiness::*;

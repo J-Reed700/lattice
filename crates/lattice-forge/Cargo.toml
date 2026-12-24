@@ -28,7 +28,7 @@ serde_json = { workspace = true }
 sha1_smol = "1"
 sha2 = { workspace = true }
 hex = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true }
 url = { workspace = true }
 # Decoding the path of a remote URL (`my%20repo`); everything that builds a
@@ -36,11 +36,17 @@ url = { workspace = true }
 urlencoding = { workspace = true }
 parking_lot = { workspace = true }
 
+[features]
+# Test-only hooks (such as relaxing loopback picture SSRF checks for local mock
+# forges). Enabled only via dev-dependencies so release builds never compile them.
+test-support = []
+
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
+lattice-forge = { path = ".", features = ["test-support"] }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 # A local HTTP server for the behavioural suite, which replays recorded
 # forge responses. A dev-dependency only: no mock server ships.
 wiremock = "0.6"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }

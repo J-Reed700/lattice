@@ -106,9 +106,17 @@ pub(super) fn on_protected(
             .cloned()
             .collect();
         let text_fields = unit_fields(section, block);
-        let editable = targets_of(section, (unit, block), &[finding], &fixed)
-            .into_iter()
-            .any(|target| text_fields.contains(&target.field));
+        let editable = targets_of(
+            SectionTarget {
+                section,
+                unit,
+                is_block: block,
+            },
+            &[finding],
+            &fixed,
+        )
+        .into_iter()
+        .any(|target| text_fields.contains(&target.field));
         if overlapping_quote(finding.passage.as_deref(), &fixed) || !editable {
             held.push(finding.id());
         }
@@ -116,15 +124,27 @@ pub(super) fn on_protected(
     held
 }
 
+/// A lesson section being inspected for editable or protected sentences.
+#[derive(Clone, Copy)]
+struct SectionTarget<'a> {
+    section: &'a Value,
+    unit: usize,
+    is_block: bool,
+}
+
 /// Every sentence of the unit's teaching text that no protected sentence
 /// overlaps.
 fn unprotected_sentences(
-    section: &Value,
-    (unit, block): (usize, bool),
+    target: SectionTarget<'_>,
     protected: &[Protected],
     targets: &mut Vec<Protected>,
 ) {
-    for field in unit_fields(section, block) {
+    let SectionTarget {
+        section,
+        unit,
+        is_block,
+    } = target;
+    for field in unit_fields(section, is_block) {
         let Some(text) = section
             .pointer(&format!("/{field}"))
             .and_then(Value::as_str)
@@ -132,7 +152,9 @@ fn unprotected_sentences(
             continue;
         };
         for (start, end) in lattice_core::shared::text::sentences(text) {
-            let sentence = &text[start..end];
+            let Some(sentence) = text.get(start..end) else {
+                continue;
+            };
             let guarded = protected.iter().any(|item| {
                 item.field == field
                     && (sentence.contains(item.quote.as_str()) || item.quote.contains(sentence))
@@ -196,18 +218,22 @@ fn about_whole_unit(finding: &ReviewFinding, fields: &[(String, &str)]) -> bool 
 /// protected ones as they are. A finding about the unit names all of it: its
 /// sentences, its citations, and for a question its key.
 fn targets_of(
-    section: &Value,
-    (unit, block): (usize, bool),
+    target: SectionTarget<'_>,
     sent: &[&ReviewFinding],
     protected: &[Protected],
 ) -> Vec<Protected> {
+    let SectionTarget {
+        section,
+        unit,
+        is_block,
+    } = target;
     let fields = leaves(section);
     let mut targets = Vec::new();
     for finding in sent {
         let open: &[Protected] = if finding.adds() { &[] } else { protected };
         if about_whole_unit(finding, &fields) {
-            unprotected_sentences(section, (unit, block), open, &mut targets);
-            if let (false, Some(key)) = (block, section.get("correctIndex")) {
+            unprotected_sentences(target, open, &mut targets);
+            if let (false, Some(key)) = (is_block, section.get("correctIndex")) {
                 whole_value(key, "correctIndex".into(), unit, &mut targets);
             }
             match section.get("citations") {
@@ -234,7 +260,7 @@ fn targets_of(
                     }
                 }
             }
-            _ => unprotected_sentences(section, (unit, block), open, &mut targets),
+            _ => unprotected_sentences(target, open, &mut targets),
         }
     }
     targets
@@ -269,7 +295,15 @@ pub(super) fn confine_review(
             .filter(|item| !item.released)
             .cloned()
             .collect();
-        let targets = targets_of(before, (unit, unit < blocks), here, &fixed);
+        let targets = targets_of(
+            SectionTarget {
+                section: before,
+                unit,
+                is_block: unit < blocks,
+            },
+            here,
+            &fixed,
+        );
         let named = |item: &Protected| {
             item.released
                 && targets.iter().any(|target| {

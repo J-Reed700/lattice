@@ -18,8 +18,7 @@ doctest = false
 lattice-core = { path = "../lattice-core" }
 async-trait = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
 
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

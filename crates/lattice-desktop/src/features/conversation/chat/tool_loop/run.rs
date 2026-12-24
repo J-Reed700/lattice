@@ -288,11 +288,12 @@ impl<'a> LoopRun<'a> {
                 final_round::ask_for_answer(&mut self.conversation, last_round);
             }
         }
-        self.conversation.thinking = ThinkingMode::for_round(
+        let thinking = ThinkingMode::for_round(
             self.answer_thinking,
             interleaved_thinking,
             &self.conversation,
         );
+        self.conversation.set_thinking(thinking);
         Ending {
             last_round,
             answer_only,

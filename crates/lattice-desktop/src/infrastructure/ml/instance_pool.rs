@@ -282,13 +282,14 @@ where
     /// frees less than `needed`, nothing is unloaded: an eviction that cannot
     /// make room only costs the next request a reload. The bytes a server
     /// frees are reported against the first of its instances, and zero
-    /// against the rest.
+    /// against the rest. The instances come back so that the caller decides
+    /// when they drop, which is outside the pool's lock.
     pub(crate) fn evict_idle<S: Eq + Hash>(
         &self,
         server: impl Fn(&K) -> S,
         freed: impl Fn(&K, &V) -> Option<u64>,
         needed: u64,
-    ) -> Vec<(K, u64, EntryStats<H>)> {
+    ) -> Vec<(K, u64, EntryStats<H>, Arc<V>)> {
         let mut state = self.lock();
         let busy: HashSet<S> = state
             .live
@@ -339,7 +340,7 @@ where
             for (index, key) in keys.into_iter().enumerate() {
                 if let Some(slot) = state.live.remove(&key) {
                     let reported = if index == 0 { bytes } else { 0 };
-                    evicted.push((key, reported, slot.usage.stats(false)));
+                    evicted.push((key, reported, slot.usage.stats(false), slot.value));
                 }
             }
         }

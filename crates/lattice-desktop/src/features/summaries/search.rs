@@ -5,7 +5,7 @@
 //! and quoted as evidence. What it can do is name the *documents* worth
 //! reading, which is what "what is this about" and "where do I start" need.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -85,10 +85,11 @@ impl SummarySearchPort for SummarySearch {
             .map(|candidate| candidate.chunk_id.clone())
             .collect();
         let rows = self.repository.find_by_ids(&ids).await?;
+        let rows_by_id: HashMap<&str, _> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
         let mut hits: Vec<SummaryHit> = candidates
             .iter()
             .filter_map(|candidate| {
-                let row = rows.iter().find(|row| row.id == candidate.chunk_id)?;
+                let row = rows_by_id.get(candidate.chunk_id.as_str())?;
                 Some(SummaryHit {
                     document_id: row.document_id.clone(),
                     summary_id: row.id.clone(),

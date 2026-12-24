@@ -26,7 +26,7 @@ use lattice_hub::domain::{
     ImportFilename, ImportMeta, ImportRequest, InstanceId, PassageQuery, Principal, SearchPage,
     Sensitivity, VaultId, VaultSelector,
 };
-use lattice_hub::policy::{EffectiveScope, Import, Policy};
+use lattice_hub::policy::{EffectiveScope, Import, ImportTarget, Policy, Stage};
 use lattice_hub::ports::{AuditLog, BlobStaging, GrantStore, Ingestor, PassageSearch};
 use lattice_hub::{Hub, HubSettings, ReadPorts, UplinkPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
@@ -307,7 +307,7 @@ async fn head_blob_has_no_cross_vault_existence_oracle() {
     let grant = Grant::spoke_write_only(VaultSelector::only([allowed_vault]));
     let principal = Principal::from_authenticated(client_id.clone(), grant);
     let scope = Policy::new()
-        .permit::<Import>(&principal, &VaultSelector::All)
+        .permit::<Stage>(&principal, &())
         .unwrap()
         .scope()
         .clone();
@@ -660,7 +660,7 @@ async fn scoped_spoke_cannot_import_unfiled_or_hijack_restricted_document() {
     let grant = Grant::spoke_write_only(VaultSelector::only([allowed.clone()]));
     let principal = Principal::from_authenticated(client_id.clone(), grant);
     let scope = Policy::new()
-        .permit::<Import>(&principal, &VaultSelector::All)
+        .permit::<Stage>(&principal, &())
         .unwrap()
         .scope()
         .clone();
@@ -768,16 +768,16 @@ async fn concurrent_clients_stage_and_consume_same_digest_independently() {
     let scope_a = Policy::new()
         .permit::<Import>(
             &Principal::from_authenticated(client_a.clone(), grant_a),
-            &VaultSelector::All,
+            &ImportTarget::Vault(VaultId::new("sp_a").unwrap()),
         )
         .unwrap()
         .scope()
         .clone();
     let grant_b = Grant::spoke_write_only(VaultSelector::only([VaultId::new("sp_b").unwrap()]));
     let scope_b = Policy::new()
-        .permit::<Import>(
+        .permit::<Stage>(
             &Principal::from_authenticated(client_b.clone(), grant_b),
-            &VaultSelector::All,
+            &(),
         )
         .unwrap()
         .scope()

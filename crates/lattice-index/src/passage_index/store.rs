@@ -480,13 +480,16 @@ impl PassageStore {
     /// Opens (creating if needed) the store in `dir`. A directory without a
     /// store, or with one of another version, is emptied first.
     pub async fn open(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir).map_err(|error| {
+        tokio::fs::create_dir_all(dir).await.map_err(|error| {
             AppError::FileStorage(format!(
                 "Passage index: could not create {}: {error}",
                 dir.display()
             ))
         })?;
-        if !dir.join(DB_FILE).exists() {
+        if !tokio::fs::try_exists(dir.join(DB_FILE))
+            .await
+            .unwrap_or(false)
+        {
             cleared(dir).await?;
         }
         let mut db = connect_pool(dir).await?;

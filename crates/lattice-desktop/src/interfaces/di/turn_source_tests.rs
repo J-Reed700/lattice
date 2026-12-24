@@ -20,15 +20,7 @@ async fn container_with_chats(data: &std::path::Path) -> anyhow::Result<(Contain
     let database = DatabaseConnection::new(data.join("app.db")).await?;
     initialize_database(database.database()).await?;
     let db = database.database().clone();
-    let container = Container::new(
-        db.clone(),
-        None,
-        "http://127.0.0.1:1",
-        "test-model",
-        data.to_path_buf(),
-        Arc::default(),
-    )
-    .await?;
+    let container = Container::new(db.clone(), None, data.to_path_buf(), Arc::default()).await?;
     let program = uuid::Uuid::new_v4().to_string();
     let mut tx = db.begin_write().await?;
     sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,model_name,created_at) VALUES(?,'Bound course','Learn it','active',1,'',30,'test',1)")
