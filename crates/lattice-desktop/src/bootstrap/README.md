@@ -22,7 +22,7 @@ bootstrap/
 │   ├── model_files.rs           # Model directories with no model record
 │   └── turns.rs                 # Stuck turns, interrupted verifications
 ├── background_workers.rs        # Owns worker handles so shutdown can wait on them
-└── shutdown.rs                  # graceful_shutdown, SidecarSweep
+└── shutdown.rs                  # graceful_shutdown
 ```
 
 Setup steps with no feature imports stay in `infrastructure/setup/`, and this
@@ -66,13 +66,28 @@ callback.
 ## Shutdown
 
 `graceful_shutdown(app_handle)` runs on exit and on failed startup. It closes
-background task admission and cancels workers, kills every `llama-server`
-sidecar synchronously (`SidecarRegistry::kill_all`), waits for workers, flushes
-the vector index, closes the database (10 s timeout, 15 s total), and flushes
-tracing. Before any of that, `renderer_shutdown::defer` holds a window close or
-quit until the renderer has finished its pending repository writes;
-`renderer_shutdown_macos.rs` routes AppKit's Quit menu and Dock Quit through the
-same gate.
+background task admission and cancels workers, then in order:
+
+1. stops every `llama-server` sidecar and waits for it to exit
+   (`SidecarRegistry::kill_all_and_wait`), while tasks, jobs and workers finish;
+2. flushes the search indexes;
+3. closes the database, in a window of its own that the earlier phases cannot
+   use up;
+4. flushes tracing.
+
+The time limits are the constants at the top of `shutdown.rs`.
+
+Before any of that, `renderer_shutdown::defer` holds a window close or quit
+until the renderer has finished its pending repository writes:
+
+- The renderer acknowledges the request first, and only then saves. The one
+  deadline is on that acknowledgement: a renderer that never answers is hung or
+  gone, and the app exits without it. Once it has answered, saving takes as long
+  as it takes.
+- When the renderer could not save, or the request could not be sent to a window
+  that is open, the app stays open.
+- `renderer_shutdown_macos.rs` routes AppKit's Quit menu and Dock Quit through
+  the same gate.
 
 ## Error messages
 

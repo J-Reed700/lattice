@@ -7,20 +7,28 @@ use tauri::{Emitter, Listener, Manager};
 #[path = "renderer_shutdown_macos.rs"]
 mod macos;
 
-/// Bounded UI acknowledgment deadline so a hung or unresponsive renderer
-/// cannot permanently wedge app quit or OS logout/shutdown.
-const RENDERER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the renderer has to say it received a quit request. A renderer
+/// that handles no event for this long is hung, and must not wedge app quit or
+/// OS logout. It bounds receipt only: once received, the save takes as long as
+/// it needs, and the person can cancel it.
+const ACKNOWLEDGE_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DeferRequest {
     /// Renderer is not ready or has already approved exit; proceed immediately.
     Proceed,
-    /// Freshly opened shutdown request; caller must emit to renderer and arm a
-    /// bounded fallback deadline.
+    /// Freshly opened shutdown request.
     New(u64),
-    /// Request `id` is already awaiting renderer acknowledgment; caller may
-    /// re-emit without spawning a duplicate deadline timer.
+    /// Request `id` is still unanswered.
     AlreadyPending(u64),
+}
+
+/// A quit the renderer has yet to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingQuit {
+    id: u64,
+    /// The renderer said it received the request, so it is saving.
+    acknowledged: bool,
 }
 
 #[derive(Default)]
@@ -28,7 +36,7 @@ struct ShutdownState {
     ready: bool,
     approved: bool,
     next_id: u64,
-    pending: Option<u64>,
+    pending: Option<PendingQuit>,
 }
 
 impl ShutdownState {
@@ -36,19 +44,25 @@ impl ShutdownState {
         if !self.ready || self.approved {
             return DeferRequest::Proceed;
         }
-        if let Some(id) = self.pending {
-            return DeferRequest::AlreadyPending(id);
+        if let Some(pending) = self.pending {
+            return DeferRequest::AlreadyPending(pending.id);
         }
         self.next_id += 1;
-        self.pending = Some(self.next_id);
+        self.pending = Some(PendingQuit {
+            id: self.next_id,
+            acknowledged: false,
+        });
         DeferRequest::New(self.next_id)
     }
 
-    fn respond(&mut self, id: u64, saved: bool) -> Option<bool> {
-        if self.pending != Some(id) {
-            return None;
+    fn acknowledge(&mut self, id: u64) {
+        if let Some(pending) = self.pending.as_mut().filter(|pending| pending.id == id) {
+            pending.acknowledged = true;
         }
-        self.pending = None;
+    }
+
+    fn respond(&mut self, id: u64, saved: bool) -> Option<bool> {
+        self.pending.take_if(|pending| pending.id == id)?;
         self.approved = saved;
         Some(saved)
     }
@@ -61,29 +75,33 @@ impl ShutdownState {
         self.pending.take().is_some()
     }
 
-    /// Clears readiness and pending state when IPC delivery of `id` fails so
-    /// the caller lets shutdown proceed instead of wedging with `prevent_exit`.
-    fn on_emit_failed(&mut self, id: u64) {
-        if self.pending == Some(id) {
-            self.pending = None;
-        }
-        self.ready = false;
+    /// Forgets request `id`, which never reached the renderer.
+    fn withdraw(&mut self, id: u64) {
+        self.pending.take_if(|pending| pending.id == id);
     }
 
-    /// Expires a pending shutdown request whose acknowledgment deadline elapsed.
-    /// Returns `true` only if `id` is still the active pending request; stale
-    /// timers from answered, cancelled, or superseded requests are ignored.
-    fn expire_pending(&mut self, id: u64) -> bool {
-        if self.pending != Some(id) {
-            return false;
+    /// Ends request `id` if the renderer has not acknowledged it. Returns
+    /// `true` if so; a request that was acknowledged, answered or superseded
+    /// is left alone.
+    fn expire_unacknowledged(&mut self, id: u64) -> bool {
+        let expired = self
+            .pending
+            .take_if(|pending| pending.id == id && !pending.acknowledged)
+            .is_some();
+        if expired {
+            self.ready = false;
         }
-        self.pending = None;
-        self.ready = false;
-        true
+        expired
     }
 }
 
 type State = Mutex<ShutdownState>;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Acknowledgement {
+    request_id: u64,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +117,15 @@ pub fn install(app: &tauri::AppHandle) -> lattice_core::shared::error::Result<()
         handle.state::<State>().lock().ready = true;
     });
     let handle = app.clone();
+    app.listen("lattice:shutdown-acknowledged", move |event| {
+        if let Ok(received) = serde_json::from_str::<Acknowledgement>(event.payload()) {
+            handle
+                .state::<State>()
+                .lock()
+                .acknowledge(received.request_id);
+        }
+    });
+    let handle = app.clone();
     app.listen("lattice:shutdown-response", move |event| {
         let Ok(response) = serde_json::from_str::<Response>(event.payload()) else {
             return;
@@ -110,13 +137,18 @@ pub fn install(app: &tauri::AppHandle) -> lattice_core::shared::error::Result<()
         if approved == Some(true) {
             handle.exit(0);
         } else if approved == Some(false) {
-            #[cfg(target_os = "macos")]
-            macos::reply(&handle, false);
+            keep_open(&handle);
         }
     });
     #[cfg(target_os = "macos")]
     macos::install(app)?;
     Ok(())
+}
+
+/// Answers a quit AppKit is waiting on with "not now", so it can be asked again.
+fn keep_open(_app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::reply(_app, false);
 }
 
 /// Called after repository and sidecar shutdown, before leaving the event loop.
@@ -145,81 +177,99 @@ pub fn mark_unready(app: &tauri::AppHandle) {
     }
 }
 
-fn defer_with<E, S>(state: &State, window_present: bool, emit: E, arm_timeout: S) -> bool
-where
-    E: FnOnce(u64) -> Result<(), String>,
-    S: FnOnce(u64),
-{
+/// What sending a quit request to the renderer came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deferral {
+    /// Nothing holds the quit.
+    Proceed,
+    /// The renderer was sent a new request, which it has to acknowledge.
+    Asked(u64),
+    /// An earlier request is still unanswered.
+    Waiting,
+    /// The request could not be sent. The app stays open: the renderer may
+    /// hold unsaved work, and the next quit asks again.
+    Undelivered,
+}
+
+fn ask_renderer(
+    state: &State,
+    window_present: bool,
+    emit: impl FnOnce(u64) -> Result<(), String>,
+) -> Deferral {
     if !window_present {
         state.lock().mark_unready();
-        return false;
+        return Deferral::Proceed;
     }
-    let (id, is_new) = match state.lock().request() {
-        DeferRequest::Proceed => return false,
+    // Bound first, so the lock is not held while the event is sent.
+    let request = state.lock().request();
+    let (id, new) = match request {
+        DeferRequest::Proceed => return Deferral::Proceed,
         DeferRequest::New(id) => (id, true),
         DeferRequest::AlreadyPending(id) => (id, false),
     };
-    if let Err(error) = emit(id) {
-        tracing::error!(
-            request_id = id,
-            %error,
-            "Could not deliver shutdown request to renderer; proceeding with exit"
-        );
-        state.lock().on_emit_failed(id);
-        return false;
+    match emit(id) {
+        Ok(()) if new => Deferral::Asked(id),
+        Ok(()) => Deferral::Waiting,
+        Err(error) => {
+            tracing::error!(
+                request_id = id,
+                %error,
+                "Could not ask the renderer to save; keeping the app open"
+            );
+            if new {
+                state.lock().withdraw(id);
+                Deferral::Undelivered
+            } else {
+                Deferral::Waiting
+            }
+        }
     }
-    if is_new {
-        arm_timeout(id);
-    }
-    true
 }
 
-fn spawn_shutdown_timeout(app: tauri::AppHandle, id: u64) {
+fn exit_unless_acknowledged(app: tauri::AppHandle, id: u64) {
     // raw-spawn: bounded renderer quit-acknowledgment deadline; must fire even if the renderer hangs during quit
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(RENDERER_SHUTDOWN_TIMEOUT).await;
-        handle_timeout(&app, id);
+        tokio::time::sleep(ACKNOWLEDGE_TIMEOUT).await;
+        let Some(state) = app.try_state::<State>() else {
+            return;
+        };
+        if !state.lock().expire_unacknowledged(id) {
+            return;
+        }
+        tracing::warn!(
+            request_id = id,
+            timeout_secs = ACKNOWLEDGE_TIMEOUT.as_secs(),
+            "Renderer did not acknowledge the quit request; it is hung, so the quit proceeds"
+        );
+        // Re-enters ExitRequested -> defer() returns false (not ready) ->
+        // graceful_shutdown -> finish_native_termination (replies YES to AppKit).
+        app.exit(0);
     });
-}
-
-fn handle_timeout(app: &tauri::AppHandle, id: u64) {
-    let Some(state) = app.try_state::<State>() else {
-        return;
-    };
-    if !state.lock().expire_pending(id) {
-        return;
-    }
-    tracing::warn!(
-        request_id = id,
-        timeout_secs = RENDERER_SHUTDOWN_TIMEOUT.as_secs(),
-        "Renderer did not acknowledge shutdown before deadline; proceeding with exit"
-    );
-    // Re-enters ExitRequested -> defer() returns false (not ready) ->
-    // graceful_shutdown -> finish_native_termination (replies YES to AppKit).
-    app.exit(0);
 }
 
 /// Returns true when native destruction must be prevented.
 ///
-/// If the `"main"` webview window is already gone, or if delivering the
-/// shutdown event to `"main"` fails, readiness is cleared and shutdown
-/// proceeds immediately so the process cannot wedge. Otherwise a bounded
-/// acknowledgment timer guarantees that an unresponsive renderer still falls
-/// through to graceful shutdown and native termination.
+/// If the `"main"` webview window is already gone, readiness is cleared and
+/// shutdown proceeds, so the process cannot wedge headless. While it is there,
+/// only the renderer's answer lets the app close, with one exception: a
+/// renderer that does not even acknowledge the request in
+/// [`ACKNOWLEDGE_TIMEOUT`] is hung and can save nothing.
 pub fn defer(app: &tauri::AppHandle) -> bool {
     let Some(state) = app.try_state::<State>() else {
         return false;
     };
     let window_present = app.get_webview_window("main").is_some();
-    defer_with(
-        &state,
-        window_present,
-        |id| {
-            app.emit_to("main", "lattice:shutdown-requested", id)
-                .map_err(|error| error.to_string())
-        },
-        |id| spawn_shutdown_timeout(app.clone(), id),
-    )
+    let deferral = ask_renderer(&state, window_present, |id| {
+        app.emit_to("main", "lattice:shutdown-requested", id)
+            .map_err(|error| error.to_string())
+    });
+    match deferral {
+        Deferral::Proceed => return false,
+        Deferral::Asked(id) => exit_unless_acknowledged(app.clone(), id),
+        Deferral::Waiting => {}
+        Deferral::Undelivered => keep_open(app),
+    }
+    true
 }
 
 #[cfg(test)]
@@ -290,77 +340,78 @@ mod tests {
         assert_eq!(state.respond(fresh, true), Some(true));
     }
 
-    #[test]
-    fn emit_failure_clears_pending_marks_unready_and_proceeds_immediately() {
-        let state = State::new(ShutdownState {
+    fn ready() -> State {
+        State::new(ShutdownState {
             ready: true,
             ..Default::default()
-        });
-        let mut armed = false;
-        let deferred = defer_with(
-            &state,
-            true,
-            |_| Err("webview ipc channel closed".to_string()),
-            |_| armed = true,
-        );
-        assert!(!deferred, "emit failure must not prevent exit");
-        assert!(!armed, "timeout must not be armed when emit fails");
-        let guard = state.lock();
-        assert!(!guard.ready);
-        assert_eq!(guard.pending, None);
+        })
     }
 
     #[test]
-    fn timeout_expires_hung_request_and_ignores_answered_or_superseded_requests() {
-        let state = State::new(ShutdownState {
-            ready: true,
-            ..Default::default()
-        });
-        let mut armed_ids = Vec::new();
-        assert!(defer_with(
-            &state,
-            true,
-            |_| Ok(()),
-            |id| armed_ids.push(id)
-        ));
-        assert_eq!(armed_ids, vec![1]);
+    fn a_request_that_cannot_be_sent_keeps_the_app_open_and_is_asked_again() {
+        let state = ready();
+        assert_eq!(
+            ask_renderer(&state, true, |_| Err("webview ipc channel closed".into())),
+            Deferral::Undelivered
+        );
+        assert!(state.lock().ready, "the renderer may hold unsaved work");
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(2));
+    }
 
-        // Repeated quit while request 1 is pending re-emits without arming a second timer.
-        assert!(defer_with(
-            &state,
-            true,
-            |_| Ok(()),
-            |id| armed_ids.push(id)
-        ));
-        assert_eq!(armed_ids, vec![1]);
+    #[test]
+    fn a_repeat_that_cannot_be_sent_leaves_the_first_request_standing() {
+        let state = ready();
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(1));
+        assert_eq!(
+            ask_renderer(&state, true, |_| Err("webview ipc channel closed".into())),
+            Deferral::Waiting
+        );
+        assert_eq!(state.lock().respond(1, true), Some(true));
+    }
 
-        // Stale timer id is ignored.
-        assert!(!state.lock().expire_pending(99));
-        assert_eq!(state.lock().pending, Some(1));
-
-        // Matching timer expires the hung request and marks unready so quit proceeds.
-        assert!(state.lock().expire_pending(1));
-        assert_eq!(state.lock().pending, None);
+    #[test]
+    fn a_quit_proceeds_when_the_window_is_gone() {
+        let state = ready();
+        assert_eq!(
+            ask_renderer(&state, false, |_| panic!("no window to ask")),
+            Deferral::Proceed
+        );
         assert!(!state.lock().ready);
-        assert!(!defer_with(
-            &state,
-            true,
-            |_| Ok(()),
-            |id| armed_ids.push(id)
-        ));
+    }
 
-        // If a renderer explicitly cancels a save (`saved = false`), a late timer
-        // for that request must not mark the healthy renderer unready.
-        state.lock().ready = true;
-        assert!(defer_with(
-            &state,
-            true,
-            |_| Ok(()),
-            |id| armed_ids.push(id)
-        ));
-        assert_eq!(armed_ids, vec![1, 2]);
-        assert_eq!(state.lock().respond(2, false), Some(false));
-        assert!(!state.lock().expire_pending(2));
+    #[test]
+    fn a_save_that_outlasts_the_deadline_is_waited_for() {
+        let state = ready();
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(1));
+        state.lock().acknowledge(1);
+        assert!(!state.lock().expire_unacknowledged(1));
+        assert_eq!(
+            ask_renderer(&state, true, |_| Ok(())),
+            Deferral::Waiting,
+            "a repeated quit still waits for the save"
+        );
+        assert_eq!(state.lock().respond(1, true), Some(true));
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Proceed);
+    }
+
+    #[test]
+    fn a_renderer_that_never_acknowledges_does_not_hold_the_quit() {
+        let state = ready();
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(1));
+        state.lock().acknowledge(99);
+        assert!(!state.lock().expire_unacknowledged(99));
+        assert!(state.lock().expire_unacknowledged(1));
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Proceed);
+    }
+
+    #[test]
+    fn the_deadline_of_an_answered_request_does_not_touch_a_later_one() {
+        let state = ready();
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(1));
+        assert_eq!(state.lock().respond(1, false), Some(false));
+        assert_eq!(ask_renderer(&state, true, |_| Ok(())), Deferral::Asked(2));
+        assert!(!state.lock().expire_unacknowledged(1));
         assert!(state.lock().ready);
+        assert_eq!(state.lock().respond(2, true), Some(true));
     }
 }

@@ -249,8 +249,6 @@ impl Container {
     pub async fn new(
         database: Database,
         app_handle: Option<tauri::AppHandle>,
-        llm_endpoint: &str,
-        llm_model: &str,
         data_dir: PathBuf,
         background: Arc<lattice_core::shared::runtime::background::BackgroundTasks>,
     ) -> Result<Self> {
@@ -379,8 +377,6 @@ impl Container {
                 database.clone(),
                 core.clone(),
                 llm_instances.clone(),
-                llm_endpoint,
-                llm_model,
                 backend_devices,
                 tag_service,
             )

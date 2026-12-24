@@ -69,7 +69,7 @@ async fn create_container(
     // Create container (always succeeds, AI optional). Passing `Some(app_handle)`
     // wires the sidecar registry, vault watcher/writer, browser reader, jobs
     // observer, and passage indexes in a single pass.
-    Container::new(database, Some(app_handle), "", "", data_dir, background)
+    Container::new(database, Some(app_handle), data_dir, background)
         .await
         .map_err(|e| e.with_context("Failed to create container"))
 }

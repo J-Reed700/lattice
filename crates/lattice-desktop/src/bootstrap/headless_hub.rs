@@ -46,22 +46,6 @@ pub fn is_default_data_dir(data_dir: &Path) -> bool {
     }
 }
 
-/// Derives the Content-Addressed Storage (CAS) library root for `data_dir`.
-///
-/// - Default desktop `data_dir` (`dirs::data_local_dir()/tech.lattice.app`):
-///   uses the process's default library root (`$LATTICE_HOME/files` when set,
-///   else `~/.lattice/files` for processes that claimed the user's home) so
-///   headless hub and desktop share the same library for backwards compatibility.
-/// - Custom `--data-dir`: derives `<data_dir>/files` so isolated headless/CLI
-///   runs never read or write `~/.lattice/files/`.
-pub fn resolve_cas_library_root(data_dir: &Path) -> Result<PathBuf, String> {
-    if is_default_data_dir(data_dir) {
-        lattice_core::shared::fs::roots::library_root().map_err(|err| err.to_string())
-    } else {
-        Ok(data_dir.join("files"))
-    }
-}
-
 /// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
 pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String> {
     let path = data_dir.join(INSTANCE_ID_FILE_NAME);
@@ -142,21 +126,12 @@ pub async fn register_hub_uplink_job(
 /// and registers the spoke job handlers bound to `HubHandle::shutdown_token`.
 pub async fn mount_headless_hub(
     database: Database,
-    ollama_url: &str,
-    ollama_model: &str,
     data_dir: PathBuf,
     config: HubConfig,
 ) -> Result<HubHandle, String> {
-    let container = Container::new(
-        database,
-        None,
-        ollama_url,
-        ollama_model,
-        data_dir.clone(),
-        Arc::default(),
-    )
-    .await
-    .map_err(|err| format!("failed to build headless container: {err}"))?;
+    let container = Container::new(database, None, data_dir, Arc::default())
+        .await
+        .map_err(|err| format!("failed to build headless container: {err}"))?;
 
     if let Err(err) =
         crate::features::hub::repository::manifest_repo::sync_default_vault_sensitivity(
@@ -173,11 +148,10 @@ pub async fn mount_headless_hub(
 
     // Reclaim orphaned `.tmp-*` CAS staging debris at startup and periodically
     // while headless hub runs (supervised via `container.core.background()` and
-    // cancelled by `handle.shutdown_token` or background shutdown), using the
-    // exact CAS root derived from `data_dir` so it matches `Container`'s CAS.
-    match resolve_cas_library_root(&data_dir) {
-        Ok(cas_root) => {
-            let cas = Arc::new(ContentAddressedStorage::with_root(cas_root));
+    // cancelled by `handle.shutdown_token` or background shutdown).
+    match ContentAddressedStorage::new() {
+        Ok(cas) => {
+            let cas = Arc::new(cas);
             let background = Arc::clone(container.core.background());
             let bg_token = background.token();
             let shutdown = handle.shutdown_token.clone();
@@ -210,32 +184,5 @@ async fn sweep_cas_tmp_once(cas: &ContentAddressedStorage) {
         Ok(0) => {}
         Ok(count) => tracing::info!(count, "Swept stale CAS staging temp files"),
         Err(error) => tracing::warn!(%error, "Failed to sweep stale CAS staging temp files"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_cas_library_root_isolates_custom_data_dir() {
-        let tmp = tempfile::tempdir().unwrap();
-        let custom = tmp.path().join("custom-hub");
-        let cas_root = resolve_cas_library_root(&custom).unwrap();
-        assert_eq!(cas_root, custom.join("files"));
-        if let Some(home) = dirs::home_dir() {
-            assert!(!cas_root.starts_with(home.join(".lattice").join("files")));
-        }
-    }
-
-    #[test]
-    fn resolve_cas_library_root_preserves_default_root_for_default_data_dir() {
-        let Some(default_dir) = dirs::data_local_dir().map(|base| base.join(APP_DATA_DIR_NAME))
-        else {
-            return;
-        };
-        let resolved = resolve_cas_library_root(&default_dir).unwrap();
-        let expected = lattice_core::shared::fs::roots::library_root().unwrap();
-        assert_eq!(resolved, expected);
     }
 }

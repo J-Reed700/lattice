@@ -15,7 +15,7 @@ use lattice_core::shared::error::{AppError, Result};
 
 use crate::features::llm::engine::factory::{CreatedLlm, LocalServerOptions, ServerFacts};
 use crate::features::llm::engine::sidecar_manager::{
-    resident_bytes_of, Admission, SidecarConfig, SidecarHandle,
+    resident_bytes_of, Admission, ServerExit, SidecarConfig,
 };
 use crate::features::llm::engine::GenerationConfig;
 use crate::features::llm::loading::LocalModel;
@@ -623,20 +623,20 @@ impl LlmInstances {
 
     /// Unload idle models until a server that came out `outcome` would fit:
     /// idle LLMs first, then idle servers outside the pool. Nothing when it
-    /// already fits. Awaits evicted sidecars' OS exit before returning so GPU
-    /// VRAM is released before the next `llama-server` spawns. Returns what was
-    /// unloaded and the bytes each freed.
+    /// already fits. Returns once the servers it stopped have exited, because
+    /// their GPU memory is only free then, with what was unloaded and the
+    /// bytes each freed.
     async fn evict_for(&self, outcome: Admission) -> Vec<(String, u64)> {
         let Some(shortfall) = outcome.shortfall() else {
             return Vec::new();
         };
-        let evicted = self.pool.evict_idle_with_values(
+        let evicted = self.pool.evict_idle(
             ModelKey::server,
             |_, loaded| loaded.gpu_bytes.filter(|bytes| *bytes > 0),
             shortfall,
         );
-        let mut handles: Vec<Arc<SidecarHandle>> = Vec::new();
-        let mut summary: Vec<(String, u64)> = Vec::with_capacity(evicted.len());
+        let mut exits = Vec::new();
+        let mut unloaded = Vec::with_capacity(evicted.len());
         for (key, bytes, stats, loaded) in evicted {
             tracing::info!(
                 model = %key.model,
@@ -648,31 +648,18 @@ impl LlmInstances {
                 reason = "admission",
                 "model.evicted"
             );
-            if let Some(handle) = loaded
-                .server
-                .as_ref()
-                .and_then(|server| server.sidecar.as_ref())
-            {
-                if !handles.iter().any(|seen| Arc::ptr_eq(seen, handle)) {
-                    handles.push(Arc::clone(handle));
-                }
-            }
-            summary.push((key.model.to_string(), bytes));
-            // Drop `loaded` now so only `handles` (and any unexpected external
-            // holder) retain strong references to the sidecar handle.
-            drop(loaded);
+            exits.extend(
+                loaded
+                    .server
+                    .as_ref()
+                    .and_then(|server| server.exit.clone()),
+            );
+            unloaded.push((key.model.to_string(), bytes));
+            // `loaded` drops here: the last client of a server stops it.
         }
-        // Only terminate handles with no remaining owner outside this eviction
-        // batch, and wait for OS exit so GPU VRAM is freed before re-checking
-        // admission or spawning the replacement sidecar.
-        let to_stop: Vec<Arc<SidecarHandle>> = handles
-            .into_iter()
-            .filter(|handle| Arc::strong_count(handle) == 1)
-            .collect();
-        futures::future::join_all(to_stop.iter().map(|handle| handle.stop_and_wait())).await;
-        drop(to_stop);
+        futures::future::join_all(exits.into_iter().map(ServerExit::after_release)).await;
 
-        self.evict_idle_servers(shortfall, summary).await
+        self.evict_idle_servers(shortfall, unloaded).await
     }
 
     /// Stop idle servers outside the pool until `evicted`, what has been
@@ -693,7 +680,7 @@ impl LlmInstances {
             let Some(bytes) = server.idle_gpu_bytes() else {
                 continue;
             };
-            server.stop_and_wait().await;
+            server.stop().await;
             let name = server.name();
             tracing::info!(model = %name, bytes, reason = "admission", "model.evicted");
             freed = freed.saturating_add(bytes);

@@ -18,6 +18,8 @@ const PIDS: &str = "LATTICE_PROCESS_TEST_PIDS";
 const SLEEPER: &str = "role_sleeper";
 const PARENT_PAIR: &str = "role_parent_pair";
 const PARENT_THREAD: &str = "role_parent_thread";
+#[cfg(target_os = "macos")]
+const PARENT_WATCHER_LOST: &str = "role_parent_watcher_lost";
 const ECHO: &str = "role_echo";
 const EXIT: &str = "role_exit";
 const ECHO_LINE: &str = "bound-child-says-hello";
@@ -174,6 +176,24 @@ fn role_parent_thread() {
     std::thread::sleep(LONG);
 }
 
+/// Starts a bound sleeper, loses the watcher, starts another bound sleeper,
+/// reports both pids, then waits to be killed.
+#[cfg(target_os = "macos")]
+#[test]
+fn role_parent_watcher_lost() {
+    if !in_role(PARENT_WATCHER_LOST) {
+        return;
+    }
+    let runtime = runtime();
+    let (before, after) = runtime.block_on(async {
+        let before = bound_sleeper().await;
+        super::macos::kill_watcher();
+        (before, bound_sleeper().await)
+    });
+    report_pids(&[before.id().unwrap(), after.id().unwrap()]);
+    std::thread::sleep(LONG);
+}
+
 #[test]
 fn role_echo() {
     if in_role(ECHO) {
@@ -214,6 +234,37 @@ fn a_bound_child_ends_when_its_parent_is_killed() {
         alive(control),
         "killing the parent also ended the unbound control child"
     );
+}
+
+/// A watcher that dies takes no binding with it: the next spawn replaces it
+/// and binds the earlier child again.
+#[cfg(target_os = "macos")]
+#[test]
+fn children_stay_bound_when_the_watcher_is_killed() {
+    let dir = tempfile::tempdir().unwrap();
+    let pids_file = dir.path().join("pids");
+    let mut cleanup = Cleanup {
+        parent: Some(start_parent(PARENT_WATCHER_LOST, &pids_file)),
+        pids: Vec::new(),
+    };
+    let pids = wait_for_pids(&pids_file, 2);
+    cleanup.pids.extend(&pids);
+    assert!(
+        pids.iter().all(|pid| alive(*pid)),
+        "replacing the watcher ended a running child"
+    );
+
+    let parent = cleanup.parent.as_mut().unwrap();
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+
+    for pid in pids {
+        assert!(
+            wait_until(|| !alive(pid)),
+            "a bound child outlived its parent after the watcher was replaced"
+        );
+        cleanup.pids.retain(|kept| *kept != pid);
+    }
 }
 
 #[test]

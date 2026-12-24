@@ -70,8 +70,6 @@ impl AIModule {
         database: Database,
         core: Arc<CoreModule>,
         model_provider: Arc<dyn LoadedChatModelPort>,
-        _llm_endpoint: &str,
-        _llm_model: &str,
         backend_devices: Arc<crate::features::llm::engine::system::BackendDevices>,
         tag_service: Arc<dyn TagServiceTrait>,
     ) -> lattice_core::shared::error::Result<Self> {

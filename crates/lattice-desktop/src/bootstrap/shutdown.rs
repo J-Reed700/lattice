@@ -37,12 +37,6 @@ const PRE_DB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 /// earlier phases from ever starving `database.close()`.
 const TOTAL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// The synchronous sweep shutdown falls back to when no `SidecarRegistry` is
-/// managed directly: it kills every registered sidecar and returns how many,
-/// or `None` when no registry is managed.
-#[derive(Clone, Copy)]
-pub struct SidecarSweep(pub fn(&tauri::AppHandle) -> Option<usize>);
-
 pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
     if SHUTDOWN_STARTED.swap(true, Ordering::AcqRel) {
         tracing::debug!(
@@ -64,25 +58,6 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
     }
     if let Some(cancel) = app_handle.try_state::<CancellationToken>() {
         cancel.cancel();
-    }
-
-    // When `SidecarRegistry` is managed, `kill_all_and_wait` runs inside the
-    // async shutdown phase so `llama-server` finishes `SIGTERM` GPU cleanup
-    // before the runtime exits. Fall back to `SidecarSweep` only if a host
-    // registered the sync hook without managing `SidecarRegistry`.
-    if app_handle.try_state::<SidecarRegistry>().is_none() {
-        match app_handle
-            .try_state::<SidecarSweep>()
-            .and_then(|sweep| (sweep.0)(app_handle))
-        {
-            Some(killed) if killed > 0 => tracing::info!(
-                count = killed,
-                "Killed {} llama-server sidecar(s) during shutdown",
-                killed
-            ),
-            Some(_) => {}
-            None => tracing::debug!("No sidecar registry managed; skipping sidecar shutdown"),
-        }
     }
 
     tauri::async_runtime::block_on(async {

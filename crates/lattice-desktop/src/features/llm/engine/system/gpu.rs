@@ -46,31 +46,74 @@ impl GPUVendor {
 /// Nvidia has no integrated desktop parts; Apple is unified, not "integrated".
 pub(super) fn is_integrated_gpu(vendor: GPUVendor, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let named = |models: &[&str]| models.iter().any(|model| name.contains(model));
     match vendor {
-        GPUVendor::Intel => !named(&[
-            "arc(tm) a",
-            "arc a",
-            "arc(tm) b",
-            "arc b",
-            "arc(tm) pro",
-            "arc pro",
-        ]),
-        GPUVendor::AMD => {
-            let discrete = named(&[
-                "radeon pro",
-                "radeon(tm) pro",
-                "firepro",
-                "instinct",
-                "radeon vii",
-            ]) || has_prefixed_model_token(&name, "rx")
-                || has_prefixed_model_token(&name, "hd")
-                || has_token(&name, "r9")
-                || has_token(&name, "r7");
-            !discrete
-        }
+        GPUVendor::Intel => !is_intel_card(&name),
+        GPUVendor::AMD => !is_amd_card(&name),
         _ => false,
     }
+}
+
+/// Every Arc A-series part is a card. The B-series is not: `B5xx`, `B7xx` and
+/// the two-digit Arc Pro models are cards, while `B3xx` is the graphics inside
+/// a Core Ultra processor, as are `Arc 140V` and a bare `Arc Graphics`.
+fn is_intel_card(name: &str) -> bool {
+    has_token(name, "arc")
+        && tokens(name).any(|token| {
+            let Some((series, model)) = token.split_at_checked(1) else {
+                return false;
+            };
+            let model = model.strip_suffix('m').unwrap_or(model);
+            if model.is_empty() || !model.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            match series {
+                "a" => true,
+                "b" => model.len() == 2 || model.starts_with(['5', '7']),
+                _ => false,
+            }
+        })
+}
+
+/// `R7` and `HD` name both cards and processor graphics, so those two count
+/// only with the model number of a card.
+fn is_amd_card(name: &str) -> bool {
+    let after = |line: &'static str| {
+        tokens(name)
+            .zip(tokens(name).skip(1))
+            .filter(move |(token, _)| *token == line)
+            .map(|(_, model)| model)
+    };
+    [
+        "radeon pro",
+        "radeon(tm) pro",
+        "firepro",
+        "instinct",
+        "radeon vii",
+    ]
+    .iter()
+    .any(|line| name.contains(line))
+        || has_prefixed_model_token(name, "rx")
+        || has_token(name, "r9")
+        || after("r7").any(is_r7_card_model)
+        || after("hd").any(is_hd_card_model)
+}
+
+/// `R7 370` and `R7 M260` are cards; `R7 Graphics` is an APU.
+fn is_r7_card_model(model: &str) -> bool {
+    model
+        .strip_prefix('m')
+        .unwrap_or(model)
+        .starts_with(|ch: char| ch.is_ascii_digit())
+}
+
+/// The HD cards new enough to run Vulkan: `HD 77xx` to `79xx` and `85xx` to
+/// `89xx`. An APU in those ranges carries a `D` or `G` suffix (`HD 8670D`).
+fn is_hd_card_model(model: &str) -> bool {
+    model
+        .strip_suffix('m')
+        .unwrap_or(model)
+        .parse::<u16>()
+        .is_ok_and(|number| matches!(number, 7700..=7999 | 8500..=8999))
 }
 
 /// GPU information and capabilities.
@@ -265,28 +308,26 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
     }
 }
 
+/// The words of a device name, without punctuation or gaps.
+fn tokens(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+}
+
 fn has_token(lower: &str, needle: &str) -> bool {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| token == needle)
+    tokens(lower).any(|token| token == needle)
 }
 
 fn has_prefixed_model_token(lower: &str, prefix: &str) -> bool {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| {
-            token == prefix
-                || token
-                    .strip_prefix(prefix)
-                    .and_then(|rest| rest.chars().next())
-                    .is_some_and(|ch| ch.is_ascii_digit())
-        })
+    tokens(lower).any(|token| {
+        token
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(|ch: char| ch.is_ascii_digit()))
+    })
 }
 
 fn has_apple_m_series_token(lower: &str) -> bool {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| matches!(token, "m1" | "m2" | "m3" | "m4" | "m5"))
+    tokens(lower).any(|token| matches!(token, "m1" | "m2" | "m3" | "m4" | "m5"))
 }
 
 fn is_gpu_label(label: &str) -> bool {
@@ -443,13 +484,15 @@ mod tests {
             (GPUVendor::AMD, "AMD Radeon VII"),
             (GPUVendor::AMD, "AMD Radeon R9 290X"),
             (GPUVendor::AMD, "AMD Radeon R7 370"),
+            (GPUVendor::AMD, "AMD Radeon(TM) R7 M260"),
             (GPUVendor::AMD, "AMD Radeon HD 7970"),
             (GPUVendor::AMD, "RX 7900 XTX"),
             (GPUVendor::AMD, "RX7800XT"),
             (GPUVendor::AMD, "AMD Radeon(TM) PRO W7900"),
             (GPUVendor::Intel, "Intel(R) Arc(TM) B580 Graphics"),
             (GPUVendor::Intel, "Intel(R) Arc(TM) B770 Graphics"),
-            (GPUVendor::Intel, "Intel Arc B380"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) A370M Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Pro B60 Graphics"),
         ] {
             let info = gpu(vendor, name);
             assert_eq!(
@@ -459,10 +502,16 @@ mod tests {
             );
             assert!(info.has_dedicated_memory(), "{name}");
         }
-        // Integrated Intel Arc (Meteor/Lunar Lake) and AMD APUs stay integrated.
+        // Processor graphics share those product names and stay integrated.
         for (vendor, name) in [
             (GPUVendor::Intel, "Intel(R) Arc(TM) Graphics"),
             (GPUVendor::Intel, "Intel(R) Arc(TM) 140V GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Pro 140T GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B390 GPU"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B370 GPU"),
+            (GPUVendor::AMD, "AMD Radeon(TM) R7 Graphics"),
+            (GPUVendor::AMD, "AMD Radeon HD 8670D"),
+            (GPUVendor::AMD, "AMD Radeon HD 8400"),
             (GPUVendor::AMD, "AMD Radeon(TM) Graphics"),
             (GPUVendor::AMD, "AMD Radeon 780M Graphics"),
             (GPUVendor::AMD, "AMD Radeon Vega 8 Graphics"),

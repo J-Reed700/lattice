@@ -10,7 +10,7 @@ use crate::features::llm::engine::gguf_metadata::GgufModelInfo;
 #[cfg(test)]
 use crate::features::llm::engine::models::{ModelFamily, Quantization};
 use crate::features::llm::engine::sidecar_manager::{
-    memory_hint, SidecarConfig, SidecarHandle, SpeculativeDecoding,
+    memory_hint, ServerExit, SidecarConfig, SpeculativeDecoding,
 };
 use crate::features::llm::engine::system::{BackendDevices, GPUInfo, SystemCapabilities};
 use crate::features::llm::engine::types::LLMError;
@@ -198,7 +198,7 @@ pub(crate) struct CreatedLlm {
 
 /// How a bundled server actually came up, which can differ from what was asked
 /// for: the sidecar falls back to the CPU when the GPU will not start it.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct ServerFacts {
     /// The window, in tokens, it was launched with.
     pub(crate) context_size: u32,
@@ -210,21 +210,10 @@ pub(crate) struct ServerFacts {
     pub(crate) buffers: ServerBuffers,
     /// How it differs from the configuration asked for, when it does.
     pub(crate) degraded: Option<String>,
-    /// The live sidecar handle when backed by a real process, so eviction can
-    /// await its OS exit and VRAM release before spawning a replacement.
-    pub(crate) sidecar: Option<Arc<SidecarHandle>>,
-}
-
-impl std::fmt::Debug for ServerFacts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServerFacts")
-            .field("context_size", &self.context_size)
-            .field("n_gpu_layers", &self.n_gpu_layers)
-            .field("buffers", &self.buffers)
-            .field("degraded", &self.degraded)
-            .field("has_sidecar", &self.sidecar.is_some())
-            .finish()
-    }
+    /// The end of its process, so whoever unloads the model can wait for the
+    /// GPU memory to come back before starting another; `None` when it has
+    /// already ended.
+    pub(crate) exit: Option<ServerExit>,
 }
 
 /// Creates a local-LLM client on the bundled `llama-server` sidecar: starts
@@ -352,7 +341,7 @@ async fn create_local_llm_sidecar(
             Some(hint) => format!("{degraded}. {}", hint.describe()),
             None => degraded.to_owned(),
         }),
-        sidecar: Some(Arc::clone(&handle)),
+        exit: handle.exit(),
     };
     if let Some(degraded) = &facts.degraded {
         // The user asked for one configuration and got another: the CPU

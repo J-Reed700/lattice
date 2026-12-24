@@ -1,5 +1,6 @@
 use super::*;
 use crate::features::llm::engine::sidecar_manager::weights_fixture::sparse_file;
+use crate::features::llm::engine::sidecar_manager::SidecarHandle;
 use lattice_core::application::contracts::settings::LocalModelConfigDto;
 use lattice_core::application::ports::llm_port::{
     CompletionRequest, CompletionResponse, ModelOrigin, Pace,
@@ -21,6 +22,8 @@ const FAKE_PACE: Pace = Pace {
 struct FakeLlm {
     name: String,
     unloaded: Arc<AtomicBool>,
+    /// The server it is a client of, in the tests that stop one.
+    _server: Option<Arc<SidecarHandle>>,
 }
 
 impl Drop for FakeLlm {
@@ -125,13 +128,14 @@ fn on_gpu(name: &str, unloaded: &Arc<AtomicBool>) -> CreatedLlm {
         llm: Arc::new(FakeLlm {
             name: name.to_owned(),
             unloaded: Arc::clone(unloaded),
+            _server: None,
         }),
         server: Some(ServerFacts {
             context_size: 8_704,
             n_gpu_layers: 99,
             buffers: ServerBuffers::chat(false),
             degraded: None,
-            sidecar: None,
+            exit: None,
         }),
     }
 }
@@ -243,7 +247,7 @@ impl IdleServer for FakeIdleServer {
     fn idle_gpu_bytes(&self) -> Option<u64> {
         self.bytes.filter(|_| !self.stopped.load(Ordering::SeqCst))
     }
-    fn stop(&self) {
+    async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
     }
 }
@@ -551,6 +555,68 @@ async fn an_idle_model_is_evicted_to_make_room_and_the_new_one_loads() {
     assert_eq!(loaded, vec![local_key("wanted").model]);
 }
 
+/// The GPU memory comes back when the process is gone, not when it is told to
+/// go.
+#[tokio::test]
+async fn the_next_server_is_priced_only_once_the_evicted_one_has_exited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (idle, wanted) = (
+        local_model(&dir, "idle", 7 * GIB),
+        local_model(&dir, "wanted", 1),
+    );
+    let instances = LlmInstances::new();
+    let (server, kill, exited) = SidecarHandle::with_test_signals();
+    instances
+        .acquire(
+            Acquire {
+                key: local_key("idle"),
+                epoch: instances.epoch(),
+                holder: None,
+                local: Some(&idle),
+                role: ModelRole::Chat,
+            },
+            &FakeBudget::always(fits()),
+            || async {
+                Ok(CreatedLlm {
+                    server: Some(ServerFacts {
+                        context_size: 8_704,
+                        n_gpu_layers: 99,
+                        buffers: ServerBuffers::chat(false),
+                        degraded: None,
+                        exit: server.exit(),
+                    }),
+                    llm: Arc::new(FakeLlm {
+                        name: "idle".into(),
+                        unloaded: Arc::default(),
+                        _server: Some(server),
+                    }),
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+    let budget = FakeBudget::always(short());
+    let unloaded = Arc::default();
+    let load = acquire_local(&instances, &budget, &wanted, None, &unloaded);
+    tokio::pin!(load);
+    tokio::select! {
+        biased;
+        _ = &mut load => panic!("it started beside a server that had not exited"),
+        () = kill.notified() => {}
+    }
+    assert!(futures::poll!(&mut load).is_pending());
+    assert_eq!(budget.asked.load(Ordering::SeqCst), 1);
+
+    exited.send(true).expect("the load is waiting for the exit");
+    load.await.expect("the wanted model loads");
+    assert_eq!(
+        budget.asked.load(Ordering::SeqCst),
+        2,
+        "priced again once the memory was free"
+    );
+}
+
 #[tokio::test]
 async fn no_room_beside_running_work_still_starts_and_unloads_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -637,6 +703,7 @@ async fn admission_is_skipped_when_the_gpu_reports_no_memory_and_for_remote_mode
                     llm: Arc::new(FakeLlm {
                         name: "qwen3:8b".into(),
                         unloaded: Arc::new(AtomicBool::new(false)),
+                        _server: None,
                     }),
                     server: None,
                 })
@@ -728,7 +795,7 @@ async fn a_degraded_start_is_carried_with_the_model() {
                         n_gpu_layers: 0,
                         buffers: ServerBuffers::chat(false),
                         degraded: Some(reason.to_owned()),
-                        sidecar: None,
+                        exit: None,
                     }),
                     ..on_gpu("ornith", &Arc::new(AtomicBool::new(false)))
                 })
@@ -1460,13 +1527,14 @@ fn loaded_llm_gpu_bytes_respects_dedicated_gpu_and_slot_buffers() {
                 llm: Arc::new(FakeLlm {
                     name: "hybrid".into(),
                     unloaded: Arc::new(AtomicBool::new(false)),
+                    _server: None,
                 }),
                 server: Some(ServerFacts {
                     context_size: 8_192,
                     n_gpu_layers: 99,
                     buffers,
                     degraded: None,
-                    sidecar: None,
+                    exit: None,
                 }),
             },
             &model_ref,

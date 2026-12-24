@@ -9,20 +9,18 @@
 //! - `client list [--data-dir <dir>]`
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
-use lattice::bootstrap::headless_hub::{
-    is_default_data_dir, resolve_cas_library_root, APP_DATA_DIR_NAME,
-};
+use lattice::bootstrap::headless_hub::{is_default_data_dir, APP_DATA_DIR_NAME};
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::pull_sync::HubPullSyncService;
 use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
-use lattice::features::settings::repository::SettingsRepository;
 use lattice::infrastructure::persistence::database::DatabaseConnection;
 use lattice::infrastructure::setup::database::{open_existing_database_no_migrate, setup_database};
 use lattice::infrastructure::storage::content_addressed_storage::ContentAddressedStorage;
-use lattice_core::application::ports::{ContentAddressedStoragePort, SettingsRepositoryPort};
+use lattice_core::application::ports::ContentAddressedStoragePort;
+use lattice_core::shared::fs::roots;
 use lattice_hub::domain::{
     Grant, GrantableSensitivity, ImportFilename, ImportMeta, Sensitivity, VaultId, VaultSelector,
 };
@@ -151,28 +149,13 @@ fn command_data_dir(command: &Command) -> Option<&Path> {
     }
 }
 
-/// Configures process storage roots before spawning the Tokio runtime so
-/// `Container` (`CoreModule`, `IndexingModule` CAS) and CLI commands agree:
-/// - Custom `--data-dir`: sets `LATTICE_HOME` to that directory so CAS blobs
-///   live strictly under `<data_dir>/files` and never touch `~/.lattice/files/`.
-/// - Default data dir: claims the user's home so `lattice-hub` shares
-///   `~/.lattice/files/` (or an explicit `LATTICE_HOME`) with the desktop app.
-fn configure_storage_roots(command: &Command) {
-    if matches!(command, Command::Help | Command::Uplink(_)) {
-        return;
-    }
+/// Settles where this process keeps its library before anything resolves a root:
+/// beside the database for a custom `--data-dir`, and with the desktop app
+/// (`~/.lattice`, or `LATTICE_HOME`) for the app's own data directory.
+fn choose_home(command: &Command) {
     match command_data_dir(command) {
-        Some(custom_dir)
-            if !custom_dir.as_os_str().is_empty() && !is_default_data_dir(custom_dir) =>
-        {
-            std::env::set_var(
-                lattice_core::shared::fs::roots::LATTICE_HOME_ENV,
-                custom_dir,
-            );
-        }
-        _ => {
-            lattice_core::shared::fs::roots::use_the_users_home();
-        }
+        Some(dir) if !is_default_data_dir(dir) => roots::use_home_at(dir.to_path_buf()),
+        _ => roots::use_the_users_home(),
     }
 }
 
@@ -184,7 +167,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    configure_storage_roots(&command);
+    choose_home(&command);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -285,8 +268,7 @@ async fn run_pull_sync(args: PullSyncArgs) -> Result<(), String> {
         .await
         .map_err(|err| err.to_string())?;
 
-    let cas_root = resolve_cas_library_root(&data_dir)?;
-    let cas = Arc::new(ContentAddressedStorage::with_root(cas_root))
+    let cas = Arc::new(ContentAddressedStorage::new().map_err(|err| err.to_string())?)
         as Arc<dyn ContentAddressedStoragePort>;
     let service = HubPullSyncService::new(conn.database().clone(), cas, &data_dir)
         .with_allow_insecure_http(args.allow_insecure_http);
@@ -381,14 +363,6 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
         .await
         .map_err(|err| err.to_string())?;
 
-    let settings = match SettingsRepository::new(data_dir.clone()).await {
-        Ok(repo) => repo.get_all().await.unwrap_or_default(),
-        Err(err) => {
-            tracing::warn!(error = %err, "Failed to open settings repository; using defaults");
-            Default::default()
-        }
-    };
-
     let instance_id = load_or_create_instance_id(&data_dir)?;
     let config = HubConfig {
         instance_id,
@@ -398,14 +372,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
         staging: None,
         indexer: None,
     };
-    let handle = mount_headless_hub(
-        conn.database().clone(),
-        &settings.llm.ollama_url,
-        &settings.llm.model,
-        data_dir.clone(),
-        config,
-    )
-    .await?;
+    let handle = mount_headless_hub(conn.database().clone(), data_dir.clone(), config).await?;
     let listener = tokio::net::TcpListener::bind(bind_addr)
         .await
         .map_err(|err| format!("failed to bind {bind_addr}: {err}"))?;

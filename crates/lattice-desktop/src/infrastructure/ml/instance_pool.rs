@@ -282,26 +282,9 @@ where
     /// frees less than `needed`, nothing is unloaded: an eviction that cannot
     /// make room only costs the next request a reload. The bytes a server
     /// frees are reported against the first of its instances, and zero
-    /// against the rest.
-    #[cfg(test)]
+    /// against the rest. The instances come back so that the caller decides
+    /// when they drop, which is outside the pool's lock.
     pub(crate) fn evict_idle<S: Eq + Hash>(
-        &self,
-        server: impl Fn(&K) -> S,
-        freed: impl Fn(&K, &V) -> Option<u64>,
-        needed: u64,
-    ) -> Vec<(K, u64, EntryStats<H>)> {
-        let evicted = self.evict_idle_with_values(server, freed, needed);
-        evicted
-            .into_iter()
-            .map(|(key, bytes, stats, _value)| (key, bytes, stats))
-            .collect()
-    }
-
-    /// Like [`Self::evict_idle`], also returning the removed `Arc<V>` values
-    /// after releasing the pool lock so callers can asynchronously shut down
-    /// evicted resources (for example, awaiting sidecar OS exit and GPU VRAM
-    /// release before starting a replacement).
-    pub(crate) fn evict_idle_with_values<S: Eq + Hash>(
         &self,
         server: impl Fn(&K) -> S,
         freed: impl Fn(&K, &V) -> Option<u64>,

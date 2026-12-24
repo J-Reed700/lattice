@@ -24,13 +24,9 @@ pub(crate) trait IdleServer: Send + Sync {
     /// The GPU memory stopping it would free, while it runs on the GPU with
     /// nothing in flight; `None` while it is busy, stopped, or on the CPU.
     fn idle_gpu_bytes(&self) -> Option<u64>;
-    /// Stop it now without waiting for OS exit.
-    fn stop(&self);
-    /// Stop it and wait for OS exit so its GPU VRAM is released before the next
-    /// server spawns. Defaults to [`Self::stop`] for test doubles.
-    async fn stop_and_wait(&self) {
-        self.stop();
-    }
+    /// Stop it, and return once its process has exited: its GPU memory is
+    /// only free for the next server then.
+    async fn stop(&self);
 }
 
 /// What starting a bundled server would ask of the machine's memory. Only a

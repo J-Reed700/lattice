@@ -11,8 +11,6 @@ async fn the_container_hands_one_tag_service_to_tags_and_file_metadata() -> anyh
     let container = Container::new(
         database.database().clone(),
         None,
-        "http://127.0.0.1:1",
-        "test-model",
         data.path().to_path_buf(),
         Arc::default(),
     )

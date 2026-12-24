@@ -12,23 +12,12 @@ use lattice_core::shared::fs::path::path_to_string;
 use lattice_core::shared::persistence::bind_limit::rows_per_statement;
 use lattice_core::shared::persistence::embedding_encoding::{encode_embedding, vector_key};
 use lattice_core::shared::persistence::{Database, WriteTx};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use uuid::Uuid;
-
-/// Type alias for a single chunked document (path, mime_type, chunks, embeddings).
-pub type ChunkedDocument = (PathBuf, String, Vec<TextChunk>, Vec<Vec<f32>>);
-
-/// Type alias for multiple chunked documents.
-pub type ChunkedDocuments = Vec<ChunkedDocument>;
 
 /// SQLite's `SQLITE_MAX_VARIABLE_NUMBER` caps bound parameters per statement
 /// (6 columns per `text_chunks` and `text_embeddings` row).
 const CHUNK_INSERT_BATCH_ROWS: usize = rows_per_statement(6, 0);
-
-/// Documents committed per SQLite write transaction in `batch_store_documents`.
-/// Keeps each write-lock hold brief so interactive writes (chat, notes,
-/// settings) can interleave between indexing batches via `WriteTurns`.
-const DOCS_PER_WRITE_TX: usize = 32;
 
 struct PreparedDocument {
     file_name: String,
@@ -239,31 +228,4 @@ pub async fn store_document(
     let doc_id = insert_document_in_tx(&mut tx, &prepared).await?;
     tx.commit().await?;
     Ok(doc_id)
-}
-
-/// Store multiple documents in batch, preparing file metadata, checksums, and
-/// mentions before opening each bounded SQLite write transaction.
-pub async fn batch_store_documents(
-    db: &Database,
-    documents: ChunkedDocuments,
-) -> Result<Vec<String>> {
-    if documents.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut doc_ids = Vec::with_capacity(documents.len());
-    let mut iter = documents.into_iter().peekable();
-
-    while iter.peek().is_some() {
-        let mut prepared_batch = Vec::with_capacity(DOCS_PER_WRITE_TX);
-        for (path, mime_type, chunks, embeddings) in iter.by_ref().take(DOCS_PER_WRITE_TX) {
-            prepared_batch.push(prepare_document(&path, mime_type, chunks, embeddings).await?);
-        }
-        let mut tx = db.begin_write().await?;
-        for prepared in &prepared_batch {
-            doc_ids.push(insert_document_in_tx(&mut tx, prepared).await?);
-        }
-        tx.commit().await?;
-    }
-
-    Ok(doc_ids)
 }

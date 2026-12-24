@@ -56,12 +56,6 @@ impl MentionRepository {
         Self { db }
     }
 
-    /// Extract context around a mention position
-    #[cfg(test)]
-    fn extract_context(&self, text: &str, position: usize) -> String {
-        extract_context_for(text, position)
-    }
-
     /// Extract `@[person]` mentions and `[[wikilinks]]` with surrounding
     /// context snippets without touching the database.
     pub fn extract_mentions(text: &str) -> Vec<ExtractedMention> {
@@ -97,46 +91,6 @@ impl MentionRepository {
                 context: extract_context_for(text, position),
                 position: position as i64,
             });
-        }
-
-        mentions
-    }
-
-    /// Extract mentions from text using regex patterns
-    #[cfg(test)]
-    fn extract_mentions_from_text(&self, text: &str) -> HashMap<String, Vec<(String, usize)>> {
-        let mut mentions: HashMap<String, Vec<(String, usize)>> = HashMap::new();
-
-        for cap in at_mention_regex().captures_iter(text) {
-            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
-            // but we handle gracefully to avoid production panics
-            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
-                tracing::warn!("Regex capture missing group for @mention - skipping");
-                continue;
-            };
-            let name = name_match.as_str().to_string();
-            let position = full_match.start();
-
-            mentions
-                .entry("person".to_string())
-                .or_default()
-                .push((name, position));
-        }
-
-        for cap in wikilink_regex().captures_iter(text) {
-            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
-            // but we handle gracefully to avoid production panics
-            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
-                tracing::warn!("Regex capture missing group for wikilink - skipping");
-                continue;
-            };
-            let name = name_match.as_str().to_string();
-            let position = full_match.start();
-
-            mentions
-                .entry("wikilink".to_string())
-                .or_default()
-                .push((name, position));
         }
 
         mentions
@@ -696,16 +650,20 @@ mod tests {
         assert_eq!(mention.mention_type, "person");
     }
 
-    #[tokio::test]
-    async fn test_extract_mentions() {
-        let pool = create_test_pool().await;
-        let repo = MentionRepository::new(Database::new(pool));
-
+    #[test]
+    fn test_extract_mentions() {
         let text = "I met @[John Doe] and discussed [[Project Alpha]].";
-        let mentions = repo.extract_mentions_from_text(text);
 
-        assert!(mentions.contains_key("person"));
-        assert!(mentions.contains_key("wikilink"));
+        let mentions = MentionRepository::extract_mentions(text);
+
+        let found: Vec<_> = mentions
+            .iter()
+            .map(|mention| (&*mention.mention_type, &*mention.name, mention.position))
+            .collect();
+        assert_eq!(
+            found,
+            [("person", "John Doe", 6), ("wikilink", "Project Alpha", 32)]
+        );
     }
 
     #[tokio::test]
@@ -805,7 +763,7 @@ mod tests {
                 "{label} end not mid-char"
             );
 
-            let context = repo.extract_context(&text, position);
+            let context = extract_context_for(&text, position);
             assert!(
                 context.contains(mention),
                 "context missing mention for {label}"

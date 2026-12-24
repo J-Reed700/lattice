@@ -235,12 +235,11 @@ impl SidecarManager {
         // 6. Spawn the long-lived event drain task.
         //    The drain owns the receiver for the rest of the sidecar's
         //    life — feeds stderr/stdout into tracing, keeps the startup
-        //    output tail, records the sticky startup signals classification
-        //    needs, detects unexpected termination, and signals readiness
-        //    via a oneshot.
+        //    output tail and the sticky signals classification needs for as
+        //    long as the sidecar is starting, and detects its termination.
         let tail = Arc::new(SyncMutex::new(OutputTail::default()));
         let signals = Arc::new(StartupSignals::default());
-        let ready_rx = spawn_event_drain(
+        let phase = spawn_event_drain(
             &background,
             rx,
             endpoint.clone(),
@@ -249,9 +248,10 @@ impl SidecarManager {
             Arc::clone(&signals),
         );
 
-        // 7. Await readiness: `/health` answering 200, or the readiness line.
+        // 7. Await readiness: `/health` answering 200. This consumes the
+        //    phase receiver, which is what ends the starting phase.
         //    On failure the guard's Drop kills the child.
-        if let Err(end) = await_ready(ready_rx, &endpoint, &api_token, &signals, deadline).await {
+        if let Err(end) = await_ready(phase, &endpoint, &api_token, &signals, deadline).await {
             tracing::warn!(
                 endpoint = %endpoint,
                 binary = binary.label(),

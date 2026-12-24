@@ -48,10 +48,6 @@ pub struct GgufModelInfo {
     /// `general.file_type` (`LLM_KV_GENERAL_FILE_TYPE`): the weights'
     /// precision as llama.cpp's `llama_ftype`, 1 for F16.
     pub file_type: Option<u32>,
-    /// `split.no` (0-based shard index) for split GGUF files; `None` for single-file GGUFs.
-    pub split_no: Option<u32>,
-    /// `split.count` (total shard count) for split GGUF files; `None` for single-file GGUFs.
-    pub split_count: Option<u32>,
     /// Bytes of the file that stay in RAM however many layers are offloaded.
     pub cpu_weight_bytes: u64,
     /// The memory facts of the header in the core's one description, which prices a server.
@@ -275,18 +271,6 @@ pub fn read_model_info_from<R: Read + Seek>(reader: R, file_len: u64) -> Option<
         if key == "general.file_type" {
             if let Value::Number(file_type) = value {
                 info.file_type = Some(file_type);
-            }
-            continue;
-        }
-        if key == "split.no" {
-            if let Value::Number(split_no) = value {
-                info.split_no = Some(split_no);
-            }
-            continue;
-        }
-        if key == "split.count" {
-            if let Value::Number(split_count) = value {
-                info.split_count = Some(split_count);
             }
             continue;
         }

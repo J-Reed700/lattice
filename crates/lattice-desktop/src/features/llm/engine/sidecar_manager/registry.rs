@@ -2,16 +2,15 @@ use super::*;
 use crate::features::llm::engine::gguf_metadata::read_model_info;
 use lattice_core::domain::models::fit::Footprint;
 
-/// Process-wide registry of live sidecars, held as Tauri-managed state so the
-/// `RunEvent::ExitRequested` handler can drain it synchronously before the
-/// tokio runtime tears down. Each entry holds a strong reference to a child,
-/// so one whose only other owner is a cancelled startup future is reachable.
+/// Process-wide registry of live sidecars, held as Tauri-managed state so
+/// shutdown can stop them all before the tokio runtime tears down. Each entry
+/// holds a strong reference to a child, so one whose only other owner is a
+/// cancelled startup future is reachable.
 ///
 /// On every OS the kernel ends a sidecar when Lattice dies, however it dies:
 /// `BoundCommand` binds each child to this process. `Drop` on a handle and the
 /// exit sweep are the orderly path. The mutex is `parking_lot`, not tokio's,
-/// because the shutdown consumer is a synchronous callback where `block_on`
-/// can deadlock.
+/// because a handle's `Drop` releases its slot.
 pub struct SidecarRegistry {
     pub(super) entries: SyncMutex<RegistryState>,
 
@@ -71,7 +70,7 @@ impl SidecarRegistry {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
 
         let admitted = self.with_open_entries(|entries| {
-            // Admission and insertion share the state lock with `kill_all`.
+            // Admission and insertion share the state lock with the exit sweep.
             entries.retain(|entry| entry.child.lock().is_some());
             entries.push(RegistryEntry {
                 id,
@@ -111,39 +110,10 @@ impl SidecarRegistry {
         self.entries.lock().entries.retain(|e| e.id != id);
     }
 
-    /// Ask every registered sidecar to die, without waiting. Idempotent — call
-    /// from the Tauri RunEvent::ExitRequested handler. Returns the
-    /// number of children asked to die (for logging).
-    pub fn kill_all(&self) -> usize {
-        // Drain into a local Vec, then release entries lock immediately.
-        let drained: Vec<RegistryEntry> = {
-            let mut state = self.entries.lock();
-            state.closed = true;
-            std::mem::take(&mut state.entries)
-        };
-
-        let mut killed = 0;
-        for entry in drained {
-            // Lock the per-child mutex briefly: take the ServerProcess
-            // out, then release before calling kill so a concurrent
-            // SidecarHandle::stop sees an empty slot and no-ops.
-            let child_opt = entry.child.lock().take();
-            if let Some(child) = child_opt {
-                child.kill();
-                killed += 1;
-                tracing::info!(
-                    endpoint = %entry.endpoint,
-                    "Killed sidecar via registry shutdown"
-                );
-            }
-        }
-        killed
-    }
-
     /// Ask every registered sidecar to terminate gracefully and wait up to
     /// `wait_timeout` for all of them to exit and be reaped. Closes admission
-    /// atomically just like [`Self::kill_all`]. Returns the number of children
-    /// asked to die.
+    /// first, so nothing can register behind the sweep. Idempotent. Returns
+    /// the number of children asked to die.
     pub async fn kill_all_and_wait(&self, wait_timeout: Duration) -> usize {
         let drained: Vec<RegistryEntry> = {
             let mut state = self.entries.lock();
@@ -386,16 +356,6 @@ impl Admission {
             Self::Shared | Self::NoOffload | Self::Unmetered | Self::Fits { .. } => None,
         }
     }
-}
-
-/// Shutdown's sidecar sweep: kills every child in the app's registry and
-/// returns how many, or `None` when no registry is managed.
-///
-/// The composition root hands this to shutdown as its `SidecarSweep`, so the
-/// shutdown path never has to name this feature.
-pub fn kill_registered_sidecars(app: &AppHandle) -> Option<usize> {
-    app.try_state::<SidecarRegistry>()
-        .map(|registry| registry.kill_all())
 }
 
 impl SidecarHandle {

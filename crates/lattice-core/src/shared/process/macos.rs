@@ -11,11 +11,15 @@
 //! (normally or via `SIGKILL`), the watcher first drains every pending child
 //! `NOTE_EXIT` event so exited/recycled PIDs are never signalled, then sends
 //! `SIGKILL` to every remaining live bound child and exits.
+//!
+//! The watcher is a process like any other and can be killed. This side keeps
+//! the pids it bound, so the next bound spawn to find the watcher gone starts
+//! another and binds the surviving children to it again.
 
 use std::io;
 use std::mem::{size_of, zeroed};
 use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::process::{Child, Command};
 
@@ -30,20 +34,23 @@ const FALLBACK_PAGE_SIZE: usize = 16_384;
 // global-state: one process-wide watcher process tracks every bound child over
 // a socketpair and terminates them if this process dies, avoiding fork() inside
 // pre_exec (and per-spawn fd-closing loops) on every child spawn.
-static WATCHER: OnceLock<Result<Mutex<WatcherClient>, String>> = OnceLock::new();
+static BOUND_CHILDREN: Mutex<BoundChildren> = Mutex::new(BoundChildren {
+    watcher: None,
+    pids: Vec::new(),
+});
 
-struct WatcherClient {
-    fd: libc::c_int,
+fn bound_children() -> MutexGuard<'static, BoundChildren> {
+    BOUND_CHILDREN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
-    let watcher = WATCHER
-        .get_or_init(start_watcher)
-        .as_ref()
-        .map_err(|message| io::Error::other(message.clone()))?;
+    // Before the spawn, so a child is never started that cannot be bound.
+    bound_children().watcher()?;
     let mut child = command.spawn()?;
     if let Some(pid) = child.id().and_then(|id| libc::pid_t::try_from(id).ok()) {
-        if let Err(error) = register_child(watcher, pid) {
+        if let Err(error) = bound_children().bind(pid) {
             let _ = child.start_kill();
             return Err(error);
         }
@@ -51,33 +58,110 @@ pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
     Ok(child)
 }
 
-fn register_child(watcher: &Mutex<WatcherClient>, pid: libc::pid_t) -> io::Result<()> {
-    let client = watcher
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let bytes = pid.to_ne_bytes();
-    // SAFETY: `client.fd` is the live parent end of the watcher socketpair, and
-    // `bytes` / `reply` are valid stack buffers for the exact byte counts passed.
-    #[allow(unsafe_code)]
+/// The children this process bound, and the watcher that ends them with it.
+struct BoundChildren {
+    watcher: Option<Watcher>,
+    /// Pids bound so far, less those seen to have exited.
+    pids: Vec<libc::pid_t>,
+}
+
+impl BoundChildren {
+    /// The watcher, started and told of every child still running if there is
+    /// none. A failed start is an error for this call only.
+    fn watcher(&mut self) -> io::Result<&Watcher> {
+        let watcher = match self.watcher.take() {
+            Some(watcher) => watcher,
+            None => {
+                let watcher = Watcher::start()?;
+                self.forget_exited();
+                for pid in &self.pids {
+                    match watcher.register(*pid) {
+                        Ok(()) => {}
+                        Err(Unbound::Refused) => {
+                            tracing::error!(pid, "Could not bind a running child again");
+                        }
+                        Err(lost @ Unbound::WatcherLost) => return Err(lost.into()),
+                    }
+                }
+                watcher
+            }
+        };
+        Ok(self.watcher.insert(watcher))
+    }
+
+    fn bind(&mut self, pid: libc::pid_t) -> io::Result<()> {
+        let mut bound = self.watcher()?.register(pid);
+        if bound == Err(Unbound::WatcherLost) {
+            tracing::warn!("The macOS process watcher is gone; starting another");
+            self.watcher = None;
+            bound = self.watcher()?.register(pid);
+        }
+        bound?;
+        self.forget_exited();
+        self.pids.push(pid);
+        Ok(())
+    }
+
+    fn forget_exited(&mut self) {
+        self.pids.retain(|pid| is_running_child(*pid));
+    }
+}
+
+/// Whether `pid` is a child of this process that has not exited. False once it
+/// is reaped, when the kernel may give its pid to a process that is not ours.
+#[allow(unsafe_code)]
+fn is_running_child(pid: libc::pid_t) -> bool {
+    // SAFETY: `libc::siginfo_t` is a C POD struct whose all-zero representation
+    // is valid, and `waitid` with `WNOWAIT` leaves the child for its owner to reap.
     unsafe {
-        if !write_all_raw(client.fd, bytes.as_ptr(), bytes.len()) {
-            return Err(io::Error::other(
-                "macOS process watcher closed before accepting child pid",
-            ));
-        }
-        let mut reply = 0u8;
-        if !read_exact_raw(client.fd, &mut reply, 1) {
-            return Err(io::Error::other(
-                "macOS process watcher closed before acknowledging child pid",
-            ));
-        }
-        if reply != ACK_OK {
-            return Err(io::Error::other(
-                "macOS process watcher failed to bind child pid",
-            ));
+        let mut info: libc::siginfo_t = zeroed();
+        // With `WNOHANG` a running child leaves `info` untouched.
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) == 0
+            && info.si_pid == 0
+    }
+}
+
+/// Why a child could not be bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unbound {
+    /// The watcher is gone, and with it every binding it held.
+    WatcherLost,
+    /// The watcher runs and could not watch this pid.
+    Refused,
+}
+
+impl From<Unbound> for io::Error {
+    fn from(unbound: Unbound) -> Self {
+        io::Error::other(match unbound {
+            Unbound::WatcherLost => "macOS process watcher closed before binding child pid",
+            Unbound::Refused => "macOS process watcher failed to bind child pid",
+        })
+    }
+}
+
+/// This process's end of a running watcher.
+struct Watcher {
+    pid: libc::pid_t,
+    fd: libc::c_int,
+}
+
+impl Drop for Watcher {
+    /// A watcher takes its socket closing for the end of this process and
+    /// kills every child it tracks, so it is ended and reaped before that.
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: `pid` is our unreaped direct child and `fd` is open and owned here.
+        unsafe {
+            libc::kill(self.pid, libc::SIGKILL);
+            waitpid_eintr(self.pid);
+            libc::close(self.fd);
         }
     }
-    Ok(())
 }
 
 /// Computes an upper bound on file descriptors the watcher must close once at
@@ -109,84 +193,101 @@ fn close_fd_limit(keep_fd: libc::c_int) -> libc::c_int {
     }
 }
 
-#[allow(unsafe_code)]
-fn start_watcher() -> Result<Mutex<WatcherClient>, String> {
-    let mut fds: [libc::c_int; 2] = [-1, -1];
-    // SAFETY: `fds` is a valid 2-element array for `socketpair`.
-    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } != 0 {
-        return Err(format!(
-            "socketpair for macOS process watcher failed: {}",
-            io::Error::last_os_error()
-        ));
-    }
-    let [parent_fd, child_fd] = fds;
+impl Watcher {
+    #[allow(unsafe_code)]
+    fn start() -> io::Result<Self> {
+        let mut fds: [libc::c_int; 2] = [-1, -1];
+        // SAFETY: `fds` is a valid 2-element array for `socketpair`.
+        if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } != 0 {
+            return Err(last_error("socketpair"));
+        }
+        let [parent_fd, child_fd] = fds;
 
-    // SAFETY: both descriptors were just opened by `socketpair`.
-    let configured =
-        unsafe { configure_socket(parent_fd).and_then(|()| configure_socket(child_fd)) };
-    if let Err(error) = configured {
-        // SAFETY: both descriptors are open and owned here.
+        // SAFETY: both descriptors were just opened by `socketpair`.
+        let configured =
+            unsafe { configure_socket(parent_fd).and_then(|()| configure_socket(child_fd)) };
+        if let Err(error) = configured {
+            // SAFETY: both descriptors are open and owned here.
+            unsafe {
+                libc::close(parent_fd);
+                libc::close(child_fd);
+            }
+            return Err(error);
+        }
+
+        let lattice = std::process::id() as libc::pid_t;
+        // SAFETY: `sysconf(_SC_PAGESIZE)` is a plain query with no side effects.
+        let page_size = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+            .ok()
+            .filter(|&size| size >= size_of::<libc::pid_t>())
+            .unwrap_or(FALLBACK_PAGE_SIZE);
+        let close_limit = close_fd_limit(child_fd);
+
+        // SAFETY: called from a normal parent thread (never inside `pre_exec`). The
+        // forked child executes only async-signal-safe syscalls in `watch` and exits
+        // via `_exit` without touching the allocator, Objective-C, or Rust std I/O.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: running in the forked watcher with owned `child_fd`.
+            unsafe { watch(lattice, child_fd, close_limit, page_size) }
+        }
+        if pid < 0 {
+            let error = last_error("fork");
+            // SAFETY: both descriptors are open and owned here.
+            unsafe {
+                libc::close(parent_fd);
+                libc::close(child_fd);
+            }
+            return Err(error);
+        }
+        // SAFETY: this process no longer needs the watcher's end of the socketpair.
         unsafe {
-            libc::close(parent_fd);
             libc::close(child_fd);
         }
-        return Err(error);
-    }
 
-    let lattice = std::process::id() as libc::pid_t;
-    // SAFETY: `sysconf(_SC_PAGESIZE)` is a plain query with no side effects.
-    let page_size = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
-        .ok()
-        .filter(|&size| size >= size_of::<libc::pid_t>())
-        .unwrap_or(FALLBACK_PAGE_SIZE);
-    let close_limit = close_fd_limit(child_fd);
-
-    // SAFETY: called from a normal parent thread (never inside `pre_exec`). The
-    // forked child executes only async-signal-safe syscalls in `watch` and exits
-    // via `_exit` without touching the allocator, Objective-C, or Rust std I/O.
-    let watcher_pid = unsafe { libc::fork() };
-    if watcher_pid == 0 {
-        // SAFETY: running in the forked watcher with owned `child_fd`.
-        unsafe { watch(lattice, child_fd, close_limit, page_size) }
-    }
-
-    // SAFETY: parent no longer needs the watcher's end of the socketpair.
-    unsafe {
-        libc::close(child_fd);
-    }
-
-    if watcher_pid < 0 {
-        let error = io::Error::last_os_error();
-        // SAFETY: `parent_fd` is open and owned here.
-        unsafe {
-            libc::close(parent_fd);
+        let watcher = Self { pid, fd: parent_fd };
+        let mut ready = 0u8;
+        // SAFETY: `fd` is open and `ready` is a 1-byte stack buffer.
+        if unsafe { read_exact_raw(watcher.fd, &mut ready, 1) } && ready == READY_BYTE {
+            Ok(watcher)
+        } else {
+            Err(io::Error::other(
+                "macOS process watcher exited before becoming ready",
+            ))
         }
-        return Err(format!("fork for macOS process watcher failed: {error}"));
     }
 
-    let mut ready = 0u8;
-    // SAFETY: `parent_fd` is open and `ready` is a 1-byte stack buffer.
-    let initialized = unsafe { read_exact_raw(parent_fd, &mut ready, 1) } && ready == READY_BYTE;
-    if !initialized {
-        // SAFETY: `parent_fd` is open; `watcher_pid` is our unreaped direct child.
-        unsafe {
-            libc::close(parent_fd);
-            libc::kill(watcher_pid, libc::SIGKILL);
-            waitpid_eintr(watcher_pid);
+    #[allow(unsafe_code)]
+    fn register(&self, pid: libc::pid_t) -> Result<(), Unbound> {
+        let bytes = pid.to_ne_bytes();
+        let mut reply = 0u8;
+        // SAFETY: `self.fd` is the open parent end of the watcher socketpair, and
+        // `bytes` / `reply` are valid stack buffers for the exact byte counts passed.
+        let answered = unsafe {
+            write_all_raw(self.fd, bytes.as_ptr(), bytes.len())
+                && read_exact_raw(self.fd, &mut reply, 1)
+        };
+        match reply {
+            _ if !answered => Err(Unbound::WatcherLost),
+            ACK_OK => Ok(()),
+            _ => Err(Unbound::Refused),
         }
-        return Err("macOS process watcher exited before becoming ready".to_string());
     }
+}
 
-    Ok(Mutex::new(WatcherClient { fd: parent_fd }))
+/// The error the last failed `call` left in errno.
+fn last_error(call: &str) -> io::Error {
+    let error = io::Error::last_os_error();
+    io::Error::new(
+        error.kind(),
+        format!("{call} for macOS process watcher failed: {error}"),
+    )
 }
 
 #[allow(unsafe_code)]
-unsafe fn configure_socket(fd: libc::c_int) -> Result<(), String> {
+unsafe fn configure_socket(fd: libc::c_int) -> io::Result<()> {
     if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
-        return Err(format!(
-            "fcntl(FD_CLOEXEC) for macOS process watcher failed: {}",
-            io::Error::last_os_error()
-        ));
+        return Err(last_error("fcntl(FD_CLOEXEC)"));
     }
     let one: libc::c_int = 1;
     if libc::setsockopt(
@@ -197,10 +298,7 @@ unsafe fn configure_socket(fd: libc::c_int) -> Result<(), String> {
         size_of::<libc::c_int>() as libc::socklen_t,
     ) != 0
     {
-        return Err(format!(
-            "setsockopt(SO_NOSIGPIPE) for macOS process watcher failed: {}",
-            io::Error::last_os_error()
-        ));
+        return Err(last_error("setsockopt(SO_NOSIGPIPE)"));
     }
     Ok(())
 }
@@ -568,6 +666,30 @@ impl PidTable {
             }
             i += 1;
         }
+    }
+}
+
+/// Kills the watcher as anything outside this process could, and returns once
+/// it is dead. It is left for the next bound spawn to find and reap.
+#[cfg(test)]
+#[allow(unsafe_code)]
+pub(super) fn kill_watcher() {
+    let children = bound_children();
+    let watcher = children.watcher.as_ref().unwrap();
+    // SAFETY: `pid` is our unreaped direct child, `siginfo_t` is a C POD struct
+    // valid when zeroed, and `WNOWAIT` leaves the child unreaped.
+    unsafe {
+        libc::kill(watcher.pid, libc::SIGKILL);
+        let mut info: libc::siginfo_t = zeroed();
+        assert_eq!(
+            libc::waitid(
+                libc::P_PID,
+                watcher.pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            ),
+            0
+        );
     }
 }
 

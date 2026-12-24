@@ -196,27 +196,6 @@ impl IndexStorageTrait for MockIndexStorage {
         Ok(self.chunks.read().unwrap().len() as i64)
     }
 
-    async fn batch_store_documents(
-        &self,
-        documents: Vec<(
-            std::path::PathBuf,
-            String,
-            Vec<crate::features::indexing::engine::chunker::TextChunk>,
-            Vec<Vec<f32>>,
-        )>,
-    ) -> crate::features::indexing::engine::error::Result<Vec<String>> {
-        let mut doc_ids = Vec::new();
-
-        for (path, mime_type, chunks, embeddings) in documents {
-            let doc_id = self
-                .store_document(&path, &mime_type, chunks, embeddings)
-                .await?;
-            doc_ids.push(doc_id);
-        }
-
-        Ok(doc_ids)
-    }
-
     async fn chunk_ids_in_order(
         &self,
         _document_id: &str,

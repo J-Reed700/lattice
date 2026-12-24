@@ -87,7 +87,7 @@ impl Case {
                 "publishes the standard",
             )],
             owner_origin_hints: vec![],
-            policy: "subject-ownership-v1".into(),
+            policy: "subject-ownership-v2".into(),
             model: "m".into(),
         });
         self

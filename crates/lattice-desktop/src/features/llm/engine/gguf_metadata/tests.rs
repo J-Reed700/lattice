@@ -867,7 +867,7 @@ fn split_gguf_and_projector_filenames_are_classified_accurately() {
 }
 
 #[test]
-fn read_model_info_parses_split_keys_and_resolves_shard_one_metadata() {
+fn read_model_info_of_a_later_shard_reads_shard_one() {
     let dir = tempfile::tempdir().unwrap();
     let shard1 = dir.path().join("BigModel-Q4_K_M-00001-of-00002.gguf");
     let shard2 = dir.path().join("BigModel-Q4_K_M-00002-of-00002.gguf");
@@ -884,20 +884,16 @@ fn read_model_info_parses_split_keys_and_resolves_shard_one_metadata() {
         .write();
     std::fs::copy(secondary_file.path(), &shard2).unwrap();
 
-    // Direct reader on shard 2 sees split.no = 1, split.count = 2.
+    // Shard 2's own header does not say what model it belongs to.
     let raw_shard2 = read_model_info_from(
         std::fs::File::open(&shard2).unwrap(),
         std::fs::metadata(&shard2).unwrap().len(),
     )
     .unwrap();
-    assert_eq!(raw_shard2.split_no, Some(1));
-    assert_eq!(raw_shard2.split_count, Some(2));
     assert_eq!(raw_shard2.architecture, None);
 
     // Path-based read_model_info on shard 2 resolves sibling shard 1's architecture and context.
     let resolved = read_model_info(&shard2).unwrap();
     assert_eq!(resolved.architecture.as_deref(), Some("qwen35"));
     assert_eq!(resolved.trained_context_length, Some(262_144));
-    assert_eq!(resolved.split_no, Some(0));
-    assert_eq!(resolved.split_count, Some(2));
 }

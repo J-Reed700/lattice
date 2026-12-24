@@ -73,14 +73,7 @@ impl IdleServer for CurrentServer {
         server.gpu_bytes().filter(|bytes| *bytes > 0)
     }
 
-    fn stop(&self) {
-        if let Some((name, _, handle)) = self.running() {
-            tracing::info!(model = %name, role = self.role, "Stopping an idle server to make room");
-            handle.stop();
-        }
-    }
-
-    async fn stop_and_wait(&self) {
+    async fn stop(&self) {
         if let Some((name, _, handle)) = self.running() {
             tracing::info!(model = %name, role = self.role, "Stopping an idle server to make room");
             handle.stop_and_wait().await;
