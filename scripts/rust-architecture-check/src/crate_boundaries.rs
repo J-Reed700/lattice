@@ -1,5 +1,5 @@
 //! Per-crate dependency and import boundaries for the Memory Hub crates
-//! (design doc `docs/design/2026-12-20-memory-hub.md` §3).
+//! (design doc `docs/design/2026-12-20-memory-hub.md` §3) and `lattice-audio`.
 //!
 //! Each rule is enforced on both the crate's `Cargo.toml` (all dependency
 //! tables, including `dev-dependencies`, `build-dependencies`, `target.*`,
@@ -35,7 +35,7 @@ struct CrateRule {
     reason: &'static str,
 }
 
-const RULES: [CrateRule; 3] = [
+const RULES: [CrateRule; 4] = [
     CrateRule {
         crate_name: "lattice-hub",
         forbidden_packages: &[
@@ -81,6 +81,16 @@ const RULES: [CrateRule; 3] = [
         forbidden_imports: &["lattice"],
         forbidden_import_prefixes: &["lattice_"],
         reason: "lattice-mcp-stdio is a standalone bridge and may not depend on any lattice-* crate",
+    },
+    CrateRule {
+        crate_name: "lattice-audio",
+        // `lattice` is `lattice-desktop`'s library crate name.
+        forbidden_packages: &["lattice-desktop", "lattice", "tauri", "sqlx"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["lattice_desktop", "lattice", "tauri", "sqlx"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason:
+            "lattice-audio holds engines only and may not depend on lattice-desktop, tauri, or sqlx",
     },
 ];
 
@@ -622,6 +632,57 @@ lattice-mcp = { path = "../lattice-mcp" }
                 .map(|(_, pkg)| pkg)
                 .collect();
         assert_eq!(found, vec!["lattice-core", "lattice-hub", "lattice-mcp"]);
+    }
+
+    #[test]
+    fn audio_rule_catches_app_tauri_and_sqlx_dependencies_and_imports() {
+        let manifest = r#"
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+lattice-desktop = { path = "../lattice-desktop" }
+app = { package = "lattice", path = "../lattice-desktop" }
+tauri = "2"
+tauri-plugin-shell = "2.0"
+sqlx = { workspace = true }
+"#;
+        let found: Vec<String> = forbidden_manifest_deps(manifest, rule_for("lattice-audio"))
+            .into_iter()
+            .map(|(_, pkg)| pkg)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "lattice-desktop",
+                "lattice",
+                "tauri",
+                "tauri-plugin-shell",
+                "sqlx",
+            ]
+        );
+
+        let source = r#"
+use lattice_core::domain::DocumentId;
+use lattice_desktop::container;
+use lattice::features;
+use tauri::AppHandle;
+use tauri_plugin_shell::ShellExt;
+use sqlx::SqlitePool;
+"#;
+        let found: Vec<String> = inspect_imports(source, rule_for("lattice-audio"))
+            .unwrap()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "lattice_desktop::container",
+                "lattice::features",
+                "tauri::AppHandle",
+                "tauri_plugin_shell::ShellExt",
+                "sqlx::SqlitePool",
+            ]
+        );
     }
 
     #[test]

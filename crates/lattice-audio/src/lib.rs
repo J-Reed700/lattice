@@ -12,8 +12,9 @@
 //! On-device speech synthesis (Kokoro-82M TTS + G2P) and speech recognition
 //! (Whisper STT + Symphonia/Rubato audio decoding) on Candle.
 //!
-//! Isolates heavy ML/audio dependencies (`candle-*`, `symphonia`, `rubato`)
-//! from `lattice-desktop` so ordinary desktop edits never relink them.
+//! Keeps the engines and their heavy ML/audio dependencies (`candle-*`,
+//! `symphonia`, `rubato`) out of `lattice-desktop`, so ordinary desktop edits
+//! do not recompile them. The desktop binary still links them.
 
 pub mod compute_device;
 pub mod speech;

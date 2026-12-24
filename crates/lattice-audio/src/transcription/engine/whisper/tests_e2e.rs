@@ -4,10 +4,9 @@
 //! Point it at a model directory and an audio file and run it by hand:
 //!
 //! ```text
-//! cd crates/lattice-desktop
 //! LATTICE_WHISPER_E2E_DIR=/path/to/{model.gguf,config.json,tokenizer.json,melfilters.bytes} \
 //! LATTICE_WHISPER_E2E_AUDIO=/path/to/speech.wav \
-//!   cargo test features::transcription -- --ignored --nocapture
+//!   cargo test -p lattice-audio --lib transcription -- --ignored --nocapture
 //! ```
 //!
 //! The engine is constructed directly from the model directory, bypassing

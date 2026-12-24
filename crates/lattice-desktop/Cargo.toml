@@ -95,7 +95,6 @@ ndarray = "0.16.1"
 aho-corasick = "1.1"
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-rayon = "1.10"
 usearch = "2.23"
 lru = "0.18.2"
 sha2 = { workspace = true }
@@ -109,7 +108,6 @@ lopdf = { version = "0.44", default-features = false }
 encoding_rs = "0.8"
 zip = "9"
 unicode-segmentation = "1.10"
-unicode-normalization = { workspace = true }  # quiz answer normalisation (diacritics)
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
 dirs = { workspace = true }
 opener = "0.7"
