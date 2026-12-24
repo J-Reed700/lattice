@@ -48,6 +48,7 @@ lattice-forge = { path = "../lattice-forge" }
 lattice-hub = { path = "../lattice-hub" }
 lattice-index = { path = "../lattice-index" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
+lattice-llm = { path = "../lattice-llm" }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-store = { path = "../lattice-store" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
@@ -225,6 +226,7 @@ webview2-com = "0.38"
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
+lattice-llm = { path = "../lattice-llm", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }

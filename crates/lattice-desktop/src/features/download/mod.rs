@@ -29,15 +29,15 @@
 //! No use cases here — download is orchestrated *through* the LLM and
 //! model-management features, which own the model-download use cases.
 
-pub mod activity;
+pub use lattice_llm::download::activity;
 pub mod commands;
-pub mod download_repository;
-pub mod engine;
+pub use lattice_llm::download::download_repository;
+pub use lattice_llm::download::engine;
 pub mod events;
-pub mod manager;
+pub use lattice_llm::download::manager;
 pub mod plugin;
 pub mod saga;
-pub mod vision_projector;
+pub use lattice_llm::download::vision_projector;
 
 #[cfg(test)]
-mod manager_tests;
+mod vision_projector_tests;

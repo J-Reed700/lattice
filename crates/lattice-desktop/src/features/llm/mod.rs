@@ -5,24 +5,25 @@
 //! of every loaded model, and model download orchestration. `LLMPort` itself
 //! lives in `application/ports/`.
 
-pub(crate) mod activity;
-pub(crate) mod backend;
+pub(crate) use lattice_llm::llm::activity;
 pub mod commands;
 pub mod di;
-pub mod dto;
-pub(crate) mod fitting;
-pub(crate) mod instances;
-pub(crate) mod loading;
-pub(crate) mod openai_chat;
+pub use lattice_llm::llm::dto;
+#[cfg(test)]
+pub(crate) use lattice_llm::llm::fitting;
+pub(crate) use lattice_llm::llm::instances;
+pub(crate) use lattice_llm::llm::loading;
 mod repository;
-pub(crate) mod resend;
 pub mod use_cases;
-pub mod warmup;
+pub use lattice_llm::llm::warmup;
 
-pub mod cloud;
-pub mod engine;
-pub mod llama_cpp;
-pub(crate) mod scheduler;
+pub use lattice_llm::llm::cloud;
+pub use lattice_llm::llm::engine;
+pub use lattice_llm::llm::llama_cpp;
+#[cfg(test)]
+pub(crate) use lattice_llm::llm::scheduler;
 
 #[cfg(test)]
-mod dialect_tests;
+mod delete_model_tests;
+#[cfg(test)]
+mod ollama_probe_tests;

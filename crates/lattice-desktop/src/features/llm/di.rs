@@ -1,11 +1,14 @@
 //! LLM / model-management feature dependency injection.
 
+use crate::features::llm::engine::sidecar_manager::{SidecarRegistry, SidecarRuntime};
 use crate::features::llm::engine::system::BackendDevices;
 use crate::features::llm::instances::{
     ContextFit, GpuBudget, LearningShortfall, LoadedInstance, SidecarBudget,
 };
 use crate::features::llm::loading::ModelLoader;
-use crate::features::llm::warmup::{WarmupOutcome, WarmupRole, WarmupTicket};
+use crate::features::llm::warmup::{
+    RoleWarmupDto, WarmupEventSink, WarmupOutcome, WarmupRole, WarmupTicket,
+};
 use std::sync::Arc;
 
 use crate::features::llm::use_cases::{
@@ -114,24 +117,62 @@ pub fn build(
     }
 }
 
+/// Extracts the [`SidecarRuntime`] handles managed on `app`.
+pub fn sidecar_runtime_from_app(app: &tauri::AppHandle) -> SidecarRuntime {
+    use tauri::Manager;
+    let registry = app
+        .try_state::<Arc<SidecarRegistry>>()
+        .map(|state| Arc::clone(&*state));
+    let background = app
+        .try_state::<Arc<lattice_core::shared::runtime::background::BackgroundTasks>>()
+        .map(|state| Arc::clone(&*state));
+    SidecarRuntime::new(registry, background)
+}
+
+/// Shutdown's sidecar sweep: kills every child in the app's registry and
+/// returns how many, or `None` when no registry is managed.
+pub fn kill_registered_sidecars(app: &tauri::AppHandle) -> Option<usize> {
+    use tauri::Manager;
+    app.try_state::<Arc<SidecarRegistry>>()
+        .map(|registry| registry.kill_all())
+}
+
+struct TauriWarmupEventSink(tauri::AppHandle);
+
+impl WarmupEventSink for TauriWarmupEventSink {
+    fn emit(&self, status: &RoleWarmupDto) {
+        use tauri::Emitter;
+        if let Err(e) = self.0.emit("model:warmup-status", status) {
+            tracing::warn!(
+                role = status.role.as_str(),
+                phase = ?status.phase,
+                error = %e,
+                "Failed to emit warmup status event"
+            );
+        }
+    }
+}
+
 /// LLM's registrar surface on `Container`.
 ///
 /// Which model each role runs on, the loaded instances and their
 /// invalidation live here; the `Container` only owns the instances and the
 /// `AppHandle` the sidecar factory needs.
 impl Container {
-    /// Returns the stored AppHandle, if any. Used by the LLM factory
-    /// to populate `LLMConfig::Local.app_handle` when the sidecar
-    /// feature is enabled.
+    /// Returns the stored AppHandle, if any.
     fn app_handle(&self) -> Option<tauri::AppHandle> {
         self.app_handle.clone()
+    }
+
+    pub(crate) fn sidecar_runtime(&self) -> Option<SidecarRuntime> {
+        self.app_handle.as_ref().map(sidecar_runtime_from_app)
     }
 
     fn model_loader(&self) -> ModelLoader {
         ModelLoader::new(
             self.ai.downloaded_models(),
             self.ai.active_models(),
-            self.app_handle(),
+            self.sidecar_runtime(),
             self.llm_runtime.clone(),
             self.credentials(),
         )
@@ -142,7 +183,7 @@ impl Container {
             instances: Arc::clone(&self.llm_instances),
             loader: Arc::new(self.model_loader()),
             budget: Arc::new(SidecarBudget::new(
-                self.app_handle(),
+                self.sidecar_runtime(),
                 self.llm_runtime.clone(),
             )),
             settings: Arc::clone(self.system.settings_repo()),
@@ -312,7 +353,7 @@ impl Container {
     /// memory at now, beside the models loaded. A hint shown next to its
     /// context setting; a saved window is never changed from it.
     pub(crate) async fn context_fit(&self, path: &std::path::Path) -> ContextFit {
-        SidecarBudget::new(self.app_handle(), self.llm_runtime.clone())
+        SidecarBudget::new(self.sidecar_runtime(), self.llm_runtime.clone())
             .context_fit(path)
             .await
     }
@@ -347,7 +388,10 @@ impl Container {
     /// Records a warm-up of `role` on the board and announces it; the ticket
     /// ends it.
     pub(crate) fn begin_warmup(&self, role: WarmupRole) -> WarmupTicket {
-        WarmupTicket::begin(Arc::clone(&self.warmups), self.app_handle(), role)
+        let sink = self
+            .app_handle()
+            .map(|app| Arc::new(TauriWarmupEventSink(app)) as Arc<dyn WarmupEventSink>);
+        WarmupTicket::begin(Arc::clone(&self.warmups), sink, role)
     }
 
     /// Loads the embedding model in the background at boot, reporting
@@ -365,8 +409,9 @@ impl Container {
     pub fn prewarm_embedding_model(&self, app_handle: tauri::AppHandle) {
         use tauri::Manager;
         let background = self.core.background();
+        let sidecar_runtime = sidecar_runtime_from_app(&app_handle);
         crate::features::llm::engine::sidecar_manager::spawn_binary_preflight(
-            &app_handle,
+            &sidecar_runtime,
             Arc::clone(&self.llm_runtime.devices),
             background,
         );

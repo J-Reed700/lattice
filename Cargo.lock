@@ -5418,6 +5418,7 @@ dependencies = [
  "lattice-hub",
  "lattice-index",
  "lattice-learning",
+ "lattice-llm",
  "lattice-mcp",
  "lattice-store",
  "lazy-regex",
@@ -5606,6 +5607,44 @@ dependencies = [
  "wasmtime-wasi",
  "wiremock",
  "zstd",
+]
+
+[[package]]
+name = "lattice-llm"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "dirs 5.0.1",
+ "futures",
+ "hex",
+ "lattice-core",
+ "lattice-index",
+ "lru",
+ "parking_lot 0.12.5",
+ "rand 0.8.6",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "sysinfo",
+ "tauri-utils",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "windows 0.52.0",
+ "wiremock",
 ]
 
 [[package]]
