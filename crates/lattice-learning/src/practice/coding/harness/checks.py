@@ -1,3 +1,6 @@
+# Runs each case and reports what the learner's function did. It decides nothing:
+# the learner's code shares this process and can reach everything in it, so the
+# expected values are not here and judge.rs compares them with what is reported.
 import ast
 import contextlib
 import copy
@@ -96,7 +99,10 @@ SCALE_NODES = (
 
 
 def describe(error):
-    text = str(error)
+    try:
+        text = str(error)
+    except Exception:
+        text = ""
     name = type(error).__name__
     return name + ": " + text if text else name
 
@@ -134,16 +140,134 @@ def argument(source, scale):
     return scale_value(source) if scale else ast.literal_eval(source)
 
 
-def close(left, right, tolerance):
-    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
-        return len(left) == len(right) and all(
-            close(a, b, tolerance) for a, b in zip(left, right)
-        )
-    if isinstance(left, bool) or isinstance(right, bool):
-        return left == right
-    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-        return left == right or abs(left - right) <= tolerance
-    return left == right
+# How deep a reported value may nest: the depth literal.rs reads (its MAX_DEPTH).
+MAX_DEPTH = 256
+# What stands for a value no literal can spell. It matches no expected value.
+OTHER = "<>"
+
+
+class TooLarge(Exception):
+    """The value takes more than its share of the output."""
+
+
+def made_by(value, module, name):
+    """Whether `value` is an instance of a class its module has loaded. No value
+    can be one while the module is not, so nothing is imported to find out."""
+    kind = getattr(sys.modules.get(module), name, None)
+    return kind is not None and isinstance(value, kind)
+
+
+def ratio(value):
+    """A Fraction or a Decimal as `numerator/denominator`."""
+    if made_by(value, "decimal", "Decimal"):
+        if not value.is_finite():
+            return float.__repr__(float(value))
+        # Python refuses to write an integer longer than this, and an exponent
+        # can ask for one that would fill the memory first.
+        if value and abs(value.adjusted()) > sys.int_info.default_max_str_digits:
+            return OTHER
+    try:
+        return "%d/%d" % value.as_integer_ratio()
+    except ValueError:
+        return OTHER
+
+
+def literal(value, limit):
+    """`value` as the literal judge.rs compares. A built-in's subclass is written
+    as the built-in, and an object that equals a built-in as the one it equals,
+    so what compares equal in Python still does. Raises TooLarge past `limit`."""
+    parts = []
+    size = 0
+    inside = set()
+
+    def put(text):
+        nonlocal size
+        size += len(text)
+        if size > limit:
+            raise TooLarge
+        parts.append(text)
+
+    def sequence(opening, items, closing, depth):
+        put(opening)
+        for index, item in enumerate(items):
+            if index:
+                put(", ")
+            write(item, depth + 1)
+        put(closing)
+
+    def members(items, depth):
+        # Python has no literal for an empty set but the call.
+        items = list(items)
+        if items:
+            sequence("{", items, "}", depth)
+        else:
+            put("set()")
+
+    def container(value, depth):
+        if isinstance(value, dict):
+            pairs = dict.items(value)
+        elif made_by(value, "collections", "UserDict"):
+            pairs = value.items()
+        else:
+            pairs = None
+        if pairs is not None:
+            put("{")
+            for index, (key, item) in enumerate(pairs):
+                if index:
+                    put(", ")
+                write(key, depth + 1)
+                put(": ")
+                write(item, depth + 1)
+            put("}")
+        elif isinstance(value, list):
+            sequence("[", list.__iter__(value), "]", depth)
+        elif made_by(value, "collections", "UserList"):
+            sequence("[", value, "]", depth)
+        elif isinstance(value, tuple):
+            alone = tuple.__len__(value) == 1
+            sequence("(", tuple.__iter__(value), ",)" if alone else ")", depth)
+        elif isinstance(value, set):
+            members(set.__iter__(value), depth)
+        elif isinstance(value, frozenset):
+            members(frozenset.__iter__(value), depth)
+        elif made_by(value, "collections.abc", "Set"):
+            members(value, depth)
+        else:
+            put(OTHER)
+
+    def write(value, depth):
+        if value is None or value is True or value is False:
+            put(repr(value))
+        elif isinstance(value, int):
+            put(int.__repr__(value))
+        elif isinstance(value, float):
+            put(float.__repr__(value))
+        elif isinstance(value, complex):
+            finite = value.real - value.real == 0 and value.imag - value.imag == 0
+            put(complex.__repr__(value) if finite else OTHER)
+        elif isinstance(value, str):
+            text = str.__repr__(value)
+            # Half of a surrogate pair is no character outside Python.
+            broken = any("\ud800" <= letter <= "\udfff" for letter in str.__iter__(value))
+            put(OTHER if broken else text)
+        elif made_by(value, "collections", "UserString"):
+            write(value.data, depth)
+        elif isinstance(value, (bytes, bytearray)):
+            put(bytes.__repr__(bytes(memoryview(value))))
+        elif made_by(value, "decimal", "Decimal") or made_by(value, "fractions", "Fraction"):
+            put(ratio(value))
+        elif depth >= MAX_DEPTH or id(value) in inside:
+            put(OTHER)
+        else:
+            inside.add(id(value))
+            container(value, depth)
+            inside.remove(id(value))
+
+    write(value, 0)
+    text = "".join(parts)
+    if encoded_size(text) > limit:
+        raise TooLarge
+    return text
 
 
 def _canonical_repr(value, seen=None):
@@ -182,25 +306,15 @@ def _canonical_repr(value, seen=None):
 WHOLE = (dict, str, bytes)
 
 
-def same_elements(left, right):
-    """The same elements in any order. A dict or a text is not a collection of
-    its keys or letters, so each only matches its own type; which kind of
-    collection holds the elements does not matter."""
-    if isinstance(left, WHOLE) or isinstance(right, WHOLE):
-        return type(left) is type(right) and left == right
+def compared(kind, result):
+    """The value a case is judged by. An unordered case compares elements, so
+    whatever can be iterated is the list of them."""
+    if kind.get("kind", "exact") != "unordered" or isinstance(result, WHOLE):
+        return result
     try:
-        return sorted(map(_canonical_repr, left)) == sorted(map(_canonical_repr, right))
+        return list(result)
     except TypeError:
-        return left == right
-
-
-def matches(kind, result, expected):
-    name = kind.get("kind", "exact")
-    if name == "unordered":
-        return same_elements(result, expected)
-    if name == "float_within":
-        return close(result, expected, kind.get("tolerance", 0.0))
-    return result == expected
+        return result
 
 
 def canonical(kind, result):
@@ -232,29 +346,59 @@ def digest_of(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def report_line(nonce, case_id, status, actual=None, printed="", error=None, elapsed=0):
-    return nonce + json.dumps(
-        {
-            "caseId": case_id,
-            "status": status,
-            "actual": actual,
-            "printed": printed,
-            "error": error,
-            "elapsedMs": elapsed,
-        }
-    ) + "\n"
+def report_line(nonce, case_id, printed="", elapsed=0, **said):
+    report = {"caseId": case_id, "printed": printed, "elapsedMs": elapsed}
+    report.update(said)
+    return nonce + json.dumps(report) + "\n"
 
 
-def field_bytes(nonce, cases):
-    """The bytes each of a case's three texts may take, so that every case's
-    report fits in the output the runner keeps."""
-    longest_elapsed = 10**12
-    framing = sum(
-        len(report_line(nonce, case["id"], "passed", "", "", "", longest_elapsed))
-        for case in cases
-    )
-    room = OUTPUT_BYTES - IMPORT_BYTES - framing
-    return max(0, room // (3 * max(len(cases), 1)))
+class Budget:
+    """Shares the output the runner keeps between the cases. Half of it is dealt
+    out evenly: `text` bytes a case for what it printed, for how its result or
+    error reads, and for the value it is judged by. The other half goes to the
+    values that need more, first come first served, with what the cases before
+    them did not use."""
+
+    def __init__(self, nonce, cases):
+        digest = "0" * 64
+        longest = {"digest": digest, "savedDigest": digest, "elapsed": 10**12}
+        framing = sum(len(report_line(nonce, case["id"], **longest)) for case in cases)
+        self.left = max(0, OUTPUT_BYTES - IMPORT_BYTES - framing)
+        self.cases_left = len(cases)
+        self.text = self.left // (6 * max(len(cases), 1))
+
+    def value_limit(self, printed):
+        """What the value may take while this case can still show its result and
+        every later case keeps its share."""
+        reserved = 3 * self.text * (self.cases_left - 1) + self.text
+        return max(0, self.left - reserved - encoded_size(printed))
+
+    def spend(self, texts):
+        self.left -= sum(encoded_size(text) for text in texts if text)
+        self.cases_left -= 1
+
+
+def returned(kind, result, budget, printed):
+    """What a report says of the value a case returned. `actual` is how it reads,
+    left out where that is the literal itself; `value` is left out where it does
+    not fit."""
+    shown = repr(result)
+    try:
+        value = literal(compared(kind, result), budget.value_limit(printed))
+    except TooLarge:
+        return {"actual": cap_text(shown, budget.text)}
+    if shown == value:
+        return {"value": value}
+    return {"value": value, "actual": cap_text(shown, budget.text)}
+
+
+def digested(kind, result):
+    """What a report says of a scale case, whose result is too large to report."""
+    said = {"digest": digest_of(canonical(kind, result))}
+    saved = saved_canonical(kind, result)
+    if saved is not None:
+        said["savedDigest"] = digest_of(saved)
+    return said
 
 
 def main():
@@ -263,21 +407,15 @@ def main():
     nonce = spec["nonce"]
     function = spec["function"]
     cases = spec["cases"]
-    field_limit = field_bytes(nonce, cases)
+    budget = Budget(nonce, cases)
 
-    def emit(case_id, status, actual=None, printed="", error=None, elapsed=0):
-        _OUT.write(
-            report_line(
-                nonce,
-                case_id,
-                status,
-                cap_text(actual, field_limit),
-                cap_text(printed, field_limit),
-                cap_text(error, field_limit),
-                elapsed,
-            )
-        )
+    def emit(case_id, printed="", elapsed=0, **said):
+        budget.spend([printed, said.get("value"), said.get("actual"), said.get("error")])
+        _OUT.write(report_line(nonce, case_id, printed, elapsed, **said))
         _OUT.flush()
+
+    def emit_error(case_id, error, printed="", elapsed=0):
+        emit(case_id, printed, elapsed, error=cap_text(error, budget.text))
 
     target = None
     load_error = None
@@ -295,20 +433,18 @@ def main():
         _OUT.write(text if text.endswith("\n") else text + "\n")
         _OUT.flush()
 
-    failing = False
     for case in cases:
         case_id = case["id"]
         scale = bool(case.get("scale"))
+        kind = case.get("compare") or {}
         if load_error is not None:
-            emit(case_id, "error", error=load_error)
-            failing = True
+            emit_error(case_id, load_error)
             continue
         try:
             arguments = [argument(source, scale) for source in case["args"]]
             call_arguments = copy.deepcopy(arguments)
         except Exception as error:
-            emit(case_id, "error", error="bad arguments: " + describe(error))
-            failing = True
+            emit_error(case_id, "bad arguments: " + describe(error))
             continue
         sink = io.StringIO()
         failure = None
@@ -320,42 +456,22 @@ def main():
         except BaseException as error:
             failure = describe(error)
         elapsed = int((time.perf_counter() - started) * 1000)
-        printed = sink.getvalue().rstrip("\r\n")
+        printed = cap_text(sink.getvalue().rstrip("\r\n"), budget.text)
         if failure is not None:
-            emit(case_id, "error", printed=printed, error=failure, elapsed=elapsed)
-            failing = True
+            emit_error(case_id, failure, printed, elapsed)
             continue
-        kind = case.get("compare") or {}
-        digest = case.get("digest")
-        expected_source = case.get("expected")
+        # Reading the result runs the learner's code too: a __repr__ can raise,
+        # exit or print, and none of that may reach the cases after this one.
         try:
-            if scale:
-                actual = digest_of(canonical(kind, result))
-                saved = saved_canonical(kind, result)
-                if digest is None:
-                    status = "ran"
-                elif digest == actual:
-                    status = "passed"
-                elif saved is not None and digest == digest_of(saved):
-                    status = "passed"
+            with contextlib.redirect_stdout(io.StringIO()):
+                if scale:
+                    said = digested(kind, result)
                 else:
-                    status = "failed"
-            else:
-                if expected_source is None:
-                    status = "ran"
-                else:
-                    expected = ast.literal_eval(expected_source)
-                    status = "passed" if matches(kind, result, expected) else "failed"
-                actual = repr(result)
-        except Exception as error:
-            emit(case_id, "error", printed=printed, error=describe(error), elapsed=elapsed)
-            failing = True
+                    said = returned(kind, result, budget, printed)
+        except BaseException as error:
+            emit_error(case_id, describe(error), printed, elapsed)
             continue
-        if status == "failed":
-            failing = True
-        emit(case_id, status, actual=actual, printed=printed, elapsed=elapsed)
-    if failing:
-        sys.exit(1)
+        emit(case_id, printed, elapsed, **said)
 
 
 main()
