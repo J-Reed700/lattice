@@ -32,7 +32,7 @@ while IFS= read -r file; do
       feature=${feature%%/*}
       case " ${features[*]} " in *" $feature "*) ;; *) features+=("$feature") ;; esac
       ;;
-    crates/lattice-core/* | crates/lattice-index/* | crates/lattice-learning/* | crates/lattice-store/*)
+    crates/lattice-audio/* | crates/lattice-core/* | crates/lattice-index/* | crates/lattice-learning/* | crates/lattice-store/*)
       crate=${file#crates/}
       crate=${crate%%/*}
       case " ${crates[*]} " in *" $crate "*) ;; *) crates+=("$crate") ;; esac

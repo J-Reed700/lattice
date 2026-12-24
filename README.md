@@ -31,8 +31,17 @@ Check [Releases](https://github.com/J-Reed700/lattice/releases) for the latest *
 | System | Installer file | How to install |
 | --- | --- | --- |
 | **Windows 10/11 (x64)** | `Lattice_<version>_x64-setup.exe` | Double-click the `.exe`. If Windows SmartScreen warns you, click **More info** → **Run anyway**. Then open **Lattice** from the Start menu. |
-| **macOS (Apple Silicon)** | `Lattice_<version>_aarch64.dmg` | Open the `.dmg` and drag **Lattice** to **Applications**. On first launch, if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. |
+| **macOS (Apple Silicon)** | `Lattice_<version>_aarch64.dmg` | Install via [Homebrew](https://github.com/J-Reed700/homebrew-tap) (`brew tap j-reed700/tap && brew install --cask j-reed700/tap/lattice`), or open the `.dmg` and drag **Lattice** to **Applications**. On first launch, if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. |
 | **Ubuntu 24.04 (x64)** | `Lattice_<version>_amd64.deb` | Run `sudo apt install ./Lattice_<version>_amd64.deb`, then open **Lattice** from your apps menu. |
+
+On macOS (Apple Silicon) with Homebrew:
+
+```bash
+brew tap j-reed700/tap
+brew install --cask j-reed700/tap/lattice
+```
+
+*(If Homebrew prompts to trust a third-party tap, run `brew trust j-reed700/tap` first.)*
 
 > Prebuilt installers cover Windows (x64), macOS (Apple Silicon), and Ubuntu 24.04 (x64); Intel Macs are not included in release builds yet (see [platform support](docs/development/platform-support.md)). If there is no `Lattice_<version>` installer on the Releases page yet (or you want the very latest `main` build), use **Option B** below.
 
@@ -118,7 +127,7 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **10-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with an **11-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
@@ -179,6 +188,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ```text
 .
 ├── crates/
+│   ├── lattice-audio/      # On-device speech synthesis (Kokoro) and recognition (Whisper) engines
 │   ├── lattice-core/       # Domain, application ports, contracts and shared runtime; no Tauri
 │   ├── lattice-desktop/    # The Tauri app: features, infrastructure, commands,
 │   │                       # migrations, sidecar binaries and app configuration
@@ -197,7 +207,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ├── evals/                  # Retrieval, grounding and memory eval sets and results
 ├── docs/                   # Architecture, ADRs, design docs and user docs
 ├── scripts/                # Repository checks and developer utilities
-└── Cargo.toml              # Rust workspace: the 10 crates above (excludes lattice-sync and vendor)
+└── Cargo.toml              # Rust workspace: the 11 crates above (excludes lattice-sync and vendor)
 ```
 
 See [Rust architecture](docs/RUST_ARCHITECTURE.md), [platform support](docs/development/platform-support.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules and checks.

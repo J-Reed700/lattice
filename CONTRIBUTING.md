@@ -46,6 +46,7 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-desktop/src/desktop_e2e/` | Helpers compiled only into the instrumented desktop executable |
 | `crates/lattice-desktop/migrations/` | SQLite migrations, one dated file per schema change |
 | `crates/lattice-desktop/scripts/` | Sidecar, migration and SQLx-cache maintenance scripts |
+| `crates/lattice-audio/src/` | On-device speech synthesis (Kokoro) and recognition (Whisper) engines on Candle |
 | `crates/lattice-forge/src/` | GitHub and GitLab HTTPS adapters for Review |
 | `crates/lattice-git/src/` | Pure-Rust read-only git and diff adapters (`gix`, `imara-diff`) |
 | `crates/lattice-hub/src/` | Headless memory hub domain, authorization policy, ports, and use cases |

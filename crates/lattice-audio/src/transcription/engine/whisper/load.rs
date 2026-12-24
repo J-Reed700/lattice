@@ -93,7 +93,7 @@ fn collect_language_tokens(tokenizer: &Tokenizer) -> Vec<(u32, String)> {
 /// Use the same platform policy as embeddings: Metal on Apple Silicon,
 /// CPU on Intel Macs, with recoverable accelerator initialization.
 fn best_device() -> Device {
-    crate::infrastructure::ml::compute_device::best_available_compute_device("transcription")
+    crate::compute_device::best_available_compute_device("transcription")
 }
 
 fn load_model_on_device(

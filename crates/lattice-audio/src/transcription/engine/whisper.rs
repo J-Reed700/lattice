@@ -19,9 +19,7 @@ use candle_transformers::models::whisper::{quantized_model, Config};
 use tokenizers::Tokenizer;
 use tracing::info;
 
-use crate::features::transcription::engine::audio_decode::{
-    decode_to_mono_16k, TARGET_SAMPLE_RATE,
-};
+use crate::transcription::engine::audio_decode::{decode_to_mono_16k, TARGET_SAMPLE_RATE};
 use lattice_core::application::ports::transcription_port::{
     ActiveTranscriptionModel, Transcript, TranscriptionPort,
 };
@@ -408,3 +406,64 @@ mod tests_e2e;
 
 #[cfg(test)]
 mod tests;
+
+/// Test-only [`TranscriptionPort`] that loads a Whisper model straight from a
+/// directory without going through `DownloadedModelRepository`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn direct_whisper_port(dir: PathBuf) -> Arc<dyn TranscriptionPort> {
+    struct DirectWhisperPort {
+        dir: PathBuf,
+    }
+
+    #[async_trait]
+    impl TranscriptionPort for DirectWhisperPort {
+        async fn transcribe(&self, audio: &Path) -> Result<Transcript, AppError> {
+            prefer_float_weights();
+            limit_candle_threads();
+            let resolved = ResolvedModel {
+                model_id: "e2e-whisper".to_string(),
+                name: "e2e-whisper".to_string(),
+                dir: self.dir.clone(),
+            };
+            let mut loaded = load_whisper(&resolved)?;
+            let decoded = decode_to_mono_16k(audio, MAX_AUDIO_SECS)?;
+            let (segments, language) = transcribe_pcm(&mut loaded, &decoded.samples)?;
+            Ok(Transcript {
+                segments,
+                language,
+                duration_ms: decoded.duration_ms,
+            })
+        }
+
+        async fn transcribe_samples(&self, samples: Vec<f32>) -> Result<Transcript, AppError> {
+            prefer_float_weights();
+            limit_candle_threads();
+            let resolved = ResolvedModel {
+                model_id: "e2e-whisper".to_string(),
+                name: "e2e-whisper".to_string(),
+                dir: self.dir.clone(),
+            };
+            let mut loaded = load_whisper(&resolved)?;
+            let duration_ms = samples.len() as u64 * 1_000 / 16_000;
+            let (segments, language) = transcribe_pcm(&mut loaded, &samples)?;
+            Ok(Transcript {
+                segments,
+                language,
+                duration_ms,
+            })
+        }
+
+        async fn is_ready(&self) -> Result<bool, AppError> {
+            Ok(true)
+        }
+
+        async fn active_model(&self) -> Result<Option<ActiveTranscriptionModel>, AppError> {
+            Ok(Some(ActiveTranscriptionModel {
+                model_id: "whisper-e2e".to_string(),
+                name: "Whisper (e2e)".to_string(),
+            }))
+        }
+    }
+
+    Arc::new(DirectWhisperPort { dir })
+}

@@ -4,11 +4,10 @@
 //! Point it at a model directory and an audio file and run it by hand:
 //!
 //! ```text
-//! cd crates/lattice-desktop
 //! CANDLE_NUM_THREADS=4 \
 //! LATTICE_WHISPER_E2E_DIR=/path/to/{model.gguf,config.json,tokenizer.json,melfilters.bytes} \
 //! LATTICE_WHISPER_E2E_AUDIO=/path/to/speech.wav \
-//!   cargo test features::transcription -- --ignored --nocapture
+//!   cargo test -p lattice-audio --lib transcription -- --ignored --nocapture
 //! ```
 //!
 //! The engine is constructed directly from the model directory, bypassing
@@ -143,51 +142,6 @@ fn transcribes_a_real_recording() {
     );
 }
 
-/// A [`TranscriptionPort`] that loads straight from a directory.
-///
-/// The production port resolves the model through `DownloadedModelRepository`;
-/// this one skips that so the ingest path can be exercised without a database
-/// row or a download.
-struct DirectWhisperPort {
-    dir: PathBuf,
-}
-
-#[async_trait::async_trait]
-impl TranscriptionPort for DirectWhisperPort {
-    async fn transcribe(&self, audio: &std::path::Path) -> Result<Transcript, AppError> {
-        let mut loaded = load_from_dir(self.dir.clone());
-        let decoded = decode_to_mono_16k(audio, MAX_AUDIO_SECS)?;
-        let (segments, language) = transcribe_pcm(&mut loaded, &decoded.samples)?;
-        Ok(Transcript {
-            segments,
-            language,
-            duration_ms: decoded.duration_ms,
-        })
-    }
-
-    async fn transcribe_samples(&self, samples: Vec<f32>) -> Result<Transcript, AppError> {
-        let mut loaded = load_from_dir(self.dir.clone());
-        let duration_ms = samples.len() as u64 * 1_000 / 16_000;
-        let (segments, language) = transcribe_pcm(&mut loaded, &samples)?;
-        Ok(Transcript {
-            segments,
-            language,
-            duration_ms,
-        })
-    }
-
-    async fn is_ready(&self) -> Result<bool, AppError> {
-        Ok(true)
-    }
-
-    async fn active_model(&self) -> Result<Option<ActiveTranscriptionModel>, AppError> {
-        Ok(Some(ActiveTranscriptionModel {
-            model_id: "whisper-e2e".to_string(),
-            name: "Whisper (e2e)".to_string(),
-        }))
-    }
-}
-
 /// The encoder is the slow step on a CPU, so a clip under 30 s must pay for it once.
 #[test]
 #[ignore = "needs a downloaded whisper model; set LATTICE_WHISPER_E2E_DIR + LATTICE_WHISPER_E2E_AUDIO"]
@@ -199,63 +153,4 @@ fn a_short_clip_costs_one_encoder_pass() {
     transcribe_pcm(&mut loaded, &decoded.samples).expect("transcription failed");
 
     assert_eq!(loaded.encoder_passes, 1);
-}
-
-/// The ingest path end to end: adapter → transcript text with `[m:ss–m:ss]`
-/// markers → `extract_section` turning a chunk of that text back into a
-/// "m:ss–m:ss" range for `Chunk.section`.
-#[test]
-#[ignore = "needs a downloaded whisper model; set LATTICE_WHISPER_E2E_DIR + LATTICE_WHISPER_E2E_AUDIO"]
-fn ingest_path_produces_timestamped_sections() {
-    use crate::features::indexing::content_extraction_adapter::ContentExtractionAdapter;
-    use crate::infrastructure::services::metadata_extraction::MetadataExtractor;
-    use lattice_core::application::ports::content_extraction_port::ContentExtractionPort;
-
-    let model_dir = env_path("LATTICE_WHISPER_E2E_DIR");
-    let audio_path = env_path("LATTICE_WHISPER_E2E_AUDIO");
-
-    let port: Arc<dyn TranscriptionPort> = Arc::new(DirectWhisperPort { dir: model_dir });
-    let adapter = ContentExtractionAdapter::with_transcription(port);
-
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let extracted = runtime
-        .block_on(adapter.extract_content(&audio_path))
-        .expect("audio extraction failed");
-
-    println!("mime: {}", extracted.mime_type);
-    println!("words: {}", extracted.word_count);
-    println!("--- extracted text ---\n{}\n---", extracted.text);
-
-    assert!(
-        extracted.mime_type.starts_with("audio/"),
-        "expected an audio mime type, got {}",
-        extracted.mime_type
-    );
-
-    // The document text carries the window markers used by citation labels
-    // and the AudioViewer seek both read.
-    let marker =
-        lazy_regex::regex!(r"\[\d{1,2}:\d{2}(?::\d{2})?\u{2013}\d{1,2}:\d{2}(?::\d{2})?\]");
-    assert!(
-        marker.is_match(&extracted.text),
-        "no [m:ss–m:ss] marker in the extracted text: {}",
-        extracted.text
-    );
-    assert!(
-        extracted.text.to_lowercase().contains("brown fox"),
-        "extracted text is missing the speech: {}",
-        extracted.text
-    );
-
-    // A chunk of that text yields a "m:ss–m:ss" section.
-    let section = MetadataExtractor::new()
-        .extract_section(&extracted.text)
-        .expect("extract_section returned None for transcript text");
-    println!("section: {section}");
-
-    let span = lazy_regex::regex!(r"^\d{1,2}:\d{2}(?::\d{2})?\u{2013}\d{1,2}:\d{2}(?::\d{2})?$");
-    assert!(
-        span.is_match(&section),
-        "section {section:?} is not a m:ss–m:ss range"
-    );
 }

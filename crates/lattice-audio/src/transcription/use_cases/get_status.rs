@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::features::transcription::dto::{TranscriptionStatusDto, VoiceModelDto};
+use crate::transcription::dto::{TranscriptionStatusDto, VoiceModelDto};
 use lattice_core::application::ports::TranscriptionPort;
 #[cfg(test)]
 use lattice_core::application::ports::{ActiveTranscriptionModel, Transcript};
@@ -64,9 +64,6 @@ impl GetTranscriptionStatusUseCase {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::transcription::engine::WhisperTranscriptionService;
-    use crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository;
-    use lattice_core::shared::persistence::Database;
 
     /// A port with a fixed readiness and model, for the ready case.
     struct FixedPort {
@@ -123,48 +120,5 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((status.model_id, status.model_name), (None, None));
-    }
-
-    async fn empty_pool() -> sqlx::SqlitePool {
-        lattice_core::shared::testing::sqlite::migrated_in_memory()
-            .await
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn reports_not_ready_without_a_model() {
-        let pool = empty_pool().await;
-        let port = Arc::new(WhisperTranscriptionService::new(
-            Arc::new(DownloadedModelRepository::new(Database::new(pool))),
-            Arc::default(),
-        )) as Arc<dyn TranscriptionPort>;
-
-        let status = GetTranscriptionStatusUseCase::new(port)
-            .execute()
-            .await
-            .unwrap();
-
-        assert!(!status.model_ready);
-        assert_eq!(status.model_name, None);
-        assert_eq!(status.model_id, None);
-    }
-
-    #[tokio::test]
-    async fn offers_the_small_model_for_a_voice_conversation() {
-        let pool = empty_pool().await;
-        let port = Arc::new(WhisperTranscriptionService::new(
-            Arc::new(DownloadedModelRepository::new(Database::new(pool))),
-            Arc::default(),
-        )) as Arc<dyn TranscriptionPort>;
-
-        let status = GetTranscriptionStatusUseCase::new(port)
-            .execute()
-            .await
-            .unwrap();
-
-        assert_eq!(status.voice_model.model_id, VOICE_TRANSCRIPTION_MODEL_ID);
-        assert_eq!(status.voice_model.model_name, "Whisper Tiny");
-        assert!(status.voice_model.download_bytes > 0.0);
-        assert_eq!(status.voice_model.license, "MIT");
     }
 }

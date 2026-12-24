@@ -29,7 +29,7 @@ fn whisper_weights_load_as_floats_on_x86() {
     std::env::remove_var("CANDLE_DEQUANTIZE_ALL");
     assert!(!loads_as_floats());
 
-    lattice::features::transcription::engine::prefer_float_weights();
+    lattice_audio::transcription::engine::prefer_float_weights();
 
     assert!(loads_as_floats());
 }

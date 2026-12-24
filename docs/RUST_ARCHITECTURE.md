@@ -7,10 +7,12 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Eight library, adapter, and transport crates sit alongside `lattice-core` and
-`lattice-desktop` in the 10-crate workspace: `lattice-index` (the passage and
+Nine library, adapter, and transport crates sit alongside `lattice-core` and
+`lattice-desktop` in the 11-crate workspace: `lattice-index` (the passage and
 vector indexes), `lattice-store` (workspace notes), `lattice-learning`
-(Learning Studio's engine, on core, index and store), `lattice-git` (read-only
+(Learning Studio's engine, on core, index and store), `lattice-audio` (the
+on-device Whisper and Kokoro speech engines on Candle, on core), `lattice-git`
+(read-only
 pure-Rust git and diff adapters over `gix` and `imara-diff`), `lattice-forge`
 (GitHub and GitLab HTTPS adapters), `lattice-hub` (headless memory hub domain,
 authorization policy, ports and use cases), `lattice-mcp` (stateless Streamable
@@ -20,11 +22,14 @@ on the desktop crate; `lattice-git` and `lattice-forge` are named only by the
 desktop crate's composition root (`interfaces/di`). The desktop crate keeps the
 learning plugin, its commands, the live evals, and the `lattice-hub` binary
 entry point, reaching the learning engine through `features::learning`, which
-re-exports `lattice_learning`.
+re-exports `lattice_learning`. It likewise keeps the speech and transcription
+commands and plugins, and reaches those engines through `features::speech` and
+`features::transcription`, which re-export `lattice_audio`.
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
 lattice-learning's own `test-support` feature holds the fixtures that the
-desktop crate's learning evals call.
+desktop crate's learning evals call, and lattice-audio's holds the Whisper port
+that the desktop crate's ignored ingest test loads.
 Shared dependency pins, lints and build profiles live in the workspace
 manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
 and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
