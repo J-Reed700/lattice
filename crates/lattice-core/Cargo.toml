@@ -28,6 +28,7 @@ futures = { workspace = true }
 hex = { workspace = true }
 jsonschema = { workspace = true }
 mockall = { workspace = true, optional = true }
+notify-debouncer-full = "0.3"
 once_cell = { workspace = true }
 parking_lot = { workspace = true }
 psl = { workspace = true }

@@ -12,7 +12,7 @@
 # separate workspace with its own lockfile.
 [workspace]
 resolver = "2"
-members = ["crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-learning", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-store"]
+members = ["crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-learning", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-review", "crates/lattice-store"]
 # Vendored third-party crates stay out of workspace lints, fmt and tests.
 exclude = ["crates/vendor"]
 

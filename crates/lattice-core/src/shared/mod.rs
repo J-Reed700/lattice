@@ -10,6 +10,7 @@ pub mod edits;
 pub mod encoding;
 pub mod error;
 pub mod fs;
+pub mod fs_watch;
 pub mod hash;
 pub mod http;
 pub mod ipc;

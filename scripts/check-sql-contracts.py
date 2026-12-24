@@ -20,6 +20,7 @@ SOURCE_ROOTS = (
     'crates/lattice-core/src',
     'crates/lattice-index/src',
     'crates/lattice-learning/src',
+    'crates/lattice-review/src',
     'crates/lattice-store/src',
 )
 
