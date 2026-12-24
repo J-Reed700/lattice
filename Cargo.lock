@@ -5337,6 +5337,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-audio"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "chrono",
+ "hound",
+ "lattice-core",
+ "parking_lot 0.12.5",
+ "rand 0.8.6",
+ "rayon",
+ "rubato",
+ "serde",
+ "serde_json",
+ "specta",
+ "symphonia",
+ "tempfile",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "lattice-core"
 version = "1.0.0"
 dependencies = [
@@ -5393,9 +5421,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bip39",
- "candle-core",
- "candle-nn",
- "candle-transformers",
  "chacha20poly1305",
  "chrono",
  "criterion",
@@ -5404,7 +5429,6 @@ dependencies = [
  "futures",
  "hex",
  "hkdf 0.13.0",
- "hound",
  "ignore",
  "image",
  "imagesize",
@@ -5412,6 +5436,7 @@ dependencies = [
  "insta",
  "jsonschema",
  "keyring",
+ "lattice-audio",
  "lattice-core",
  "lattice-forge",
  "lattice-git",
@@ -5443,12 +5468,10 @@ dependencies = [
  "png 0.18.1",
  "proptest",
  "rand 0.8.6",
- "rayon",
  "readability-js",
  "regex",
  "reqwest 0.12.28",
  "rquickjs",
- "rubato",
  "rust-stemmers",
  "scraper",
  "semver",
@@ -5459,7 +5482,6 @@ dependencies = [
  "specta",
  "specta-typescript",
  "sqlx",
- "symphonia",
  "sysinfo",
  "tar",
  "tauri",
@@ -5479,7 +5501,6 @@ dependencies = [
  "tracing-appender",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-normalization",
  "unicode-segmentation",
  "url",
  "urlencoding",

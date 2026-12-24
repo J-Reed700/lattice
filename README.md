@@ -127,7 +127,7 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **10-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with an **11-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
@@ -196,6 +196,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ```text
 .
 ├── crates/
+│   ├── lattice-audio/      # On-device speech synthesis (Kokoro) and recognition (Whisper) engines
 │   ├── lattice-core/       # Domain, application ports, contracts and shared runtime; no Tauri
 │   ├── lattice-desktop/    # The Tauri app: features, infrastructure, commands,
 │   │                       # migrations, sidecar binaries and app configuration
@@ -214,7 +215,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ├── evals/                  # Retrieval, grounding and memory eval sets and results
 ├── docs/                   # Architecture, ADRs, design docs and user docs
 ├── scripts/                # Repository checks and developer utilities
-└── Cargo.toml              # Rust workspace: the 10 crates above (excludes lattice-sync and vendor)
+└── Cargo.toml              # Rust workspace: the 11 crates above (excludes lattice-sync and vendor)
 ```
 
 See [Rust architecture](docs/RUST_ARCHITECTURE.md), [platform support](docs/development/platform-support.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules and checks.

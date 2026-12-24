@@ -42,6 +42,7 @@ serde_json = "1.0"
 sha2 = "0.10"
 
 [dependencies]
+lattice-audio = { path = "../lattice-audio" }
 lattice-core = { path = "../lattice-core" }
 lattice-git = { path = "../lattice-git" }
 lattice-forge = { path = "../lattice-forge" }
@@ -94,7 +95,6 @@ ndarray = "0.16.1"
 aho-corasick = "1.1"
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-rayon = "1.10"
 usearch = "2.23"
 lru = "0.18.2"
 sha2 = { workspace = true }
@@ -108,7 +108,6 @@ lopdf = { version = "0.44", default-features = false }
 encoding_rs = "0.8"
 zip = "9"
 unicode-segmentation = "1.10"
-unicode-normalization = { workspace = true }  # quiz answer normalisation (diacritics)
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
 dirs = { workspace = true }
 opener = "0.7"
@@ -136,13 +135,6 @@ rust-stemmers = { workspace = true }
 async-trait = { workspace = true }
 tokio-stream = "0.1"
 tokio-util = { workspace = true }
-# Candle — pure-Rust ML framework for on-device Whisper STT and Kokoro TTS.
-# CPU baseline here; the `metal` feature is enabled in the macOS-only
-# target stanza below. Enabling `metal` on Windows/Linux pulls in
-# objc2-foundation/objc2-metal, which fail to compile off Apple targets.
-candle-core = "=0.11.1"
-candle-nn = "=0.11.1"
-candle-transformers = "=0.11.1"
 # Rust modernization dependencies
 parking_lot = { workspace = true }
 rand = { workspace = true }
@@ -155,15 +147,6 @@ lol_html = "3"
 # Keep the reader and learner engine on one native QuickJS ABI. The vendored
 # upstream wrapper is unchanged except for its rquickjs dependency; see README.
 readability-js = { path = "../vendor/readability-js" }
-
-# Audio ingest. Symphonia decodes the container and codec; Rubato
-# resamples to the 16 kHz mono f32 whisper expects. default-features = false
-# drops mkv/adpcm we do not need; `ogg` is the container for `vorbis` and
-# `pcm` is the codec for `wav`, so both must be listed explicitly.
-symphonia = { version = "=0.5.5", default-features = false, features = [
-    "mp3", "aac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm",
-] }
-rubato = "=0.15.0"
 
 # HDBSCAN over per-document embeddings for `features/corpus_shape`.
 petal-clustering = "0.12"
@@ -183,19 +166,6 @@ zstd = "0.14"
 walkdir = "2.5"
 ignore = "0.4"
 base64 = "0.23"
-
-# Platform-specific Metal GPU support for macOS (Apple Silicon).
-# Cargo unifies feature flags across the dep graph, so re-declaring
-# candle-* here with `metal` enables the feature on macOS without
-# affecting Windows/Linux builds (which would fail compiling objc2-*).
-# Candle runs on-device Whisper STT (and Kokoro TTS on CPU); local LLM,
-# embedding, and reranker inference runs in the bundled `llama-server`
-# sidecar (see binaries/, scripts/fetch-llama-binaries.sh, and the
-# llama-build.yml CI workflow).
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-candle-core = { version = "=0.11.1", features = ["metal"] }
-candle-nn = { version = "=0.11.1", features = ["metal"] }
-candle-transformers = { version = "=0.11.1", features = ["metal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Installs the renderer shutdown hook (infrastructure/setup/renderer_shutdown_macos.rs).
@@ -222,6 +192,7 @@ winreg = "0.52"
 webview2-com = "0.38"
 
 [dev-dependencies]
+lattice-audio = { path = "../lattice-audio", features = ["test-support"] }
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
@@ -232,7 +203,6 @@ mockall = { workspace = true }
 rand = { workspace = true }
 futures = { workspace = true }
 wiremock = "0.6"
-hound = "=3.5.1"   # generates WAV fixtures for the audio-decode unit tests
 md5 = "0.7"        # checksum fixtures in embedding/metadata integration tests
 tokio = { workspace = true, features = ["test-util"] }   # paused clocks for the stream-timeout tests
 

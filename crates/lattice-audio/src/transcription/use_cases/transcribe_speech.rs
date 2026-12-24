@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 
-use crate::features::transcription::dto::TranscribedSpeechDto;
-use crate::features::transcription::engine::audio_decode::TARGET_SAMPLE_RATE;
+use crate::transcription::dto::TranscribedSpeechDto;
+use crate::transcription::engine::audio_decode::TARGET_SAMPLE_RATE;
 use lattice_core::application::ports::TranscriptionPort;
 use lattice_core::shared::error::{AppError, Result};
 
