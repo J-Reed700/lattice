@@ -1598,6 +1598,7 @@ async fn hub_pull_sync_enforces_sync_capability_feature_flag_and_audits() {
         }],
         next_cursor: None,
         watermark: Some(Cursor::new("wm-1").unwrap()),
+        omitted: 0,
         scope_summary: MemorySyncScopeSummary {
             include_personal_memory: false,
             accessible_vaults: vec![v_ok.clone()],
@@ -1777,6 +1778,7 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
             items: Vec::new(),
             next_cursor: None,
             watermark: None,
+            omitted: 0,
             scope_summary: MemorySyncScopeSummary {
                 include_personal_memory: true,
                 accessible_vaults: Vec::new(),
@@ -1817,6 +1819,7 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
             items: Vec::new(),
             next_cursor: None,
             watermark: None,
+            omitted: 0,
             scope_summary: MemorySyncScopeSummary {
                 include_personal_memory: true,
                 accessible_vaults: Vec::new(),

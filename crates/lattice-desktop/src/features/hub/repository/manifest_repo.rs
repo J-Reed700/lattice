@@ -8,11 +8,10 @@
 //! - Manifest entries expose ONLY granted `VaultSummary` values, with
 //!   `GrantableSensitivity` making `restricted` unrepresentable.
 
-use super::scope_sql::{
-    default_owner_provenance, load_document_provenance_on, push_document_scope,
-};
+use super::scope_sql::{load_document_provenance_on, push_document_scope, PageProvenance};
 use crate::features::hub::scope::{
-    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_sensitivity, parse_timestamp,
+    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_sensitivity, required_timestamp,
+    sound_row,
 };
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
@@ -20,6 +19,7 @@ use lattice_hub::domain::{
     ManifestEntry, ManifestQuery, Sensitivity, VaultId, VaultSelector, VaultSummary,
 };
 use lattice_hub::policy::EffectiveScope;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -142,7 +142,7 @@ pub async fn list_manifest_page(
     }
 
     let doc_ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
-    let provenance_map = load_document_provenance_on(&mut read, &doc_ids).await?;
+    let provenance = load_document_provenance_on(&mut read, &doc_ids).await?;
     let vaults_map = load_vault_summaries_on(&mut read, &doc_ids, scope.vaults()).await?;
 
     read.commit()
@@ -151,52 +151,22 @@ pub async fn list_manifest_page(
 
     let mut last_key: Option<(i64, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
+    let mut omitted = 0;
     for row in rows {
         let doc_id: String = row.get("id");
         let checksum_raw: String = row.get("checksum");
-        let created_raw: String = row.get("created_at");
-        let updated_raw: String = row.get("updated_at");
-        let sync_seq: i64 = row.get("sync_seq");
-        last_key = Some((sync_seq, doc_id.clone()));
+        last_key = Some((row.get("sync_seq"), doc_id.clone()));
 
         let Ok(sha256) = ContentDigest::from_str(&checksum_raw) else {
             // Skip rows with non-hex legacy checksums without aborting the page.
             continue;
         };
-        let file_name_raw: String = row.get("file_name");
-        let filename = sanitize_import_filename(&file_name_raw, &sha256)?;
-        let size_bytes = u64::try_from(row.get::<i64, _>("size_bytes")).unwrap_or(0);
-        let mime_type: Option<String> = row.get("mime_type");
-        let source_url: Option<String> = row.get("canonical_url");
-        let created_at = parse_timestamp(&created_raw).ok_or_else(|| {
-            HubError::Internal(format!(
-                "corrupt created_at timestamp for document '{doc_id}': {created_raw}"
-            ))
-        })?;
-        let updated_at = parse_timestamp(&updated_raw).ok_or_else(|| {
-            HubError::Internal(format!(
-                "corrupt updated_at timestamp for document '{doc_id}': {updated_raw}"
-            ))
-        })?;
-        let provenance = match provenance_map.get(&doc_id) {
-            Some(prov) => prov.clone(),
-            None => default_owner_provenance(instance_id, &created_raw)?,
-        };
         let vaults = vaults_map.get(&doc_id).cloned().unwrap_or_default();
-
-        items.push(ManifestEntry {
-            document_id: doc_id,
-            sha256,
-            filename,
-            title: file_name_raw,
-            mime_type,
-            source_url,
-            size_bytes,
-            vaults,
-            provenance,
-            created_at,
-            updated_at,
-        });
+        let entry = row_to_manifest_entry(&row, sha256, vaults, &provenance, instance_id);
+        match sound_row("document", &doc_id, entry) {
+            Some(entry) => items.push(entry),
+            None => omitted += 1,
+        }
     }
 
     let watermark = last_key
@@ -204,7 +174,35 @@ pub async fn list_manifest_page(
         .map(|(sync_seq, id)| encode_sync_seq_cursor(*sync_seq, id))
         .transpose()?;
     let next = if has_more { watermark.clone() } else { None };
-    Ok(ListPage::new(items, next).with_watermark(watermark))
+    Ok(ListPage::new(items, next)
+        .with_watermark(watermark)
+        .with_omitted(omitted))
+}
+
+fn row_to_manifest_entry(
+    row: &SqliteRow,
+    sha256: ContentDigest,
+    vaults: Vec<VaultSummary>,
+    provenance: &PageProvenance,
+    instance_id: &InstanceId,
+) -> HubResult<ManifestEntry> {
+    let document_id: String = row.get("id");
+    let file_name: String = row.get("file_name");
+    let created_raw: String = row.get("created_at");
+    let updated_raw: String = row.get("updated_at");
+    Ok(ManifestEntry {
+        filename: sanitize_import_filename(&file_name, &sha256)?,
+        sha256,
+        title: file_name,
+        mime_type: row.get("mime_type"),
+        source_url: row.get("canonical_url"),
+        size_bytes: u64::try_from(row.get::<i64, _>("size_bytes")).unwrap_or(0),
+        vaults,
+        provenance: provenance.of(&document_id, instance_id, &created_raw)?,
+        created_at: required_timestamp("created_at", &created_raw)?,
+        updated_at: required_timestamp("updated_at", &updated_raw)?,
+        document_id,
+    })
 }
 
 /// Resolves `(file_path, mime_type)` for a readable non-chat document matching

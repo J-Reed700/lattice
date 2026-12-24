@@ -11,7 +11,7 @@
 //! 4. FTS filtering binds only vault IDs (never a 50k-ID document JSON list).
 
 use crate::features::hub::scope::{
-    parse_sensitivity, parse_timestamp, parse_trust, sensitivity_rank, vault_ids_json,
+    parse_sensitivity, parse_trust, required_timestamp, sensitivity_rank, vault_ids_json,
 };
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
@@ -19,6 +19,7 @@ use lattice_hub::domain::{
     Trust, VaultId, VaultSelector,
 };
 use lattice_hub::policy::EffectiveScope;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::{HashMap, HashSet};
 
@@ -297,14 +298,44 @@ pub async fn load_document_spaces_on(
     Ok(map)
 }
 
+/// Who the documents of a page came from. A `document_provenance` row that
+/// could not be read is kept as its error, so that a document with a damaged
+/// row never passes for one of the owner's own.
+pub struct PageProvenance {
+    by_document: HashMap<String, HubResult<Provenance>>,
+}
+
+impl PageProvenance {
+    /// The provenance of one document, created at `created_at`. A document
+    /// without a row predates provenance and is the owner's.
+    pub fn of(
+        &self,
+        document_id: &str,
+        instance_id: &InstanceId,
+        created_at: &str,
+    ) -> HubResult<Provenance> {
+        match self.by_document.get(document_id) {
+            Some(recorded) => recorded.clone(),
+            None => Ok(Provenance {
+                instance: instance_id.clone(),
+                client: None,
+                trust: Trust::Owner,
+                observed_at: required_timestamp("created_at", created_at)?,
+            }),
+        }
+    }
+}
+
 /// Loads `document_provenance` rows for the given document IDs on an existing
 /// read connection so callers can keep one consistent snapshot.
 pub async fn load_document_provenance_on(
     conn: &mut sqlx::SqliteConnection,
     document_ids: &[String],
-) -> HubResult<HashMap<String, Provenance>> {
+) -> HubResult<PageProvenance> {
     if document_ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(PageProvenance {
+            by_document: HashMap::new(),
+        });
     }
     let ids_json = serde_json::to_string(document_ids)
         .map_err(|err| HubError::Internal(format!("failed to serialize document ids: {err}")))?;
@@ -319,56 +350,27 @@ pub async fn load_document_provenance_on(
     .await
     .map_err(|err| HubError::Internal(format!("failed to load document provenance: {err}")))?;
 
-    let mut map = HashMap::with_capacity(rows.len());
-    for row in rows {
-        let doc_id: String = row.get("document_id");
-        let instance_raw: String = row.get("instance_id");
-        let client_raw: Option<String> = row.get("client_id");
-        let trust_raw: String = row.get("trust");
-        let observed_raw: String = row.get("observed_at");
-
-        let instance = InstanceId::new(instance_raw)
-            .map_err(|err| HubError::Internal(format!("invalid instance_id in database: {err}")))?;
-        let client = match client_raw {
-            Some(raw) => Some(ClientId::new(raw).map_err(|err| {
-                HubError::Internal(format!("invalid client_id in database: {err}"))
-            })?),
-            None => None,
-        };
-        let trust = parse_trust(&trust_raw)?;
-        let observed_at = parse_timestamp(&observed_raw).ok_or_else(|| {
-            HubError::Internal(format!(
-                "corrupt observed_at timestamp for document '{doc_id}': {observed_raw}"
-            ))
-        })?;
-        map.insert(
-            doc_id,
-            Provenance {
-                instance,
-                client,
-                trust,
-                observed_at,
-            },
-        );
-    }
-    Ok(map)
+    Ok(PageProvenance {
+        by_document: rows
+            .iter()
+            .map(|row| (row.get("document_id"), row_to_provenance(row)))
+            .collect(),
+    })
 }
 
-/// Constructs fallback provenance for pre-existing local documents that have
-/// no explicit `document_provenance` row yet.
-pub fn default_owner_provenance(
-    instance_id: &InstanceId,
-    created_at: &str,
-) -> HubResult<Provenance> {
-    let observed_at = parse_timestamp(created_at).ok_or_else(|| {
-        HubError::Internal(format!(
-            "corrupt created_at timestamp for document provenance: {created_at}"
-        ))
-    })?;
+fn row_to_provenance(row: &SqliteRow) -> HubResult<Provenance> {
+    let instance_raw: String = row.get("instance_id");
+    let client_raw: Option<String> = row.get("client_id");
+    let trust_raw: String = row.get("trust");
+    let observed_raw: String = row.get("observed_at");
     Ok(Provenance {
-        instance: instance_id.clone(),
-        client: None,
-        trust: Trust::Owner,
-        observed_at,
+        instance: InstanceId::new(instance_raw)
+            .map_err(|err| HubError::Internal(format!("invalid instance_id in database: {err}")))?,
+        client: client_raw
+            .map(ClientId::new)
+            .transpose()
+            .map_err(|err| HubError::Internal(format!("invalid client_id in database: {err}")))?,
+        trust: parse_trust(&trust_raw)?,
+        observed_at: required_timestamp("observed_at", &observed_raw)?,
     })
 }

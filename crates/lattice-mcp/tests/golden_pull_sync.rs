@@ -179,6 +179,7 @@ impl MemorySyncFeed for FakeMemorySyncFeed {
             items,
             next_cursor,
             watermark: Some(Cursor::new("wm-mem-1").unwrap()),
+            omitted: 0,
             scope_summary: MemorySyncScopeSummary {
                 include_personal_memory: scope.include_personal_memory(),
                 accessible_vaults,

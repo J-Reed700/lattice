@@ -11,7 +11,8 @@
 
 use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
 use crate::features::hub::scope::{
-    decode_recall_cursor, encode_recall_cursor, parse_timestamp, sensitivity_rank, vault_ids_json,
+    decode_recall_cursor, encode_recall_cursor, parse_timestamp, required_timestamp,
+    sensitivity_rank, sound_row, vault_ids_json,
 };
 use crate::infrastructure::persistence::memory_ledger::{
     MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL, MEMORY_STATE_READY_FILTER_SQL,
@@ -120,13 +121,17 @@ pub async fn recall_memories(
         rows.truncate(q.limit);
     }
 
+    let mut omitted = 0;
     let mut last_key: Option<(String, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let created_at: String = row.get("created_at");
         let id_raw: String = row.get("id");
+        match sound_row("memory", &id_raw, row_to_memory_fact(row, instance_id)) {
+            Some(fact) => items.push(fact),
+            None => omitted += 1,
+        }
         last_key = Some((created_at, id_raw));
-        items.push(row_to_memory_fact(row, instance_id)?);
     }
 
     let next = match (has_more, last_key) {
@@ -134,7 +139,7 @@ pub async fn recall_memories(
         _ => None,
     };
 
-    Ok(ListPage::new(items, next))
+    Ok(ListPage::new(items, next).with_omitted(omitted))
 }
 
 /// Fetches a single active, non-forgotten memory fact strictly under `scope`.
@@ -266,11 +271,7 @@ fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<Mem
             }
         };
 
-    let observed_at = parse_timestamp(&created_at).ok_or_else(|| {
-        HubError::Internal(format!(
-            "corrupt created_at timestamp for memory '{id_raw}': {created_at}"
-        ))
-    })?;
+    let observed_at = required_timestamp("created_at", &created_at)?;
 
     Ok(MemoryFact {
         id: MemoryId::new(id_raw)

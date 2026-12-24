@@ -21,7 +21,7 @@ use lattice_hub::domain::{
     MAX_RECALL_LIMIT, MAX_REVISION_REASON_BYTES, MAX_SEARCH_LIMIT,
 };
 use lattice_hub::policy::{
-    Import, Policy, Propose, Read, Recall, Revise, Search, Sync, Withdraw, WriteTarget,
+    Import, ImportTarget, Policy, Propose, Read, Recall, Revise, Search, Stage, Sync, Withdraw,
 };
 
 fn vid(name: &str) -> VaultId {
@@ -255,26 +255,26 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
     );
     assert_eq!(
         policy
-            .permit::<Propose>(&empty_caller, &WriteTarget::AnyGranted)
+            .permit::<Propose>(&empty_caller, &FactScope::Personal)
             .err(),
         Some(Denied::MissingCapability(Capability::Propose))
     );
     assert_eq!(
-        policy
-            .permit::<Revise>(&empty_caller, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Revise>(&empty_caller, &()).err(),
         Some(Denied::MissingCapability(Capability::Recall))
     );
     assert_eq!(
         policy
-            .permit::<Import>(&empty_caller, &WriteTarget::AnyGranted)
+            .permit::<Import>(&empty_caller, &ImportTarget::Unfiled)
             .err(),
         Some(Denied::MissingCapability(Capability::Import))
     );
     assert_eq!(
-        policy
-            .permit::<Withdraw>(&empty_caller, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Stage>(&empty_caller, &()).err(),
+        Some(Denied::MissingCapability(Capability::Import))
+    );
+    assert_eq!(
+        policy.permit::<Withdraw>(&empty_caller, &()).err(),
         Some(Denied::MissingCapability(Capability::Propose))
     );
     assert_eq!(
@@ -306,7 +306,7 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
         Grant::spoke_write_only(VaultSelector::only([v_a.clone()])),
     );
     let import_permit = policy
-        .permit::<Import>(&spoke, &WriteTarget::Vault(v_a.clone()))
+        .permit::<Import>(&spoke, &ImportTarget::Vault(v_a.clone()))
         .unwrap();
     assert_eq!(import_permit.read_scope(), None);
     assert_eq!(
@@ -315,7 +315,7 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
     );
     assert_eq!(
         policy
-            .permit::<Import>(&spoke, &WriteTarget::Vault(v_b.clone()))
+            .permit::<Import>(&spoke, &ImportTarget::Vault(v_b.clone()))
             .err(),
         Some(Denied::ForbiddenVault(v_b.clone()))
     );
@@ -441,15 +441,17 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
     );
     assert_eq!(
         policy
-            .permit::<Propose>(&writer, &WriteTarget::Vault(v_c.clone()))
+            .permit::<Propose>(&writer, &FactScope::Space(v_c.clone()))
             .err(),
         Some(Denied::ForbiddenVault(v_c.clone()))
     );
     assert_eq!(
         policy
-            .permit::<Revise>(&writer, &WriteTarget::Vault(v_c))
+            .permit::<Revise>(&writer, &())
+            .unwrap()
+            .authorize_target(&FactScope::Space(v_c.clone()))
             .err(),
-        Some(Denied::ForbiddenVault(vid("c")))
+        Some(Denied::ForbiddenVault(v_c))
     );
     let no_write_vaults = principal(
         "no-write-vaults",
@@ -461,14 +463,12 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
     );
     assert_eq!(
         policy
-            .permit::<Propose>(&no_write_vaults, &WriteTarget::AnyGranted)
+            .permit::<Propose>(&no_write_vaults, &FactScope::Personal)
             .err(),
         Some(Denied::NoWriteAccess)
     );
     assert_eq!(
-        policy
-            .permit::<Import>(&no_write_vaults, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Stage>(&no_write_vaults, &()).err(),
         Some(Denied::NoWriteAccess)
     );
     assert_eq!(Denied::NoWriteAccess.code(), ErrorCode::ForbiddenCapability);
@@ -478,30 +478,25 @@ fn policy_table_checks_every_capability_and_no_silent_narrowing() {
         "spoke-import",
         Grant::spoke_write_only(VaultSelector::only([vid("w1")])),
     );
-    let import_all = policy
-        .permit::<Import>(&spoke_import, &WriteTarget::AnyGranted)
-        .unwrap();
-    assert_eq!(
-        import_all.scope().vaults(),
-        &VaultSelector::only([vid("w1")])
-    );
-    assert_eq!(import_all.read_scope(), None);
+    let stage = policy.permit::<Stage>(&spoke_import, &()).unwrap();
+    assert_eq!(stage.scope().vaults(), &VaultSelector::only([vid("w1")]));
+    assert_eq!(stage.read_scope(), None);
     assert_eq!(
         policy
-            .permit::<Import>(&spoke_import, &WriteTarget::Vault(vid("w2")))
+            .permit::<Import>(&spoke_import, &ImportTarget::Vault(vid("w2")))
             .err(),
         Some(Denied::ForbiddenVault(vid("w2")))
     );
     // Space-restricted spoke cannot import unfiled documents or propose personal memory.
     assert_eq!(
         policy
-            .permit::<Import>(&spoke_import, &WriteTarget::Unfiled)
+            .permit::<Import>(&spoke_import, &ImportTarget::Unfiled)
             .err(),
         Some(Denied::NoWriteAccess)
     );
     assert_eq!(
         policy
-            .permit::<Propose>(&spoke_import, &WriteTarget::Personal)
+            .permit::<Propose>(&spoke_import, &FactScope::Personal)
             .err(),
         Some(Denied::NoWriteAccess)
     );
@@ -1025,9 +1020,7 @@ fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
             .unwrap(),
     );
     assert_eq!(
-        policy
-            .permit::<Revise>(&revise_without_recall, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Revise>(&revise_without_recall, &()).err(),
         Some(Denied::MissingCapability(Capability::Recall))
     );
 
@@ -1041,9 +1034,7 @@ fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
             .unwrap(),
     );
     assert_eq!(
-        policy
-            .permit::<Revise>(&write_only_revise, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Revise>(&write_only_revise, &()).err(),
         Some(Denied::NoReadAccess)
     );
 
@@ -1058,16 +1049,12 @@ fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
             .unwrap(),
     );
     assert_eq!(
-        policy
-            .permit::<Revise>(&read_only_revise, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Revise>(&read_only_revise, &()).err(),
         Some(Denied::NoWriteAccess)
     );
 
     let valid = principal("owner", Grant::owner_default());
-    let permit = policy
-        .permit::<Revise>(&valid, &WriteTarget::AnyGranted)
-        .unwrap();
+    let permit = policy.permit::<Revise>(&valid, &()).unwrap();
     // Write scope is distinct `WriteScope`; read scope lives in `read_scope()`.
     assert_eq!(permit.scope().vaults(), &VaultSelector::all());
     let read_scope = permit.read_scope().unwrap();
@@ -1076,6 +1063,106 @@ fn revise_policy_requires_recall_cap_read_ceiling_and_non_empty_write_vaults() {
         Some(GrantableSensitivity::SENSITIVE)
     );
     assert!(read_scope.include_personal_memory());
+}
+
+#[test]
+fn a_revision_may_write_only_where_a_proposal_may() {
+    let policy = Policy::new();
+    let v_a = vid("a");
+    let restricted = principal(
+        "restricted",
+        Grant::builder()
+            .read_vaults(VaultSelector::all())
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .include_personal_memory(true)
+            .write_vaults(VaultSelector::only([v_a.clone()]))
+            .capabilities(
+                CapabilitySet::single(Capability::Propose)
+                    .with(Capability::Recall)
+                    .with(Capability::Revise),
+            )
+            .build()
+            .unwrap(),
+    );
+    let owner = principal("owner", Grant::owner_default());
+
+    for who in [&restricted, &owner] {
+        let revise = policy.permit::<Revise>(who, &()).unwrap();
+        for scope in [
+            FactScope::Personal,
+            FactScope::Space(v_a.clone()),
+            FactScope::Space(vid("b")),
+        ] {
+            assert_eq!(
+                revise.authorize_target(&scope).err(),
+                policy.permit::<Propose>(who, &scope).err(),
+                "{scope:?}"
+            );
+        }
+    }
+    assert_eq!(
+        policy
+            .permit::<Revise>(&restricted, &())
+            .unwrap()
+            .authorize_target(&FactScope::Personal),
+        Err(Denied::NoWriteAccess)
+    );
+}
+
+#[test]
+fn an_action_is_on_offer_only_if_some_target_of_it_would_be_permitted() {
+    let policy = Policy::new();
+    let v_a = vid("a");
+
+    let owner = principal("owner", Grant::owner_default());
+    assert!(policy.could_permit::<Search>(&owner));
+    assert!(policy.could_permit::<Propose>(&owner));
+    assert!(policy.could_permit::<Revise>(&owner));
+    assert!(!policy.could_permit::<Sync>(&owner), "not in the grant");
+
+    // One vault is enough, though neither unfiled nor personal writes are covered.
+    let spoke = principal(
+        "spoke",
+        Grant::spoke_write_only(VaultSelector::only([v_a.clone()])),
+    );
+    assert!(policy.could_permit::<Import>(&spoke));
+    assert!(policy.could_permit::<Propose>(&spoke));
+    assert!(!policy.could_permit::<Search>(&spoke));
+    assert!(!policy.could_permit::<Revise>(&spoke));
+
+    let nowhere_to_write = principal(
+        "nowhere",
+        Grant::builder()
+            .read_vaults(VaultSelector::only([v_a]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::none())
+            .capabilities(
+                CapabilitySet::single(Capability::Import)
+                    .with(Capability::Propose)
+                    .with(Capability::Recall)
+                    .with(Capability::Revise),
+            )
+            .build()
+            .unwrap(),
+    );
+    assert!(policy.could_permit::<Recall>(&nowhere_to_write));
+    assert!(!policy.could_permit::<Import>(&nowhere_to_write));
+    assert!(!policy.could_permit::<Propose>(&nowhere_to_write));
+    assert!(!policy.could_permit::<Revise>(&nowhere_to_write));
+
+    let personal_only = principal(
+        "personal-only",
+        Grant::builder()
+            .read_vaults(VaultSelector::none())
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .include_personal_memory(true)
+            .capabilities(CapabilitySet::read_only())
+            .build()
+            .unwrap(),
+    );
+    assert!(policy.could_permit::<Recall>(&personal_only));
+    assert!(!policy.could_permit::<Search>(&personal_only));
+    assert!(!policy.could_permit::<Read>(&personal_only));
 }
 
 #[test]
@@ -1135,11 +1222,11 @@ fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
         Grant::spoke_write_only(VaultSelector::only([v_write.clone()])),
     );
     let import_permit = policy
-        .permit::<Import>(&spoke, &WriteTarget::Vault(v_write.clone()))
+        .permit::<Import>(&spoke, &ImportTarget::Vault(v_write.clone()))
         .unwrap();
     assert_eq!(import_permit.read_scope(), None);
     let propose_spoke = policy
-        .permit::<Propose>(&spoke, &WriteTarget::Vault(v_write.clone()))
+        .permit::<Propose>(&spoke, &FactScope::Space(v_write.clone()))
         .unwrap();
     assert_eq!(propose_spoke.read_scope(), None);
 
@@ -1159,7 +1246,7 @@ fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
             .unwrap(),
     );
     let propose_dual = policy
-        .permit::<Propose>(&dual, &WriteTarget::Vault(v_write.clone()))
+        .permit::<Propose>(&dual, &FactScope::Space(v_write.clone()))
         .unwrap();
     assert_eq!(
         propose_dual.scope().vaults(),
@@ -1173,9 +1260,7 @@ fn permit_read_scope_is_minted_by_policy_for_every_action_kind() {
     );
 
     // Revise: scope carries write_vaults, read_scope carries distinct read_vaults.
-    let revise_dual = policy
-        .permit::<Revise>(&dual, &WriteTarget::Vault(v_write.clone()))
-        .unwrap();
+    let revise_dual = policy.permit::<Revise>(&dual, &()).unwrap();
     assert_eq!(
         revise_dual.scope().vaults(),
         &VaultSelector::only([v_write])
@@ -1295,9 +1380,7 @@ fn withdraw_action_accepts_propose_or_revise_and_rejects_read_only() {
             .build()
             .unwrap(),
     );
-    let p1 = policy
-        .permit::<Withdraw>(&propose_only, &WriteTarget::AnyGranted)
-        .unwrap();
+    let p1 = policy.permit::<Withdraw>(&propose_only, &()).unwrap();
     assert_eq!(p1.scope().vaults(), &VaultSelector::only([v_a.clone()]));
 
     // A Recall | Revise client without Propose can withdraw its own revision proposals.
@@ -1311,9 +1394,7 @@ fn withdraw_action_accepts_propose_or_revise_and_rejects_read_only() {
             .build()
             .unwrap(),
     );
-    let p2 = policy
-        .permit::<Withdraw>(&revise_only, &WriteTarget::AnyGranted)
-        .unwrap();
+    let p2 = policy.permit::<Withdraw>(&revise_only, &()).unwrap();
     assert_eq!(p2.scope().vaults(), &VaultSelector::only([v_a]));
 
     let read_only = principal(
@@ -1321,9 +1402,7 @@ fn withdraw_action_accepts_propose_or_revise_and_rejects_read_only() {
         Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
     );
     assert_eq!(
-        policy
-            .permit::<Withdraw>(&read_only, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Withdraw>(&read_only, &()).err(),
         Some(Denied::MissingCapability(Capability::Propose))
     );
 
@@ -1336,9 +1415,7 @@ fn withdraw_action_accepts_propose_or_revise_and_rejects_read_only() {
             .unwrap(),
     );
     assert_eq!(
-        policy
-            .permit::<Withdraw>(&no_write_vaults, &WriteTarget::AnyGranted)
-            .err(),
+        policy.permit::<Withdraw>(&no_write_vaults, &()).err(),
         Some(Denied::NoWriteAccess)
     );
 }

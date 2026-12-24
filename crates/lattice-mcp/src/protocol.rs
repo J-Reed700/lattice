@@ -12,10 +12,10 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lattice_hub::domain::{
-    Capability, ContentDigest, Cursor, EvidenceRef, FactKind, FactScope, GrantableSensitivity,
-    ImportFilename, ImportMeta, ImportRequest, MemoryId, OperationId, PassageId, PassageQuery,
-    Principal, ProposeRequest, RecallQuery, ReviseRequest, RevisionAction, SourceRef, Validity,
-    VaultId, VaultSelector, MAX_EVIDENCE_REFS,
+    ContentDigest, Cursor, EvidenceRef, FactKind, FactScope, ImportFilename, ImportMeta,
+    ImportRequest, MemoryId, OperationId, PassageId, PassageQuery, Principal, ProposeRequest,
+    RecallQuery, ReviseRequest, RevisionAction, SourceRef, Validity, VaultId, VaultSelector,
+    MAX_EVIDENCE_REFS,
 };
 use lattice_hub::Hub;
 use serde::Deserialize;
@@ -30,8 +30,7 @@ use crate::jsonrpc::{
 use crate::render;
 use crate::schema::{
     tool_definitions, EvidenceArg, ImportArgs, ReadParams, RecallParams, RememberArgs, ReviseArgs,
-    SearchParams, ToolAvailability, TOOL_IMPORT, TOOL_READ, TOOL_RECALL, TOOL_REMEMBER,
-    TOOL_REVISE, TOOL_SEARCH,
+    SearchParams, TOOL_IMPORT, TOOL_READ, TOOL_RECALL, TOOL_REMEMBER, TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
 use crate::sync::{handle_proposal_withdraw, handle_sync_documents, handle_sync_memories};
@@ -194,41 +193,10 @@ async fn dispatch_request(
     match method.as_str() {
         "initialize" => handle_initialize(id, params),
         "ping" => ok_response(id, json!({})),
-        "tools/list" => {
-            let grant = principal.grant();
-            let caps = grant.capabilities();
-            let can_read = grant.read_ceiling().is_some();
-            let can_write = !grant.write_vaults().is_empty();
-            let has_read_vaults = !grant.read_vaults().is_empty();
-            let can_recall_personal = grant.include_personal_memory()
-                && grant
-                    .read_ceiling()
-                    .is_some_and(|c| c >= GrantableSensitivity::PERSONAL);
-            ok_response(
-                id,
-                json!({
-                    "tools": tool_definitions(ToolAvailability {
-                        search: caps.contains(Capability::Search) && can_read && has_read_vaults,
-                        read: caps.contains(Capability::Read) && can_read && has_read_vaults,
-                        recall: caps.contains(Capability::Recall)
-                            && can_read
-                            && (has_read_vaults || can_recall_personal),
-                        import: hub.supports_import()
-                            && caps.contains(Capability::Import)
-                            && can_write,
-                        remember: hub.supports_remember()
-                            && caps.contains(Capability::Propose)
-                            && can_write,
-                        revise: hub.supports_revise()
-                            && caps.contains(Capability::Recall)
-                            && caps.contains(Capability::Revise)
-                            && can_read
-                            && (has_read_vaults || can_recall_personal)
-                            && can_write,
-                    })
-                }),
-            )
-        }
+        "tools/list" => ok_response(
+            id,
+            json!({ "tools": tool_definitions(hub.available_to(principal)) }),
+        ),
         "tools/call" => handle_tool_call(hub, principal, header_version, id, params).await,
         _ => error_response(id, METHOD_NOT_FOUND, format!("method not found: {method}")),
     }

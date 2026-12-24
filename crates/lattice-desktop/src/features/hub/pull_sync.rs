@@ -148,7 +148,8 @@ impl HubPullSyncService {
         let mut hub_instance_id = state.hub_instance_id.clone();
         let mut scope_restarted = false;
 
-        loop {
+        let omitted = loop {
+            let mut omitted: u64 = 0;
             // Capture the caller's scope snapshot BEFORE Phase 1 runs so any
             // grant change before OR during this sync pass resets cursors cleanly
             // instead of silently saving an end-of-pass fingerprint.
@@ -216,6 +217,7 @@ impl HubPullSyncService {
                     }
                 }
 
+                omitted = omitted.saturating_add(page.omitted);
                 let mut synced_delta: u64 = 0;
                 let mut deduped_delta: u64 = 0;
                 for doc in page.items {
@@ -289,6 +291,7 @@ impl HubPullSyncService {
                 if let Some(next) = cursor_to_save {
                     state.memory_cursor = Some(next.to_owned());
                 }
+                omitted = omitted.saturating_add(page.omitted);
                 last_scope_summary = Some(page.scope_summary);
                 state.memories_complete = complete;
             }
@@ -319,7 +322,20 @@ impl HubPullSyncService {
                 &end_scope_summary,
             )
             .await?;
-            break;
+            break omitted;
+        };
+
+        // A disconnecting pass reads the feeds from the start, so `omitted` is
+        // every damaged row in scope. Disconnecting would leave them behind for
+        // good, on a machine that believes it has everything.
+        if omitted > 0 {
+            if disconnect_on_complete {
+                return Err(PullSyncError::Incomplete { omitted });
+            }
+            tracing::warn!(
+                omitted,
+                "The hub passed over damaged rows in this pull sync"
+            );
         }
 
         // Phase 3: atomic completion + optional safe disconnect.
@@ -513,6 +529,10 @@ impl JobHandler for HubPullSyncJobHandler {
 enum PullSyncError {
     Spoke(SpokeError),
     Hub(HubError),
+    /// The hub could not read some rows, so this machine must stay connected.
+    Incomplete {
+        omitted: u64,
+    },
 }
 
 impl From<HubError> for PullSyncError {
@@ -526,6 +546,11 @@ impl std::fmt::Display for PullSyncError {
         match self {
             Self::Spoke(err) => write!(f, "{err}"),
             Self::Hub(err) => write!(f, "{err}"),
+            Self::Incomplete { omitted } => write!(
+                f,
+                "Still connected to the hub: it holds {omitted} damaged item(s) that could not be \
+                 copied here. Everything else was copied. The hub's log names the damaged items."
+            ),
         }
     }
 }
@@ -545,6 +570,7 @@ impl PullSyncError {
             }
             Self::Spoke(other) => HubError::Internal(other.to_string()),
             Self::Hub(err) => err,
+            incomplete @ Self::Incomplete { .. } => HubError::Internal(incomplete.to_string()),
         }
     }
 
@@ -572,6 +598,7 @@ impl PullSyncError {
                 | HubError::FeatureDisabled),
             ) => AppError::InvalidData(err.to_string()),
             Self::Hub(err) => AppError::ServiceNotAvailable(err.to_string()),
+            incomplete @ Self::Incomplete { .. } => AppError::InvalidData(incomplete.to_string()),
         }
     }
 }

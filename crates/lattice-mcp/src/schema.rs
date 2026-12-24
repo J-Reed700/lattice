@@ -1,6 +1,7 @@
 //! MCP tool parameter schemas (`search`, `read`, `recall`, `import`, `remember`, `revise`)
 //! and `tools/list` metadata.
 
+use lattice_hub::AvailableOperations;
 use schemars::{schema_for, JsonSchema};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,18 +12,6 @@ pub const TOOL_RECALL: &str = "recall";
 pub const TOOL_IMPORT: &str = "import";
 pub const TOOL_REMEMBER: &str = "remember";
 pub const TOOL_REVISE: &str = "revise";
-
-/// Controls which tools are advertised in `tools/list` for a given hub
-/// configuration and caller grant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ToolAvailability {
-    pub search: bool,
-    pub read: bool,
-    pub recall: bool,
-    pub import: bool,
-    pub remember: bool,
-    pub revise: bool,
-}
 
 /// Input schema for the `search` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -198,9 +187,9 @@ fn destructive_write_annotations() -> Value {
     })
 }
 
-/// Returns the `tools` array for the MCP `tools/list` response, filtered by
-/// both server wiring and the authenticated caller's granted capabilities.
-pub fn tool_definitions(available: ToolAvailability) -> Value {
+/// Returns the `tools` array for the MCP `tools/list` response: one tool for
+/// each operation the hub offers the authenticated caller.
+pub fn tool_definitions(available: AvailableOperations) -> Value {
     let mut tools = Vec::new();
 
     if available.search {
@@ -239,7 +228,7 @@ pub fn tool_definitions(available: ToolAvailability) -> Value {
         }));
     }
 
-    if available.remember {
+    if available.propose {
         tools.push(json!({
             "name": TOOL_REMEMBER,
             "description": "Propose a new memory fact for owner review (or auto-accept for trusted, evidenced space facts when enabled).",

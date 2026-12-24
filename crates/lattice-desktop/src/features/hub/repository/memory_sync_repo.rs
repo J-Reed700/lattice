@@ -21,7 +21,8 @@
 use super::memory_repo::{push_memory_scope, push_vault_membership};
 use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
 use crate::features::hub::scope::{
-    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_timestamp, sensitivity_rank,
+    decode_sync_seq_cursor, encode_sync_seq_cursor, parse_timestamp, required_timestamp,
+    sensitivity_rank, sound_row,
 };
 use crate::infrastructure::persistence::memory_ledger::MEMORY_STATE_READY_FILTER_SQL;
 use lattice_core::shared::persistence::Database;
@@ -56,6 +57,7 @@ pub async fn list_memory_sync_entries(
             items: Vec::new(),
             next_cursor: None,
             watermark: None,
+            omitted: 0,
             scope_summary: MemorySyncScopeSummary {
                 include_personal_memory: false,
                 accessible_vaults: Vec::new(),
@@ -196,11 +198,16 @@ pub async fn list_memory_sync_entries(
 
     let mut last_key: Option<(i64, String)> = None;
     let mut items = Vec::with_capacity(rows.len());
+    let mut omitted = 0;
     let mut total_statement_bytes: usize = 0;
     for row in rows {
         let sync_seq: i64 = row.get("sync_seq");
         let id_raw: String = row.get("id");
-        let entry = row_to_sync_entry(row, caller)?;
+        let Some(entry) = sound_row("memory", &id_raw, row_to_sync_entry(row, caller)) else {
+            omitted += 1;
+            last_key = Some((sync_seq, id_raw));
+            continue;
+        };
         let next_bytes = total_statement_bytes.saturating_add(entry.statement.len());
         if !items.is_empty() && next_bytes > MAX_MEMORY_SYNC_PAGE_STATEMENT_BYTES {
             has_more = true;
@@ -221,6 +228,7 @@ pub async fn list_memory_sync_entries(
         items,
         next_cursor,
         watermark,
+        omitted,
         scope_summary: MemorySyncScopeSummary {
             include_personal_memory: include_personal,
             accessible_vaults,
@@ -318,16 +326,8 @@ fn row_to_sync_entry(row: SqliteRow, caller: &ClientId) -> HubResult<MemorySyncE
         None
     };
 
-    let created_at = parse_timestamp(&created_at_raw).ok_or_else(|| {
-        HubError::Internal(format!(
-            "corrupt created_at timestamp for memory '{id_raw}': {created_at_raw}"
-        ))
-    })?;
-    let updated_at = parse_timestamp(&updated_at_raw).ok_or_else(|| {
-        HubError::Internal(format!(
-            "corrupt updated_at timestamp for memory '{id_raw}': {updated_at_raw}"
-        ))
-    })?;
+    let created_at = required_timestamp("created_at", &created_at_raw)?;
+    let updated_at = required_timestamp("updated_at", &updated_at_raw)?;
 
     Ok(MemorySyncEntry {
         id: MemoryId::new(id_raw)

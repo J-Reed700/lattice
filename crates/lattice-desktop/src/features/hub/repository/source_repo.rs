@@ -1,9 +1,6 @@
 //! Scoped deterministic source reading with chunk-index keyset pagination.
 
-use super::scope_sql::{
-    default_owner_provenance, load_document_provenance_on, load_document_spaces_on,
-    push_document_scope,
-};
+use super::scope_sql::{load_document_provenance_on, load_document_spaces_on, push_document_scope};
 use crate::features::hub::scope::{decode_read_cursor, encode_read_cursor};
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
@@ -122,15 +119,12 @@ pub async fn read_source_page(
 
     let doc_ids = [doc.id.clone()];
     let spaces_by_doc = load_document_spaces_on(&mut read, &doc_ids).await?;
-    let provenance_by_doc = load_document_provenance_on(&mut read, &doc_ids).await?;
+    let provenance = load_document_provenance_on(&mut read, &doc_ids).await?;
     read.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
     let vaults = scope.visible_vaults(spaces_by_doc.get(&doc.id).map(Vec::as_slice).unwrap_or(&[]));
-    let provenance = match provenance_by_doc.get(&doc.id) {
-        Some(prov) => prov.clone(),
-        None => default_owner_provenance(instance_id, &doc.created_at)?,
-    };
+    let provenance = provenance.of(&doc.id, instance_id, &doc.created_at)?;
     let path_or_url = doc
         .canonical_url
         .filter(|url| !url.trim().is_empty())

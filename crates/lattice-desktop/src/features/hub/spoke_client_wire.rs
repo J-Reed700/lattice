@@ -131,6 +131,7 @@ pub(super) fn parse_manifest_page(
         items,
         next_cursor: wire.next_cursor.filter(|s| !s.trim().is_empty()),
         watermark: wire.watermark.filter(|s| !s.trim().is_empty()),
+        omitted: wire.omitted,
     })
 }
 
@@ -216,6 +217,7 @@ pub(super) fn parse_memory_sync_page(
         items,
         next_cursor: wire.next_cursor.filter(|s| !s.trim().is_empty()),
         watermark: wire.watermark.filter(|s| !s.trim().is_empty()),
+        omitted: wire.omitted,
         scope_summary: RemoteMemorySyncScopeSummary {
             include_personal_memory: wire.scope_summary.include_personal_memory,
             accessible_vaults: wire.scope_summary.accessible_vaults,

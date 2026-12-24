@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use crate::domain::{
-    Capability, CapabilitySet, ClientId, Denied, Grant, GrantableSensitivity, Principal,
+    Capability, CapabilitySet, ClientId, Denied, FactScope, Grant, GrantableSensitivity, Principal,
     Sensitivity, VaultId, VaultSelector,
 };
 
@@ -11,43 +11,20 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// Opaque zero-sized token proving that [`Action::evaluate_scope`] was called
-/// exclusively by [`Policy::permit`].
+/// Opaque zero-sized token proving that an [`Action`]'s rules were consulted by
+/// [`Policy`], and by nothing else.
 ///
 /// The private unit field prevents external crates from constructing this token.
 #[doc(hidden)]
 pub struct PolicyToken(());
 
-/// Distinguishes read actions (governed by `read_vaults` + `read_ceiling`),
-/// write actions (governed by `write_vaults`), and read-write actions such as
-/// `Revise` (which must resolve targets within read scope to prevent ID oracles
-/// before checking write authorization).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionKind {
-    Read,
-    Write,
-    ReadWrite,
-}
-
-/// Explicit write destination passed to [`Policy::permit`] for write and
-/// read-write actions.
-///
-/// Distinguishes explicit vault writes, unfiled library imports, personal
-/// memory writes, and broad write-scope operations (blob staging/checking,
-/// revision target resolution, proposal withdrawal) so unauthorized unfiled or
-/// personal writes are rejected inside [`Policy::permit`] before any [`Permit`]
-/// is minted.
+/// Where an import files its document.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WriteTarget {
-    /// Explicit destination vault (space).
+pub enum ImportTarget {
+    /// A vault (space) the caller may write to.
     Vault(VaultId),
-    /// Unfiled library document (requires `write_vaults == VaultSelector::All`).
+    /// No vault (requires `write_vaults == VaultSelector::All`).
     Unfiled,
-    /// Global `personal`-scoped memory fact (requires `write_vaults == VaultSelector::All`).
-    Personal,
-    /// Any granted writable vault(s) (used for blob staging/checking, `revise`
-    /// prior to resolving the target memory's scope, and `withdraw_proposal`).
-    AnyGranted,
 }
 
 /// Marker trait for hub operations gated by [`Policy::permit`].
@@ -57,8 +34,10 @@ pub trait Action: sealed::Sealed + 'static {
     /// Scope type carried by [`Permit<Self>`]: [`EffectiveScope`] for read
     /// actions, [`WriteScope`] for write and read-write actions.
     type Scope;
-    /// Target specification passed to [`Policy::permit`]: [`VaultSelector`]
-    /// for read actions, [`WriteTarget`] for write and read-write actions.
+    /// What the caller names when asking for this action, and only what this
+    /// action can be aimed at: [`VaultSelector`] for reads, [`ImportTarget`]
+    /// for `Import`, [`FactScope`] for `Propose`, and `()` for the actions
+    /// that reach whatever the grant covers.
     type Target: ?Sized;
     /// Primary capability associated with this action.
     const CAPABILITY: Capability;
@@ -70,8 +49,6 @@ pub trait Action: sealed::Sealed + 'static {
     const REQUIRED_ANY_CAPABILITIES: CapabilitySet = CapabilitySet::empty();
     /// Stable operation name recorded in audit logs.
     const OPERATION_NAME: &'static str;
-    /// Whether this action reads existing data or writes/proposes data.
-    const KIND: ActionKind;
     /// Whether personal-only reads (empty vault set with
     /// `include_personal_memory == true`) are permitted for this action.
     const ALLOWS_PERSONAL_ONLY_READ: bool = false;
@@ -82,6 +59,10 @@ pub trait Action: sealed::Sealed + 'static {
         grant: &Grant,
         target: &Self::Target,
     ) -> Result<(Self::Scope, Option<EffectiveScope>), Denied>;
+
+    /// Whether `grant` covers any target of this action at all.
+    #[doc(hidden)]
+    fn covers_any_target(_token: PolicyToken, grant: &Grant) -> bool;
 }
 
 macro_rules! read_action_marker {
@@ -97,7 +78,6 @@ macro_rules! read_action_marker {
             const CAPABILITY: Capability = $cap;
             const REQUIRED_CAPABILITIES: CapabilitySet = $required;
             const OPERATION_NAME: &'static str = $op;
-            const KIND: ActionKind = ActionKind::Read;
             const ALLOWS_PERSONAL_ONLY_READ: bool = $allow_personal_only;
 
             fn evaluate_scope(
@@ -107,12 +87,21 @@ macro_rules! read_action_marker {
             ) -> Result<(Self::Scope, Option<EffectiveScope>), Denied> {
                 evaluate_read_scope(grant, target, Self::ALLOWS_PERSONAL_ONLY_READ)
             }
+
+            fn covers_any_target(_token: PolicyToken, grant: &Grant) -> bool {
+                evaluate_read_scope(
+                    grant,
+                    &VaultSelector::All,
+                    Self::ALLOWS_PERSONAL_ONLY_READ,
+                )
+                .is_ok()
+            }
         }
     };
 }
 
 macro_rules! write_action_marker {
-    ($(#[$meta:meta])* $name:ident, $cap:expr, $required:expr, $required_any:expr, $op:literal) => {
+    ($(#[$meta:meta])* $name:ident, $target:ty => $vaults:path, $cap:expr, $required:expr, $required_any:expr, $op:literal) => {
         $(#[$meta])*
         pub enum $name {}
 
@@ -120,19 +109,23 @@ macro_rules! write_action_marker {
 
         impl Action for $name {
             type Scope = WriteScope;
-            type Target = WriteTarget;
+            type Target = $target;
             const CAPABILITY: Capability = $cap;
             const REQUIRED_CAPABILITIES: CapabilitySet = $required;
             const REQUIRED_ANY_CAPABILITIES: CapabilitySet = $required_any;
             const OPERATION_NAME: &'static str = $op;
-            const KIND: ActionKind = ActionKind::Write;
 
             fn evaluate_scope(
                 _token: PolicyToken,
                 grant: &Grant,
                 target: &Self::Target,
             ) -> Result<(Self::Scope, Option<EffectiveScope>), Denied> {
-                evaluate_write_scope(grant, target)
+                let vaults = $vaults(grant.write_vaults(), target)?;
+                Ok((WriteScope { vaults }, granted_read_scope(grant)))
+            }
+
+            fn covers_any_target(_token: PolicyToken, grant: &Grant) -> bool {
+                !grant.write_vaults().is_empty()
             }
         }
     };
@@ -173,14 +166,25 @@ read_action_marker!(
 write_action_marker!(
     /// Proposing new memory facts for review.
     Propose,
+    FactScope => vaults_for_fact,
     Capability::Propose,
     CapabilitySet::single(Capability::Propose),
     CapabilitySet::empty(),
     "propose"
 );
 write_action_marker!(
+    /// Checking for and uploading a blob ahead of its import.
+    Stage,
+    () => every_granted_vault,
+    Capability::Import,
+    CapabilitySet::single(Capability::Import),
+    CapabilitySet::empty(),
+    "stage"
+);
+write_action_marker!(
     /// Importing documents into granted write vaults.
     Import,
+    ImportTarget => vaults_for_import,
     Capability::Import,
     CapabilitySet::single(Capability::Import),
     CapabilitySet::empty(),
@@ -190,6 +194,7 @@ write_action_marker!(
     /// Withdrawing a caller-owned pending proposal (requires either `Propose`
     /// or `Revise`).
     Withdraw,
+    () => every_granted_vault,
     Capability::Propose,
     CapabilitySet::empty(),
     CapabilitySet::single(Capability::Propose).with(Capability::Revise),
@@ -198,31 +203,38 @@ write_action_marker!(
 
 /// Revising existing memory facts (requires both `Recall` and `Revise`
 /// plus read scope to avoid ID oracles and non-empty write scope).
+///
+/// The caller names a memory ID, so which scope it writes to is known only once
+/// the fact is read: [`Permit::authorize_target`] settles that.
 pub enum Revise {}
 
 impl sealed::Sealed for Revise {}
 
 impl Action for Revise {
     type Scope = WriteScope;
-    type Target = WriteTarget;
+    type Target = ();
     const CAPABILITY: Capability = Capability::Revise;
     const REQUIRED_CAPABILITIES: CapabilitySet =
         CapabilitySet::single(Capability::Recall).with(Capability::Revise);
     const OPERATION_NAME: &'static str = "revise";
-    const KIND: ActionKind = ActionKind::ReadWrite;
 
     fn evaluate_scope(
         _token: PolicyToken,
         grant: &Grant,
         target: &Self::Target,
     ) -> Result<(Self::Scope, Option<EffectiveScope>), Denied> {
-        evaluate_read_write_scope(grant, target)
+        let read_scope = granted_read_scope(grant)
+            .filter(|scope| !scope.vaults.is_empty() || scope.include_personal_memory)
+            .ok_or(Denied::NoReadAccess)?;
+        let vaults = every_granted_vault(grant.write_vaults(), target)?;
+        // Keep write scope pure; callers resolve readable targets and provenance via `read_scope()`.
+        Ok((WriteScope { vaults }, Some(read_scope)))
+    }
+
+    fn covers_any_target(token: PolicyToken, grant: &Grant) -> bool {
+        Self::evaluate_scope(token, grant, &()).is_ok()
     }
 }
-
-/// Alias emphasizing that [`EffectiveScope`] is strictly a read scope,
-/// compile-time separated from [`WriteScope`].
-pub type ReadScope = EffectiveScope;
 
 /// Effective read vault and sensitivity scope minted by [`Policy::permit`].
 ///
@@ -337,7 +349,8 @@ impl EffectiveScope {
 }
 
 /// Effective writable vault scope minted exclusively by [`Policy::permit`]
-/// for write and read-write actions (`Import`, `Propose`, `Revise`, `Withdraw`).
+/// for write and read-write actions (`Stage`, `Import`, `Propose`, `Revise`,
+/// `Withdraw`).
 ///
 /// Distinct from [`EffectiveScope`] (read scope) with no `Deref` or implicit
 /// conversion between them, making it a compile-time error to pass a read scope
@@ -389,10 +402,22 @@ impl<A: Action> Permit<A> {
     /// - For read actions (`Search`, `Read`, `Recall`, `Sync`), mirrors [`Self::scope`].
     /// - For `Revise`, always `Some(read_scope)` built from `read_vaults`,
     ///   `read_ceiling`, and `include_personal_memory`.
-    /// - For write actions (`Propose`, `Import`, `Withdraw`), `Some(read_scope)`
-    ///   when the grant carries a `read_ceiling`, or `None` for write-only spokes.
+    /// - For write actions (`Propose`, `Stage`, `Import`, `Withdraw`),
+    ///   `Some(read_scope)` when the grant carries a `read_ceiling`, or `None`
+    ///   for write-only spokes.
     pub fn read_scope(&self) -> Option<&EffectiveScope> {
         self.read_scope.as_ref()
+    }
+}
+
+impl Permit<Revise> {
+    /// Whether the caller may write to the scope its target fact turned out to
+    /// have, by the same rule as proposing a fact there.
+    ///
+    /// Ask only for a fact already found within [`Self::read_scope`], so that a
+    /// refusal says nothing about facts the caller cannot see.
+    pub fn authorize_target(&self, target: &FactScope) -> Result<(), Denied> {
+        vaults_for_fact(self.scope.vaults(), target).map(drop)
     }
 }
 
@@ -420,19 +445,7 @@ impl Policy {
         wanted: &A::Target,
     ) -> Result<Permit<A>, Denied> {
         let grant = who.grant();
-        let missing = A::REQUIRED_CAPABILITIES.difference(grant.capabilities());
-        if let Some(cap) = missing.iter().next() {
-            return Err(Denied::MissingCapability(cap));
-        }
-        if !A::REQUIRED_ANY_CAPABILITIES.is_empty()
-            && grant
-                .capabilities()
-                .intersection(A::REQUIRED_ANY_CAPABILITIES)
-                .is_empty()
-        {
-            return Err(Denied::MissingCapability(A::CAPABILITY));
-        }
-
+        require_capabilities::<A>(grant)?;
         let (scope, read_scope) = A::evaluate_scope(PolicyToken(()), grant, wanted)?;
 
         Ok(Permit {
@@ -442,6 +455,26 @@ impl Policy {
             _action: PhantomData,
         })
     }
+
+    /// Whether some target exists for which [`Self::permit`] would let `who`
+    /// perform action `A`, so an action it never could is not offered to it.
+    pub fn could_permit<A: Action>(&self, who: &Principal) -> bool {
+        let grant = who.grant();
+        require_capabilities::<A>(grant).is_ok() && A::covers_any_target(PolicyToken(()), grant)
+    }
+}
+
+fn require_capabilities<A: Action>(grant: &Grant) -> Result<(), Denied> {
+    let held = grant.capabilities();
+    if let Some(missing) = A::REQUIRED_CAPABILITIES.difference(held).iter().next() {
+        return Err(Denied::MissingCapability(missing));
+    }
+    if !A::REQUIRED_ANY_CAPABILITIES.is_empty()
+        && held.intersection(A::REQUIRED_ANY_CAPABILITIES).is_empty()
+    {
+        return Err(Denied::MissingCapability(A::CAPABILITY));
+    }
+    Ok(())
 }
 
 fn evaluate_read_scope(
@@ -466,68 +499,55 @@ fn evaluate_read_scope(
     Ok((scope, read_scope))
 }
 
-fn evaluate_write_scope(
-    grant: &Grant,
-    wanted: &WriteTarget,
-) -> Result<(WriteScope, Option<EffectiveScope>), Denied> {
-    let vaults = evaluate_write_target(grant.write_vaults(), wanted)?;
-    let scope = WriteScope { vaults };
-    let read_scope = grant.read_ceiling().map(|ceiling| EffectiveScope {
+/// Everything `grant` lets its holder read, or `None` for a write-only grant.
+fn granted_read_scope(grant: &Grant) -> Option<EffectiveScope> {
+    grant.read_ceiling().map(|ceiling| EffectiveScope {
         vaults: grant.read_vaults().clone(),
         read_ceiling: ceiling,
         include_personal_memory: grant.include_personal_memory()
             && ceiling >= GrantableSensitivity::PERSONAL,
-    });
-    Ok((scope, read_scope))
+    })
 }
 
-fn evaluate_read_write_scope(
-    grant: &Grant,
-    wanted: &WriteTarget,
-) -> Result<(WriteScope, Option<EffectiveScope>), Denied> {
-    let ceiling = grant.read_ceiling().ok_or(Denied::NoReadAccess)?;
-    let include_personal_memory =
-        grant.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
-    if grant.read_vaults().is_empty() && !include_personal_memory {
-        return Err(Denied::NoReadAccess);
-    }
-    let vaults = evaluate_write_target(grant.write_vaults(), wanted)?;
-    // Keep write scope pure; callers resolve readable targets and provenance via `read_scope()`.
-    let scope = WriteScope { vaults };
-    let read_scope = Some(EffectiveScope {
-        vaults: grant.read_vaults().clone(),
-        read_ceiling: ceiling,
-        include_personal_memory,
-    });
-    Ok((scope, read_scope))
-}
-
-fn evaluate_write_target(
+fn vaults_for_import(
     granted: &VaultSelector,
-    wanted: &WriteTarget,
+    target: &ImportTarget,
 ) -> Result<VaultSelector, Denied> {
-    match wanted {
-        WriteTarget::Vault(vault) => {
-            if granted.contains(vault) {
-                Ok(VaultSelector::only([vault.clone()]))
-            } else {
-                Err(Denied::ForbiddenVault(vault.clone()))
-            }
-        }
-        WriteTarget::Unfiled | WriteTarget::Personal => {
-            if granted.is_all() {
-                Ok(VaultSelector::All)
-            } else {
-                Err(Denied::NoWriteAccess)
-            }
-        }
-        WriteTarget::AnyGranted => {
-            if granted.is_empty() {
-                Err(Denied::NoWriteAccess)
-            } else {
-                Ok(granted.clone())
-            }
-        }
+    match target {
+        ImportTarget::Vault(vault) => only_vault(granted, vault),
+        ImportTarget::Unfiled => every_vault(granted),
+    }
+}
+
+fn vaults_for_fact(granted: &VaultSelector, target: &FactScope) -> Result<VaultSelector, Denied> {
+    match target {
+        FactScope::Space(vault) => only_vault(granted, vault),
+        FactScope::Personal => every_vault(granted),
+    }
+}
+
+fn only_vault(granted: &VaultSelector, vault: &VaultId) -> Result<VaultSelector, Denied> {
+    if granted.contains(vault) {
+        Ok(VaultSelector::only([vault.clone()]))
+    } else {
+        Err(Denied::ForbiddenVault(vault.clone()))
+    }
+}
+
+/// For writes that belong to no vault, which only a grant for all of them covers.
+fn every_vault(granted: &VaultSelector) -> Result<VaultSelector, Denied> {
+    if granted.is_all() {
+        Ok(VaultSelector::All)
+    } else {
+        Err(Denied::NoWriteAccess)
+    }
+}
+
+fn every_granted_vault(granted: &VaultSelector, _target: &()) -> Result<VaultSelector, Denied> {
+    if granted.is_empty() {
+        Err(Denied::NoWriteAccess)
+    } else {
+        Ok(granted.clone())
     }
 }
 

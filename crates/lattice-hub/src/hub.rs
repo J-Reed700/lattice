@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 
 use crate::domain::{
     AcceptanceRules, AuditEntry, AuditOutcome, Audited, BlobPresence, ClientId, ContentDigest,
-    Cursor, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
-    PassageQuery, Principal, ProposalId, ProposalReceipt, ProposeRequest, RecallQuery,
-    ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector, WithdrawReceipt,
-    DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
+    Cursor, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage, ManifestEntry,
+    ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage, PassageQuery, Principal,
+    ProposalId, ProposalReceipt, ProposeRequest, RecallQuery, ReviseRequest, SearchPage, SourceRef,
+    SourceText, StagedBlob, VaultSelector, WithdrawReceipt, DEFAULT_REQUEST_TIMEOUT,
+    DEFAULT_UPLOAD_TIMEOUT,
 };
 use crate::policy::{
-    Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync, Withdraw,
-    WriteTarget,
+    Action, Import, ImportTarget, Permit, Policy, Propose, Read, Recall, Revise, Search, Stage,
+    Sync, Withdraw,
 };
 use crate::ports::{
     AuditLog, BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest,
@@ -200,6 +200,18 @@ impl HubBuilder {
     }
 }
 
+/// The operations a hub offers one principal: those it is wired for and the
+/// principal's grant could permit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvailableOperations {
+    pub search: bool,
+    pub read: bool,
+    pub recall: bool,
+    pub import: bool,
+    pub propose: bool,
+    pub revise: bool,
+}
+
 /// Cheaply cloneable façade exposing memory hub operations.
 ///
 /// Holds no lock across `.await`. Every public method funnels through
@@ -277,6 +289,18 @@ impl Hub {
         self.sync.is_some()
     }
 
+    /// What to offer `who`. Every call is still authorized when it is made.
+    pub fn available_to(&self, who: &Principal) -> AvailableOperations {
+        AvailableOperations {
+            search: self.policy.could_permit::<Search>(who),
+            read: self.policy.could_permit::<Read>(who),
+            recall: self.policy.could_permit::<Recall>(who),
+            import: self.supports_import() && self.policy.could_permit::<Import>(who),
+            propose: self.supports_remember() && self.policy.could_permit::<Propose>(who),
+            revise: self.supports_revise() && self.policy.could_permit::<Revise>(who),
+        }
+    }
+
     /// Searches passages across `q.vaults` under `who`'s grant.
     pub async fn search(&self, who: &Principal, q: PassageQuery) -> HubResult<SearchPage<Passage>> {
         let wanted = q.vaults.clone();
@@ -323,7 +347,7 @@ impl Hub {
             .meta
             .target_vault
             .clone()
-            .map_or(WriteTarget::Unfiled, WriteTarget::Vault);
+            .map_or(ImportTarget::Unfiled, ImportTarget::Vault);
         let uplink = self.uplink.clone();
         self.guarded::<Import, _, _>(who, &wanted, move |permit| async move {
             let uplink = uplink.ok_or(HubError::FeatureDisabled)?;
@@ -340,9 +364,9 @@ impl Hub {
         sha256: ContentDigest,
     ) -> HubResult<BlobPresence> {
         let uplink = self.uplink.clone();
-        self.guarded_with_timeout::<Import, _, _>(
+        self.guarded_with_timeout::<Stage, _, _>(
             who,
-            &WriteTarget::AnyGranted,
+            &(),
             "blob_check",
             self.settings.request_timeout,
             move |permit| async move {
@@ -362,9 +386,9 @@ impl Hub {
         stream: BlobStream,
     ) -> HubResult<StagedBlob> {
         let uplink = self.uplink.clone();
-        self.guarded_with_timeout::<Import, _, _>(
+        self.guarded_with_timeout::<Stage, _, _>(
             who,
-            &WriteTarget::AnyGranted,
+            &(),
             "blob_stage",
             self.settings.upload_timeout,
             move |permit| async move {
@@ -381,10 +405,7 @@ impl Hub {
         who: &Principal,
         req: ProposeRequest,
     ) -> HubResult<ProposalReceipt> {
-        let wanted = match &req.scope {
-            FactScope::Personal => WriteTarget::Personal,
-            FactScope::Space(vault_id) => WriteTarget::Vault(vault_id.clone()),
-        };
+        let wanted = req.scope.clone();
         let wiring = self.memory_write.clone();
         self.guarded_with_timeout::<Propose, _, _>(
             who,
@@ -404,7 +425,7 @@ impl Hub {
         let wiring = self.memory_write.clone();
         self.guarded_with_timeout::<Revise, _, _>(
             who,
-            &WriteTarget::AnyGranted,
+            &(),
             "revise",
             self.settings.request_timeout,
             move |permit| async move {
@@ -426,7 +447,7 @@ impl Hub {
         let wiring = self.memory_write.clone();
         self.guarded_with_timeout::<Withdraw, _, _>(
             who,
-            &WriteTarget::AnyGranted,
+            &(),
             Withdraw::OPERATION_NAME,
             self.settings.request_timeout,
             move |permit| async move {

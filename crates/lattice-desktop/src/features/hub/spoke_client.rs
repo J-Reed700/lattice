@@ -151,6 +151,8 @@ pub struct RemoteManifestPage {
     pub items: Vec<RemoteManifestDoc>,
     pub next_cursor: Option<String>,
     pub watermark: Option<String>,
+    /// Damaged rows the hub passed over in this page.
+    pub omitted: u64,
 }
 
 /// One page returned by `GET /v1/sync/memories`.
@@ -160,6 +162,8 @@ pub struct RemoteMemorySyncPage {
     pub items: Vec<RemoteMemorySyncEntry>,
     pub next_cursor: Option<String>,
     pub watermark: Option<String>,
+    /// Damaged rows the hub passed over in this page.
+    pub omitted: u64,
     pub scope_summary: RemoteMemorySyncScopeSummary,
 }
 
