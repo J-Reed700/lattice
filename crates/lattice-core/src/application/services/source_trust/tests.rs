@@ -4,12 +4,11 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use super::claim_profile::{Claim, Input as ProfileInput, ProfileCall};
-use super::ownership_judgement::{hostname_for_tests, SourceOwnership};
+use super::ownership_judgement::{hostname_for_tests, OwnershipReason};
 use super::standing_judgement::{Flag, Input as StandingInput, SourceStanding, StandingReason};
 use super::*;
-use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse, LLMPort};
 use crate::application::services::model_contract::shape::Vocabulary;
-use crate::application::services::model_contract::test_support::assert_round_trip;
 use crate::application::services::model_contract::test_support::taint::{holds, Marks};
 use crate::domain::provenance::{
     AddedBy, Chosen, ClaimKind, ClaimSubject, ContentEvidence, ContentNature, EditorialProcess,
@@ -448,7 +447,7 @@ fn python() -> ClaimSubject {
 
 #[tokio::test]
 async fn ownership_hints_are_kept_only_as_hostnames() {
-    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":["https://docs.python.org/3/","python.org","not a host","-bad.example","docs.python.org"]}"#;
+    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":[{"host":"https://docs.python.org/3/"},{"host":"python.org"},{"host":"not a host"},{"host":"-bad.example"},{"host":"docs.python.org"}]}"#;
     let llm = Scripted::new(WINDOW, &[answer]);
     let signals = page("asyncio");
     let origin = Origin::of_url("https://docs.python.org/3/").unwrap();
@@ -618,13 +617,6 @@ fn a_claims_key_follows_its_statement_and_the_class_vocabulary_not_its_order() {
     );
 }
 
-#[test]
-fn the_ownership_schema_is_closed() {
-    let schema = ownership_schema();
-    assert_eq!(schema["type"], "object");
-    assert_eq!(schema["additionalProperties"], false);
-}
-
 #[tokio::test]
 async fn a_source_trust_retry_quotes_why_the_reply_failed() {
     let llm = Scripted::new(WINDOW, &["not json", PSF]);
@@ -652,22 +644,6 @@ async fn a_source_trust_retry_quotes_why_the_reply_failed() {
     assert!(asked_again.contains("could not be read"), "{asked_again}");
 }
 
-#[test]
-fn the_ownership_contract_reads_what_it_renders() {
-    use super::ownership_judgement::Answer;
-    use crate::domain::provenance::Reason;
-    for relation in SubjectRelation::ALL {
-        assert_round_trip::<SourceOwnership>(&Answer {
-            relation: *relation,
-            basis: vec![Reason::new(
-                ReasonCode::PublisherIsOwner,
-                "It publishes it.",
-            )],
-            owner_origin_hints: vec!["example.org".into()],
-        });
-    }
-}
-
 fn spells<W: Vocabulary + PartialEq + std::fmt::Debug>(
     all: &[W],
     name: impl Fn(W) -> &'static str,
@@ -686,12 +662,17 @@ fn spells<W: Vocabulary + PartialEq + std::fmt::Debug>(
 fn the_vocabularies_spell_the_wire_names_and_cover_every_variant() {
     spells(ClaimKind::ALL, ClaimKind::as_str);
     spells(SubjectKind::ALL, SubjectKind::as_str);
+    spells(SubjectRelation::ALL, SubjectRelation::as_str);
     spells(Standing::ALL, Standing::as_str);
     spells(PublisherKind::ALL, PublisherKind::as_str);
     spells(EditorialProcess::ALL, EditorialProcess::as_str);
     spells(ContentNature::ALL, ContentNature::as_str);
     assert_eq!(StandingReason::WORDS.len(), 23);
     for (word, StandingReason(code)) in StandingReason::WORDS {
+        assert_eq!(serde_json::to_value(code).unwrap(), json!(word));
+    }
+    assert_eq!(OwnershipReason::WORDS.len(), 8);
+    for (word, OwnershipReason(code)) in OwnershipReason::WORDS {
         assert_eq!(serde_json::to_value(code).unwrap(), json!(word));
     }
 }
@@ -732,7 +713,7 @@ async fn prompt_snapshot_source_standing() {
 
 #[tokio::test]
 async fn prompt_snapshot_source_ownership() {
-    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":["python.org"]}"#;
+    let answer = r#"{"relation":"owner","basis":[{"code":"publisher_is_owner","text":"PSF maintains Python"}],"owner_origin_hints":[{"host":"python.org"}]}"#;
     let llm = Scripted::new(WINDOW, &[answer]);
     let signals = page("asyncio");
     let origin = Origin::of_url("https://docs.python.org/3/").unwrap();

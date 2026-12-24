@@ -22,5 +22,6 @@ pub use security::{OriginHostPolicy, SecurityConfigError};
 pub use sync::{
     WireFactScope, WireManifestEntry, WireManifestPage, WireMemorySyncEntry, WireMemorySyncPage,
     WireMemorySyncScopeSummary, WireProvenance, WireValidity, WireVaultSummary,
+    WireWithdrawReceipt,
 };
 pub use version::{ProtocolVersion, MCP_PROTOCOL_VERSION_HEADER};

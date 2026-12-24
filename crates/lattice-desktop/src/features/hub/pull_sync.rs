@@ -109,9 +109,20 @@ impl HubPullSyncService {
         token: Zeroizing<String>,
         disconnect_on_complete: bool,
     ) -> HubResult<PullSyncState> {
+        self.run_pull_sync_classified(hub_url, token, disconnect_on_complete)
+            .await
+            .map_err(PullSyncError::into_hub_error)
+    }
+
+    async fn run_pull_sync_classified(
+        &self,
+        hub_url: Url,
+        token: Zeroizing<String>,
+        disconnect_on_complete: bool,
+    ) -> std::result::Result<PullSyncState, PullSyncError> {
         let client =
             SpokeHttpClient::new_with_options(hub_url.clone(), token, self.allow_insecure_http)
-                .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
+                .map_err(PullSyncError::Spoke)?;
         let hub_url_str = hub_url.as_str().trim_end_matches('/').to_owned();
 
         let state = pull_sync_store::begin_or_resume_sync(
@@ -133,7 +144,7 @@ impl HubPullSyncService {
         client: &SpokeHttpClient,
         mut state: PullSyncState,
         disconnect_on_complete: bool,
-    ) -> HubResult<PullSyncState> {
+    ) -> std::result::Result<PullSyncState, PullSyncError> {
         let mut hub_instance_id = state.hub_instance_id.clone();
         let mut scope_restarted = false;
 
@@ -144,7 +155,7 @@ impl HubPullSyncService {
             let start_probe = client
                 .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
                 .await
-                .map_err(map_spoke_to_hub_err)?;
+                .map_err(PullSyncError::Spoke)?;
             pull_sync_store::record_hub_instance_id(&self.database, &start_probe.hub_instance_id)
                 .await?;
             if let Some(ref prev) = hub_instance_id {
@@ -152,7 +163,8 @@ impl HubPullSyncService {
                     return Err(HubError::InvalidQuery(format!(
                         "hub instance identity changed mid-sync (expected {prev}, got {})",
                         start_probe.hub_instance_id
-                    )));
+                    ))
+                    .into());
                 }
             } else {
                 hub_instance_id = Some(start_probe.hub_instance_id.clone());
@@ -183,13 +195,14 @@ impl HubPullSyncService {
                 let page = client
                     .fetch_manifest_page(state.doc_cursor.as_deref(), DEFAULT_MANIFEST_LIMIT)
                     .await
-                    .map_err(map_spoke_to_hub_err)?;
+                    .map_err(PullSyncError::Spoke)?;
 
                 if let Some(ref next) = page.next_cursor {
                     if state.doc_cursor.as_deref() == Some(next.as_str()) {
                         return Err(HubError::InvalidQuery(
                             "hub document manifest pagination did not advance cursor".into(),
-                        ));
+                        )
+                        .into());
                     }
                 }
 
@@ -198,7 +211,8 @@ impl HubPullSyncService {
                         return Err(HubError::InvalidQuery(format!(
                             "hub instance identity changed mid-sync (expected {prev}, got {})",
                             page.hub_instance_id
-                        )));
+                        ))
+                        .into());
                     }
                 }
 
@@ -244,18 +258,20 @@ impl HubPullSyncService {
                         DEFAULT_MEMORY_SYNC_LIMIT,
                     )
                     .await
-                    .map_err(map_spoke_to_hub_err)?;
+                    .map_err(PullSyncError::Spoke)?;
                 if page.hub_instance_id != resolved_instance_id {
                     return Err(HubError::InvalidQuery(format!(
                         "hub instance identity changed during memory sync (expected {resolved_instance_id}, got {})",
                         page.hub_instance_id
-                    )));
+                    ))
+                    .into());
                 }
                 if let Some(ref next) = page.next_cursor {
                     if state.memory_cursor.as_deref() == Some(next.as_str()) {
                         return Err(HubError::InvalidQuery(
                             "hub memory sync pagination did not advance cursor".into(),
-                        ));
+                        )
+                        .into());
                     }
                 }
                 let complete = page.next_cursor.is_none();
@@ -309,6 +325,7 @@ impl HubPullSyncService {
         // Phase 3: atomic completion + optional safe disconnect.
         pull_sync_store::complete_sync_and_maybe_disconnect(&self.database, disconnect_on_complete)
             .await
+            .map_err(PullSyncError::from)
     }
 
     /// Reconciles one manifest document. Returns `true` when newly downloaded
@@ -317,7 +334,7 @@ impl HubPullSyncService {
         &self,
         client: &SpokeHttpClient,
         doc: RemoteManifestDoc,
-    ) -> HubResult<bool> {
+    ) -> std::result::Result<bool, PullSyncError> {
         let digest = ContentDigest::from_str(&doc.sha256)
             .map_err(|err| HubError::InvalidQuery(format!("invalid manifest sha256: {err}")))?;
         let hex = digest.to_hex();
@@ -351,7 +368,7 @@ impl HubPullSyncService {
         client
             .download_blob_to_file(&digest, &part_path, self.max_blob_bytes)
             .await
-            .map_err(map_spoke_to_hub_err)?;
+            .map_err(PullSyncError::Spoke)?;
 
         let intents = FileIntents::new(self.database.clone());
         let intent_id = intents
@@ -467,7 +484,7 @@ impl JobHandler for HubPullSyncJobHandler {
                 self.service
                     .clone()
                     .with_allow_insecure_http(settings.allow_insecure_http)
-                    .run_pull_sync(hub_url, token, payload.disconnect),
+                    .run_pull_sync_classified(hub_url, token, payload.disconnect),
             )
             .await
         else {
@@ -488,18 +505,74 @@ impl JobHandler for HubPullSyncJobHandler {
                     state.disconnect_on_complete
                 ),
             }),
-            Err(err) => Err(AppError::ServiceNotAvailable(err.to_string())),
+            Err(err) => Err(err.into_job_error()),
         }
     }
 }
 
-fn map_spoke_to_hub_err(err: SpokeError) -> HubError {
-    match err {
-        SpokeError::Unauthorized => HubError::Internal("hub authentication failed (401)".into()),
-        SpokeError::Forbidden(msg) => {
-            HubError::Internal(format!("hub denied pull sync (403): {msg}"))
+enum PullSyncError {
+    Spoke(SpokeError),
+    Hub(HubError),
+}
+
+impl From<HubError> for PullSyncError {
+    fn from(err: HubError) -> Self {
+        Self::Hub(err)
+    }
+}
+
+impl std::fmt::Display for PullSyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Spoke(err) => write!(f, "{err}"),
+            Self::Hub(err) => write!(f, "{err}"),
         }
-        other => HubError::Internal(other.to_string()),
+    }
+}
+
+impl PullSyncError {
+    fn into_hub_error(self) -> HubError {
+        match self {
+            Self::Spoke(SpokeError::Unauthorized) => {
+                HubError::Internal("hub authentication failed (401)".into())
+            }
+            Self::Spoke(SpokeError::Forbidden(msg)) => {
+                HubError::Internal(format!("hub denied pull sync (403): {msg}"))
+            }
+            Self::Spoke(SpokeError::InvalidUrl(msg)) => HubError::InvalidQuery(msg),
+            Self::Spoke(SpokeError::InvalidToken) => {
+                HubError::InvalidQuery("invalid bearer token header".into())
+            }
+            Self::Spoke(other) => HubError::Internal(other.to_string()),
+            Self::Hub(err) => err,
+        }
+    }
+
+    /// Maps permanent auth/permission/protocol failures to non-retryable
+    /// [`AppError`] variants so `JobRuntime` does not retry permanent failures
+    /// as transient outages.
+    fn into_job_error(self) -> AppError {
+        match self {
+            Self::Spoke(SpokeError::Unauthorized) => {
+                AppError::PermissionDenied("hub authentication failed (401)".into())
+            }
+            Self::Spoke(SpokeError::Forbidden(msg)) => {
+                AppError::PermissionDenied(format!("hub denied pull sync (403): {msg}"))
+            }
+            Self::Spoke(err) if err.is_transient() => {
+                AppError::ServiceNotAvailable(err.to_string())
+            }
+            Self::Spoke(err) => AppError::InvalidData(err.to_string()),
+            Self::Hub(HubError::Denied(denied)) => AppError::PermissionDenied(denied.to_string()),
+            Self::Hub(
+                err @ (HubError::InvalidQuery(_)
+                | HubError::InvalidCursor
+                | HubError::DigestMismatch
+                | HubError::PayloadTooLarge { .. }
+                | HubError::FeatureDisabled),
+            ) => AppError::InvalidData(err.to_string()),
+            Self::Hub(err) => AppError::ServiceNotAvailable(err.to_string()),
+        }
     }
 }
 

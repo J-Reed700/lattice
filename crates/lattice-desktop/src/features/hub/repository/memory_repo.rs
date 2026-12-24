@@ -16,7 +16,6 @@ use crate::features::hub::scope::{
 use crate::infrastructure::persistence::memory_ledger::{
     MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_POOL_SPACE_CHAT_FILTER_SQL, MEMORY_STATE_READY_FILTER_SQL,
 };
-use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ClientId, FactKind, FactScope, GrantableSensitivity, HubError, HubResult, InstanceId, ListPage,
@@ -267,7 +266,11 @@ fn row_to_memory_fact(row: SqliteRow, instance_id: &InstanceId) -> HubResult<Mem
             }
         };
 
-    let observed_at = parse_timestamp(&created_at).unwrap_or_else(Utc::now);
+    let observed_at = parse_timestamp(&created_at).ok_or_else(|| {
+        HubError::Internal(format!(
+            "corrupt created_at timestamp for memory '{id_raw}': {created_at}"
+        ))
+    })?;
 
     Ok(MemoryFact {
         id: MemoryId::new(id_raw)

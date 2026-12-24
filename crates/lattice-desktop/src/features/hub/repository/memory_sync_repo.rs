@@ -24,7 +24,6 @@ use crate::features::hub::scope::{
     decode_sync_seq_cursor, encode_sync_seq_cursor, parse_timestamp, sensitivity_rank,
 };
 use crate::infrastructure::persistence::memory_ledger::MEMORY_STATE_READY_FILTER_SQL;
-use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ClientId, FactKind, FactScope, GrantableSensitivity, HubError, HubResult, MemoryId,
@@ -319,8 +318,16 @@ fn row_to_sync_entry(row: SqliteRow, caller: &ClientId) -> HubResult<MemorySyncE
         None
     };
 
-    let created_at = parse_timestamp(&created_at_raw).unwrap_or_else(Utc::now);
-    let updated_at = parse_timestamp(&updated_at_raw).unwrap_or(created_at);
+    let created_at = parse_timestamp(&created_at_raw).ok_or_else(|| {
+        HubError::Internal(format!(
+            "corrupt created_at timestamp for memory '{id_raw}': {created_at_raw}"
+        ))
+    })?;
+    let updated_at = parse_timestamp(&updated_at_raw).ok_or_else(|| {
+        HubError::Internal(format!(
+            "corrupt updated_at timestamp for memory '{id_raw}': {updated_at_raw}"
+        ))
+    })?;
 
     Ok(MemorySyncEntry {
         id: MemoryId::new(id_raw)

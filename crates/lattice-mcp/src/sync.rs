@@ -296,8 +296,9 @@ impl From<&WithdrawReceipt> for WireWithdrawReceipt {
 /// Handles `DELETE /v1/proposals/{id}` so a spoke can withdraw its own pending
 /// proposal when the user forgets or corrects a memory before hub review.
 ///
-/// Requires `Capability::Propose` (enforced by `Hub::withdraw_proposal`) and
-/// isolates strictly to proposals owned by the authenticated principal.
+/// Requires `Capability::Propose` or `Capability::Revise` (enforced by
+/// `Hub::withdraw_proposal`) and isolates strictly to proposals owned by the
+/// authenticated principal.
 pub(crate) async fn handle_proposal_withdraw(
     State(state): State<AppState>,
     Extension(principal): Extension<Principal>,

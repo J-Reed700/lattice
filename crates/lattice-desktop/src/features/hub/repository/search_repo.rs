@@ -264,10 +264,10 @@ pub async fn hydrate_passages(
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let vaults = scope.visible_vaults(doc_spaces);
-        let provenance = provenance_by_doc
-            .get(&row.document_id)
-            .cloned()
-            .unwrap_or_else(|| default_owner_provenance(instance_id, &row.created_at));
+        let provenance = match provenance_by_doc.get(&row.document_id) {
+            Some(prov) => prov.clone(),
+            None => default_owner_provenance(instance_id, &row.created_at)?,
+        };
         let path_or_url = row
             .canonical_url
             .filter(|url| !url.trim().is_empty())

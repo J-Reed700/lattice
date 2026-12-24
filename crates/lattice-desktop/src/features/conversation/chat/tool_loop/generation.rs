@@ -10,8 +10,9 @@ use super::written_calls::{run_written_calls, WrittenCalls};
 use super::{answer_was_cut_short, StreamEmitter, CUT_SHORT_NOTE, DECLINED_NOTE};
 use crate::features::conversation::chat::cancellation::cancelled_error;
 use crate::features::conversation::chat::turn_record::{StepGuard, TurnRecorder, TurnStepKind};
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::ports::llm_port::CompletionResponse;
 use lattice_core::application::ports::LLMPort;
+use lattice_core::application::services::model_contract::conversation::Conversation;
 use lattice_core::shared::error::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -36,7 +37,7 @@ pub(super) struct Generation<'r> {
 /// output limit alone.
 pub(super) async fn generate<'r>(
     llm: &dyn LLMPort,
-    request: &mut CompletionRequest,
+    request: &mut Conversation,
     emitter: &StreamEmitter<'_>,
     recorder: &'r TurnRecorder,
     cancel: &CancellationToken,
@@ -52,8 +53,8 @@ pub(super) async fn generate<'r>(
     let reasoning_progress = Mutex::new(ReasoningProgress::new());
     let filter = Mutex::new(LeakedCallFilter::new(written_calls));
     let remaining = clock.map(TurnClock::remaining).transpose()?;
-    request.time_budget = remaining;
-    request.no_time_limit = remaining.is_none();
+    request.set_time_budget(remaining);
+    request.set_no_time_limit(remaining.is_none());
     let mut response = {
         let first_text_received = AtomicBool::new(false);
         let on_text = |text: String| {

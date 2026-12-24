@@ -78,7 +78,7 @@ impl AIModule {
         let conversation = crate::features::conversation::di::build(database.clone());
 
         // Model catalog (HuggingFace + SQLite cache)
-        let downloaded_models = Arc::new(DownloadedModelRepository::new(database.clone()));
+        let downloaded_models = Arc::clone(core.downloaded_models());
 
         let huggingface = Arc::new(HuggingFaceAdapter::new()?) as Arc<dyn ModelCatalogPort>;
         let model_catalog_cache =

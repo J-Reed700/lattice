@@ -370,6 +370,38 @@ async fn tools_list_gates_remember_and_revise_with_expected_annotations() {
     assert_eq!(revise["annotations"]["openWorldHint"], false);
     assert!(revise["inputSchema"]["properties"]["memoryId"].is_object());
     assert!(revise["inputSchema"]["properties"]["action"].is_object());
+
+    // Read-only client on a write-enabled hub does not see remember/revise.
+    let reader_list = rw
+        .call_mcp(
+            &rw.read_only_token,
+            "2025-06-18",
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
+        )
+        .await;
+    let reader_names: Vec<&str> = reader_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(reader_names, vec!["search", "read", "recall"]);
+
+    // Revise without Recall cannot use `revise`, so it is omitted from tools/list.
+    let rnr_list = rw
+        .call_mcp(
+            &rw.revise_no_recall_token,
+            "2025-06-18",
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }),
+        )
+        .await;
+    let rnr_names: Vec<&str> = rnr_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(rnr_names.is_empty());
 }
 
 #[tokio::test]

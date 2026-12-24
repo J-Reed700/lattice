@@ -10,7 +10,7 @@ use lattice_hub::domain::{
     BlobPresence, ClientId, ContentDigest, HubError, HubResult, StagedBlob, DEFAULT_MAX_BLOB_BYTES,
     DEFAULT_STAGING_QUOTA_BYTES,
 };
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::WriteScope;
 use lattice_hub::ports::{
     BlobStaging, BlobStream, BLOB_STREAM_BUFFER_BYTES, DEFAULT_STAGING_TTL_SECS,
 };
@@ -144,7 +144,7 @@ impl BlobStaging for FsBlobStaging {
         &self,
         sha256: &ContentDigest,
         client: &ClientId,
-        scope: &EffectiveScope,
+        scope: &WriteScope,
     ) -> HubResult<BlobPresence> {
         let hex = sha256.to_hex();
         if let Some(size_bytes) =

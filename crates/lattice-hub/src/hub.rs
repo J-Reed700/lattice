@@ -13,7 +13,10 @@ use crate::domain::{
     ReviseRequest, SearchPage, SourceRef, SourceText, StagedBlob, VaultSelector, WithdrawReceipt,
     DEFAULT_REQUEST_TIMEOUT, DEFAULT_UPLOAD_TIMEOUT,
 };
-use crate::policy::{Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync};
+use crate::policy::{
+    Action, Import, Permit, Policy, Propose, Read, Recall, Revise, Search, Sync, Withdraw,
+    WriteTarget,
+};
 use crate::ports::{
     AuditLog, BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest,
     IdGenerator, Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch,
@@ -21,7 +24,7 @@ use crate::ports::{
 };
 use crate::use_cases::{
     DownloadBlob, ImportDocument, ListManifest, ListMemorySync, ProposeMemory, ReadSource,
-    RecallMemory, ReviseMemory, SearchKnowledge, StageBlob,
+    RecallMemory, ReviseMemory, SearchKnowledge, StageBlob, WithdrawProposal,
 };
 
 /// Runtime settings for [`Hub`].
@@ -77,9 +80,9 @@ struct UplinkWiring {
 }
 
 struct MemoryWriteWiring {
-    queue: Arc<dyn ReviewQueue>,
-    provenance: Arc<dyn ProvenanceLookup>,
-    writer: Option<Arc<dyn MemoryWriter>>,
+    propose: Arc<ProposeMemory>,
+    revise: Arc<ReviseMemory>,
+    withdraw: Arc<WithdrawProposal>,
 }
 
 struct SyncWiring {
@@ -140,25 +143,48 @@ impl HubBuilder {
 
     /// Finalizes the [`Hub`] façade.
     pub fn build(self) -> Hub {
+        let recall_port = self.read.recall;
+        let hub_instance = self.instance_id;
+        let clock = self.clock;
+        let id_gen = self.id_gen;
+        let memory_write = self.memory_writes.map(|ports| {
+            let propose = Arc::new(ProposeMemory::new(
+                Arc::clone(&ports.queue),
+                ports.writer,
+                Arc::clone(&ports.provenance),
+                AcceptanceRules::new(),
+                hub_instance.clone(),
+                Arc::clone(&clock),
+                Arc::clone(&id_gen),
+            ));
+            let revise = Arc::new(ReviseMemory::new(
+                Arc::clone(&recall_port),
+                Arc::clone(&ports.queue),
+                ports.provenance,
+                hub_instance.clone(),
+                Arc::clone(&clock),
+                id_gen,
+            ));
+            let withdraw = Arc::new(WithdrawProposal::new(ports.queue));
+            Arc::new(MemoryWriteWiring {
+                propose,
+                revise,
+                withdraw,
+            })
+        });
+
         Hub {
             policy: Policy::new(),
             search: Arc::new(SearchKnowledge::new(self.read.search)),
             read: Arc::new(ReadSource::new(self.read.reader)),
-            recall: Arc::new(RecallMemory::new(Arc::clone(&self.read.recall))),
-            recall_port: self.read.recall,
+            recall: Arc::new(RecallMemory::new(recall_port)),
             uplink: self.uplink.map(|ports| {
                 Arc::new(UplinkWiring {
                     staging: Arc::new(StageBlob::new(ports.staging)),
                     ingestor: Arc::new(ImportDocument::new(ports.ingestor)),
                 })
             }),
-            memory_write: self.memory_writes.map(|ports| {
-                Arc::new(MemoryWriteWiring {
-                    queue: ports.queue,
-                    provenance: ports.provenance,
-                    writer: ports.writer,
-                })
-            }),
+            memory_write,
             sync: self.sync.map(|ports| {
                 Arc::new(SyncWiring {
                     manifest: Arc::new(ListManifest::new(ports.manifest)),
@@ -166,9 +192,8 @@ impl HubBuilder {
                     blobs: Arc::new(DownloadBlob::new(ports.blobs)),
                 })
             }),
-            hub_instance: self.instance_id,
-            clock: self.clock,
-            id_gen: self.id_gen,
+            hub_instance,
+            clock,
             audit: self.audit,
             settings: self.settings,
         }
@@ -186,13 +211,11 @@ pub struct Hub {
     search: Arc<SearchKnowledge>,
     read: Arc<ReadSource>,
     recall: Arc<RecallMemory>,
-    recall_port: Arc<dyn MemoryRecall>,
     uplink: Option<Arc<UplinkWiring>>,
     memory_write: Option<Arc<MemoryWriteWiring>>,
     sync: Option<Arc<SyncWiring>>,
     hub_instance: InstanceId,
     clock: Arc<dyn Clock>,
-    id_gen: Arc<dyn IdGenerator>,
     audit: Arc<dyn AuditLog>,
     settings: HubSettings,
 }
@@ -300,7 +323,7 @@ impl Hub {
             .meta
             .target_vault
             .clone()
-            .map_or_else(VaultSelector::all, |vault| VaultSelector::only([vault]));
+            .map_or(WriteTarget::Unfiled, WriteTarget::Vault);
         let uplink = self.uplink.clone();
         self.guarded::<Import, _, _>(who, &wanted, move |permit| async move {
             let uplink = uplink.ok_or(HubError::FeatureDisabled)?;
@@ -316,11 +339,10 @@ impl Hub {
         who: &Principal,
         sha256: ContentDigest,
     ) -> HubResult<BlobPresence> {
-        let wanted = VaultSelector::all();
         let uplink = self.uplink.clone();
         self.guarded_with_timeout::<Import, _, _>(
             who,
-            &wanted,
+            &WriteTarget::AnyGranted,
             "blob_check",
             self.settings.request_timeout,
             move |permit| async move {
@@ -339,11 +361,10 @@ impl Hub {
         sha256: ContentDigest,
         stream: BlobStream,
     ) -> HubResult<StagedBlob> {
-        let wanted = VaultSelector::all();
         let uplink = self.uplink.clone();
         self.guarded_with_timeout::<Import, _, _>(
             who,
-            &wanted,
+            &WriteTarget::AnyGranted,
             "blob_stage",
             self.settings.upload_timeout,
             move |permit| async move {
@@ -361,13 +382,10 @@ impl Hub {
         req: ProposeRequest,
     ) -> HubResult<ProposalReceipt> {
         let wanted = match &req.scope {
-            FactScope::Personal => VaultSelector::all(),
-            FactScope::Space(vault_id) => VaultSelector::only([vault_id.clone()]),
+            FactScope::Personal => WriteTarget::Personal,
+            FactScope::Space(vault_id) => WriteTarget::Vault(vault_id.clone()),
         };
         let wiring = self.memory_write.clone();
-        let hub_instance = self.hub_instance.clone();
-        let clock = Arc::clone(&self.clock);
-        let id_gen = Arc::clone(&self.id_gen);
         self.guarded_with_timeout::<Propose, _, _>(
             who,
             &wanted,
@@ -375,16 +393,7 @@ impl Hub {
             self.settings.request_timeout,
             move |permit| async move {
                 let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
-                let use_case = ProposeMemory::new(
-                    Arc::clone(&wiring.queue),
-                    wiring.writer.clone(),
-                    Arc::clone(&wiring.provenance),
-                    AcceptanceRules::new(),
-                    hub_instance,
-                    clock,
-                    id_gen,
-                );
-                use_case.run(permit, req).await
+                wiring.propose.run(permit, req).await
             },
         )
         .await
@@ -392,28 +401,15 @@ impl Hub {
 
     /// Queues a revision (`revise`) to an existing memory fact under `who`'s grant.
     pub async fn revise(&self, who: &Principal, req: ReviseRequest) -> HubResult<ProposalReceipt> {
-        let wanted = VaultSelector::all();
         let wiring = self.memory_write.clone();
-        let recall = Arc::clone(&self.recall_port);
-        let hub_instance = self.hub_instance.clone();
-        let clock = Arc::clone(&self.clock);
-        let id_gen = Arc::clone(&self.id_gen);
         self.guarded_with_timeout::<Revise, _, _>(
             who,
-            &wanted,
+            &WriteTarget::AnyGranted,
             "revise",
             self.settings.request_timeout,
             move |permit| async move {
                 let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
-                let use_case = ReviseMemory::new(
-                    recall,
-                    Arc::clone(&wiring.queue),
-                    Arc::clone(&wiring.provenance),
-                    hub_instance,
-                    clock,
-                    id_gen,
-                );
-                use_case.run(permit, req).await
+                wiring.revise.run(permit, req).await
             },
         )
         .await
@@ -427,16 +423,15 @@ impl Hub {
         who: &Principal,
         proposal_id: ProposalId,
     ) -> HubResult<WithdrawReceipt> {
-        let wanted = VaultSelector::all();
         let wiring = self.memory_write.clone();
-        self.guarded_with_timeout::<Propose, _, _>(
+        self.guarded_with_timeout::<Withdraw, _, _>(
             who,
-            &wanted,
-            "withdraw_proposal",
+            &WriteTarget::AnyGranted,
+            Withdraw::OPERATION_NAME,
             self.settings.request_timeout,
             move |permit| async move {
                 let wiring = wiring.ok_or(HubError::FeatureDisabled)?;
-                wiring.queue.withdraw(permit.client(), &proposal_id).await
+                wiring.withdraw.run(permit, &proposal_id).await
             },
         )
         .await
@@ -513,7 +508,7 @@ impl Hub {
     async fn guarded<A, T, Fut>(
         &self,
         who: &Principal,
-        wanted: &VaultSelector,
+        wanted: &A::Target,
         run: impl FnOnce(Permit<A>) -> Fut,
     ) -> HubResult<T>
     where
@@ -536,7 +531,7 @@ impl Hub {
     async fn guarded_with_timeout<A, T, Fut>(
         &self,
         who: &Principal,
-        wanted: &VaultSelector,
+        wanted: &A::Target,
         operation: &'static str,
         timeout: Duration,
         run: impl FnOnce(Permit<A>) -> Fut,

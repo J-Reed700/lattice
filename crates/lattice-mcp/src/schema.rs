@@ -12,9 +12,13 @@ pub const TOOL_IMPORT: &str = "import";
 pub const TOOL_REMEMBER: &str = "remember";
 pub const TOOL_REVISE: &str = "revise";
 
-/// Controls which optional write/ingest tools are advertised in `tools/list`.
+/// Controls which tools are advertised in `tools/list` for a given hub
+/// configuration and caller grant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToolAvailability {
+    pub search: bool,
+    pub read: bool,
+    pub recall: bool,
     pub import: bool,
     pub remember: bool,
     pub revise: bool,
@@ -194,31 +198,37 @@ fn destructive_write_annotations() -> Value {
     })
 }
 
-/// Returns the `tools` array for the MCP `tools/list` response.
-///
-/// Optional write/ingest tools are omitted on deployments where the
-/// corresponding ports are not wired.
+/// Returns the `tools` array for the MCP `tools/list` response, filtered by
+/// both server wiring and the authenticated caller's granted capabilities.
 pub fn tool_definitions(available: ToolAvailability) -> Value {
-    let mut tools = vec![
-        json!({
+    let mut tools = Vec::new();
+
+    if available.search {
+        tools.push(json!({
             "name": TOOL_SEARCH,
             "description": "Search the granted Lattice library vaults for relevant passages with citations.",
             "inputSchema": input_schema::<SearchParams>(),
             "annotations": read_only_annotations(),
-        }),
-        json!({
+        }));
+    }
+
+    if available.read {
+        tools.push(json!({
             "name": TOOL_READ,
             "description": "Read full source text for a passage or document within granted vaults.",
             "inputSchema": input_schema::<ReadParams>(),
             "annotations": read_only_annotations(),
-        }),
-        json!({
+        }));
+    }
+
+    if available.recall {
+        tools.push(json!({
             "name": TOOL_RECALL,
             "description": "Recall remembered facts from the Lattice memory ledger within granted scopes.",
             "inputSchema": input_schema::<RecallParams>(),
             "annotations": read_only_annotations(),
-        }),
-    ];
+        }));
+    }
 
     if available.import {
         tools.push(json!({

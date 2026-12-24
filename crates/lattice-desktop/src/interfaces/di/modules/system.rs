@@ -10,8 +10,7 @@ use crate::features::initialization::use_cases::InitializeDatabaseUseCase;
 
 // Application Use Cases - Settings
 use crate::features::settings::use_cases::{
-    ExportSettingsUseCase, GetSettingsUseCase, ImportSettingsUseCase, ResetSettingsUseCase,
-    UpdateSettingsUseCase, ValidateSettingsUseCase,
+    ExportSettingsUseCase, GetSettingsUseCase, ValidateSettingsUseCase,
 };
 
 // (Cache: no use cases — commands operate on the container's query cache.)
@@ -110,25 +109,14 @@ impl SystemModule {
         &self.initialization.initialize_database_use_case
     }
 
-    // Settings use case getters
+    // Settings use case getters (read-only / validation; mutating use cases live on
+    // Container so they always wire `settings_side_effects`).
     pub fn get_settings_use_case(&self) -> &Arc<GetSettingsUseCase> {
         &self.settings.get_settings_use_case
     }
 
-    pub fn update_settings_use_case(&self) -> &Arc<UpdateSettingsUseCase> {
-        &self.settings.update_settings_use_case
-    }
-
-    pub fn reset_settings_use_case(&self) -> &Arc<ResetSettingsUseCase> {
-        &self.settings.reset_settings_use_case
-    }
-
     pub fn export_settings_use_case(&self) -> &Arc<ExportSettingsUseCase> {
         &self.settings.export_settings_use_case
-    }
-
-    pub fn import_settings_use_case(&self) -> &Arc<ImportSettingsUseCase> {
-        &self.settings.import_settings_use_case
     }
 
     pub fn validate_settings_use_case(&self) -> &Arc<ValidateSettingsUseCase> {

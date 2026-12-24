@@ -127,10 +127,10 @@ pub async fn read_source_page(
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
     let vaults = scope.visible_vaults(spaces_by_doc.get(&doc.id).map(Vec::as_slice).unwrap_or(&[]));
-    let provenance = provenance_by_doc
-        .get(&doc.id)
-        .cloned()
-        .unwrap_or_else(|| default_owner_provenance(instance_id, &doc.created_at));
+    let provenance = match provenance_by_doc.get(&doc.id) {
+        Some(prov) => prov.clone(),
+        None => default_owner_provenance(instance_id, &doc.created_at)?,
+    };
     let path_or_url = doc
         .canonical_url
         .filter(|url| !url.trim().is_empty())

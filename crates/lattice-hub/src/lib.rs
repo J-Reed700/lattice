@@ -26,8 +26,8 @@ pub mod use_cases;
 
 pub use hub::{Hub, HubBuilder, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 pub use policy::{
-    Action, ActionKind, EffectiveScope, Import, Permit, Policy, Propose, Read, Recall, Revise,
-    Search, Sync,
+    Action, ActionKind, EffectiveScope, Import, Permit, Policy, Propose, Read, ReadScope, Recall,
+    Revise, Search, Sync, Withdraw, WriteScope, WriteTarget,
 };
 
 use crate::domain::{ClientId, InstanceId, ProposalId};

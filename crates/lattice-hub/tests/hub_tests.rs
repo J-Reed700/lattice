@@ -22,9 +22,10 @@ use lattice_hub::domain::{
     MemorySyncStatus, OperationId, Passage, PassageId, PassageQuery, Principal, Proposal,
     ProposalDisposition, ProposalId, ProposalState, ProposeRequest, Provenance, QueueReason,
     QueueReceipt, RecallQuery, ReviseRequest, RevisionAction, SearchPage, SourceRef, SourceText,
-    StagedBlob, Trust, Validity, VaultId, VaultSelector, VaultSummary, DEFAULT_UPLOAD_TIMEOUT,
+    StagedBlob, Trust, Validity, VaultId, VaultSelector, VaultSummary, WithdrawReceipt,
+    DEFAULT_UPLOAD_TIMEOUT,
 };
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::{EffectiveScope, WriteScope};
 use lattice_hub::ports::{
     AuditLog, BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest,
     IdGenerator, Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch,
@@ -641,7 +642,7 @@ impl BlobStaging for FakeBlobStaging {
         &self,
         _sha256: &ContentDigest,
         _client: &ClientId,
-        _scope: &EffectiveScope,
+        _scope: &WriteScope,
     ) -> HubResult<BlobPresence> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.presence.clone()
@@ -675,7 +676,7 @@ impl Ingestor for FakeIngestor {
     async fn import(
         &self,
         _client: &ClientId,
-        _scope: &EffectiveScope,
+        _scope: &WriteScope,
         _req: ImportRequest,
     ) -> HubResult<ImportReceipt> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -969,6 +970,30 @@ impl ReviewQueue for FakeReviewQueue {
             proposal_id: id,
             state: ProposalState::Pending,
             already_existed: false,
+        })
+    }
+
+    async fn withdraw(
+        &self,
+        client: &ClientId,
+        proposal_id: &ProposalId,
+    ) -> HubResult<WithdrawReceipt> {
+        let mut guard = self.proposals.lock().unwrap();
+        let Some(entry) = guard
+            .iter_mut()
+            .find(|p| &p.id == proposal_id && &p.client_id == client)
+        else {
+            return Err(HubError::NotFound);
+        };
+        let withdrawn = entry.state == ProposalState::Pending;
+        if withdrawn {
+            entry.state = ProposalState::Rejected;
+        }
+        Ok(WithdrawReceipt {
+            proposal_id: entry.id.clone(),
+            state: entry.state,
+            withdrawn,
+            memory_id: None,
         })
     }
 }
@@ -1813,4 +1838,98 @@ async fn hub_open_blob_propagates_not_found_and_uses_upload_timeout() {
     );
     assert_eq!(audit.entries()[0].outcome, AuditOutcome::Ok);
     assert_eq!(audit.entries()[1].outcome, AuditOutcome::NotFound);
+}
+
+#[tokio::test]
+async fn withdraw_proposal_allows_revise_only_client_and_blocks_read_only() {
+    let audit = Arc::new(FakeAudit::default());
+    let queue = Arc::new(FakeReviewQueue::new());
+    let vault = VaultId::new("work").unwrap();
+    let existing = MemoryFact {
+        id: MemoryId::new("mem-1").unwrap(),
+        statement: "Use SQLite WAL".to_owned(),
+        kind: FactKind::Decision,
+        scope: FactScope::Space(vault.clone()),
+        validity: Validity::default(),
+        evidence: Vec::new(),
+        provenance: Provenance {
+            instance: test_instance_id(),
+            client: None,
+            trust: Trust::Owner,
+            observed_at: Utc::now(),
+        },
+    };
+    let hub = Hub::builder(
+        test_instance_id(),
+        ReadPorts {
+            search: Arc::new(FakeSearch::with_mode(SearchMode::Ok(SearchPage::ok(
+                Vec::new(),
+            )))),
+            reader: Arc::new(FakeReader {
+                result: Ok(ListPage::new(Vec::new(), None)),
+            }),
+            recall: Arc::new(FakeRecall {
+                result: Ok(ListPage::new(vec![existing], None)),
+            }),
+        },
+        audit.clone(),
+    )
+    .with_memory_writes(MemoryWritePorts {
+        queue: Arc::clone(&queue) as Arc<dyn ReviewQueue>,
+        provenance: Arc::new(FakeProvenance {
+            trust: Trust::Owner,
+            calls: AtomicUsize::new(0),
+        }),
+        writer: None,
+    })
+    .build();
+
+    let revise_only = Principal::from_authenticated(
+        ClientId::new("revise-client").unwrap(),
+        Grant::builder()
+            .read_vaults(VaultSelector::only([vault.clone()]))
+            .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+            .write_vaults(VaultSelector::only([vault]))
+            .capabilities(CapabilitySet::single(Capability::Recall).with(Capability::Revise))
+            .build()
+            .unwrap(),
+    );
+    let receipt = hub
+        .revise(
+            &revise_only,
+            ReviseRequest::new(
+                OperationId::new("op-rev-1").unwrap(),
+                MemoryId::new("mem-1").unwrap(),
+                RevisionAction::Forget,
+                Some("stale".to_owned()),
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let proposal_id = match receipt.disposition {
+        ProposalDisposition::Queued { proposal_id, .. } => proposal_id,
+        other => panic!("expected queued revision, got {other:?}"),
+    };
+
+    // Recall | Revise client (no Propose capability) can withdraw its own revision proposal.
+    let withdrawn = hub
+        .withdraw_proposal(&revise_only, proposal_id.clone())
+        .await
+        .unwrap();
+    assert!(withdrawn.withdrawn);
+    assert_eq!(withdrawn.state, ProposalState::Rejected);
+
+    // Read-only client cannot withdraw proposals.
+    let read_only = Principal::from_authenticated(
+        ClientId::new("reader").unwrap(),
+        Grant::read_only(VaultSelector::all(), GrantableSensitivity::PERSONAL),
+    );
+    assert_eq!(
+        hub.withdraw_proposal(&read_only, proposal_id)
+            .await
+            .unwrap_err(),
+        HubError::Denied(Denied::MissingCapability(Capability::Propose))
+    );
 }

@@ -9,11 +9,11 @@ use crate::domain::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobPresence, ContentDigest, Cursor,
     Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
     ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
-    PassageQuery, Proposal, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest,
-    Provenance, QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage,
-    SourceRef, SourceText, StagedBlob, Trust,
+    PassageQuery, Proposal, ProposalId, ProposalPayload, ProposalReceipt, ProposalState,
+    ProposeRequest, Provenance, QueryValidationError, QueueReason, RecallQuery, ReviseRequest,
+    SearchPage, SourceRef, SourceText, StagedBlob, Trust, WithdrawReceipt,
 };
-use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Sync};
+use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Sync, Withdraw};
 use crate::ports::{
     BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator,
     Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup,
@@ -377,6 +377,27 @@ impl ReviseMemory {
             receipt,
             QueueReason::RevisionRequiresReview,
         ))
+    }
+}
+
+/// Atomically withdraws a pending proposal owned by the authenticated caller.
+pub struct WithdrawProposal {
+    queue: Arc<dyn ReviewQueue>,
+}
+
+impl WithdrawProposal {
+    /// Wires proposal withdrawal to a [`ReviewQueue`] port.
+    pub fn new(queue: Arc<dyn ReviewQueue>) -> Self {
+        Self { queue }
+    }
+
+    /// Withdraws `proposal_id` if owned by `permit.client()`.
+    pub async fn run(
+        &self,
+        permit: Permit<Withdraw>,
+        proposal_id: &ProposalId,
+    ) -> HubResult<WithdrawReceipt> {
+        self.queue.withdraw(permit.client(), proposal_id).await
     }
 }
 

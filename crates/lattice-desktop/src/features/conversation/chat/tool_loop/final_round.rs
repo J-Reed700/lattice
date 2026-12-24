@@ -93,7 +93,7 @@ pub(super) fn ask_for_answer_without_tools(conversation: &mut Conversation, last
 pub(super) fn insist_on_answer(conversation: &mut Conversation, last_round: LastRound) {
     // With no tools offered, a default that turns thinking on for tool-free
     // rounds would bring back the reply this retry exists to replace.
-    conversation.thinking = ThinkingMode::Off;
+    conversation.set_thinking(ThinkingMode::Off);
     conversation.withdraw_tools();
     unsay_last(conversation.transcript_mut(), last_round.instruction());
     say_last(conversation.transcript_mut(), INSIST_INSTRUCTION);

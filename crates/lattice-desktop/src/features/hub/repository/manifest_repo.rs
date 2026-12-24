@@ -14,7 +14,6 @@ use super::scope_sql::{
 use crate::features::hub::scope::{
     decode_sync_seq_cursor, encode_sync_seq_cursor, parse_sensitivity, parse_timestamp,
 };
-use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ContentDigest, GrantableSensitivity, HubError, HubResult, ImportFilename, InstanceId, ListPage,
@@ -169,12 +168,20 @@ pub async fn list_manifest_page(
         let size_bytes = u64::try_from(row.get::<i64, _>("size_bytes")).unwrap_or(0);
         let mime_type: Option<String> = row.get("mime_type");
         let source_url: Option<String> = row.get("canonical_url");
-        let created_at = parse_timestamp(&created_raw).unwrap_or_else(Utc::now);
-        let updated_at = parse_timestamp(&updated_raw).unwrap_or(created_at);
-        let provenance = provenance_map
-            .get(&doc_id)
-            .cloned()
-            .unwrap_or_else(|| default_owner_provenance(instance_id, &created_raw));
+        let created_at = parse_timestamp(&created_raw).ok_or_else(|| {
+            HubError::Internal(format!(
+                "corrupt created_at timestamp for document '{doc_id}': {created_raw}"
+            ))
+        })?;
+        let updated_at = parse_timestamp(&updated_raw).ok_or_else(|| {
+            HubError::Internal(format!(
+                "corrupt updated_at timestamp for document '{doc_id}': {updated_raw}"
+            ))
+        })?;
+        let provenance = match provenance_map.get(&doc_id) {
+            Some(prov) => prov.clone(),
+            None => default_owner_provenance(instance_id, &created_raw)?,
+        };
         let vaults = vaults_map.get(&doc_id).cloned().unwrap_or_default();
 
         items.push(ManifestEntry {

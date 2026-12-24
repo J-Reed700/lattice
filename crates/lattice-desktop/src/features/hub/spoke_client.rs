@@ -8,8 +8,8 @@
 //!    `tools/call` `import` with metadata and parse `ImportReceipt`.
 
 use super::spoke_client_wire::{
-    auth_header_name, build_auth_header, parse_manifest_doc, parse_proposal_outcome,
-    parse_remote_memory_sync_entry, parse_scope_summary, read_bounded_bytes, read_bounded_text,
+    auth_header_name, build_auth_header, parse_manifest_page, parse_memory_sync_page,
+    parse_proposal_outcome, parse_withdraw_receipt, read_bounded_bytes, read_bounded_text,
 };
 use super::upload_progress::{tracked_chunks, UploadProgress};
 use crate::features::hub::repository::pull_sync_store::{RemoteManifestDoc, RemoteMemorySyncEntry};
@@ -18,8 +18,10 @@ use lattice_hub::domain::{
     RevisionAction,
 };
 use lattice_hub::ports::BLOB_STREAM_BUFFER_BYTES;
+use lattice_mcp::{WireManifestPage, WireMemorySyncPage, WireWithdrawReceipt};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{redirect, Client, StatusCode};
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -636,29 +638,10 @@ impl SpokeHttpClient {
         let resp = ensure_ok_response(resp, true).await?;
 
         let raw_bytes = read_bounded_bytes(resp, MAX_RESPONSE_BYTES).await?;
-        let payload: Value = serde_json::from_slice(&raw_bytes).map_err(|err| {
+        let wire: WireWithdrawReceipt = serde_json::from_slice(&raw_bytes).map_err(|err| {
             SpokeError::Protocol(format!("invalid proposal withdraw JSON: {err}"))
         })?;
-        let state = payload
-            .get("state")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| SpokeError::Protocol("withdraw response missing state".into()))?
-            .to_owned();
-        let withdrawn = payload
-            .get("withdrawn")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let memory_id = payload
-            .get("memoryId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        Ok(SpokeWithdrawOutcome {
-            state,
-            withdrawn,
-            memory_id,
-        })
+        parse_withdraw_receipt(wire)
     }
 
     /// Executes the full deduplicated spoke uplink sequence:
@@ -680,15 +663,15 @@ impl SpokeHttpClient {
         })
     }
 
-    /// Shared GET + status check + bounded JSON envelope parser for `/v1/sync/*`.
-    async fn get_sync_page_payload(
+    /// Shared GET + status check + bounded typed JSON deserializer for `/v1/sync/*`.
+    async fn get_sync_page_json<T: DeserializeOwned>(
         &self,
         path: &str,
         label: &str,
         cursor: Option<&str>,
         limit: usize,
         max_bytes: usize,
-    ) -> Result<Value, SpokeError> {
+    ) -> Result<T, SpokeError> {
         let mut url = self.endpoint(path)?;
         {
             let mut pairs = url.query_pairs_mut();
@@ -720,8 +703,8 @@ impl SpokeHttpClient {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<RemoteManifestPage, SpokeError> {
-        let payload = self
-            .get_sync_page_payload(
+        let wire: WireManifestPage = self
+            .get_sync_page_json(
                 "/v1/sync/documents",
                 "manifest",
                 cursor,
@@ -729,17 +712,7 @@ impl SpokeHttpClient {
                 MAX_MANIFEST_RESPONSE_BYTES,
             )
             .await?;
-        let envelope = extract_envelope_fields(&payload, "manifest")?;
-        let mut items = Vec::with_capacity(envelope.items.len());
-        for entry in envelope.items {
-            items.push(parse_manifest_doc(entry, &envelope.hub_instance_id)?);
-        }
-        Ok(RemoteManifestPage {
-            hub_instance_id: envelope.hub_instance_id,
-            items,
-            next_cursor: envelope.next_cursor,
-            watermark: envelope.watermark,
-        })
+        parse_manifest_page(wire)
     }
 
     /// Streams `GET /v1/blobs/{sha256}` into `dest_part` in 64 KiB chunks,
@@ -835,8 +808,8 @@ impl SpokeHttpClient {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<RemoteMemorySyncPage, SpokeError> {
-        let payload = self
-            .get_sync_page_payload(
+        let wire: WireMemorySyncPage = self
+            .get_sync_page_json(
                 "/v1/sync/memories",
                 "memory sync",
                 cursor,
@@ -844,19 +817,7 @@ impl SpokeHttpClient {
                 MAX_MEMORY_SYNC_RESPONSE_BYTES,
             )
             .await?;
-        let envelope = extract_envelope_fields(&payload, "memory sync")?;
-        let scope_summary = parse_scope_summary(&payload)?;
-        let mut items = Vec::with_capacity(envelope.items.len());
-        for entry in envelope.items {
-            items.push(parse_remote_memory_sync_entry(entry)?);
-        }
-        Ok(RemoteMemorySyncPage {
-            hub_instance_id: envelope.hub_instance_id,
-            items,
-            next_cursor: envelope.next_cursor,
-            watermark: envelope.watermark,
-            scope_summary,
-        })
+        parse_memory_sync_page(wire)
     }
 }
 
@@ -896,46 +857,6 @@ async fn ensure_ok_response(
             })
         }
     }
-}
-
-struct SyncEnvelope<'a> {
-    hub_instance_id: String,
-    items: &'a [Value],
-    next_cursor: Option<String>,
-    watermark: Option<String>,
-}
-
-fn extract_envelope_fields<'a>(
-    payload: &'a Value,
-    label: &str,
-) -> Result<SyncEnvelope<'a>, SpokeError> {
-    let hub_instance_id = payload
-        .get("hubInstanceId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| SpokeError::Protocol(format!("{label} missing hubInstanceId")))?
-        .to_owned();
-    let next_cursor = payload
-        .get("nextCursor")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned);
-    let watermark = payload
-        .get("watermark")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned);
-    let items = payload
-        .get("items")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| SpokeError::Protocol(format!("{label} missing items array")))?;
-    Ok(SyncEnvelope {
-        hub_instance_id,
-        items,
-        next_cursor,
-        watermark,
-    })
 }
 
 fn encode_evidence(evidence: &[lattice_hub::domain::EvidenceRef]) -> Value {

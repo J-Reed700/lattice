@@ -13,7 +13,6 @@
 use crate::features::hub::scope::{
     parse_sensitivity, parse_timestamp, parse_trust, sensitivity_rank, vault_ids_json,
 };
-use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ClientId, GrantableSensitivity, HubError, HubResult, InstanceId, Provenance, Sensitivity,
@@ -337,7 +336,11 @@ pub async fn load_document_provenance_on(
             None => None,
         };
         let trust = parse_trust(&trust_raw)?;
-        let observed_at = parse_timestamp(&observed_raw).unwrap_or_else(Utc::now);
+        let observed_at = parse_timestamp(&observed_raw).ok_or_else(|| {
+            HubError::Internal(format!(
+                "corrupt observed_at timestamp for document '{doc_id}': {observed_raw}"
+            ))
+        })?;
         map.insert(
             doc_id,
             Provenance {
@@ -353,11 +356,19 @@ pub async fn load_document_provenance_on(
 
 /// Constructs fallback provenance for pre-existing local documents that have
 /// no explicit `document_provenance` row yet.
-pub fn default_owner_provenance(instance_id: &InstanceId, created_at: &str) -> Provenance {
-    Provenance {
+pub fn default_owner_provenance(
+    instance_id: &InstanceId,
+    created_at: &str,
+) -> HubResult<Provenance> {
+    let observed_at = parse_timestamp(created_at).ok_or_else(|| {
+        HubError::Internal(format!(
+            "corrupt created_at timestamp for document provenance: {created_at}"
+        ))
+    })?;
+    Ok(Provenance {
         instance: instance_id.clone(),
         client: None,
         trust: Trust::Owner,
-        observed_at: parse_timestamp(created_at).unwrap_or_else(Utc::now),
-    }
+        observed_at,
+    })
 }
