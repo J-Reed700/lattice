@@ -1,7 +1,9 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { Message } from '@/features/chat/components/Message';
+import { TangentDock, TangentExpandButton } from '@/features/chat/components/tangents/TangentDock';
 import { setFolderThreadHost } from '@/features/chat/model/folderThreadHost';
 import { setReviewThreadHost } from '@/features/chat/model/reviewThreadHost';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -233,6 +235,33 @@ describe('a review thread\'s references', () => {
       fireEvent.click(screen.getByText('src/example.ts:12-14'));
       expect(folder).toHaveBeenCalledWith('src/example.ts', { startLine: 12, endLine: 14 });
       expect(review.reveal).not.toHaveBeenCalled();
+    } finally {
+      setFolderThreadHost(null);
+      setReviewThreadHost(null);
+    }
+  });
+
+  it.each([['Explorer', null], ['Review', 'r1']])('leave an expanded tangent as wide as the reader made it, in %s', (_surface, openReview) => {
+    explorerRoot = '/project';
+    reviewId = openReview;
+    const folder = vi.fn();
+    const review = host();
+    setFolderThreadHost({ focusFor: () => null, reveal: folder, openFile: vi.fn() });
+    setReviewThreadHost(review);
+    try {
+      render(
+        <TooltipProvider>
+          <TangentDock id="tangents" label="Tangents" onClose={vi.fn()}>
+            <TangentExpandButton />
+            <Message message={{ id: 'answer', role: 'assistant', content: 'Answer', createdAt: new Date().toISOString(), conversationId: 'conversation' } as Parameters<typeof Message>[0]['message']} />
+          </TangentDock>
+        </TooltipProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Expand tangents' }));
+      fireEvent.click(screen.getByText('src/example.ts:12-14'));
+
+      expect(openReview ? review.revealOnDisk : folder).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('complementary', { name: 'Tangents' })).toHaveAttribute('data-expanded');
     } finally {
       setFolderThreadHost(null);
       setReviewThreadHost(null);

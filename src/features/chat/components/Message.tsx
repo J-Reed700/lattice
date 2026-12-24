@@ -16,7 +16,6 @@ import { UserPictures } from '@/features/chat/components/message/UserPictures';
 import { VerificationDetails } from '@/features/chat/components/message/VerificationDetails';
 import { MessageActions } from '@/features/chat/components/MessageActions';
 import { MessageEditor } from '@/features/chat/components/MessageEditor';
-import { useCollapseTangentDock } from '@/features/chat/components/tangents/TangentDock';
 import { TangentSelection, TangentSelectionContext } from '@/features/chat/components/tangents/TangentSelection';
 import { TurnRecord } from '@/features/chat/components/turn/TurnRecord';
 import { useMessageEvidence } from '@/features/chat/hooks/useMessageEvidence';
@@ -211,7 +210,6 @@ export const Message = memo(({
     verificationBadge,
   } = verification;
 
-  const collapseTangentDock = useCollapseTangentDock();
   const tangents = useContext(TangentSelectionContext);
   const replyTangentHint = useDiscoverabilityHint('chat.replyTangent');
   const drawn = useDrawnReply(message, !isUser, showsCodeRefs);
@@ -255,7 +253,6 @@ export const Message = memo(({
     isAssistantWithSources,
     showCitations, claimVerdicts, showsCodeRefs,
     revealInExplorer: (path, range) => {
-      collapseTangentDock();
       if (reviewId || isReviewHostingRoot(explorerRoot)) {
         revealOnDiskInReview(path, { first: range.startLine, last: range.endLine });
       } else {
@@ -263,7 +260,6 @@ export const Message = memo(({
       }
     },
     openInExplorer: (path) => {
-      collapseTangentDock();
       if (reviewId || isReviewHostingRoot(explorerRoot)) {
         revealOnDiskInReview(path, null);
       } else {
@@ -271,7 +267,6 @@ export const Message = memo(({
       }
     },
     revealRevision: (target, lines) => {
-      collapseTangentDock();
       if (reviewId || isReviewHostingRoot(explorerRoot)) {
         revealInReview(target, lines);
       } else if (lines) {
