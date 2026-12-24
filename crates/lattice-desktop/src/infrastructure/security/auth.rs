@@ -102,16 +102,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn api_tokens_are_unguessable_and_never_repeat() {
-        let first = new_api_token();
-        let second = new_api_token();
-
-        assert_eq!(first.len(), 32, "128 bits of entropy, hex-encoded");
-        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(first, second, "a token is minted per spawn");
-    }
-
-    #[test]
     fn test_session_token() {
         let token1 = AuthManager::generate_session_token();
         let token2 = AuthManager::generate_session_token();

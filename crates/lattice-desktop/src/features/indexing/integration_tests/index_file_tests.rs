@@ -56,6 +56,10 @@ impl ContentAddressedStoragePort for MockContentStorage {
             lattice_core::application::ports::RetainReason::Missing,
         ))
     }
+
+    async fn sweep_stale_tmp_files(&self, _max_age: std::time::Duration) -> Result<usize> {
+        Ok(0)
+    }
 }
 
 struct MockFileStorage;
@@ -487,6 +491,10 @@ async fn prepare_for_indexing_records_library_blob_hash_when_source_mutates_duri
             Ok(lattice_core::application::ports::BlobRemoval::Retained(
                 lattice_core::application::ports::RetainReason::Missing,
             ))
+        }
+
+        async fn sweep_stale_tmp_files(&self, _max_age: std::time::Duration) -> Result<usize> {
+            Ok(0)
         }
     }
 

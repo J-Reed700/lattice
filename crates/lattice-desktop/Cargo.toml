@@ -100,7 +100,6 @@ hex = { workspace = true }
 # feature. The learner guests are lattice-learning's.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
 encoding_rs = "0.8"
-zip = "9"
 unicode-segmentation = "1.10"
 unicode-normalization = { workspace = true }  # quiz answer normalisation (diacritics)
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
@@ -218,6 +217,7 @@ mockall = { workspace = true }
 rand = { workspace = true }
 futures = { workspace = true }
 wiremock = "0.6"
+zip = "9"          # builds office-document fixtures in the extraction and ingest tests
 hound = "=3.5.1"   # generates WAV fixtures for the audio-decode unit tests
 lopdf = { version = "0.44", default-features = false }   # builds synthetic PDF fixtures in web/page_tests
 md5 = "0.7"        # checksum fixtures in embedding/metadata integration tests

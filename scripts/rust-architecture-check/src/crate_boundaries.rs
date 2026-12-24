@@ -1,5 +1,6 @@
 //! Per-crate dependency and import boundaries for the Memory Hub crates
-//! (design doc `docs/design/2026-12-20-memory-hub.md` §3).
+//! (design doc `docs/design/2026-12-20-memory-hub.md` §3), and for
+//! `lattice-indexing` and `lattice-store`, which sit below the desktop app.
 //!
 //! Each rule is enforced on both the crate's `Cargo.toml` (all dependency
 //! tables, including `dev-dependencies`, `build-dependencies`, `target.*`,
@@ -35,7 +36,7 @@ struct CrateRule {
     reason: &'static str,
 }
 
-const RULES: [CrateRule; 3] = [
+const RULES: [CrateRule; 5] = [
     CrateRule {
         crate_name: "lattice-hub",
         forbidden_packages: &[
@@ -81,6 +82,23 @@ const RULES: [CrateRule; 3] = [
         forbidden_imports: &["lattice"],
         forbidden_import_prefixes: &["lattice_"],
         reason: "lattice-mcp-stdio is a standalone bridge and may not depend on any lattice-* crate",
+    },
+    CrateRule {
+        crate_name: "lattice-indexing",
+        forbidden_packages: &["tauri", "lattice-desktop"],
+        forbidden_package_prefixes: &[],
+        // `lattice-desktop`'s library crate is named `lattice`.
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
+        forbidden_import_prefixes: &[],
+        reason: "lattice-indexing may not depend on lattice-desktop or tauri",
+    },
+    CrateRule {
+        crate_name: "lattice-store",
+        forbidden_packages: &["tauri", "lattice-desktop"],
+        forbidden_package_prefixes: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
+        forbidden_import_prefixes: &[],
+        reason: "lattice-store may not depend on lattice-desktop or tauri",
     },
 ];
 
@@ -689,5 +707,56 @@ use lattice::w;
                 "lattice::w",
             ]
         );
+    }
+
+    #[test]
+    fn manifest_check_keeps_the_app_and_tauri_out_of_indexing_and_store() {
+        let manifest = r#"
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+lattice-store = { path = "../lattice-store" }
+sqlx = { workspace = true }
+tauri = "2"
+
+[dev-dependencies]
+app = { package = "lattice-desktop", path = "../lattice-desktop" }
+"#;
+        for name in ["lattice-indexing", "lattice-store"] {
+            let found: Vec<String> = forbidden_manifest_deps(manifest, rule_for(name))
+                .into_iter()
+                .map(|(_, pkg)| pkg)
+                .collect();
+            assert_eq!(found, vec!["tauri", "lattice-desktop"], "{name}");
+        }
+    }
+
+    #[test]
+    fn import_check_keeps_the_app_and_tauri_out_of_indexing_and_store() {
+        let source = r#"
+use lattice_core::domain::DocumentId;
+use lattice_store::document::DocumentRepository;
+use sqlx::SqlitePool;
+use tauri::AppHandle;
+use lattice::container;
+fn run() {
+    let _ = lattice_desktop::run;
+}
+"#;
+        for name in ["lattice-indexing", "lattice-store"] {
+            let found: Vec<String> = inspect_imports(source, rule_for(name))
+                .unwrap()
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect();
+            assert_eq!(
+                found,
+                vec![
+                    "tauri::AppHandle",
+                    "lattice::container",
+                    "lattice_desktop::run",
+                ],
+                "{name}"
+            );
+        }
     }
 }

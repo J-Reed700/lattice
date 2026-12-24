@@ -118,17 +118,17 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **10-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **11-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
      ┌───────────────────┬──────────────────┬─────────────┴───────┬────────────────────┐
      ▼                   ▼                  ▼                     ▼                    ▼
-lattice-index      lattice-learning    lattice-git /         lattice-hub /        lattice-llama-server
-SQLite FTS5 +      Curriculum, labs    lattice-forge         lattice-mcp          (Metal / Vulkan / CPU,
-USearch HNSW +     (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  128-bit OsRng bearer
-pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP  auth, SHA-256 locked)
+lattice-index /    lattice-learning    lattice-git /         lattice-hub /        lattice-llama-server
+lattice-indexing   Curriculum, labs    lattice-forge         lattice-mcp          (Metal / Vulkan / CPU,
+FTS5 + USearch;    (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  128-bit OsRng bearer
+extraction, OCR    FSRS flashcards     imara-diff;           Streamable HTTP MCP  auth, SHA-256 locked)
      │             (+ lattice-store)   GitHub/GitLab              ▲
      └───────────────────┴──────────────────┘                     │ (HTTP)
                          ▼                                 lattice-mcp-stdio
@@ -194,10 +194,11 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 │   ├── lattice-git/        # Read-only pure-Rust git & diff adapter (gix, imara-diff)
 │   ├── lattice-hub/        # Headless memory hub domain, authorization policy, ports and use cases
 │   ├── lattice-index/      # Passage (FTS5) and vector (USearch HNSW) indexes
+│   ├── lattice-indexing/   # Document indexing, extraction, watched folders and OCR; commands stay in the app
 │   ├── lattice-learning/   # Learning Studio's engine; its plugin stays in the app
 │   ├── lattice-mcp/        # Stateless Streamable HTTP MCP transport and auth guard for the memory hub
 │   ├── lattice-mcp-stdio/  # Standalone stdio-to-Streamable-HTTP bridge for the memory hub
-│   ├── lattice-store/      # Shared workspace notes repository adapter
+│   ├── lattice-store/      # Shared SQLite repositories: documents, chunks, embeddings, notes
 │   ├── lattice-sync/       # Experimental PostgreSQL sync service (its own workspace)
 │   └── vendor/             # Vendored third-party crates, outside the workspace
 ├── src/                    # React and TypeScript frontend
@@ -205,7 +206,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ├── evals/                  # Retrieval, grounding and memory eval sets and results
 ├── docs/                   # Architecture, ADRs, design docs and user docs
 ├── scripts/                # Repository checks and developer utilities
-└── Cargo.toml              # Rust workspace: the 10 crates above (excludes lattice-sync and vendor)
+└── Cargo.toml              # Rust workspace: the 11 crates above (excludes lattice-sync and vendor)
 ```
 
 See [Rust architecture](docs/RUST_ARCHITECTURE.md), [platform support](docs/development/platform-support.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules and checks.

@@ -20,12 +20,9 @@ lattice-store = { path = "../lattice-store" }
 async-trait = { workspace = true }
 base64 = "0.23"
 chrono = { workspace = true }
-ignore = "0.4"
 lazy-regex = "3"
 lopdf = { version = "0.44", default-features = false }
-mockall = { workspace = true, optional = true }
 parking_lot = { workspace = true }
-regex = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -33,7 +30,7 @@ sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
 tokenizers = { version = "0.15", default-features = false, features = ["progressbar", "onig"] }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "fs", "io-util", "process"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
@@ -53,13 +50,13 @@ png = "0.18"
 
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
-anyhow = { workspace = true }
-mockall = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 wiremock = "0.6"
 
 [features]
-# Exposes indexing test doubles for `lattice-desktop` integration tests.
-test-support = ["lattice-core/test-support", "dep:mockall"]
+# For `lattice-desktop` integration tests: adds `DeleteDocumentUseCase::library_gc`
+# and turns on `lattice-core`'s test doubles. The `mocks` module holds nothing
+# outside this crate's own tests.
+test-support = ["lattice-core/test-support"]

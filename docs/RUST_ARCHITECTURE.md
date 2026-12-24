@@ -7,15 +7,21 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Five library and adapter crates sit between them: `lattice-index` (the passage
-and vector indexes), `lattice-store` (workspace notes), `lattice-learning`
-(Learning Studio's engine, on core, index and store), `lattice-git` (read-only
-pure-Rust git and diff adapters over `gix` and `imara-diff`), and
-`lattice-forge` (GitHub and GitLab HTTPS adapters). None depends on the desktop
-crate; `lattice-git` and `lattice-forge` are named only by the desktop crate's
-composition root (`interfaces/di`). The desktop crate keeps the learning
-plugin, its commands and the live evals, and reaches the engine through
-`features::learning`, which re-exports `lattice_learning`.
+Six library and adapter crates sit between them: `lattice-index` (the passage
+and vector indexes), `lattice-store` (SQLite repositories and row mappers for
+documents, chunks, embeddings, file intents, mentions, watched files and
+workspace notes), `lattice-indexing` (the document indexing pipeline, content
+extractors, chunking, watched folders, library GC and vision OCR, on core and
+store), `lattice-learning` (Learning Studio's engine, on core, index and
+store), `lattice-git` (read-only pure-Rust git and diff adapters over `gix` and
+`imara-diff`), and `lattice-forge` (GitHub and GitLab HTTPS adapters). None
+depends on the desktop crate; `lattice-git` and `lattice-forge` are named only
+by the desktop crate's composition root (`interfaces/di`). The desktop crate
+keeps the learning plugin, its commands and the live evals, and reaches the
+engine through `features::learning`, which re-exports `lattice_learning`.
+It likewise keeps the indexing commands, the DI wiring, the vault note sink and
+the integration tests that need desktop adapters, and reaches
+`lattice_indexing` through `features::indexing` and `features::ocr`.
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
 lattice-learning's own `test-support` feature holds the fixtures that the
@@ -28,8 +34,8 @@ work directly from the repository root (as well as from `crates/lattice-desktop`
 The desktop application owns persistence and runtime ports under
 `crates/lattice-core/src/application/ports`. Domain values do not
 own SQL drivers, transport adapters, or application orchestration. Composition
-remains in the DI modules; adapters implement ports in infrastructure or
-existing feature repository modules.
+remains in the DI modules; adapters implement ports in infrastructure,
+existing feature repository modules or `lattice-store`.
 
 The sync API follows the same direction: HTTP and PostgreSQL depend on the
 sync service/repository contracts. HTTP error rendering and SQL row decoding
@@ -39,7 +45,8 @@ belong to their respective adapters, not the sync contracts.
 
 - Each vertical feature under `crates/lattice-desktop/src/features/<name>/` owns its
   engine, repositories, services, commands and plugin; Learning's engine,
-  repositories and services are the `lattice-learning` crate. Two production
+  repositories and services are the `lattice-learning` crate, and the indexing
+  and OCR engines are the `lattice-indexing` crate. Two production
   modules still load through `#[path]`: lattice-learning's
   `planning/curriculum_repository.rs` (`generation_recovery.rs`) and
   the macOS half of `infrastructure/setup/renderer_shutdown.rs`; the other

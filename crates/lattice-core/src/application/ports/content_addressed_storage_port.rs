@@ -304,14 +304,13 @@ pub trait ContentAddressedStoragePort: Send + Sync {
         refs: &dyn BlobReferenceCheck,
     ) -> Result<BlobRemoval>;
 
-    /// Remove orphaned `.tmp-*` staging files older than `max_age`.
+    /// Remove orphaned `.tmp-*` staging files older than `max_age`, and return
+    /// how many were removed.
     ///
-    /// Defaults to a no-op so in-memory test doubles don't have to implement
-    /// staging-file cleanup.
-    async fn sweep_stale_tmp_files(&self, max_age: std::time::Duration) -> Result<usize> {
-        let _ = max_age;
-        Ok(0)
-    }
+    /// # Errors
+    ///
+    /// - `AppError::FileStorage` if the library cannot be read or cleaned
+    async fn sweep_stale_tmp_files(&self, max_age: std::time::Duration) -> Result<usize>;
 }
 
 #[cfg(test)]

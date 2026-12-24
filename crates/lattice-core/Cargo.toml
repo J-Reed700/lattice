@@ -24,7 +24,6 @@ bytemuck = { workspace = true }
 chrono = { workspace = true }
 derive_more = { workspace = true }
 dirs = { workspace = true }
-encoding_rs = "0.8"
 futures = { workspace = true }
 hex = { workspace = true }
 jsonschema = { workspace = true }

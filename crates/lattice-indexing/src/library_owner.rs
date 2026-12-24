@@ -1,11 +1,12 @@
 //! Which database owns the files the startup sweeps delete.
 //!
-//! The sweeps in `bootstrap` remove files under the lattice home that no row of
-//! this database names. In a database that never imported them, a fresh one
-//! made when a corrupt `lattice.db` was moved aside or the one of a second copy
-//! of the app, that is every file. A leaked file costs disk and a deleted one is
-//! gone, so a database sweeps only files it owns: it holds an id, the home holds
-//! a file with the same id, and [`may_sweep`] says yes only where they agree.
+//! The desktop app's startup sweeps remove files under the lattice home that no
+//! row of this database names. In a database that never imported them, a fresh
+//! one made when a corrupt `lattice.db` was moved aside or the one of a second
+//! copy of the app, that is every file. A leaked file costs disk and a deleted
+//! one is gone, so a database sweeps only files it owns: it holds an id, the
+//! home holds a file with the same id, and [`may_sweep`] says yes only where
+//! they agree.
 //! Startup asks once and keeps the answer in the `SweepGate` that every sweep
 //! reads afterwards.
 

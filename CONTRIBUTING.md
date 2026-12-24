@@ -50,16 +50,20 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-git/src/` | Pure-Rust read-only git and diff adapters (`gix`, `imara-diff`) |
 | `crates/lattice-hub/src/` | Headless memory hub domain, authorization policy, ports, and use cases |
 | `crates/lattice-index/src/` | SQLite FTS5 passage index and USearch HNSW vector index |
+| `crates/lattice-indexing/src/` | Document indexing pipeline, content extractors, chunking, watched folders, library GC and vision OCR; no Tauri |
 | `crates/lattice-learning/src/` | Learning Studio engine (curriculum, labs, practice, FSRS recall) |
 | `crates/lattice-mcp/src/` | Stateless Streamable HTTP MCP transport, bearer auth, and origin/host guard for the memory hub |
 | `crates/lattice-mcp-stdio/src/` | Standalone stdio-to-Streamable-HTTP bridge for the memory hub |
-| `crates/lattice-store/src/` | Shared SQLite workspace-notes repository adapter |
+| `crates/lattice-store/src/` | Shared SQLite repositories and row mappers (documents, chunks, embeddings, file intents, mentions, watched files, workspace notes) |
 | `crates/lattice-sync/src/` | Optional sync service, organized into HTTP, sync, and persistence modules |
 | `scripts/` | Repository checks and evaluation runners |
 
-Keep code with its owner: embedding loading belongs in `features/embedding/`,
-LLM loading in `features/llm/`, messaging in `infrastructure/events/`, and
-cross-feature SQL adapters in `infrastructure/persistence/repositories/`.
+Keep code with its owner: in the desktop crate, embedding loading belongs in
+`features/embedding/`, LLM loading in `features/llm/` and messaging in
+`infrastructure/events/`. Indexing, extraction and OCR belong in
+`lattice-indexing`, and SQL adapters that the library crates use in
+`lattice-store`. The desktop's other cross-feature SQL adapters stay in
+`infrastructure/persistence/repositories/`.
 Avoid adding loose implementation files to the crate or infrastructure roots.
 `lib.rs`, `main.rs`, and each folder's `mod.rs` define entry points and module
 surfaces. Move callers to the new module path when reorganizing code.

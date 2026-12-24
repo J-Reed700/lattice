@@ -5,7 +5,9 @@
 # GitLab over HTTPS), named only by the desktop crate's composition root.
 # `crates/lattice-learning` is Learning Studio's engine, on
 # `crates/lattice-index` (the passage and vector indexes) and
-# `crates/lattice-store` (workspace notes). `crates/lattice-hub` (domain,
+# `crates/lattice-store` (shared SQLite repositories). `crates/lattice-indexing`
+# is document indexing, extraction and OCR, on core and store; the desktop
+# crate keeps its commands and wiring. `crates/lattice-hub` (domain,
 # policy, use cases, ports), `crates/lattice-mcp` (stateless Streamable HTTP
 # MCP transport), and `crates/lattice-mcp-stdio` (standalone stdio bridge)
 # implement the memory hub. `crates/lattice-sync` is a
