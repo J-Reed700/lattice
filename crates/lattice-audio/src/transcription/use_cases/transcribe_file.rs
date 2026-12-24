@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::features::transcription::dto::TranscriptDto;
+use crate::transcription::dto::TranscriptDto;
 use lattice_core::application::ports::TranscriptionPort;
 use lattice_core::application::services::transcript::{
     group_segments_into_windows, render_transcript, TRANSCRIPT_WINDOW_SECS,
