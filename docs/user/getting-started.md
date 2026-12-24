@@ -45,6 +45,17 @@ Open the [Releases](https://github.com/J-Reed700/lattice/releases) page and look
 
 #### macOS (Apple Silicon)
 
+**With Homebrew:**
+
+```bash
+brew tap j-reed700/tap
+brew install --cask j-reed700/tap/lattice
+```
+
+*(If Homebrew asks to trust the third-party tap, run `brew trust j-reed700/tap` first. Pre-release builds are not notarized yet, so if macOS blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.)*
+
+**Or with the `.dmg` installer:**
+
 1. Download and open `Lattice_<version>_aarch64.dmg` and drag **Lattice** to **Applications**.
 2. Open Lattice from Applications.
 3. Pre-release builds are not notarized yet. If macOS says it can't verify the app, open **System Settings → Privacy & Security** and click **Open Anyway**.
