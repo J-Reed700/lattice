@@ -53,57 +53,6 @@ enum DuplicateMatch {
     Diverged,
 }
 
-/// Compares text emitted after an unmatched `</think>` against the normalized
-/// public text before it (`before_norm`).
-fn compare_duplicate(before_norm: &str, after: &str, at_eof: bool) -> DuplicateMatch {
-    if before_norm.is_empty() {
-        return DuplicateMatch::Diverged;
-    }
-    let after_norm = normalize_whitespace(after);
-    let mut cursor = after_norm.as_str();
-    let mut matched_copies = 0usize;
-    loop {
-        cursor = cursor.trim_start();
-        while let Some(next) = cursor.strip_prefix(THINK_CLOSE) {
-            cursor = next.trim_start();
-        }
-        if cursor.is_empty() {
-            if !at_eof {
-                return DuplicateMatch::Pending;
-            }
-            return if matched_copies >= 1 {
-                DuplicateMatch::Confirmed
-            } else {
-                DuplicateMatch::Diverged
-            };
-        }
-        if let Some(tail) = cursor.strip_prefix(before_norm) {
-            if !tail.is_empty()
-                && !tail.starts_with(char::is_whitespace)
-                && !tail.starts_with(THINK_CLOSE)
-            {
-                return DuplicateMatch::Diverged;
-            }
-            matched_copies += 1;
-            cursor = tail;
-            continue;
-        }
-        if before_norm.starts_with(cursor) {
-            if !at_eof {
-                return DuplicateMatch::Pending;
-            }
-            let truncated_replay = matched_copies >= 1
-                || (cursor.len() >= 16 && cursor.split_whitespace().count() >= 3);
-            return if truncated_replay {
-                DuplicateMatch::Confirmed
-            } else {
-                DuplicateMatch::Diverged
-            };
-        }
-        return DuplicateMatch::Diverged;
-    }
-}
-
 #[derive(Default)]
 enum ContentMode {
     #[default]
@@ -116,6 +65,119 @@ enum ContentMode {
 struct AfterCloseState {
     before_norm: String,
     after: String,
+    after_norm: String,
+    pending_space: bool,
+    scan_offset: usize,
+    matched_copies: usize,
+    checked_prefix_len: usize,
+}
+
+impl AfterCloseState {
+    fn new(before_norm: String) -> Self {
+        Self {
+            before_norm,
+            after: String::new(),
+            after_norm: String::new(),
+            pending_space: false,
+            scan_offset: 0,
+            matched_copies: 0,
+            checked_prefix_len: 0,
+        }
+    }
+
+    fn push_chunk(&mut self, chunk: &str) {
+        self.after.push_str(chunk);
+        for ch in chunk.chars() {
+            if ch.is_whitespace() {
+                if !self.after_norm.is_empty() {
+                    self.pending_space = true;
+                }
+            } else {
+                if self.pending_space {
+                    self.after_norm.push(' ');
+                    self.pending_space = false;
+                }
+                self.after_norm.push(ch);
+            }
+        }
+    }
+
+    /// Incrementally compares normalized text emitted after an unmatched
+    /// `</think>` against `before_norm` without re-normalizing or rescanning
+    /// previously verified prefixes on every token.
+    fn compare(&mut self, at_eof: bool) -> DuplicateMatch {
+        if self.before_norm.is_empty() {
+            return DuplicateMatch::Diverged;
+        }
+        loop {
+            let Some(mut cursor) = self.after_norm.get(self.scan_offset..) else {
+                return DuplicateMatch::Diverged;
+            };
+            if self.checked_prefix_len == 0 {
+                let trimmed = cursor.trim_start();
+                self.scan_offset += cursor.len() - trimmed.len();
+                cursor = trimmed;
+                while let Some(next) = cursor.strip_prefix(THINK_CLOSE) {
+                    let trimmed = next.trim_start();
+                    self.scan_offset += cursor.len() - trimmed.len();
+                    cursor = trimmed;
+                }
+            }
+            if cursor.is_empty() {
+                if !at_eof {
+                    return DuplicateMatch::Pending;
+                }
+                return if self.matched_copies >= 1 {
+                    DuplicateMatch::Confirmed
+                } else {
+                    DuplicateMatch::Diverged
+                };
+            }
+            let before_len = self.before_norm.len();
+            let check_len = cursor.len().min(before_len);
+            if self.checked_prefix_len < check_len {
+                let new_cursor = cursor.as_bytes().get(self.checked_prefix_len..check_len);
+                let new_before = self
+                    .before_norm
+                    .as_bytes()
+                    .get(self.checked_prefix_len..check_len);
+                if new_cursor != new_before {
+                    return DuplicateMatch::Diverged;
+                }
+                // Only cache `checked_prefix_len` once `cursor` can no longer
+                // complete a `THINK_CLOSE` prefix on a subsequent chunk.
+                if !cursor.starts_with('<') || cursor.len() >= THINK_CLOSE.len() {
+                    self.checked_prefix_len = check_len;
+                }
+            }
+            if cursor.len() >= before_len {
+                let tail = cursor.get(before_len..).unwrap_or_default();
+                if tail.is_empty() {
+                    if !at_eof {
+                        return DuplicateMatch::Pending;
+                    }
+                    return DuplicateMatch::Confirmed;
+                }
+                if !tail.starts_with(char::is_whitespace) && !tail.starts_with(THINK_CLOSE) {
+                    return DuplicateMatch::Diverged;
+                }
+                self.matched_copies += 1;
+                self.scan_offset += before_len;
+                self.checked_prefix_len = 0;
+                continue;
+            }
+            if !at_eof {
+                return DuplicateMatch::Pending;
+            }
+            let truncated_replay = self.matched_copies >= 1
+                || (cursor.len() >= 16 && cursor.split_whitespace().count() >= 3);
+            return if truncated_replay {
+                DuplicateMatch::Confirmed
+            } else {
+                DuplicateMatch::Diverged
+            };
+        }
+    }
 }
 
 #[derive(Default)]
@@ -238,10 +300,9 @@ impl ContentFilter {
                     }
                     self.pending.drain(..end);
                     let rest = std::mem::take(&mut self.pending);
-                    self.mode = ContentMode::AfterClose(AfterCloseState {
-                        before_norm: normalize_whitespace(&self.public_before),
-                        after: String::new(),
-                    });
+                    self.mode = ContentMode::AfterClose(AfterCloseState::new(
+                        normalize_whitespace(&self.public_before),
+                    ));
                     out.push_str(&self.push_after_close(&rest));
                     return out;
                 }
@@ -263,8 +324,8 @@ impl ContentFilter {
         let ContentMode::AfterClose(state) = &mut self.mode else {
             return String::new();
         };
-        state.after.push_str(chunk);
-        match compare_duplicate(&state.before_norm, &state.after, false) {
+        state.push_chunk(chunk);
+        match state.compare(false) {
             DuplicateMatch::Pending => String::new(),
             DuplicateMatch::Confirmed => {
                 self.mode = ContentMode::Closed;
@@ -287,25 +348,23 @@ impl ContentFilter {
     }
 
     pub(super) fn flush(&mut self) -> String {
-        match &self.mode {
+        match &mut self.mode {
             ContentMode::Closed => {
                 self.pending.clear();
                 String::new()
             }
-            ContentMode::AfterClose(state) => {
-                match compare_duplicate(&state.before_norm, &state.after, true) {
-                    DuplicateMatch::Confirmed => {
-                        self.pending.clear();
-                        self.mode = ContentMode::Closed;
-                        String::new()
-                    }
-                    DuplicateMatch::Pending | DuplicateMatch::Diverged => {
-                        let mut out = self.resume_after_diverged();
-                        out.push_str(&self.flush());
-                        out
-                    }
+            ContentMode::AfterClose(state) => match state.compare(true) {
+                DuplicateMatch::Confirmed => {
+                    self.pending.clear();
+                    self.mode = ContentMode::Closed;
+                    String::new()
                 }
-            }
+                DuplicateMatch::Pending | DuplicateMatch::Diverged => {
+                    let mut out = self.resume_after_diverged();
+                    out.push_str(&self.flush());
+                    out
+                }
+            },
             ContentMode::Leading | ContentMode::Filtering => std::mem::take(&mut self.pending),
         }
     }

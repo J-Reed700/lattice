@@ -523,8 +523,18 @@ impl SearchServiceTrait for USearchVectorIndex {
         query_embedding: &[f32],
         top_k: usize,
     ) -> Result<Vec<SearchResult>> {
-        // Metadata enrichment happens at higher layers (SearchEnrichmentService)
-        SearchServiceTrait::search(self, query_embedding, top_k)
+        // Metadata enrichment happens at higher layers (SearchEnrichmentService).
+        // `self` is borrowed (not `Arc<Self>`), so `spawn_blocking` cannot capture
+        // it directly; use `block_in_place` on multi-threaded Tokio runtimes so
+        // the worker hands off its queued tasks while the HNSW search runs.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| {
+                    SearchServiceTrait::search(self, query_embedding, top_k)
+                })
+            }
+            _ => SearchServiceTrait::search(self, query_embedding, top_k),
+        }
     }
 
     fn search_with_threshold(

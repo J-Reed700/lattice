@@ -196,9 +196,10 @@ impl ForgeRegistryBuilder {
     }
 
     /// Lets a picture be served from this machine when a host's API is on it.
-    /// For tests, which serve pictures from a mock forge here; the app never
-    /// calls it, since a picture's address is a stranger's and must never reach
-    /// the person's own machine or network.
+    /// For tests, which serve pictures from a mock forge here; gated behind
+    /// `test` / `test-support` so release builds never expose a loopback SSRF
+    /// relaxation hook.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn serving_pictures_from_this_machine(mut self) -> Self {
         self.pictures_here = true;

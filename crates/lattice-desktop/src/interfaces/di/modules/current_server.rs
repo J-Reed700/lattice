@@ -58,6 +58,7 @@ impl CurrentServer {
     }
 }
 
+#[async_trait::async_trait]
 impl IdleServer for CurrentServer {
     fn name(&self) -> String {
         self.running()
@@ -76,6 +77,13 @@ impl IdleServer for CurrentServer {
         if let Some((name, _, handle)) = self.running() {
             tracing::info!(model = %name, role = self.role, "Stopping an idle server to make room");
             handle.stop();
+        }
+    }
+
+    async fn stop_and_wait(&self) {
+        if let Some((name, _, handle)) = self.running() {
+            tracing::info!(model = %name, role = self.role, "Stopping an idle server to make room");
+            handle.stop_and_wait().await;
         }
     }
 }

@@ -106,10 +106,8 @@ impl USearchVectorIndex {
     /// Return the count under the snapshot lock, before any later mutation.
     pub fn save_snapshot(&self) -> Result<usize> {
         let _snapshot = self.persistence.lock();
-        // Hold the same read lock used by searches while saving the vectors
-        // and metadata, so additions cannot split the two snapshots.
-        let state = self.state.read();
-        if let Some(ref path) = self.index_path {
+
+        let staged_index = if let Some(ref path) = self.index_path {
             // The graph and keymap are separate files. Invalidate the old
             // manifest before replacing either, so an interrupted save cannot
             // leave it certifying a mixture of snapshots with equal counts.
@@ -124,12 +122,45 @@ impl USearchVectorIndex {
                 }
             }
             super::ensure_parent_dir(path)?;
+            Some((path, temp_path_for(path)))
+        } else {
+            None
+        };
 
-            let temp = temp_path_for(path);
-            let temp_str = temp.to_string_lossy().to_string();
-            self.index.save(&temp_str).map_err(|e| {
-                AppError::FileStorage(format!("Failed to save USearch index: {}", e))
-            })?;
+        // Hold the read lock only for the consistent in-memory snapshot
+        // (writing the USearch graph to its temp file and capturing the key
+        // map bytes) so waiting writers do not stall interactive searches
+        // across `fsync`, rename, and directory syncs.
+        let (keymap_bytes, saved_count, dirty_before_commit) = {
+            let state = self.state.read();
+            if let Some((_, ref temp)) = staged_index {
+                let temp_str = temp.to_string_lossy().to_string();
+                self.index.save(&temp_str).map_err(|e| {
+                    let _ = std::fs::remove_file(temp);
+                    AppError::FileStorage(format!("Failed to save USearch index: {}", e))
+                })?;
+            }
+            let keymap_bytes = if self.keymap_path.is_some() {
+                let data = KeyMapBorrow {
+                    id_to_key: &state.id_to_key,
+                    next_key: self.next_key.load(Ordering::SeqCst),
+                    metadata: &state.metadata,
+                };
+                Some(serde_json::to_vec(&data).map_err(|e| {
+                    if let Some((_, ref temp)) = staged_index {
+                        let _ = std::fs::remove_file(temp);
+                    }
+                    AppError::Serialization(format!("Failed to serialize key map: {e}"))
+                })?)
+            } else {
+                None
+            };
+            let saved_count = self.index.size();
+            let dirty_before_commit = self.dirty.lock().last_mutation;
+            (keymap_bytes, saved_count, dirty_before_commit)
+        };
+
+        if let Some((path, temp)) = staged_index {
             // Sync the temporary graph file before atomic rename so a sudden
             // power loss cannot leave a zero-length or half-flushed index.
             // Open with write access because Windows `FlushFileBuffers`
@@ -146,14 +177,19 @@ impl USearchVectorIndex {
             tracing::debug!(path = %path.display(), "USearch index saved to disk");
         }
 
-        if let Some(ref path) = self.keymap_path {
-            self.save_keymap(path, &state)?;
+        if let (Some(ref path), Some(bytes)) = (&self.keymap_path, keymap_bytes) {
+            super::write_file_atomically(path, &bytes)?;
             tracing::debug!(path = %path.display(), "Key map saved to disk");
         }
 
-        *self.dirty.lock() = DirtyState::default();
+        {
+            let mut dirty = self.dirty.lock();
+            if dirty.last_mutation == dirty_before_commit {
+                *dirty = DirtyState::default();
+            }
+        }
 
-        Ok(self.index.size())
+        Ok(saved_count)
     }
 
     /// Remove temporaries a crashed save left behind.
@@ -180,38 +216,6 @@ impl USearchVectorIndex {
         }
     }
 
-    /// Save the key map to a JSON file (streamed through a buffered temp file + fsync + rename).
-    fn save_keymap(&self, path: &Path, state: &KeyState) -> Result<()> {
-        super::ensure_parent_dir(path)?;
-        let data = KeyMapBorrow {
-            id_to_key: &state.id_to_key,
-            next_key: self.next_key.load(Ordering::SeqCst),
-            metadata: &state.metadata,
-        };
-        let temp = temp_path_for(path);
-        let file = std::fs::File::create(&temp).map_err(|e| {
-            AppError::FileStorage(format!("Failed to write {}: {e}", temp.display()))
-        })?;
-        let mut writer = std::io::BufWriter::new(file);
-        if let Err(e) = serde_json::to_writer(&mut writer, &data) {
-            drop(writer);
-            let _ = std::fs::remove_file(&temp);
-            return Err(AppError::Serialization(format!(
-                "Failed to serialize key map: {e}"
-            )));
-        }
-        let file = match writer.into_inner() {
-            Ok(file) => file,
-            Err(e) => {
-                let msg = format!("Failed to flush {}: {}", temp.display(), e.error());
-                drop(e);
-                let _ = std::fs::remove_file(&temp);
-                return Err(AppError::FileStorage(msg));
-            }
-        };
-        super::sync_and_commit_temp(file, &temp, path)
-    }
-
     /// Check membership for a bounded page of authoritative chunk IDs. The
     /// contents are deliberately not copied into the index.
     pub fn hydrate_content<I>(&self, rows: I) -> usize
@@ -236,12 +240,12 @@ impl USearchVectorIndex {
         // Rebuild maps under a single lock
         let mut state = self.state.write();
 
-        state.id_to_key = data.id_to_key.clone();
         state.key_to_id = data
             .id_to_key
-            .into_iter()
-            .map(|(id, key)| (key, id))
+            .iter()
+            .map(|(id, &key)| (key, id.clone()))
             .collect();
+        state.id_to_key = data.id_to_key;
         state.key_to_document.clear();
         state.metadata.clear();
         state.document_to_keys.clear();

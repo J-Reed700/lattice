@@ -36,8 +36,14 @@ url = { workspace = true }
 urlencoding = { workspace = true }
 parking_lot = { workspace = true }
 
+[features]
+# Test-only hooks (such as relaxing loopback picture SSRF checks for local mock
+# forges). Enabled only via dev-dependencies so release builds never compile them.
+test-support = []
+
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
+lattice-forge = { path = ".", features = ["test-support"] }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 # A local HTTP server for the behavioural suite, which replays recorded

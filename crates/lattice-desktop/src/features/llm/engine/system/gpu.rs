@@ -51,12 +51,24 @@ pub(super) fn is_integrated_gpu(vendor: GPUVendor, name: &str) -> bool {
         GPUVendor::Intel => !named(&[
             "arc(tm) a",
             "arc a",
-            "arc(tm) b5",
-            "arc b5",
+            "arc(tm) b",
+            "arc b",
             "arc(tm) pro",
             "arc pro",
         ]),
-        GPUVendor::AMD => !named(&[" rx ", "(tm) rx", "radeon pro", "firepro"]),
+        GPUVendor::AMD => {
+            let discrete = named(&[
+                "radeon pro",
+                "radeon(tm) pro",
+                "firepro",
+                "instinct",
+                "radeon vii",
+            ]) || has_prefixed_model_token(&name, "rx")
+                || has_prefixed_model_token(&name, "hd")
+                || has_token(&name, "r9")
+                || has_token(&name, "r7");
+            !discrete
+        }
         _ => false,
     }
 }
@@ -232,15 +244,18 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
         GPUVendor::Nvidia
     } else if lower.contains("amd")
         || lower.contains("radeon")
-        || lower.contains("rx ")
+        || lower.contains("instinct")
+        || lower.contains("firepro")
+        || has_prefixed_model_token(&lower, "rx")
         || lower.contains("vega")
     {
         GPUVendor::AMD
-    } else if lower.contains("intel")
-        || lower.contains("arc")
-        || lower.contains("iris")
-        || lower.contains("uhd")
-        || lower.contains("xe")
+    } else if !lower.contains("xeon")
+        && (lower.contains("intel")
+            || has_token(&lower, "arc")
+            || has_token(&lower, "iris")
+            || has_token(&lower, "uhd")
+            || has_token(&lower, "xe"))
     {
         GPUVendor::Intel
     } else if lower.contains("apple") || has_apple_m_series_token(&lower) {
@@ -250,6 +265,24 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
     }
 }
 
+fn has_token(lower: &str, needle: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == needle)
+}
+
+fn has_prefixed_model_token(lower: &str, prefix: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| {
+            token == prefix
+                || token
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|ch| ch.is_ascii_digit())
+        })
+}
+
 fn has_apple_m_series_token(lower: &str) -> bool {
     lower
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -257,7 +290,7 @@ fn has_apple_m_series_token(lower: &str) -> bool {
 }
 
 fn is_gpu_label(label: &str) -> bool {
-    let lower = label.to_lowercase();
+    let lower = label.to_ascii_lowercase();
     lower.contains("gpu")
         || lower.contains("nvidia")
         || lower.contains("geforce")
@@ -265,11 +298,12 @@ fn is_gpu_label(label: &str) -> bool {
         || lower.contains("gtx")
         || lower.contains("amd")
         || lower.contains("radeon")
-        || lower.contains("intel")
-        || lower.contains("arc")
-        || lower.contains("iris")
-        || lower.contains("uhd")
-        || lower.contains("xe")
+        || (!lower.contains("xeon")
+            && (lower.contains("intel")
+                || has_token(&lower, "arc")
+                || has_token(&lower, "iris")
+                || has_token(&lower, "uhd")
+                || has_token(&lower, "xe")))
         || lower.contains("apple")
 }
 
@@ -382,5 +416,64 @@ mod tests {
     fn a_vendorless_gpu_label_is_still_a_gpu_label() {
         assert!(is_gpu_label("GPU 1"));
         assert_eq!(map_vendor_from_name("GPU 1"), GPUVendor::Unknown);
+    }
+
+    #[test]
+    fn xeon_cpus_are_never_misclassified_as_intel_gpus() {
+        for label in [
+            "Intel(R) Xeon(R) Gold 6248 CPU",
+            "Intel(R) Xeon(R) W-2245",
+            "Xeon E5-2690 v4",
+        ] {
+            assert!(!is_gpu_label(label), "label={label}");
+            assert_eq!(map_vendor_from_name(label), GPUVendor::Unknown, "{label}");
+        }
+        assert!(is_gpu_label("Intel(R) Iris(R) Xe Graphics"));
+        assert_eq!(
+            map_vendor_from_name("Intel(R) Iris(R) Xe Graphics"),
+            GPUVendor::Intel
+        );
+        assert_eq!(map_vendor_from_name("Xe Graphics"), GPUVendor::Intel);
+    }
+
+    #[test]
+    fn expanded_amd_and_intel_discrete_cards_are_classified_as_dedicated() {
+        for (vendor, name) in [
+            (GPUVendor::AMD, "AMD Instinct MI300X"),
+            (GPUVendor::AMD, "AMD Radeon VII"),
+            (GPUVendor::AMD, "AMD Radeon R9 290X"),
+            (GPUVendor::AMD, "AMD Radeon R7 370"),
+            (GPUVendor::AMD, "AMD Radeon HD 7970"),
+            (GPUVendor::AMD, "RX 7900 XTX"),
+            (GPUVendor::AMD, "RX7800XT"),
+            (GPUVendor::AMD, "AMD Radeon(TM) PRO W7900"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B580 Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) B770 Graphics"),
+            (GPUVendor::Intel, "Intel Arc B380"),
+        ] {
+            let info = gpu(vendor, name);
+            assert_eq!(
+                info.accelerator_kind(),
+                AcceleratorKind::Dedicated,
+                "{name}"
+            );
+            assert!(info.has_dedicated_memory(), "{name}");
+        }
+        // Integrated Intel Arc (Meteor/Lunar Lake) and AMD APUs stay integrated.
+        for (vendor, name) in [
+            (GPUVendor::Intel, "Intel(R) Arc(TM) Graphics"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) 140V GPU"),
+            (GPUVendor::AMD, "AMD Radeon(TM) Graphics"),
+            (GPUVendor::AMD, "AMD Radeon 780M Graphics"),
+            (GPUVendor::AMD, "AMD Radeon Vega 8 Graphics"),
+        ] {
+            let info = gpu(vendor, name);
+            assert_eq!(
+                info.accelerator_kind(),
+                AcceleratorKind::Integrated,
+                "{name}"
+            );
+            assert!(!info.has_dedicated_memory(), "{name}");
+        }
     }
 }

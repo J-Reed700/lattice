@@ -181,16 +181,28 @@ impl BackendDevices {
         Self::default()
     }
 
-    /// Ask the sidecar what it can run on, caching the startup baseline answer.
+    /// Ask the sidecar what it can run on, caching the first successful probe.
     ///
-    /// An empty slice means the probe ran and found nothing, or could not run
-    /// at all; both leave the caller on its fallback path rather than asserting
-    /// a machine has no GPU.
+    /// A transient failure or timeout (`probe` returning `None`) is NOT cached,
+    /// so subsequent calls retry rather than permanently falling back to CPU.
+    /// An empty cached slice means the probe ran cleanly and found no devices.
     pub async fn detect(&self, app: &AppHandle) -> &[BackendDevice] {
-        self.probed
-            .get_or_init(|| async { probe(app).await.unwrap_or_default() })
+        self.detect_with(|| probe(app)).await
+    }
+
+    async fn detect_with<F, Fut>(&self, run: F) -> &[BackendDevice]
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<Vec<BackendDevice>>>,
+    {
+        match self
+            .probed
+            .get_or_try_init(|| async { run().await.ok_or(()) })
             .await
-            .as_slice()
+        {
+            Ok(devices) => devices.as_slice(),
+            Err(()) => &[],
+        }
     }
 
     /// The cached answer for callers with no `AppHandle`. `None` means nothing
@@ -541,6 +553,50 @@ Available devices:
         let metal = parse_device_line("MTL0: Apple M4 Max (48000 MiB, 46000 MiB free)").unwrap();
         assert_eq!(compute_type_for_device(&metal), ComputeType::Metal);
         assert_eq!(gpu_type_for_vendor(metal.vendor()), GpuType::AppleSilicon);
+    }
+
+    #[tokio::test]
+    async fn transient_probe_failure_is_not_permanently_cached() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let devices = BackendDevices::new();
+        let attempts = AtomicUsize::new(0);
+
+        // First probe times out / fails transiently (returns None).
+        let first = devices
+            .detect_with(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                None
+            })
+            .await;
+        assert!(first.is_empty());
+        assert!(
+            devices.cached().is_none(),
+            "transient failure must leave cache uninitialized"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        // Next call retries and caches the successful result.
+        let expected = parse_list_devices(METAL);
+        let second = devices
+            .detect_with(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                Some(expected.clone())
+            })
+            .await;
+        assert_eq!(second, expected.as_slice());
+        assert_eq!(devices.cached(), Some(expected.as_slice()));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+        // Subsequent calls reuse the cached result without re-probing.
+        let third = devices
+            .detect_with(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                None
+            })
+            .await;
+        assert_eq!(third, expected.as_slice());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 
     /// The parser fixtures above are hand-written; this one runs the real

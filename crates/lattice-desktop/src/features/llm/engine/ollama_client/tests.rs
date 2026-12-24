@@ -833,7 +833,8 @@ fn ollama_answer_enforces_output_budget_token_and_tool_limits() {
     });
     let err = answer
         .push_line(fifth.to_string().as_bytes(), &ignore_text, &ignore_text)
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("token event"), "{err}");
 
@@ -859,7 +860,8 @@ fn ollama_answer_enforces_output_budget_token_and_tool_limits() {
             &ignore_text,
             &ignore_text,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("tool call count"), "{err}");
 }
@@ -925,4 +927,156 @@ async fn ollama_resends_503_and_types_stream_schema_rejection_as_model_rejected(
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::ModelRejected(_)), "{err:?}");
+}
+
+#[test]
+fn show_limits_prefers_architecture_context_length_over_vision_keys() {
+    // Alphabetically `clip.vision.context_length` precedes `llama.context_length`
+    // in serde_json's BTreeMap; `general.architecture` must select `llama.context_length`.
+    let limits = ShowLimits::from_show(&serde_json::json!({
+        "model_info": {
+            "clip.vision.context_length": 512,
+            "general.architecture": "llama",
+            "llama.context_length": 131_072
+        }
+    }));
+    assert_eq!(limits.trained, Some(131_072));
+
+    // Even when `general.architecture` is absent, skip `.vision.` keys before falling back.
+    let without_arch = ShowLimits::from_show(&serde_json::json!({
+        "model_info": {
+            "clip.vision.context_length": 512,
+            "qwen3.context_length": 40_960
+        }
+    }));
+    assert_eq!(without_arch.trained, Some(40_960));
+}
+
+#[test]
+fn push_line_preserves_http_failure_verdict_for_streamed_errors() {
+    let mut answer = Answer::default();
+    let server_500 = serde_json::json!({
+        "error": {"code": 500, "type": "server_error", "message": "boom"}
+    });
+    let failure = answer
+        .push_line(
+            server_500.to_string().as_bytes(),
+            &ignore_text,
+            &ignore_text,
+        )
+        .unwrap_err();
+    assert_eq!(failure.verdict, Verdict::ResendOnce);
+    assert!(failure.is_backend_failure());
+
+    let server_503 = serde_json::json!({
+        "error": {"code": 503, "message": "overloaded"}
+    });
+    let failure = answer
+        .push_line(
+            server_503.to_string().as_bytes(),
+            &ignore_text,
+            &ignore_text,
+        )
+        .unwrap_err();
+    assert_eq!(failure.verdict, Verdict::Resend);
+    assert!(failure.is_backend_failure());
+
+    let client_400 = serde_json::json!({
+        "error": {"code": 400, "message": "bad prompt"}
+    });
+    let failure = answer
+        .push_line(
+            client_400.to_string().as_bytes(),
+            &ignore_text,
+            &ignore_text,
+        )
+        .unwrap_err();
+    assert_eq!(failure.verdict, Verdict::Fail);
+    assert!(!failure.is_backend_failure());
+}
+
+#[tokio::test]
+async fn circuit_breaker_ignores_4xx_and_trips_on_repeated_stream_drops() {
+    use crate::features::llm::engine::circuit_breaker::CircuitState;
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    // 404 responses must never trip the circuit breaker.
+    let not_found_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&not_found_server)
+        .await;
+    let client_404 = OllamaClient::with_model_and_timeouts(
+        not_found_server.uri(),
+        "missing-model",
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let mut request = legacy::completion(legacy::Completion::default());
+    request.no_time_limit = true;
+    for _ in 0..6 {
+        let err = SendUnscheduled::complete(&client_404, &request)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::InvalidConfig(_)), "{err:?}");
+    }
+    assert_eq!(client_404.circuit_breaker.state(), CircuitState::Closed);
+    assert_eq!(client_404.circuit_breaker.failure_count(), 0);
+
+    // Mid-stream drops (HTTP 200 without `done: true`) MUST count as backend failures
+    // and open the circuit breaker once threshold is reached.
+    let drop_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            "{}\n",
+            serde_json::json!({
+                "model": "qwen3.5",
+                "created_at": "2026-01-01T00:00:00Z",
+                "message": {"role": "assistant", "content": "partial"},
+                "done": false
+            })
+        )))
+        .mount(&drop_server)
+        .await;
+    let client_drop = OllamaClient::with_model_and_timeouts(
+        drop_server.uri(),
+        "qwen3.5",
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    // Use `Streamed` without `on_retry` so each dropped stream fails in 1 attempt
+    // (after delivering "partial") and we can drive 5 distinct attempts cleanly.
+    for _ in 0..5 {
+        let err = client_drop
+            .chat(
+                &Fitted::uncut(&client_drop, &request),
+                &ignore_text,
+                &ignore_text,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    }
+    assert_eq!(client_drop.circuit_breaker.state(), CircuitState::Open);
+    let fast_fail = client_drop
+        .chat(
+            &Fitted::uncut(&client_drop, &request),
+            &ignore_text,
+            &ignore_text,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        fast_fail.to_string().contains("circuit breaker open"),
+        "{fast_fail}"
+    );
 }

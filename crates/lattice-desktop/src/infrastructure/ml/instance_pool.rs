@@ -283,12 +283,30 @@ where
     /// make room only costs the next request a reload. The bytes a server
     /// frees are reported against the first of its instances, and zero
     /// against the rest.
+    #[cfg(test)]
     pub(crate) fn evict_idle<S: Eq + Hash>(
         &self,
         server: impl Fn(&K) -> S,
         freed: impl Fn(&K, &V) -> Option<u64>,
         needed: u64,
     ) -> Vec<(K, u64, EntryStats<H>)> {
+        let evicted = self.evict_idle_with_values(server, freed, needed);
+        evicted
+            .into_iter()
+            .map(|(key, bytes, stats, _value)| (key, bytes, stats))
+            .collect()
+    }
+
+    /// Like [`Self::evict_idle`], also returning the removed `Arc<V>` values
+    /// after releasing the pool lock so callers can asynchronously shut down
+    /// evicted resources (for example, awaiting sidecar OS exit and GPU VRAM
+    /// release before starting a replacement).
+    pub(crate) fn evict_idle_with_values<S: Eq + Hash>(
+        &self,
+        server: impl Fn(&K) -> S,
+        freed: impl Fn(&K, &V) -> Option<u64>,
+        needed: u64,
+    ) -> Vec<(K, u64, EntryStats<H>, Arc<V>)> {
         let mut state = self.lock();
         let busy: HashSet<S> = state
             .live
@@ -339,7 +357,7 @@ where
             for (index, key) in keys.into_iter().enumerate() {
                 if let Some(slot) = state.live.remove(&key) {
                     let reported = if index == 0 { bytes } else { 0 };
-                    evicted.push((key, reported, slot.usage.stats(false)));
+                    evicted.push((key, reported, slot.usage.stats(false), slot.value));
                 }
             }
         }

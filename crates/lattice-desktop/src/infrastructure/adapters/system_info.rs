@@ -29,6 +29,28 @@ use lattice_core::shared::process::BoundCommand;
 use std::sync::Arc;
 use sysinfo::System;
 
+/// Bounded hardware probe timeout for OS GPU utilities (`system_profiler`,
+/// `nvidia-smi`, `lspci`) so a wedged graphics driver or hung probe cannot
+/// hang application startup indefinitely.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+const GPU_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+async fn run_gpu_probe(cmd: BoundCommand, probe: &str) -> Option<std::process::Output> {
+    match tokio::time::timeout(GPU_PROBE_TIMEOUT, cmd.output()).await {
+        Ok(Ok(output)) => Some(output),
+        Ok(Err(_)) => None,
+        Err(_) => {
+            tracing::warn!(
+                probe,
+                timeout_secs = GPU_PROBE_TIMEOUT.as_secs(),
+                "OS GPU probe timed out"
+            );
+            None
+        }
+    }
+}
+
 /// Infrastructure adapter for system information detection.
 ///
 /// Uses `sysinfo` crate for cross-platform hardware detection,
@@ -94,11 +116,11 @@ impl SystemInfoAdapter {
     /// Detect GPU on macOS using system_profiler.
     #[cfg(target_os = "macos")]
     async fn detect_gpu_macos(&self) -> Option<GpuInfo> {
-        let output = BoundCommand::new("system_profiler")
-            .arg("SPDisplaysDataType")
-            .output()
-            .await
-            .ok()?;
+        let output = run_gpu_probe(
+            BoundCommand::new("system_profiler").arg("SPDisplaysDataType"),
+            "system_profiler",
+        )
+        .await?;
 
         let output_str = String::from_utf8_lossy(&output.stdout);
 
@@ -181,12 +203,13 @@ impl SystemInfoAdapter {
         }
 
         // Try nvidia-smi
-        let output = BoundCommand::new("nvidia-smi")
-            .arg("--query-gpu=name,memory.total")
-            .arg("--format=csv,noheader")
-            .output()
-            .await
-            .ok()?;
+        let output = run_gpu_probe(
+            BoundCommand::new("nvidia-smi")
+                .arg("--query-gpu=name,memory.total")
+                .arg("--format=csv,noheader"),
+            "nvidia-smi",
+        )
+        .await?;
 
         let output_str = String::from_utf8_lossy(&output.stdout);
         let mut parts = output_str.trim().splitn(2, ',');
@@ -209,7 +232,7 @@ impl SystemInfoAdapter {
     /// Detect AMD GPU on Linux via lspci.
     #[cfg(target_os = "linux")]
     async fn detect_amd_gpu_linux(&self) -> Option<GpuInfo> {
-        let output = BoundCommand::new("lspci").output().await.ok()?;
+        let output = run_gpu_probe(BoundCommand::new("lspci"), "lspci").await?;
 
         let output_str = String::from_utf8_lossy(&output.stdout);
 
@@ -250,12 +273,13 @@ impl SystemInfoAdapter {
     /// Detect NVIDIA GPU on Windows via nvidia-smi.
     #[cfg(target_os = "windows")]
     async fn detect_nvidia_gpu_windows(&self) -> Option<GpuInfo> {
-        let output = BoundCommand::new("nvidia-smi")
-            .arg("--query-gpu=name,memory.total")
-            .arg("--format=csv,noheader")
-            .output()
-            .await
-            .ok()?;
+        let output = run_gpu_probe(
+            BoundCommand::new("nvidia-smi")
+                .arg("--query-gpu=name,memory.total")
+                .arg("--format=csv,noheader"),
+            "nvidia-smi",
+        )
+        .await?;
 
         let output_str = String::from_utf8_lossy(&output.stdout);
         // "NVIDIA GeForce RTX 4090, 24564 MiB" -> ("NVIDIA GeForce RTX 4090", "24564 MiB").

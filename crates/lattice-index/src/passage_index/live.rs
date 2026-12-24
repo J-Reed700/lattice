@@ -241,6 +241,53 @@ impl LiveIndexes {
         }
     }
 
+    fn register_closing(
+        &self,
+        closing_map: &mut HashMap<PathBuf, ClosingSlot>,
+        dir: PathBuf,
+    ) -> (Option<ClosingSlot>, CloseRegistration) {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let previous = closing_map.insert(dir.clone(), rx);
+        (
+            previous,
+            CloseRegistration {
+                dir,
+                closing: Arc::clone(&self.closing),
+                tx: Some(tx),
+            },
+        )
+    }
+
+    async fn wait_slot(mut rx: ClosingSlot) {
+        if *rx.borrow() {
+            return;
+        }
+        let _ = rx.changed().await;
+    }
+
+    fn take_for_evict(
+        &self,
+        dir: &Path,
+    ) -> Option<(Arc<LiveIndex>, Option<ClosingSlot>, CloseRegistration)> {
+        let mut live = self.live.lock();
+        live.remove(dir).map(|entry| {
+            let mut closing = self.closing.lock();
+            let (previous, reg) = self.register_closing(&mut closing, dir.to_path_buf());
+            (entry.index, previous, reg)
+        })
+    }
+
+    fn take_all_for_close(&self) -> Vec<(Arc<LiveIndex>, Option<ClosingSlot>, CloseRegistration)> {
+        let mut live = self.live.lock();
+        let mut closing = self.closing.lock();
+        live.drain()
+            .map(|(dir, entry)| {
+                let (previous, reg) = self.register_closing(&mut closing, dir);
+                (entry.index, previous, reg)
+            })
+            .collect()
+    }
+
     /// Gives back one user's hold synchronously, registering any final close so
     /// [`Self::evict_and_close`] and [`Self::acquire`] wait until the store
     /// finishes closing.
@@ -258,16 +305,9 @@ impl LiveIndexes {
             Some(_) => live.remove(&index.dir).map(|entry| entry.index)?,
             None => return None,
         };
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        self.closing.lock().insert(index.dir.clone(), rx);
-        Some((
-            evicted,
-            CloseRegistration {
-                dir: index.dir.clone(),
-                closing: Arc::clone(&self.closing),
-                tx: Some(tx),
-            },
-        ))
+        let mut closing = self.closing.lock();
+        let (_, reg) = self.register_closing(&mut closing, index.dir.clone());
+        Some((evicted, reg))
     }
 
     /// Gives back one user's hold; the last closes the store's pool.
@@ -281,10 +321,13 @@ impl LiveIndexes {
     /// Evicts `dir` from the live map (closing its store if present) and waits
     /// for any in-flight background close of `dir` to finish.
     pub async fn evict_and_close(&self, dir: &Path) {
-        let evicted = self.live.lock().remove(dir).map(|entry| entry.index);
-        if let Some(index) = evicted {
+        if let Some((index, previous, reg)) = self.take_for_evict(dir) {
+            if let Some(prev_rx) = previous {
+                Self::wait_slot(prev_rx).await;
+            }
             index.store.close().await;
             drop(index);
+            drop(reg);
         }
         self.wait_closing(dir).await;
     }
@@ -292,15 +335,14 @@ impl LiveIndexes {
     /// Drains all open index stores, closes their pools, and waits for any
     /// in-flight background closes to complete.
     pub async fn close_all(&self) {
-        let entries: Vec<Arc<LiveIndex>> = self
-            .live
-            .lock()
-            .drain()
-            .map(|(_, entry)| entry.index)
-            .collect();
-        for index in entries {
+        let entries = self.take_all_for_close();
+        for (index, previous, reg) in entries {
+            if let Some(prev_rx) = previous {
+                Self::wait_slot(prev_rx).await;
+            }
             index.store.close().await;
             drop(index);
+            drop(reg);
         }
         let closing_dirs: Vec<PathBuf> = self.closing.lock().keys().cloned().collect();
         for dir in closing_dirs {
@@ -413,5 +455,82 @@ mod tests {
         assert!(live.live.lock().contains_key(temp.path()));
         assert!(replacement.store.meta("anything").await.is_ok());
         live.release(&replacement).await;
+    }
+
+    #[tokio::test]
+    async fn acquire_waits_while_evict_and_close_is_in_flight() {
+        let temp = tempfile::tempdir().unwrap();
+        let live = Arc::new(LiveIndexes::default());
+        let old = live.acquire(temp.path()).await.unwrap();
+        let (closing, _prev, reg) = live
+            .take_for_evict(temp.path())
+            .expect("eviction must take live entry and register closing slot");
+        assert!(live.live.lock().is_empty());
+        assert!(live.closing.lock().contains_key(temp.path()));
+
+        let acquirer = tokio::spawn({
+            let live = Arc::clone(&live);
+            let dir = temp.path().to_path_buf();
+            async move { live.acquire(&dir).await }
+        });
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !acquirer.is_finished(),
+            "acquire must wait until evict_and_close finishes closing the store"
+        );
+
+        closing.store.close().await;
+        drop(closing);
+        drop(reg);
+
+        let replacement = acquirer.await.unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&old, &replacement));
+        assert!(replacement.store.meta("anything").await.is_ok());
+        live.release(&replacement).await;
+    }
+
+    #[tokio::test]
+    async fn acquire_waits_while_close_all_is_in_flight() {
+        let first_dir = tempfile::tempdir().unwrap();
+        let second_dir = tempfile::tempdir().unwrap();
+        let live = Arc::new(LiveIndexes::default());
+        let first = live.acquire(first_dir.path()).await.unwrap();
+        let second = live.acquire(second_dir.path()).await.unwrap();
+
+        let closing_entries = live.take_all_for_close();
+        assert_eq!(closing_entries.len(), 2);
+        assert!(live.live.lock().is_empty());
+        assert!(live.closing.lock().contains_key(first_dir.path()));
+        assert!(live.closing.lock().contains_key(second_dir.path()));
+
+        let first_acquirer = tokio::spawn({
+            let live = Arc::clone(&live);
+            let dir = first_dir.path().to_path_buf();
+            async move { live.acquire(&dir).await }
+        });
+        let second_acquirer = tokio::spawn({
+            let live = Arc::clone(&live);
+            let dir = second_dir.path().to_path_buf();
+            async move { live.acquire(&dir).await }
+        });
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!first_acquirer.is_finished());
+        assert!(!second_acquirer.is_finished());
+
+        for (index, _prev, reg) in closing_entries {
+            index.store.close().await;
+            drop(index);
+            drop(reg);
+        }
+
+        let new_first = first_acquirer.await.unwrap().unwrap();
+        let new_second = second_acquirer.await.unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&first, &new_first));
+        assert!(!Arc::ptr_eq(&second, &new_second));
+        live.close_all().await;
     }
 }

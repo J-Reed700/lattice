@@ -2,11 +2,12 @@
 //! This is a format check against the bundled `llama-server` binary before
 //! downloading gigabytes of weights.
 use super::gguf_metadata::{
-    is_integer, read_integer, read_string, read_u32, read_u64, skip_value, value_type, GGUF_MAGIC,
+    is_integer, is_projector_gguf, is_secondary_split_gguf, read_integer, read_string, read_u32,
+    read_u64, skip_value, value_type, GGUF_MAGIC,
 };
 use futures::StreamExt;
 use lattice_core::domain::models::llm_architecture::{
-    classify_llm_architecture, LlmArchitectureSupport,
+    classify_llm_architecture, is_accompanying_file_architecture, LlmArchitectureSupport,
 };
 use lattice_core::shared::error::{AppError, Result, WithCauses};
 use lattice_core::shared::http::may_forward_authorization;
@@ -87,9 +88,57 @@ const GGML_TYPE_TRAITS: [(&str, u64, u64); 43] = [
     ("q2_0", 64, 18),             // 42
 ];
 
+/// What role a GGUF file plays in a model download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GgufRole {
+    /// Primary model weights (standalone GGUF or shard 1 of a split GGUF):
+    /// must declare a standalone LLM `general.architecture` and include
+    /// `blk.0.*` when transformer layers are present.
+    PrimaryModel,
+    /// Secondary split-GGUF shard (`*-00002-of-0000N.gguf` .. `N`, or
+    /// `split.no > 0` in GGUF KV): omits `general.architecture` and `blk.0.*`,
+    /// while still validating GGUF header and tensor types/offsets.
+    SecondaryShard,
+    /// Accompanying multimodal projector (`mmproj*.gguf` or `*-mmproj.gguf`):
+    /// may declare an accompanying/sidecar architecture (such as `clip`) or
+    /// omit `general.architecture` and `blk.0.*`, while still validating GGUF
+    /// header and tensor types/offsets.
+    Projector,
+}
+
+fn role_for_filename(filename: &str) -> GgufRole {
+    if is_projector_gguf(filename) {
+        GgufRole::Projector
+    } else if is_secondary_split_gguf(filename) {
+        GgufRole::SecondaryShard
+    } else {
+        GgufRole::PrimaryModel
+    }
+}
+
+#[cfg(test)]
+fn role_from_url(url: &str) -> GgufRole {
+    let candidate = url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.path_segments()?.next_back().map(str::to_owned));
+    match candidate {
+        Some(segment) => role_for_filename(&segment),
+        None => GgufRole::PrimaryModel,
+    }
+}
+
+#[cfg(test)]
 fn check_architecture(architecture: &str) -> Result<()> {
+    check_architecture_for_role(architecture, GgufRole::PrimaryModel)
+}
+
+fn check_architecture_for_role(architecture: &str, role: GgufRole) -> Result<()> {
+    if role == GgufRole::Projector && is_accompanying_file_architecture(architecture) {
+        return Ok(());
+    }
     match classify_llm_architecture(architecture) {
         LlmArchitectureSupport::Standalone => Ok(()),
+        LlmArchitectureSupport::SidecarOnly if role == GgufRole::Projector => Ok(()),
         LlmArchitectureSupport::SidecarOnly => Err(AppError::InvalidInput(format!(
             "This GGUF file uses the '{architecture}' sidecar/codec architecture rather than a standalone language model. The model weights were not downloaded."
         ))),
@@ -106,11 +155,17 @@ enum PrefixVerdict {
     Rejected(AppError),
 }
 
+/// Inspect a bounded GGUF prefix as a primary standalone model.
+#[cfg(test)]
+fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
+    inspect_prefix_for(bytes, GgufRole::PrimaryModel)
+}
+
 /// Inspect a bounded GGUF prefix through both the key-value header and the
 /// tensor info directory. Returns `Incomplete` when more prefix bytes are
 /// needed, `Rejected` as soon as an incompatible header key or tensor entry is
 /// seen, and `Compatible` only once the entire header and tensor table pass.
-fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
+fn inspect_prefix_for(bytes: &[u8], role: GgufRole) -> PrefixVerdict {
     if bytes.len() < 4 {
         return PrefixVerdict::Incomplete;
     }
@@ -144,6 +199,7 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
     let mut architecture: Option<String> = None;
     let mut alignment = DEFAULT_ALIGNMENT;
     let mut block_count: Option<u32> = None;
+    let mut split_no: Option<u32> = None;
 
     for _ in 0..kv_count {
         let Some(key) = read_string(&mut reader) else {
@@ -171,6 +227,16 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
             continue;
         }
 
+        if key == "split.no" && is_integer(kind) {
+            let Some(parsed) = read_integer(&mut reader, kind) else {
+                return PrefixVerdict::Incomplete;
+            };
+            if let Some(no) = parsed {
+                split_no = Some(no);
+            }
+            continue;
+        }
+
         if key == "general.architecture" && kind == value_type::STRING {
             let Some(arch) = read_string(&mut reader) else {
                 return PrefixVerdict::Incomplete;
@@ -180,7 +246,7 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
                     "This GGUF file declares an empty general.architecture. The model weights were not downloaded.".into(),
                 ));
             }
-            if let Err(err) = check_architecture(&arch) {
+            if let Err(err) = check_architecture_for_role(&arch, role) {
                 return PrefixVerdict::Rejected(err);
             }
             architecture = Some(arch);
@@ -217,13 +283,22 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
         }
     }
 
-    let Some(arch) = architecture else {
-        return PrefixVerdict::Rejected(AppError::InvalidInput(
-            "Could not determine this model's GGUF architecture from its header. Its compatibility is unknown, so the model weights were not downloaded.".into(),
-        ));
-    };
-    if let Err(err) = check_architecture(&arch) {
-        return PrefixVerdict::Rejected(err);
+    let is_secondary_shard = role == GgufRole::SecondaryShard || split_no.is_some_and(|no| no > 0);
+    let requires_primary_model = role == GgufRole::PrimaryModel && !is_secondary_shard;
+
+    if requires_primary_model {
+        let Some(arch) = architecture else {
+            return PrefixVerdict::Rejected(AppError::InvalidInput(
+                "Could not determine this model's GGUF architecture from its header. Its compatibility is unknown, so the model weights were not downloaded.".into(),
+            ));
+        };
+        if let Err(err) = check_architecture_for_role(&arch, role) {
+            return PrefixVerdict::Rejected(err);
+        }
+    } else if let Some(arch) = architecture.as_deref() {
+        if let Err(err) = check_architecture_for_role(arch, role) {
+            return PrefixVerdict::Rejected(err);
+        }
     }
 
     let mut expected_offset = 0u64;
@@ -322,7 +397,10 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
         }
     }
 
-    if (has_any_blk_tensor || block_count.unwrap_or(0) > 0) && tensor_count > 0 && !has_blk_0_tensor
+    if requires_primary_model
+        && (has_any_blk_tensor || block_count.unwrap_or(0) > 0)
+        && tensor_count > 0
+        && !has_blk_0_tensor
     {
         return PrefixVerdict::Rejected(AppError::InvalidInput(
             "This GGUF file only contains auxiliary or draft layers (missing base 'blk.0.*' transformer layers) and cannot be loaded as a standalone model. The model weights were not downloaded.".into(),
@@ -399,7 +477,23 @@ async fn send_range_with_redirects(
 /// Read a GGUF header prefix progressively (`16 MiB -> 32 MiB -> 64 MiB`),
 /// including when a server ignores `Range`. Never buffer multi-gigabyte model
 /// weights into memory to decide whether downloading is worthwhile.
+#[cfg(test)]
 pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()> {
+    check_download_with_role(url, role_from_url(url), token).await
+}
+
+/// Like [`check_download`], classifying the file's [`GgufRole`] from its
+/// planned `filename` (so split-GGUF secondary shards `*-00002-of-0000N.gguf`
+/// and `mmproj` projectors are validated appropriately even behind opaque URLs).
+pub(crate) async fn check_download_for_file(
+    url: &str,
+    filename: &str,
+    token: Option<&str>,
+) -> Result<()> {
+    check_download_with_role(url, role_for_filename(filename), token).await
+}
+
+async fn check_download_with_role(url: &str, role: GgufRole, token: Option<&str>) -> Result<()> {
     let client = lattice_core::shared::http::reqwest_client_builder()
         .connect_timeout(STALL_TIMEOUT)
         .read_timeout(STALL_TIMEOUT)
@@ -471,7 +565,7 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
                     .take(effective_limit.saturating_sub(prefix.len())),
             );
             if prefix.len() >= next_check_at || prefix.len() == effective_limit {
-                match inspect_prefix(&prefix) {
+                match inspect_prefix_for(&prefix, role) {
                     PrefixVerdict::Compatible => return Ok(()),
                     PrefixVerdict::Rejected(err) => return Err(err),
                     PrefixVerdict::Incomplete => {
@@ -493,7 +587,7 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
         }
     }
 
-    match inspect_prefix(&prefix) {
+    match inspect_prefix_for(&prefix, role) {
         PrefixVerdict::Compatible => Ok(()),
         PrefixVerdict::Rejected(err) => Err(err),
         PrefixVerdict::Incomplete => Err(AppError::InvalidInput(
@@ -503,370 +597,4 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wiremock::{
-        matchers::{header, method, path},
-        Mock, MockServer, ResponseTemplate,
-    };
-
-    fn push_string(buf: &mut Vec<u8>, value: &str) {
-        buf.extend((value.len() as u64).to_le_bytes());
-        buf.extend(value.as_bytes());
-    }
-
-    fn gguf(architecture: &str) -> Vec<u8> {
-        gguf_with_tensor(architecture, "blk.0.attn_norm.weight", &[64], 0, 0, &[])
-    }
-
-    fn gguf_with_tensor(
-        architecture: &str,
-        tensor_name: &str,
-        dims: &[u64],
-        tensor_type: u32,
-        offset: u64,
-        extra_str_kvs: &[(&str, &str)],
-    ) -> Vec<u8> {
-        let mut data = b"GGUF".to_vec();
-        data.extend(3u32.to_le_bytes());
-        data.extend(1u64.to_le_bytes()); // 1 tensor
-        data.extend((1 + extra_str_kvs.len() as u64).to_le_bytes());
-        push_string(&mut data, "general.architecture");
-        data.extend(value_type::STRING.to_le_bytes());
-        push_string(&mut data, architecture);
-        for (k, v) in extra_str_kvs {
-            push_string(&mut data, k);
-            data.extend(value_type::STRING.to_le_bytes());
-            push_string(&mut data, v);
-        }
-        push_string(&mut data, tensor_name);
-        data.extend((dims.len() as u32).to_le_bytes());
-        for &d in dims {
-            data.extend(d.to_le_bytes());
-        }
-        data.extend(tensor_type.to_le_bytes());
-        data.extend(offset.to_le_bytes());
-        data
-    }
-
-    #[test]
-    fn manifest_matches_the_engine_pin() {
-        let lock = include_str!("../../../../scripts/llama-server.lock");
-        let tag = lock
-            .lines()
-            .find_map(|line| line.strip_prefix("llama_cpp_tag "))
-            .unwrap();
-        assert_eq!(
-            lattice_core::domain::models::llm_architecture::PINNED_ENGINE_ARCHITECTURES
-                .lines()
-                .nth(1),
-            Some(tag)
-        );
-        assert!(check_architecture("llama").is_ok());
-        assert!(check_architecture("future-unknown-family").is_err());
-        assert!(check_architecture("dflash").is_err());
-        assert!(check_architecture("eagle3").is_err());
-    }
-
-    /// A failed request says why it failed, and never repeats the URL: a
-    /// signed CDN link carries a credential that must not reach a log or the
-    /// error dialog.
-    #[tokio::test]
-    async fn a_failed_request_names_its_cause_and_never_the_signed_url() {
-        let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let url =
-            format!("http://127.0.0.1:{closed_port}/model.gguf?X-Amz-Signature=signed-secret");
-
-        let message = check_download(&url, None).await.unwrap_err().to_string();
-
-        assert!(message.to_lowercase().contains("connect"), "{message}");
-        assert!(!message.contains("signed-secret"), "{message}");
-    }
-
-    #[tokio::test]
-    async fn inspects_the_exact_file_with_range_and_auth_before_accepting_it() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/selected.gguf"))
-            .and(header(
-                "range",
-                format!("bytes=0-{}", INITIAL_HEADER_RANGE_BYTES - 1),
-            ))
-            .and(header("authorization", "Bearer test-token"))
-            .respond_with(ResponseTemplate::new(206).set_body_bytes(gguf("llama")))
-            .expect(1)
-            .mount(&server)
-            .await;
-        check_download(
-            &format!("{}/selected.gguf", server.uri()),
-            Some("test-token"),
-        )
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn verifies_large_vocab_gguf_header_exceeding_sixteen_mib_via_progressive_range_reads() {
-        struct RangeResponder(std::sync::Arc<Vec<u8>>);
-
-        impl wiremock::Respond for RangeResponder {
-            fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
-                let total = self.0.len();
-                let range = request
-                    .headers
-                    .get("range")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.strip_prefix("bytes="))
-                    .and_then(|v| v.split_once('-'))
-                    .and_then(|(s, e)| Some((s.parse::<usize>().ok()?, e.parse::<usize>().ok()?)));
-                let Some((start, end)) = range.filter(|(s, _)| *s < total) else {
-                    return ResponseTemplate::new(416);
-                };
-                let clamped_end = end.min(total - 1);
-                ResponseTemplate::new(206)
-                    .insert_header(
-                        "content-range",
-                        format!("bytes {start}-{clamped_end}/{total}").as_str(),
-                    )
-                    .set_body_bytes(self.0[start..=clamped_end].to_vec())
-            }
-        }
-
-        // Build a valid ~18 MiB GGUF header (exceeding the initial 16 MiB window)
-        // followed by dummy weight payload bytes.
-        let large_vocab_blob = "v".repeat(17 * 1024 * 1024);
-        let mut artifact = gguf_with_tensor(
-            "qwen35",
-            "blk.0.attn_norm.weight",
-            &[64],
-            0,
-            0,
-            &[("tokenizer.chat_template", &large_vocab_blob)],
-        );
-        let header_bytes = artifact.len();
-        assert!(header_bytes > INITIAL_HEADER_RANGE_BYTES);
-        artifact.resize(header_bytes + 4096, 0);
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/large-header.gguf"))
-            .respond_with(RangeResponder(std::sync::Arc::new(artifact)))
-            .mount(&server)
-            .await;
-
-        check_download(&format!("{}/large-header.gguf", server.uri()), None)
-            .await
-            .expect("GGUF header >16 MiB should verify via progressive Range reads");
-
-        let received = server.received_requests().await.unwrap();
-        assert_eq!(received.len(), 2);
-        assert_eq!(
-            received[0].headers.get("range").unwrap().to_str().unwrap(),
-            format!("bytes=0-{}", INITIAL_HEADER_RANGE_BYTES - 1)
-        );
-        assert_eq!(
-            received[1].headers.get("range").unwrap().to_str().unwrap(),
-            format!(
-                "bytes={}-{}",
-                INITIAL_HEADER_RANGE_BYTES,
-                32 * 1024 * 1024 - 1
-            )
-        );
-    }
-
-    #[tokio::test]
-    async fn check_download_strips_auth_on_untrusted_redirect_and_forwards_on_same_origin() {
-        let source = MockServer::start().await;
-        let untrusted = MockServer::start().await;
-
-        // Same-origin redirect keeps Authorization.
-        Mock::given(method("GET"))
-            .and(path("/redirect-same"))
-            .and(header("authorization", "Bearer test-token"))
-            .respond_with(ResponseTemplate::new(302).insert_header("location", "/target-same"))
-            .expect(1)
-            .mount(&source)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/target-same"))
-            .and(header("authorization", "Bearer test-token"))
-            .respond_with(ResponseTemplate::new(206).set_body_bytes(gguf("llama")))
-            .expect(1)
-            .mount(&source)
-            .await;
-        check_download(
-            &format!("{}/redirect-same", source.uri()),
-            Some("test-token"),
-        )
-        .await
-        .unwrap();
-
-        // Cross-origin untrusted redirect strips Authorization.
-        Mock::given(method("GET"))
-            .and(path("/redirect-ext"))
-            .and(header("authorization", "Bearer test-token"))
-            .respond_with(
-                ResponseTemplate::new(302)
-                    .insert_header("location", format!("{}/target-ext", untrusted.uri())),
-            )
-            .expect(1)
-            .mount(&source)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/target-ext"))
-            .and(wiremock::matchers::header_exists("authorization"))
-            .respond_with(ResponseTemplate::new(400))
-            .expect(0)
-            .mount(&untrusted)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/target-ext"))
-            .respond_with(ResponseTemplate::new(206).set_body_bytes(gguf("llama")))
-            .expect(1)
-            .mount(&untrusted)
-            .await;
-        check_download(
-            &format!("{}/redirect-ext", source.uri()),
-            Some("test-token"),
-        )
-        .await
-        .unwrap();
-
-        assert!(may_forward_authorization(
-            "https://hf.co./org/repo/resolve/main/m.gguf",
-            "https://huggingface.co/org/repo/resolve/main/m.gguf"
-        ));
-        assert!(!may_forward_authorization(
-            "https://huggingface.co/org/repo/resolve/main/m.gguf",
-            "https://cdn-lfs.hf.co/bucket/m.gguf"
-        ));
-        assert!(!may_forward_authorization(
-            "https://huggingface.co/org/repo/resolve/main/m.gguf",
-            "https://cas-bridge.xethub.hf.co/bucket/m.gguf?token=abc"
-        ));
-        assert!(!may_forward_authorization(
-            "https://huggingface.co/org/repo/resolve/main/m.gguf",
-            "https://huggingface.co/blobs/m.gguf?X-Amz-Signature=abc"
-        ));
-        assert!(!may_forward_authorization(
-            "https://huggingface.co/org/repo/resolve/main/m.gguf",
-            "https://s3.amazonaws.com/bucket/m.gguf"
-        ));
-        assert!(!may_forward_authorization(
-            "https://huggingface.co/org/repo/resolve/main/m.gguf",
-            "http://cdn-lfs.hf.co/bucket/m.gguf"
-        ));
-    }
-
-    #[tokio::test]
-    async fn rejects_unsupported_or_missing_architecture_even_if_range_is_ignored() {
-        let server = MockServer::start().await;
-        for (file, body) in [
-            ("unknown", gguf("future-unknown-family")),
-            ("invalid", b"not GGUF".to_vec()),
-        ] {
-            Mock::given(path(format!("/{file}")))
-                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
-                .mount(&server)
-                .await;
-            let error = check_download(&format!("{}/{file}", server.uri()), None)
-                .await
-                .unwrap_err();
-            assert!(error.to_string().contains("not downloaded"));
-        }
-    }
-
-    #[test]
-    fn rejects_fork_only_quantizations_hadamard_metadata_and_draft_heads() {
-        // PrismML PQ2_0 custom ggml_type = 142
-        let pq2 = gguf_with_tensor("qwen35", "output.weight", &[5120, 248320], 142, 0, &[]);
-        assert!(matches!(
-            inspect_prefix(&pq2),
-            PrefixVerdict::Rejected(err) if err.to_string().contains("ggml_type 142")
-        ));
-
-        // Hadamard rotation metadata even on standard F16 tensor
-        let hadamard = gguf_with_tensor(
-            "qwen35",
-            "blk.0.attn_norm.weight",
-            &[64],
-            1,
-            0,
-            &[(
-                "prism.hadamard.transform",
-                "normalized-sylvester-walsh-hadamard",
-            )],
-        );
-        assert!(matches!(
-            inspect_prefix(&hadamard),
-            PrefixVerdict::Rejected(err) if err.to_string().contains("prism.hadamard")
-        ));
-
-        // Non-model GGUF (imatrix)
-        let imatrix = gguf_with_tensor(
-            "qwen35",
-            "blk.0.attn_norm.weight",
-            &[64],
-            0,
-            0,
-            &[("general.type", "imatrix")],
-        );
-        assert!(matches!(
-            inspect_prefix(&imatrix),
-            PrefixVerdict::Rejected(err) if err.to_string().contains("imatrix")
-        ));
-
-        // Standalone MTP draft file with only blk.64.* and no blk.0.*
-        let mtp_only = gguf_with_tensor("qwen35", "blk.64.attn_norm.weight", &[64], 0, 0, &[]);
-        assert!(matches!(
-            inspect_prefix(&mtp_only),
-            PrefixVerdict::Rejected(err) if err.to_string().contains("blk.0.*")
-        ));
-    }
-
-    #[test]
-    fn rejects_mismatched_tensor_offset_from_fork_redefined_block_size() {
-        // Two tensors where tensor 0 is ggml_type 42 (q2_0: 64 elements = 18 bytes, padded to 32)
-        // but tensor 1 is placed at offset 64 instead of 32.
-        let mut data = b"GGUF".to_vec();
-        data.extend(3u32.to_le_bytes());
-        data.extend(2u64.to_le_bytes()); // 2 tensors
-        data.extend(1u64.to_le_bytes()); // 1 kv
-        push_string(&mut data, "general.architecture");
-        data.extend(value_type::STRING.to_le_bytes());
-        push_string(&mut data, "qwen35");
-
-        push_string(&mut data, "blk.0.attn_q.weight");
-        data.extend(1u32.to_le_bytes());
-        data.extend(128u64.to_le_bytes()); // 2 blocks of 64 = 36 bytes -> padded to 64 in g64, 34 -> 64 in g128
-        data.extend(42u32.to_le_bytes());
-        data.extend(0u64.to_le_bytes());
-
-        push_string(&mut data, "blk.0.attn_k.weight");
-        data.extend(1u32.to_le_bytes());
-        data.extend(64u64.to_le_bytes());
-        data.extend(42u32.to_le_bytes());
-        data.extend(32u64.to_le_bytes()); // Wrong offset (expected 64)
-
-        assert!(matches!(
-            inspect_prefix(&data),
-            PrefixVerdict::Rejected(err) if err.to_string().contains("expected 64")
-        ));
-    }
-
-    #[test]
-    fn truncated_headers_never_claim_compatibility() {
-        let header = gguf("llama");
-        for length in 0..header.len() {
-            assert!(
-                matches!(inspect_prefix(&header[..length]), PrefixVerdict::Incomplete),
-                "prefix of length {length} should be Incomplete"
-            );
-        }
-        assert!(matches!(inspect_prefix(&header), PrefixVerdict::Compatible));
-    }
-}
+mod tests;

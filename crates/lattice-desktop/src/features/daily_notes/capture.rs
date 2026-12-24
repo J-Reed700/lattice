@@ -125,6 +125,45 @@ fn capture_identity(value: &str) -> String {
     id
 }
 
+/// Replaces every non-overlapping `start_marker ... end_marker` span (matching
+/// across newlines, lazily to the first `end_marker`) with `replacement`.
+fn replace_marker_spans<'a>(
+    haystack: &'a str,
+    start_marker: &str,
+    end_marker: &str,
+    replacement: &str,
+) -> std::borrow::Cow<'a, str> {
+    let mut cursor = 0usize;
+    let mut out: Option<String> = None;
+    while let Some(rest) = haystack.get(cursor..) {
+        let Some(rel_start) = rest.find(start_marker) else {
+            break;
+        };
+        let after_start = cursor + rel_start + start_marker.len();
+        let Some(after_start_str) = haystack.get(after_start..) else {
+            break;
+        };
+        let Some(rel_end) = after_start_str.find(end_marker) else {
+            break;
+        };
+        let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
+        if let Some(before) = haystack.get(cursor..cursor + rel_start) {
+            buf.push_str(before);
+        }
+        buf.push_str(replacement);
+        cursor = after_start + rel_end + end_marker.len();
+    }
+    match out {
+        Some(mut buf) => {
+            if let Some(tail) = haystack.get(cursor..) {
+                buf.push_str(tail);
+            }
+            std::borrow::Cow::Owned(buf)
+        }
+        None => std::borrow::Cow::Borrowed(haystack),
+    }
+}
+
 pub(super) fn apply_reference(
     note: &mut WorkspaceNoteDto,
     request: &CaptureReferenceRequestDto,
@@ -133,13 +172,14 @@ pub(super) fn apply_reference(
     let conversation = capture_identity(&request.conversation_id);
     let message = capture_identity(&request.message_id);
     let marker = format!("{conversation}::{message}");
-    let pattern = regex::Regex::new(&format!(
-        r"(?s)<!-- lattice-capture-start:{} -->.*?<!-- lattice-capture-end:{} -->",
-        regex::escape(&marker),
-        regex::escape(&marker)
-    ))
-    .map_err(|error| AppError::InternalError(error.to_string()))?;
-    let content = pattern.replace_all(&note.content, regex::NoExpand(&request.message_content));
+    let start_marker = format!("<!-- lattice-capture-start:{marker} -->");
+    let end_marker = format!("<!-- lattice-capture-end:{marker} -->");
+    let content = replace_marker_spans(
+        &note.content,
+        &start_marker,
+        &end_marker,
+        &request.message_content,
+    );
     let legacy = lazy_regex::regex!(
         r"(?s)<!--\s*lattice-capture-start:[^>]+-->\s*(.*?)\s*<!--\s*lattice-capture-end:[^>]+-->"
     );

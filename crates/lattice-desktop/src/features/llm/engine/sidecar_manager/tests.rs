@@ -1011,14 +1011,48 @@ async fn wait(
     .await
 }
 
-/// `await_ready` should propagate the oneshot result faithfully:
-/// Ok(()) → Ok(()), Err(end) → Err(end), and a dropped sender →
-/// `MonitorGone`.
+/// When the listening log line fires, `await_ready` immediately probes `/health`
+/// and waits until `/health` responds `200 OK` (not `503 Loading`), rather than
+/// returning early while weights are still loading.
 #[tokio::test]
-async fn await_ready_propagates_ok() {
+async fn await_ready_verifies_health_after_listening_line() {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1..)
+        .mount(&server)
+        .await;
+
     let (tx, rx) = tokio::sync::oneshot::channel();
     tx.send(Ok(())).expect("send");
-    assert!(wait(rx).await.is_ok());
+    let signals = StartupSignals::default();
+    let result = await_ready(
+        rx,
+        &server.uri(),
+        "token",
+        &signals,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await;
+    assert!(result.is_ok(), "{result:?}");
+    let hits = server.received_requests().await.expect("requests").len();
+    assert!(
+        hits >= 2,
+        "must poll past initial 503 after listening line; got {hits} /health probe(s)"
+    );
 }
 
 #[tokio::test]
@@ -1347,6 +1381,18 @@ fn build_server_args_includes_required_flags() {
         .iter()
         .any(|a| a == &config::ALL_GPU_LAYERS.to_string()));
     assert!(args.iter().any(|a| a == "--jinja"));
+    assert!(
+        flag_value(&args, "--device").is_none(),
+        "GPU-offloaded chat server does not pass --device"
+    );
+
+    let cpu_args = build_server_args(&cfg.without_gpu_offload(), 12345);
+    assert_eq!(flag_value(&cpu_args, "-ngl"), Some("0"));
+    assert_eq!(
+        flag_value(&cpu_args, "--device"),
+        Some("none"),
+        "CPU fallback chat server disables GPU devices so no Vulkan/GPU scratch is allocated"
+    );
 }
 
 #[test]

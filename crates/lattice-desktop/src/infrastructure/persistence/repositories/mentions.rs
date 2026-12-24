@@ -29,6 +29,22 @@ fn wikilink_regex() -> &'static regex::Regex {
     regex!(r"\[\[([^\]]+)\]\]")
 }
 
+/// A mention and its surrounding snippet extracted from document text before
+/// acquiring the SQLite write lock.
+#[derive(Debug, Clone)]
+pub struct ExtractedMention {
+    pub name: String,
+    pub mention_type: String,
+    pub context: String,
+    pub position: i64,
+}
+
+fn extract_context_for(text: &str, position: usize) -> String {
+    let start = text.floor_char_boundary(position.saturating_sub(50));
+    let end = text.ceil_char_boundary(position.saturating_add(50).min(text.len()));
+    text.get(start..end).unwrap_or_default().to_string()
+}
+
 /// SQLite implementation of MentionRepositoryPort
 #[derive(Clone)]
 pub struct MentionRepository {
@@ -41,13 +57,53 @@ impl MentionRepository {
     }
 
     /// Extract context around a mention position
+    #[cfg(test)]
     fn extract_context(&self, text: &str, position: usize) -> String {
-        let start = text.floor_char_boundary(position.saturating_sub(50));
-        let end = text.ceil_char_boundary(position.saturating_add(50).min(text.len()));
-        text.get(start..end).unwrap_or_default().to_string()
+        extract_context_for(text, position)
+    }
+
+    /// Extract `@[person]` mentions and `[[wikilinks]]` with surrounding
+    /// context snippets without touching the database.
+    pub fn extract_mentions(text: &str) -> Vec<ExtractedMention> {
+        let mut mentions = Vec::new();
+
+        for cap in at_mention_regex().captures_iter(text) {
+            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
+            // but we handle gracefully to avoid production panics
+            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
+                tracing::warn!("Regex capture missing group for @mention - skipping");
+                continue;
+            };
+            let position = full_match.start();
+            mentions.push(ExtractedMention {
+                name: name_match.as_str().to_string(),
+                mention_type: "person".to_string(),
+                context: extract_context_for(text, position),
+                position: position as i64,
+            });
+        }
+
+        for cap in wikilink_regex().captures_iter(text) {
+            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
+            // but we handle gracefully to avoid production panics
+            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
+                tracing::warn!("Regex capture missing group for wikilink - skipping");
+                continue;
+            };
+            let position = full_match.start();
+            mentions.push(ExtractedMention {
+                name: name_match.as_str().to_string(),
+                mention_type: "wikilink".to_string(),
+                context: extract_context_for(text, position),
+                position: position as i64,
+            });
+        }
+
+        mentions
     }
 
     /// Extract mentions from text using regex patterns
+    #[cfg(test)]
     fn extract_mentions_from_text(&self, text: &str) -> HashMap<String, Vec<(String, usize)>> {
         let mut mentions: HashMap<String, Vec<(String, usize)>> = HashMap::new();
 
@@ -127,36 +183,6 @@ impl MentionRepository {
         })
     }
 
-    /// Link mention to document with context
-    async fn link_mention_to_document(
-        tx: &mut WriteTx,
-        document_id: &str,
-        mention_id: &str,
-        context: Option<&str>,
-        position: Option<i64>,
-    ) -> Result<()> {
-        let id = Uuid::new_v4().to_string();
-        let created_at = Utc::now().to_rfc3339();
-
-        sqlx::query!(
-            r#"
-            INSERT INTO document_mentions (id, document_id, mention_id, context, position, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            "#,
-            id,
-            document_id,
-            mention_id,
-            context,
-            position,
-            created_at
-        )
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| AppError::Database(format!("Failed to link mention: {}", e)))?;
-
-        Ok(())
-    }
-
     /// Clear all mentions for a document (for reindexing)
     async fn clear_document_mentions(tx: &mut WriteTx, document_id: &str) -> Result<()> {
         sqlx::query!(
@@ -169,6 +195,139 @@ impl MentionRepository {
         Ok(())
     }
 
+    /// Replace a document's mentions inside the caller's unit of work using
+    /// pre-extracted mentions, batching both `mentions` upserts and
+    /// `document_mentions` link inserts.
+    pub async fn store_extracted_mentions_in(
+        tx: &mut WriteTx,
+        document_id: &str,
+        extracted: &[ExtractedMention],
+    ) -> Result<Vec<MentionWithContextData>, AppError> {
+        Self::clear_document_mentions(tx, document_id).await?;
+        if extracted.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Deduplicate by unique `name` (last occurrence wins for `type`),
+        // matching the unique index on `mentions(name)`.
+        let mut unique_index: HashMap<&str, usize> = HashMap::new();
+        let mut unique_mentions: Vec<(&str, &str)> = Vec::new();
+        for item in extracted {
+            if let Some(&idx) = unique_index.get(item.name.as_str()) {
+                if let Some(slot) = unique_mentions.get_mut(idx) {
+                    slot.1 = item.mention_type.as_str();
+                }
+            } else {
+                unique_index.insert(item.name.as_str(), unique_mentions.len());
+                unique_mentions.push((item.name.as_str(), item.mention_type.as_str()));
+            }
+        }
+
+        let created_at = Utc::now().to_rfc3339();
+        let mut mention_by_name: HashMap<String, MentionData> =
+            HashMap::with_capacity(unique_mentions.len());
+
+        // SQLite's SQLITE_MAX_VARIABLE_NUMBER caps bound parameters per
+        // statement (5 bound columns per `mentions` row).
+        const MENTION_BATCH_ROWS: usize =
+            lattice_core::shared::persistence::bind_limit::rows_per_statement(5, 0);
+
+        for batch in unique_mentions.chunks(MENTION_BATCH_ROWS) {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO mentions (id, name, type, metadata, created_at) ",
+            );
+            query.push_values(batch, |mut builder, (name, mention_type)| {
+                builder
+                    .push_bind(Uuid::new_v4().to_string())
+                    .push_bind(*name)
+                    .push_bind(*mention_type)
+                    .push_bind(Option::<&str>::None)
+                    .push_bind(&created_at);
+            });
+            query.push(
+                " ON CONFLICT(name) DO UPDATE SET \
+                 type = excluded.type, metadata = excluded.metadata \
+                 RETURNING id, name, type, metadata, created_at",
+            );
+            let rows = query
+                .build()
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(|e| AppError::Database(format!("Failed to create mention: {}", e)))?;
+
+            for row in rows {
+                let id = row
+                    .try_get::<Option<String>, _>("id")
+                    .map_err(|e| AppError::Database(format!("Failed to load mention id: {}", e)))?
+                    .ok_or_else(|| {
+                        AppError::Database(
+                            "Failed to create mention: missing id in RETURNING row".to_string(),
+                        )
+                    })?;
+                let name: String = row.try_get("name").map_err(|e| {
+                    AppError::Database(format!("Failed to load mention name: {}", e))
+                })?;
+                let mention = MentionData {
+                    id,
+                    name: name.clone(),
+                    mention_type: row.try_get("type").map_err(|e| {
+                        AppError::Database(format!("Failed to load mention type: {}", e))
+                    })?,
+                    metadata: row.try_get("metadata").map_err(|e| {
+                        AppError::Database(format!("Failed to load mention metadata: {}", e))
+                    })?,
+                    created_at: row.try_get("created_at").map_err(|e| {
+                        AppError::Database(format!("Failed to load mention created_at: {}", e))
+                    })?,
+                };
+                mention_by_name.insert(name, mention);
+            }
+        }
+
+        let mut results = Vec::with_capacity(extracted.len());
+        for item in extracted {
+            let mention = mention_by_name.get(&item.name).cloned().ok_or_else(|| {
+                AppError::Database(format!(
+                    "Failed to resolve upserted mention '{}'",
+                    item.name
+                ))
+            })?;
+            results.push(MentionWithContextData {
+                mention,
+                document_id: document_id.to_string(),
+                context: Some(item.context.clone()),
+                position: Some(item.position),
+            });
+        }
+
+        // SQLite's SQLITE_MAX_VARIABLE_NUMBER caps bound parameters per
+        // statement (6 bound columns per `document_mentions` link row).
+        const LINK_BATCH_ROWS: usize =
+            lattice_core::shared::persistence::bind_limit::rows_per_statement(6, 0);
+
+        for batch in results.chunks(LINK_BATCH_ROWS) {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO document_mentions (id, document_id, mention_id, context, position, created_at) ",
+            );
+            query.push_values(batch, |mut builder, item| {
+                builder
+                    .push_bind(Uuid::new_v4().to_string())
+                    .push_bind(document_id)
+                    .push_bind(&item.mention.id)
+                    .push_bind(item.context.as_deref())
+                    .push_bind(item.position)
+                    .push_bind(&created_at);
+            });
+            query
+                .build()
+                .execute(&mut **tx)
+                .await
+                .map_err(|e| AppError::Database(format!("Failed to link mention: {}", e)))?;
+        }
+
+        Ok(results)
+    }
+
     /// Replace a document's mentions inside the caller's unit of work.
     pub async fn extract_and_store_mentions_in(
         &self,
@@ -176,36 +335,8 @@ impl MentionRepository {
         document_id: &str,
         text: &str,
     ) -> Result<Vec<MentionWithContextData>, AppError> {
-        let extracted = self.extract_mentions_from_text(text);
-        let mut results = Vec::new();
-
-        Self::clear_document_mentions(tx, document_id).await?;
-
-        for (mention_type, occurrences) in extracted {
-            for (name, position) in occurrences {
-                let mention = Self::upsert_mention(tx, &name, &mention_type, None).await?;
-
-                let context = self.extract_context(text, position);
-
-                Self::link_mention_to_document(
-                    tx,
-                    document_id,
-                    &mention.id,
-                    Some(&context),
-                    Some(position as i64),
-                )
-                .await?;
-
-                results.push(MentionWithContextData {
-                    mention,
-                    document_id: document_id.to_string(),
-                    context: Some(context),
-                    position: Some(position as i64),
-                });
-            }
-        }
-
-        Ok(results)
+        let extracted = Self::extract_mentions(text);
+        Self::store_extracted_mentions_in(tx, document_id, &extracted).await
     }
 
     /// Extract @mentions and `[[wikilinks]]` from text and store them.
@@ -419,14 +550,13 @@ impl MentionRepositoryPort for MentionRepository {
         document_id: &str,
         text: &str,
     ) -> Result<Vec<MentionWithContextData>, AppError> {
+        let extracted = Self::extract_mentions(text);
         let mut tx = self
             .db
             .begin_write()
             .await
             .map_err(|e| AppError::Database(format!("Failed to begin transaction: {}", e)))?;
-        let results = self
-            .extract_and_store_mentions_in(&mut tx, document_id, text)
-            .await?;
+        let results = Self::store_extracted_mentions_in(&mut tx, document_id, &extracted).await?;
         tx.commit()
             .await
             .map_err(|e| AppError::Database(format!("Failed to commit transaction: {}", e)))?;

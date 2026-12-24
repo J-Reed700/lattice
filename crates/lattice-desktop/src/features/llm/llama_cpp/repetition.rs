@@ -36,39 +36,71 @@ const SHINGLE_MIN_SECOND_HALF_REPEAT_PERCENT: usize = 82;
 /// (for example a JSON-grammar `ws` loop), far beyond any normal indentation.
 const WHITESPACE_RUNAWAY_BYTES: usize = 2_048;
 
+fn shingle_hash(words: [&str; 4]) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = FNV_OFFSET;
+    for word in words {
+        for &byte in word.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+        // 0xff cannot appear in valid UTF-8, preventing boundary collisions
+        // like ["ab", "c"] vs ["a", "bc"].
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
 fn has_shingle_collapse(window: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(window) else {
         return false;
     };
-    let words: Vec<String> = text
+    let lowered = text.to_lowercase();
+    let words: Vec<&str> = lowered
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
         .collect();
     if words.len() < SHINGLE_MIN_WORDS {
         return false;
     }
     let total = words.len().saturating_sub(3);
-    let (older, newer) = words.split_at(words.len() / 2);
-    let mut first_half = std::collections::HashSet::with_capacity(older.len());
+    let Some((older, newer)) = words.split_at_checked(words.len() / 2) else {
+        return false;
+    };
+    // Value is `true` for shingles present in the older half, `false` for
+    // shingles seen only in the newer half. One map tracks both total unique
+    // shingles and older-half membership without cloning the set.
+    let mut seen = std::collections::HashMap::with_capacity(older.len());
     for shingle in older.windows(4) {
-        first_half.insert(shingle);
+        if let &[a, b, c, d] = shingle {
+            seen.insert(shingle_hash([a, b, c, d]), true);
+        }
     }
-    let mut all_unique = first_half.clone();
     let mut second_total = 0usize;
     let mut second_repeated = 0usize;
     for shingle in newer.windows(4) {
-        all_unique.insert(shingle);
+        let &[a, b, c, d] = shingle else {
+            continue;
+        };
         second_total += 1;
-        if first_half.contains(shingle) {
-            second_repeated += 1;
+        match seen.entry(shingle_hash([a, b, c, d])) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                if *entry.get() {
+                    second_repeated += 1;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(false);
+            }
         }
     }
     if second_total == 0 || total == 0 {
         return false;
     }
     let unique_collapsed =
-        all_unique.len().saturating_mul(100) <= total.saturating_mul(SHINGLE_MAX_UNIQUE_PERCENT);
+        seen.len().saturating_mul(100) <= total.saturating_mul(SHINGLE_MAX_UNIQUE_PERCENT);
     let second_half_recycled = second_repeated.saturating_mul(100)
         >= second_total.saturating_mul(SHINGLE_MIN_SECOND_HALF_REPEAT_PERCENT);
     unique_collapsed && second_half_recycled

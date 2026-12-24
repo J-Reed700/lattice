@@ -92,6 +92,11 @@ pub(crate) fn build_server_args(config: &SidecarConfig, port: u16) -> Vec<String
         "--cache-reuse".to_string(),
         "256".to_string(),
     ];
+    if config.n_gpu_layers == 0 {
+        // Match pooling servers: disable GPU devices completely on CPU fallback
+        // so llama-server does not allocate Vulkan/GPU scratch buffers.
+        args.extend(["--device".to_string(), "none".to_string()]);
+    }
     if let Some(n_max) = config.mtp_draft() {
         // MTP drafting supports one slot only, so the server gives up its
         // parallel slots for it; the scheduler sizes itself from `/props`.
@@ -376,10 +381,11 @@ pub(super) async fn probe_health(
     }
 }
 
-/// Waits until the sidecar can serve: `/health` answering 200, or the
-/// readiness line on its output. Silence is bounded, not duration: the idle
-/// bound resets on every output line and every 503, an absolute cap bounds
-/// one attempt, and `deadline` bounds the whole start across fallbacks.
+/// Waits until the sidecar can serve: `/health` answering 200 (triggered
+/// immediately when the listening log line appears, or on the poll cadence).
+/// Silence is bounded, not duration: the idle bound resets on every output
+/// line and every 503, an absolute cap bounds one attempt, and `deadline`
+/// bounds the whole start across fallbacks.
 pub(super) async fn await_ready(
     ready_rx: tokio::sync::oneshot::Receiver<Result<(), StartupEnd>>,
     endpoint: &str,
@@ -387,7 +393,7 @@ pub(super) async fn await_ready(
     signals: &StartupSignals,
     deadline: Instant,
 ) -> Result<(), StartupEnd> {
-    let mut ready_rx = ready_rx;
+    let mut ready_rx = Some(ready_rx);
     // Without a client we still have the log line and the exit signal; a
     // failure to build one must not become a panic on a model load.
     let http = match lattice_core::shared::http::loopback_client_builder().build() {
@@ -408,13 +414,30 @@ pub(super) async fn await_ready(
 
     loop {
         tokio::select! {
-            outcome = &mut ready_rx => {
-                return match outcome {
-                    Ok(result) => result,
+            outcome = async {
+                match ready_rx.as_mut() {
+                    Some(rx) => rx.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                ready_rx = None;
+                match outcome {
+                    Ok(Ok(())) => {
+                        // The process printed `"listening on"`, which can appear
+                        // before weights finish loading (`/health` still returns
+                        // 503). Fall through to probe `/health` immediately and
+                        // only accept the log line alone if no HTTP client could
+                        // be built.
+                        idle_deadline = Instant::now() + READINESS_IDLE_TIMEOUT;
+                        if http.is_none() {
+                            return Ok(());
+                        }
+                    }
+                    Ok(Err(end)) => return Err(end),
                     // Sender dropped without sending — drain task panicked
                     // or exited unexpectedly.
-                    Err(_) => Err(StartupEnd::MonitorGone),
-                };
+                    Err(_) => return Err(StartupEnd::MonitorGone),
+                }
             }
             _ = tokio::time::sleep(HEALTH_POLL_INTERVAL) => {}
         }

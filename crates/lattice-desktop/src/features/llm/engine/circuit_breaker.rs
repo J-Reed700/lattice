@@ -73,7 +73,7 @@ impl CircuitBreaker {
         }
     }
 
-    /// Runs `f` under the circuit breaker.
+    /// Runs `f` under the circuit breaker, counting every `Err` as a failure.
     ///
     /// # Errors
     ///
@@ -83,32 +83,31 @@ impl CircuitBreaker {
     where
         F: std::future::Future<Output = Result<T, E>>,
     {
-        // Check state and transition if needed (atomic check-and-set to prevent TOCTOU)
-        {
-            let mut state = self.state.write();
+        self.call_classified(f, |_| true).await
+    }
 
-            if state.current_state == CircuitState::Open {
-                if let Some(last_failure) = state.last_failure_time {
-                    if last_failure.elapsed() >= self.config.timeout {
-                        // Transition to HalfOpen (atomic with check)
-                        state.current_state = CircuitState::HalfOpen;
-                        state.success_count = 0; // Reset success count for fresh test
-                        info!("Circuit breaker transitioning to HalfOpen - testing recovery");
-                    } else {
-                        // Still in Open state, fail fast
-                        let remaining = self.config.timeout.saturating_sub(last_failure.elapsed());
-                        warn!(
-                            "Circuit breaker is open - failing fast (retry in {:?})",
-                            remaining
-                        );
-                        return Err(CircuitBreakerError::Open);
-                    }
-                } else {
-                    // No last_failure_time recorded, shouldn't happen but fail fast
-                    return Err(CircuitBreakerError::Open);
-                }
-            }
-            // If Closed or HalfOpen, allow the call to proceed
+    /// Runs `f` under the circuit breaker, counting an `Err(e)` as a backend
+    /// failure only when `is_backend_failure(&e)` returns `true`.
+    ///
+    /// Caller/client errors (such as HTTP 4xx validation or missing-model
+    /// responses) should return `false` so deterministic user errors never
+    /// trip the circuit breaker and block healthy requests.
+    ///
+    /// # Errors
+    ///
+    /// - `CircuitBreakerError::Open` - Circuit is open, failing fast
+    /// - `CircuitBreakerError::CallFailed` - The underlying call failed
+    pub async fn call_classified<F, T, E, P>(
+        &self,
+        f: F,
+        is_backend_failure: P,
+    ) -> Result<T, CircuitBreakerError<E>>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        P: FnOnce(&E) -> bool,
+    {
+        if !self.try_acquire() {
+            return Err(CircuitBreakerError::Open);
         }
 
         match f.await {
@@ -117,10 +116,39 @@ impl CircuitBreaker {
                 Ok(result)
             }
             Err(e) => {
-                self.record_failure();
+                if is_backend_failure(&e) {
+                    self.record_failure();
+                }
                 Err(CircuitBreakerError::CallFailed(e))
             }
         }
+    }
+
+    /// Check state and transition `Open -> HalfOpen` atomically to prevent TOCTOU.
+    /// Returns `true` when the caller may proceed.
+    fn try_acquire(&self) -> bool {
+        let mut state = self.state.write();
+
+        if state.current_state == CircuitState::Open {
+            if let Some(last_failure) = state.last_failure_time {
+                if last_failure.elapsed() >= self.config.timeout {
+                    state.current_state = CircuitState::HalfOpen;
+                    state.success_count = 0; // Reset success count for fresh test
+                    info!("Circuit breaker transitioning to HalfOpen - testing recovery");
+                } else {
+                    let remaining = self.config.timeout.saturating_sub(last_failure.elapsed());
+                    warn!(
+                        "Circuit breaker is open - failing fast (retry in {:?})",
+                        remaining
+                    );
+                    return false;
+                }
+            } else {
+                // No last_failure_time recorded, shouldn't happen but fail fast
+                return false;
+            }
+        }
+        true
     }
 
     fn record_success(&self) {
@@ -396,5 +424,34 @@ mod tests {
         cb.reset();
         assert_eq!(cb.state(), CircuitState::Closed);
         assert_eq!(cb.failure_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_call_classified_ignores_non_backend_errors() {
+        let config = CircuitBreakerConfig {
+            failure_threshold: 2,
+            timeout: Duration::from_secs(60),
+            success_threshold: 1,
+        };
+        let cb = CircuitBreaker::new(config);
+
+        for _ in 0..5 {
+            let err = cb
+                .call_classified(async { Err::<(), u16>(404) }, |status| *status >= 500)
+                .await;
+            assert!(matches!(err, Err(CircuitBreakerError::CallFailed(404))));
+            assert_eq!(cb.state(), CircuitState::Closed);
+            assert_eq!(cb.failure_count(), 0);
+        }
+
+        // Backend 5xx failures still trip the circuit breaker.
+        let _ = cb
+            .call_classified(async { Err::<(), u16>(503) }, |status| *status >= 500)
+            .await;
+        assert_eq!(cb.state(), CircuitState::Closed);
+        let _ = cb
+            .call_classified(async { Err::<(), u16>(503) }, |status| *status >= 500)
+            .await;
+        assert_eq!(cb.state(), CircuitState::Open);
     }
 }

@@ -41,6 +41,14 @@ fn remove_vector_files(dir: &Path) {
     }
 }
 
+/// Removes every vectors file (and its key map and manifest) in `dir` off the
+/// Tokio worker pool (on Windows `removal::remove_file` may retry with sleep).
+async fn remove_vector_files_async(dir: PathBuf) -> Result<()> {
+    tokio::task::spawn_blocking(move || remove_vector_files(&dir))
+        .await
+        .map_err(|error| AppError::FileStorage(format!("Removing vector files failed: {error}")))
+}
+
 /// The open vectors file of one index. Cheap to clone: clones share it.
 #[derive(Clone)]
 pub struct Vectors {
@@ -56,7 +64,9 @@ impl Vectors {
         let stored = store.meta(META_IDENTITY).await?;
         let path = vectors_path(&dir, identity);
         let keymap = path.with_extension("keymap.json");
-        if stored.as_deref() != Some(identity) || !path.exists() || !keymap.exists() {
+        let path_exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
+        let keymap_exists = tokio::fs::try_exists(&keymap).await.unwrap_or(false);
+        if stored.as_deref() != Some(identity) || !path_exists || !keymap_exists {
             if stored.is_some() {
                 info!(
                     dir = %dir.display(),
@@ -65,7 +75,7 @@ impl Vectors {
                     "Passage index: embedding model changed; embedding again"
                 );
             }
-            remove_vector_files(&dir);
+            remove_vector_files_async(dir.clone()).await?;
             store.reset_embedded().await?;
             store.set_meta(META_IDENTITY, identity).await?;
         }
@@ -79,9 +89,15 @@ impl Vectors {
             Ok(index) => index,
             Err(error) => {
                 warn!(%error, dir = %dir.display(), "Passage index: vectors file unreadable; embedding again");
-                remove_vector_files(&dir);
+                remove_vector_files_async(dir).await?;
                 store.reset_embedded().await?;
-                USearchVectorIndex::open_or_create(dimension, path)?
+                tokio::task::spawn_blocking(move || {
+                    USearchVectorIndex::open_or_create(dimension, path)
+                })
+                .await
+                .map_err(|join_error| {
+                    AppError::InternalError(format!("Loading vectors failed: {join_error}"))
+                })??
             }
         };
         Ok(Self {
