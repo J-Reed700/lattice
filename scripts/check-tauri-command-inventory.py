@@ -4,7 +4,7 @@
 A Tauri v2 command only works if it appears in *all* of:
 
   1. the plugin's ``tauri::generate_handler![...]``  (crates/lattice-desktop/src/**/plugin*.rs)
-  2. ``build.rs``'s ``InlinedPlugin::new().commands(&[...])``
+  2. ``build_support/plugin_commands.rs``'s ``PLUGINS`` table (registered by ``build.rs``)
   3. ``capabilities/main.json`` as ``<plugin>:allow-<command-with-dashes>``
 
 Miss (1) and the build fails, which is fine. Miss (2) or (3) and everything
@@ -111,15 +111,14 @@ def handler_commands() -> dict[str, set[str]]:
 
 
 def build_rs_commands() -> dict[str, set[str]]:
-    """Plugin name -> commands declared in build.rs."""
-    text = strip_comments((SRC / "build.rs").read_text(encoding="utf-8"))
+    """Plugin name -> commands declared in build_support/plugin_commands.rs."""
+    text = strip_comments(
+        (SRC / "build_support" / "plugin_commands.rs").read_text(encoding="utf-8")
+    )
     found: dict[str, set[str]] = {}
-    for match in re.finditer(r'\.plugin\(\s*"([^"]+)"\s*,', text):
+    for match in re.finditer(r'\(\s*"([^"]+)"\s*,\s*&\[', text):
         plugin = match.group(1)
-        commands_at = text.find("commands(&[", match.end())
-        if commands_at == -1:
-            continue
-        body = balanced(text, text.index("[", commands_at), "[", "]")
+        body = balanced(text, match.end() - 1, "[", "]")
         found.setdefault(plugin, set()).update(re.findall(r'"([^"]+)"', body))
     return found
 
@@ -324,7 +323,7 @@ def main(argv: list[str]) -> int:
             if command not in declared.get(plugin, set()):
                 problems.append(
                     f"{plugin}:{command} is in generate_handler! but not in "
-                    f"build.rs InlinedPlugin::commands — the ACL will reject it at runtime"
+                    f"build_support/plugin_commands.rs — the ACL will reject it at runtime"
                 )
             permission = f"{plugin}:allow-{command.replace('_', '-')}"
             if permission in permissions:
@@ -345,13 +344,13 @@ def main(argv: list[str]) -> int:
             if command not in declared[plugin]:
                 problems.append(
                     f"{permission} is in capabilities/main.json but has no command "
-                    f"declaration in build.rs — tauri-build will reject this permission"
+                    f"declaration in build_support/plugin_commands.rs — tauri-build will reject this permission"
                 )
 
     for plugin, commands in sorted(declared.items()):
         for command in sorted(commands - handlers.get(plugin, set())):
             problems.append(
-                f"{plugin}:{command} is declared in build.rs but no generate_handler! "
+                f"{plugin}:{command} is declared in build_support/plugin_commands.rs but no generate_handler! "
                 f"registers it"
             )
 
@@ -379,7 +378,7 @@ def main(argv: list[str]) -> int:
     print(
         f"Tauri command inventory: clean "
         f"({checked} commands across {len(handlers)} plugins agree in "
-        f"generate_handler!, build.rs and capabilities/main.json; "
+        f"generate_handler!, build_support/plugin_commands.rs and capabilities/main.json; "
         f"{sum(orphans.values())} baselined orphan command(s))."
     )
     return 0

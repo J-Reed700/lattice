@@ -114,9 +114,37 @@ pub(crate) mod tests;
 use inventory_checkpoint::{complete_inventory, extract_audited_inventory, valid_saved_coverage};
 #[cfg(test)]
 pub(crate) use repair_loop::settle_after_cuts;
+pub(crate) use repair_loop::{verify_and_repair_with_references, VerificationBudget};
+
+/// [`verify_and_repair_with_references`] over lexical references, for tests.
 #[cfg(test)]
-pub(crate) use repair_loop::verify_and_repair;
-pub(crate) use repair_loop::verify_and_repair_with_references;
+pub(crate) async fn verify_and_repair(
+    llm: &dyn LLMPort,
+    prompt: &str,
+    schema: &Value,
+    raw: String,
+    sources: &[LearningSourceDto],
+    output_tokens: usize,
+) -> Result<(String, LessonVerificationReport)> {
+    let references = ReferenceCollection::lexical(sources)?;
+    let shape = crate::lessons::shape::FixedSchema(schema.clone());
+    let mut numbered = sources.to_vec();
+    let started = restart(llm, prompt, &shape, &raw, &references, &mut numbered).await?;
+    verify_and_repair_with_references(
+        llm,
+        &BuiltinRuntimes::for_tests(),
+        prompt,
+        &shape,
+        raw,
+        &references,
+        VerificationBudget {
+            output_tokens,
+            numbered: &mut numbered,
+        },
+        started,
+    )
+    .await
+}
 #[cfg(test)]
 use repair_request::repair_context;
 pub(crate) use repair_request::restart;

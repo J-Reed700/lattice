@@ -212,12 +212,18 @@ Chromium/WebKit journeys and the isolated packaged desktop suite. See the
 [testing guide](e2e/README.md) for individual commands, coverage boundaries and
 failure artifacts. Use `npm run test:unit` for a non-interactive Vitest run.
 
+On a fresh clone, run `bash scripts/prepare-dev-placeholders.sh` once before
+`cargo check` / `cargo clippy` / `cargo test` so Tauri's `dist/` and sidecar
+placeholders exist (or run `cargo check --workspace --exclude lattice-desktop`
+to check all library crates without Tauri placeholders).
+
 ```bash
 npm run type-check
 npm run type-check:e2e
 npm run lint
 npm run contracts:check
 npm run test:unit
+bash scripts/prepare-dev-placeholders.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib

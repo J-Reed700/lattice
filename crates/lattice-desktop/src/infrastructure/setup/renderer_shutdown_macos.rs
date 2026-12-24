@@ -10,8 +10,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use objc::runtime::{class_addMethod, Class, Imp, Object, Sel, NO, YES};
-use objc::Message;
+use objc2::ffi::class_addMethod;
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::{msg_send, sel};
 
 use lattice_core::shared::error::AppError;
 
@@ -33,7 +34,7 @@ const NS_TERMINATE_LATER: usize = 2;
 // If the AppHandle is unavailable or queueing exit panics, return
 // NSTerminateNow (1) so AppKit quit cannot wedge waiting for a reply that will
 // never arrive.
-extern "C" fn should_terminate(_: *mut Object, _: Sel, _: *mut Object) -> usize {
+extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
     // No Rust unwind may cross the Objective-C callback boundary.
     match std::panic::catch_unwind(|| {
         if let Some(app) = APP.get() {
@@ -62,19 +63,13 @@ pub(super) fn reply(app: &tauri::AppHandle, saved: bool) {
         // process-owned; the public reply method takes one Objective-C BOOL.
         #[allow(unsafe_code)]
         unsafe {
-            if let Some(class) = Class::get("NSApplication") {
-                let application: Result<*mut Object, _> =
-                    class.send_message(Sel::register("sharedApplication"), ());
-                if let Ok(application) = application {
-                    if let Some(application) = application.as_ref() {
-                        let result: Result<(), _> = application.send_message(
-                            Sel::register("replyToApplicationShouldTerminate:"),
-                            (if saved { YES } else { NO },),
-                        );
-                        if let Err(error) = result {
-                            tracing::error!(%error, "Could not reply to AppKit termination");
-                        }
-                    }
+            if let Some(class) = AnyClass::get(c"NSApplication") {
+                let application: *mut AnyObject = msg_send![class, sharedApplication];
+                if let Some(application) = application.as_ref() {
+                    let (): () = msg_send![
+                        application,
+                        replyToApplicationShouldTerminate: Bool::new(saved)
+                    ];
                 }
             }
         }
@@ -93,33 +88,29 @@ pub(super) fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
     // delegate exist. Both objects are runtime-owned for the application's
     // lifetime. We neither replace nor release them. The callback's ABI and
     // encoding are NSUInteger (self: id, selector: SEL, sender: NSApplication*);
-    // both `id` arguments are received as raw `*mut Object` pointers (never
+    // both `id` arguments are received as raw `*mut AnyObject` pointers (never
     // dereferenced) to avoid Rust reference-aliasing assumptions across ObjC.
     #[allow(unsafe_code)]
     unsafe {
-        let application_class = Class::get("NSApplication").ok_or_else(|| {
+        let application_class = AnyClass::get(c"NSApplication").ok_or_else(|| {
             AppError::InternalError(
                 "NSApplication is unavailable; cannot install safe quit".to_string(),
             )
         })?;
-        let application: *mut Object = application_class
-            .send_message(Sel::register("sharedApplication"), ())
-            .map_err(|error| AppError::InternalError(error.to_string()))?;
+        let application: *mut AnyObject = msg_send![application_class, sharedApplication];
         let application = application.as_ref().ok_or_else(|| {
             AppError::InternalError(
                 "NSApplication is not initialized; cannot install safe quit".to_string(),
             )
         })?;
-        let delegate: *mut Object = application
-            .send_message(Sel::register("delegate"), ())
-            .map_err(|error| AppError::InternalError(error.to_string()))?;
+        let delegate: *mut AnyObject = msg_send![application, delegate];
         let Some(delegate) = delegate.as_ref() else {
             return Err(AppError::InternalError(
                 "AppKit delegate is unavailable; cannot install safe quit".to_string(),
             ));
         };
         let class = delegate.class();
-        let selector = Sel::register("applicationShouldTerminate:");
+        let selector = sel!(applicationShouldTerminate:);
         if class.instance_method(selector).is_some() {
             return Err(AppError::InvalidState(
                 "AppKit delegate already handles termination; review the native save integration"
@@ -127,15 +118,16 @@ pub(super) fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
             ));
         }
         let implementation = std::mem::transmute::<
-            extern "C" fn(*mut Object, Sel, *mut Object) -> usize,
+            extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize,
             Imp,
         >(should_terminate);
-        if class_addMethod(
-            class as *const Class as *mut Class,
+        if !class_addMethod(
+            (class as *const AnyClass).cast_mut(),
             selector,
             implementation,
             c"Q@:@".as_ptr(),
-        ) == NO
+        )
+        .as_bool()
         {
             return Err(AppError::InternalError(
                 "Could not install the native quit save handler".to_string(),

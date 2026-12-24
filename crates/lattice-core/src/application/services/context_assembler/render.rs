@@ -1,6 +1,5 @@
 //! Turning selected material into typed messages (design:
-//! `docs/design/2026-09-19-conversation-memory.md` §10.4, revised by
-//! `docs/design/2026-10-12-llm-stack-sota-audit.md` item 2). Generated text
+//! `docs/design/2026-09-19-conversation-memory.md` §10.4). Generated text
 //! never acquires system authority: the summary is fallible assistant context
 //! and memory items are historical user-role data, so a paraphrase cannot
 //! revoke a restriction. Quotations are JSON string values, so a passage

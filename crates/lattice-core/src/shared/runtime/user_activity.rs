@@ -148,10 +148,10 @@ mod windows_power {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use objc::{
-        rc::StrongPtr,
-        runtime::{Class, Object, Sel},
-        Message,
+    use objc2::{
+        msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject},
     };
 
     use crate::shared::error::AppError;
@@ -162,8 +162,8 @@ mod macos {
     pub(super) const ACTIVITY_OPTIONS: u64 = 0x00FF_FFFF;
 
     pub(super) struct Activity {
-        process: StrongPtr,
-        pub(super) token: StrongPtr,
+        process: Retained<AnyObject>,
+        pub(super) token: Retained<AnyObject>,
     }
 
     // SAFETY: NSProcessInfo activities explicitly support beginning before
@@ -178,45 +178,33 @@ mod macos {
             super::super::with_autorelease_pool(|| {
                 // SAFETY: Foundation is linked by the desktop runtime. These
                 // public methods take NSUInteger, NSString*, and no other state.
-                // Every pointer is checked and retained before the pool drains.
+                // Every returned pointer is checked and retained before the pool drains.
                 #[allow(unsafe_code)]
                 unsafe {
-                    let class = Class::get("NSProcessInfo")
+                    let class = AnyClass::get(c"NSProcessInfo")
                         .ok_or_else(|| unavailable("NSProcessInfo is unavailable"))?;
-                    let process: *mut Object = class
-                        .send_message(Sel::register("processInfo"), ())
-                        .map_err(|e| AppError::InternalError(e.to_string()))?;
-                    let process_ref = process
-                        .as_ref()
-                        .ok_or_else(|| unavailable("NSProcessInfo returned nil"))?;
-                    let string_class = Class::get("NSString")
+                    let process: Option<Retained<AnyObject>> = msg_send![class, processInfo];
+                    let process =
+                        process.ok_or_else(|| unavailable("NSProcessInfo returned nil"))?;
+                    let string_class = AnyClass::get(c"NSString")
                         .ok_or_else(|| unavailable("NSString is unavailable"))?;
                     let reason = std::ffi::CString::new(reason)
                         .map_err(|e| AppError::InvalidInput(e.to_string()))?;
-                    let text: *mut Object = string_class
-                        .send_message(Sel::register("stringWithUTF8String:"), (reason.as_ptr(),))
-                        .map_err(|e| AppError::InternalError(e.to_string()))?;
-                    if text.is_null() {
-                        return Err(AppError::InternalError(
-                            "Could not construct activity reason".to_string(),
-                        ));
-                    }
-                    let token: *mut Object = process_ref
-                        .send_message(
-                            Sel::register("beginActivityWithOptions:reason:"),
-                            (ACTIVITY_OPTIONS, text),
-                        )
-                        .map_err(|e| AppError::InternalError(e.to_string()))?;
-                    if token.is_null() {
-                        return Err(AppError::InternalError(
-                            "Could not begin user activity".to_string(),
-                        ));
-                    }
+                    let text: Option<Retained<AnyObject>> =
+                        msg_send![string_class, stringWithUTF8String: reason.as_ptr()];
+                    let text = text.ok_or_else(|| {
+                        AppError::InternalError("Could not construct activity reason".to_string())
+                    })?;
+                    let token: Option<Retained<AnyObject>> = msg_send![
+                        &*process,
+                        beginActivityWithOptions: ACTIVITY_OPTIONS,
+                        reason: &*text
+                    ];
+                    let token = token.ok_or_else(|| {
+                        AppError::InternalError("Could not begin user activity".to_string())
+                    })?;
                     tracing::info!("Protected active user work from App Nap and idle sleep");
-                    Ok(Self {
-                        process: StrongPtr::retain(process),
-                        token: StrongPtr::retain(token),
-                    })
+                    Ok(Self { process, token })
                 }
             })
         }
@@ -227,19 +215,12 @@ mod macos {
             super::super::with_autorelease_pool(|| {
                 // SAFETY: process/token were retained in begin. Foundation
                 // permits ending on another worker thread. This guard cannot be
-                // cloned, and its StrongPtrs release after endActivity returns.
+                // cloned, and its Retained handles release after endActivity returns.
                 #[allow(unsafe_code)]
                 unsafe {
-                    if let Some(process) = (*self.process).as_ref() {
-                        let ended: Result<(), _> =
-                            process.send_message(Sel::register("endActivity:"), (*self.token,));
-                        if let Err(error) = ended {
-                            tracing::warn!(%error, "Could not end user activity");
-                        } else {
-                            tracing::info!("Released App Nap protection after user work");
-                        }
-                    }
+                    let (): () = msg_send![&*self.process, endActivity: &*self.token];
                 }
+                tracing::info!("Released App Nap protection after user work");
             });
         }
     }
@@ -323,7 +304,7 @@ mod tests {
             ._activity
             .as_ref()
             .expect("A real Foundation activity must be available on macOS");
-        let weak = activity.token.weak();
+        let weak = objc2::rc::Weak::from_retained(&activity.token);
         let (ready, started) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _guard = guard;
@@ -331,11 +312,11 @@ mod tests {
             std::future::pending::<()>().await;
         });
         assert!(started.await.is_ok());
-        assert!(!weak.load().is_null());
+        assert!(weak.load().is_some());
         task.abort();
         assert!(task.await.is_err());
         assert!(
-            weak.load().is_null(),
+            weak.load().is_none(),
             "Cancellation must release the native activity token"
         );
     }

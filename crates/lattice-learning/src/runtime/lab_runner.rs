@@ -22,7 +22,8 @@
 //! it has not started within [`STARTUP_LIMIT`].
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -290,10 +291,20 @@ pub(crate) async fn run(
     supervise(&mut child, &request, &cancellation, deadlines, warmup).await
 }
 
+/// Locates the current executable, honoring `APPIMAGE` on Linux so AppImage
+/// builds relaunch the AppImage wrapper rather than the transient FUSE mount.
+fn current_exe_path() -> io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(appimage));
+    }
+    std::env::current_exe()
+}
+
 /// This executable as a runner: no inherited environment, the run's scratch
 /// directory as working directory and temporary directory, piped stdio.
 fn runner_command(runner: Runner, scratch: &Path) -> Result<BoundCommand> {
-    let executable = tauri_utils::platform::current_exe().map_err(|error| {
+    let executable = current_exe_path().map_err(|error| {
         AppError::InternalError(format!("Cannot locate this executable: {error}"))
     })?;
     let command = BoundCommand::new(executable)

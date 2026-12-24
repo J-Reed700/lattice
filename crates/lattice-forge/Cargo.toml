@@ -28,7 +28,7 @@ serde_json = { workspace = true }
 sha1_smol = "1"
 sha2 = { workspace = true }
 hex = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true }
 url = { workspace = true }
 # Decoding the path of a remote URL (`my%20repo`); everything that builds a
@@ -49,4 +49,4 @@ tempfile = { workspace = true }
 # A local HTTP server for the behavioural suite, which replays recorded
 # forge responses. A dev-dependency only: no mock server ships.
 wiremock = "0.6"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }

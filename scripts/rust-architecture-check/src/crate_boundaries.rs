@@ -35,7 +35,7 @@ struct CrateRule {
     reason: &'static str,
 }
 
-const RULES: [CrateRule; 3] = [
+const RULES: &[CrateRule] = &[
     CrateRule {
         crate_name: "lattice-hub",
         forbidden_packages: &[
@@ -49,7 +49,7 @@ const RULES: [CrateRule; 3] = [
             "lattice-mcp",
             "lattice-mcp-stdio",
         ],
-        forbidden_package_prefixes: &[],
+        forbidden_package_prefixes: &["tauri-"],
         forbidden_imports: &[
             "tauri",
             "sqlx",
@@ -63,24 +63,72 @@ const RULES: [CrateRule; 3] = [
             "lattice_mcp",
             "lattice_mcp_stdio",
         ],
-        forbidden_import_prefixes: &[],
-        reason: "lattice-hub depends on lattice-core only (no I/O, Tauri, sqlx, HTTP, or MCP)",
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "lattice-hub has zero lattice-* dependencies (no I/O, Tauri, sqlx, HTTP, or MCP)",
     },
     CrateRule {
         crate_name: "lattice-mcp",
         forbidden_packages: &["lattice-desktop", "tauri", "sqlx"],
-        forbidden_package_prefixes: &[],
+        forbidden_package_prefixes: &["tauri-"],
         forbidden_imports: &["lattice_desktop", "lattice", "tauri", "sqlx"],
-        forbidden_import_prefixes: &[],
+        forbidden_import_prefixes: &["tauri_"],
         reason: "lattice-mcp is transport only and may not depend on lattice-desktop, tauri, or sqlx",
     },
     CrateRule {
         crate_name: "lattice-mcp-stdio",
-        forbidden_packages: &[],
-        forbidden_package_prefixes: &["lattice-"],
-        forbidden_imports: &["lattice"],
-        forbidden_import_prefixes: &["lattice_"],
-        reason: "lattice-mcp-stdio is a standalone bridge and may not depend on any lattice-* crate",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["lattice-", "tauri-"],
+        forbidden_imports: &["lattice", "tauri"],
+        forbidden_import_prefixes: &["lattice_", "tauri_"],
+        reason: "lattice-mcp-stdio is a standalone bridge and may not depend on any lattice-* or tauri* crate",
+    },
+    CrateRule {
+        crate_name: "lattice-core",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+    },
+    CrateRule {
+        crate_name: "lattice-learning",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+    },
+    CrateRule {
+        crate_name: "lattice-index",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+    },
+    CrateRule {
+        crate_name: "lattice-store",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+    },
+    CrateRule {
+        crate_name: "lattice-git",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+    },
+    CrateRule {
+        crate_name: "lattice-forge",
+        forbidden_packages: &["tauri"],
+        forbidden_package_prefixes: &["tauri-"],
+        forbidden_imports: &["tauri"],
+        forbidden_import_prefixes: &["tauri_"],
+        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
     },
 ];
 
@@ -689,5 +737,48 @@ use lattice::w;
                 "lattice::w",
             ]
         );
+    }
+
+    #[test]
+    fn non_desktop_crates_forbid_tauri_and_tauri_prefixed_deps_and_imports() {
+        let manifest = r#"
+[dependencies]
+tauri = "2"
+tauri-utils = "2.9.3"
+serde = "1"
+"#;
+        let source = r#"
+use tauri::Manager;
+use tauri_utils::platform::current_exe;
+"#;
+        for crate_name in [
+            "lattice-core",
+            "lattice-learning",
+            "lattice-index",
+            "lattice-store",
+            "lattice-git",
+            "lattice-forge",
+            "lattice-hub",
+            "lattice-mcp",
+            "lattice-mcp-stdio",
+        ] {
+            let rule = rule_for(crate_name);
+            let deps: Vec<String> = forbidden_manifest_deps(manifest, rule)
+                .into_iter()
+                .map(|(_, pkg)| pkg)
+                .collect();
+            assert_eq!(deps, vec!["tauri", "tauri-utils"], "{crate_name} manifest");
+
+            let imports: Vec<String> = inspect_imports(source, rule)
+                .unwrap()
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect();
+            assert_eq!(
+                imports,
+                vec!["tauri::Manager", "tauri_utils::platform::current_exe"],
+                "{crate_name} imports"
+            );
+        }
     }
 }
