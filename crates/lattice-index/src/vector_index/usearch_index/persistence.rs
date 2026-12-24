@@ -127,10 +127,10 @@ impl USearchVectorIndex {
             None
         };
 
-        // Hold the read lock only for the consistent in-memory snapshot
-        // (writing the USearch graph to its temp file and capturing the key
-        // map bytes) so waiting writers do not stall interactive searches
-        // across `fsync`, rename, and directory syncs.
+        // Writers wait while the graph is written, because USearch writes it
+        // from the live index, and while the key map is captured to match it.
+        // They do not wait for `fsync`, the rename or the directory syncs, and
+        // searches do not wait at all (`state_for_search`).
         let (keymap_bytes, saved_count, dirty_before_commit) = {
             let state = self.state.read();
             if let Some((_, ref temp)) = staged_index {

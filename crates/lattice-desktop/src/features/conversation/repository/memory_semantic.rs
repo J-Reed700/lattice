@@ -7,6 +7,7 @@ use lattice_core::shared::constants::{
 };
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::embedding_encoding::decode_embedding_into;
+use lattice_core::shared::vector_ops::cosine_similarity_simd;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
@@ -58,7 +59,6 @@ fn push_bounded(best: &mut BinaryHeap<ScoredRow>, candidate: ScoredRow, limit: u
 fn score_page(
     rows: Vec<VectorScanRow>,
     query: &[f32],
-    query_norm: f32,
     limit: usize,
 ) -> (Option<i64>, Vec<ScoredRow>) {
     let mut min_sequence: Option<i64> = None;
@@ -69,7 +69,7 @@ fn score_page(
         if decode_embedding_into(&row.embedding, &mut stored).is_err() {
             continue;
         }
-        let Some(score) = cosine_with_query_norm(query, query_norm, &stored) else {
+        let Some(score) = cosine(query, &stored) else {
             continue;
         };
         if score <= 0.0 {
@@ -106,13 +106,13 @@ impl ConversationRepository {
             return Ok(lexical);
         };
         let query: String = query.chars().take(2048).collect();
-        let Some((query_vec, query_norm)) = (match tokio::time::timeout(
+        let Some(query_vec) = (match tokio::time::timeout(
             std::time::Duration::from_secs(5),
             embedder.embed_query(&query),
         )
         .await
         {
-            Ok(Ok(vector)) => validate_query_norm(&vector).map(|norm| (Arc::new(vector), norm)),
+            Ok(Ok(vector)) if has_direction(&vector) => Some(Arc::new(vector)),
             _ => None,
         }) else {
             lexical.index_error = Some("semantic_query_unavailable".into());
@@ -147,10 +147,8 @@ impl ConversationRepository {
                 break;
             }
             let query_for_page = Arc::clone(&query_vec);
-            let scored = tokio::task::spawn_blocking(move || {
-                score_page(rows, &query_for_page, query_norm, limit)
-            })
-            .await;
+            let scored =
+                tokio::task::spawn_blocking(move || score_page(rows, &query_for_page, limit)).await;
             let (min_sequence, page_winners) = match scored {
                 Ok(result) => result,
                 Err(_) => {
@@ -230,54 +228,24 @@ impl ConversationRepository {
 /// Memory one page of stored vectors may occupy while it is scored.
 const SCAN_PAGE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Validates that `query` is non-empty, finite, and has a finite non-zero L2 norm.
-fn validate_query_norm(query: &[f32]) -> Option<f32> {
-    if query.is_empty() {
-        return None;
-    }
-    let mut norm_sq = 0.0f32;
-    for &v in query {
-        norm_sq += v * v;
-    }
-    if norm_sq == 0.0 || !norm_sq.is_finite() {
-        return None;
-    }
-    let norm = norm_sq.sqrt();
-    if norm == 0.0 || !norm.is_finite() {
-        return None;
-    }
-    Some(norm)
+/// Whether a vector points anywhere, so that an angle to it means something.
+fn has_direction(vector: &[f32]) -> bool {
+    vector.iter().all(|v| v.is_finite()) && vector.iter().any(|&v| v != 0.0)
 }
 
-/// Single-pass cosine similarity when `query` has already been validated as
-/// non-empty, finite, and non-zero with L2 norm `query_norm`.
-fn cosine_with_query_norm(query: &[f32], query_norm: f32, stored: &[f32]) -> Option<f32> {
-    if query.len() != stored.len() || stored.is_empty() {
+/// The cosine of the angle between two vectors, or `None` when they have none:
+/// different lengths, or one of them zero or not finite.
+pub(super) fn cosine(query: &[f32], stored: &[f32]) -> Option<f32> {
+    if query.len() != stored.len() {
         return None;
     }
-    let mut dot = 0.0f32;
-    let mut stored_norm_sq = 0.0f32;
-    for (&q, &s) in query.iter().zip(stored.iter()) {
-        dot += q * s;
-        stored_norm_sq += s * s;
-    }
-    if stored_norm_sq == 0.0 || !stored_norm_sq.is_finite() {
+    let similarity = cosine_similarity_simd(query, stored);
+    // The kernel answers 0.0 both at a right angle and where there is no angle.
+    // Telling them apart takes another pass, so only a 0.0 pays for it.
+    if similarity == 0.0 && !(has_direction(query) && has_direction(stored)) {
         return None;
     }
-    let stored_norm = stored_norm_sq.sqrt();
-    let denom = query_norm * stored_norm;
-    if denom == 0.0 || !denom.is_finite() {
-        return None;
-    }
-    let sim = dot / denom;
-    sim.is_finite().then_some(sim)
-}
-
-/// Cosine similarity assuming `query` was already validated as non-empty,
-/// finite, and non-zero.
-pub(super) fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
-    let query_norm = validate_query_norm(query)?;
-    cosine_with_query_norm(query, query_norm, stored)
+    similarity.is_finite().then_some(similarity)
 }
 
 /// Lexical and semantic recall fused by the app's one reciprocal rank fusion,
@@ -330,15 +298,15 @@ mod tests {
     use super::*;
     #[test]
     fn incompatible_or_corrupt_vectors_are_not_evidence() {
-        assert_eq!(cosine_finite_query(&[1.0], &[1.0, 0.0]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[0.0]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[f32::NAN]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[f32::INFINITY]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[f32::NEG_INFINITY]), None);
-        assert_eq!(cosine_finite_query(&[0.0], &[1.0]), None);
-        assert_eq!(cosine_finite_query(&[f32::NAN], &[1.0]), None);
-        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
-        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
+        assert_eq!(cosine(&[1.0], &[1.0, 0.0]), None);
+        assert_eq!(cosine(&[1.0], &[0.0]), None);
+        assert_eq!(cosine(&[1.0], &[f32::NAN]), None);
+        assert_eq!(cosine(&[1.0], &[f32::INFINITY]), None);
+        assert_eq!(cosine(&[1.0], &[f32::NEG_INFINITY]), None);
+        assert_eq!(cosine(&[0.0], &[1.0]), None);
+        assert_eq!(cosine(&[f32::NAN], &[1.0]), None);
+        assert_eq!(cosine(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
+        assert_eq!(cosine(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
     }
 
     fn hit(id: &str, sequence: i64, exact_identifier: bool) -> RecallCandidate {

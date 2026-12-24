@@ -20,7 +20,7 @@ use super::index_config::IndexConfig;
 use super::rescore_store::RescoreVectorStore;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::error::Result;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -289,6 +289,14 @@ fn scalar_kind_for(compression: &VectorIndexCompression) -> ScalarKind {
 }
 
 impl USearchVectorIndex {
+    /// The state as a search reads it. A save reads it too, for as long as the
+    /// graph takes to write, and a plain `read` queues behind any writer that is
+    /// waiting for that save, so every search would wait for it as well. A
+    /// search goes past the waiting writer, which gets its turn after the save.
+    fn state_for_search(&self) -> RwLockReadGuard<'_, KeyState> {
+        self.state.read_recursive()
+    }
+
     /// Create a new uncompressed USearch vector index.
     pub fn new(dimension: usize, index_path: Option<PathBuf>) -> Result<Self> {
         Self::with_compression(dimension, index_path, VectorIndexCompression::None)

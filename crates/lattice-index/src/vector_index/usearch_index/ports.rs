@@ -56,7 +56,7 @@ impl USearchVectorIndex {
             )));
         }
 
-        let state = self.state.read();
+        let state = self.state_for_search();
         if self.index.size() == 0 {
             return Ok(Vec::new());
         }
@@ -426,7 +426,7 @@ impl VectorSearchPort for USearchVectorIndex {
 #[async_trait]
 impl SearchServiceTrait for USearchVectorIndex {
     fn search(&self, query_embedding: &[f32], top_k: usize) -> Result<Vec<SearchResult>> {
-        let state = self.state.read();
+        let state = self.state_for_search();
         if self.index.size() == 0 {
             return Ok(Vec::new());
         }

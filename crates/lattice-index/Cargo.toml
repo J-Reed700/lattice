@@ -24,7 +24,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync", "time", "fs", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs", "macros"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 usearch = "2.23"
