@@ -5337,6 +5337,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-chat"
+version = "1.0.0"
+dependencies = [
+ "aho-corasick",
+ "async-trait",
+ "chrono",
+ "futures",
+ "hex",
+ "jsonschema",
+ "lattice-core",
+ "lattice-index",
+ "lattice-store",
+ "lazy-regex",
+ "lru",
+ "parking_lot 0.12.5",
+ "proptest",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "lattice-core"
 version = "1.0.0"
 dependencies = [
@@ -5412,6 +5449,7 @@ dependencies = [
  "insta",
  "jsonschema",
  "keyring",
+ "lattice-chat",
  "lattice-core",
  "lattice-forge",
  "lattice-git",
@@ -5654,8 +5692,11 @@ version = "1.0.0"
 dependencies = [
  "async-trait",
  "lattice-core",
+ "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

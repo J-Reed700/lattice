@@ -5,4 +5,6 @@
 #![cfg_attr(test, allow(clippy::panic))]
 #![deny(unsafe_code)]
 
+pub mod file_intents;
+pub mod memory_ledger;
 pub mod workspace_notes;

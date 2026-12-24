@@ -11,7 +11,9 @@ use crate::features::search::engine::bm25::BM25Search;
 use crate::features::search::engine::llama_reranker::{LlamaReranker, RerankServerStarter};
 use crate::features::search::engine::text_search::SqliteTextSearch;
 use crate::features::search::engine::vector_search::persistence::open_or_rebuild_streaming;
-use crate::features::search::engine::vector_search::IndexPersistence;
+use crate::features::search::engine::vector_search::{
+    EmbeddingGenerationStore, IndexPersistence, VectorRestorePage,
+};
 use crate::features::search::enrichment_service::SearchEnrichmentService;
 use crate::features::search::trait_def::SearchEnrichmentServiceTrait;
 use crate::features::search::use_cases::{HybridSearchUseCase, SemanticSearchUseCase};
@@ -25,6 +27,36 @@ use lattice_core::application::ports::{
 use lattice_core::domain::models::embedding_defaults::DEFAULT_EMBEDDING_DIM;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::runtime::background::BackgroundTasks;
+
+/// Desktop adapter bridging `lattice-chat`'s [`EmbeddingGenerationStore`] port
+/// to `infrastructure::ml::embedding_generation` and SQLite generation restore.
+pub struct DesktopEmbeddingGenerationStore;
+
+#[async_trait::async_trait]
+impl EmbeddingGenerationStore for DesktopEmbeddingGenerationStore {
+    async fn prepare(&self, database: &Database, model: &dyn EmbeddingPort) -> Result<usize> {
+        crate::infrastructure::ml::embedding_generation::prepare(database, model).await
+    }
+
+    async fn restore_page(
+        &self,
+        database: &Database,
+        identity: &str,
+        dimension: usize,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<VectorRestorePage> {
+        let page =
+            crate::infrastructure::persistence::repositories::embedding::generation::restore_page(
+                database, identity, dimension, cursor, limit,
+            )
+            .await?;
+        Ok(VectorRestorePage {
+            entries: page.entries,
+            cursor: page.cursor,
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct SearchDi {
@@ -147,10 +179,14 @@ pub async fn build_with_compression(
             let database = database.clone();
             let identity = identity.clone();
             async move {
-                crate::infrastructure::persistence::repositories::embedding::generation::restore_page(
+                let page = crate::infrastructure::persistence::repositories::embedding::generation::restore_page(
                     &database, &identity, dimension, &cursor, 128,
                 )
-                .await
+                .await?;
+                Ok(VectorRestorePage {
+                    entries: page.entries,
+                    cursor: page.cursor,
+                })
             }
         };
         open_or_rebuild_streaming(
@@ -224,6 +260,7 @@ pub async fn build_with_compression(
             index_persistence,
             database.clone(),
             background,
+            Arc::new(DesktopEmbeddingGenerationStore),
         ),
     );
     let vector_search = runtime_index.clone() as Arc<dyn VectorSearchPort>;

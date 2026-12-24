@@ -17,9 +17,12 @@ doctest = false
 [dependencies]
 lattice-core = { path = "../lattice-core" }
 async-trait = { workspace = true }
+serde_json = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
