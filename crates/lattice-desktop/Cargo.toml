@@ -47,6 +47,7 @@ lattice-git = { path = "../lattice-git" }
 lattice-forge = { path = "../lattice-forge" }
 lattice-hub = { path = "../lattice-hub" }
 lattice-index = { path = "../lattice-index" }
+lattice-indexing = { path = "../lattice-indexing" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-store = { path = "../lattice-store" }
@@ -73,12 +74,6 @@ jsonschema = { workspace = true }
 tokio = { workspace = true }
 tempfile = { workspace = true }
 notify = "6.1"
-# Sibling of `notify` (same maintainers) that handles the editor-temp-file-
-# swap insanity natively. Without it we'd hand-roll a sweep loop that
-# misclassifies macOS FSEvents Any/Other variants and atomic-rename
-# sequences. The debouncer batches into clean DebouncedEvent groups
-# keyed per-path with backend-tracked metadata.
-notify-debouncer-full = "0.3"
 sqlx = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
@@ -104,7 +99,6 @@ hex = { workspace = true }
 # Runs the browser reader's check script in a test, behind the `learning-labs`
 # feature. The learner guests are lattice-learning's.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
-lopdf = { version = "0.44", default-features = false }
 encoding_rs = "0.8"
 zip = "9"
 unicode-segmentation = "1.10"
@@ -200,15 +194,6 @@ candle-transformers = { version = "=0.11.1", features = ["metal"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Installs the renderer shutdown hook (infrastructure/setup/renderer_shutdown_macos.rs).
 objc = { workspace = true }
-# OCR page rendering (features/ocr/render). CoreGraphics rasterizes every PDF
-# image codec a scan can use (CCITT, JBIG2, JPX), which no pure-Rust crate in
-# the tree does; both bindings and `png` were already in Cargo.lock.
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFURL", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
-    "std", "CGAffineTransform", "CGBitmapContext", "CGColorSpace", "CGContext",
-    "CGImage", "CGPDFDocument", "CGPDFPage",
-] }
-png = "0.18"
 
 
 [target.'cfg(windows)'.dependencies]
@@ -224,6 +209,7 @@ webview2-com = "0.38"
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
+lattice-indexing = { path = "../lattice-indexing", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
@@ -233,6 +219,7 @@ rand = { workspace = true }
 futures = { workspace = true }
 wiremock = "0.6"
 hound = "=3.5.1"   # generates WAV fixtures for the audio-decode unit tests
+lopdf = { version = "0.44", default-features = false }   # builds synthetic PDF fixtures in web/page_tests
 md5 = "0.7"        # checksum fixtures in embedding/metadata integration tests
 tokio = { workspace = true, features = ["test-util"] }   # paused clocks for the stream-timeout tests
 

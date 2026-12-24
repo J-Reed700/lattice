@@ -9,14 +9,14 @@ use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 
 pub mod document_scope;
 pub mod file_library;
-pub mod mentions;
+pub use lattice_store::mentions;
 pub use lattice_store::workspace_notes;
 
 // Transaction-aware repository implementations (Tx modules)
-pub mod chunk;
-pub mod document;
+pub use lattice_store::chunk;
+pub use lattice_store::document;
 pub mod downloaded_models;
-pub mod embedding;
+pub use lattice_store::embedding;
 pub mod model;
 pub mod model_file;
 pub(crate) mod models_table_type;
@@ -25,7 +25,18 @@ pub(crate) mod models_table_type;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mocks;
 pub mod traits;
-pub mod watched_files;
+pub use lattice_store::watched_files;
+
+// Desktop-coupled integration tests for repositories now housed in `lattice-store`.
+#[cfg(test)]
+#[path = "chunk/repository_tests.rs"]
+mod chunk_repository_tests;
+#[cfg(test)]
+#[path = "document/tests.rs"]
+mod document_repository_tests;
+#[cfg(test)]
+#[path = "embedding/ops/vector_tests.rs"]
+mod embedding_vector_tests;
 
 // Chunk removed - use lattice_core::domain::entities::chunk::Chunk (DDD)
 pub use chunk::ChunkRepository;

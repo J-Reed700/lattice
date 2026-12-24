@@ -24,13 +24,16 @@ bytemuck = { workspace = true }
 chrono = { workspace = true }
 derive_more = { workspace = true }
 dirs = { workspace = true }
+encoding_rs = "0.8"
 futures = { workspace = true }
 hex = { workspace = true }
 jsonschema = { workspace = true }
 mockall = { workspace = true, optional = true }
+notify-debouncer-full = "0.3"
 once_cell = { workspace = true }
 parking_lot = { workspace = true }
 psl = { workspace = true }
+rand = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 rust-stemmers = { workspace = true }
@@ -39,6 +42,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
+sysinfo = "0.30"
 thiserror = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
