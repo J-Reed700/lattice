@@ -1,11 +1,12 @@
 use super::*;
 use crate::llm::engine::sidecar_manager::weights_fixture::sparse_file;
+use crate::llm::engine::sidecar_manager::SidecarHandle;
 use lattice_core::application::contracts::settings::LocalModelConfigDto;
 use lattice_core::application::ports::llm_port::{
     CompletionRequest, CompletionResponse, ModelOrigin, Pace,
 };
 use lattice_core::application::services::model_contract::legacy;
-use lattice_core::domain::models::fit::Footprint;
+use lattice_core::domain::models::fit::{Footprint, ServerBuffers};
 use lattice_core::domain::models::model_ref::CloudProvider;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -21,6 +22,8 @@ const FAKE_PACE: Pace = Pace {
 struct FakeLlm {
     name: String,
     unloaded: Arc<AtomicBool>,
+    /// The server it is a client of, in the tests that stop one.
+    _server: Option<Arc<SidecarHandle>>,
 }
 
 impl Drop for FakeLlm {
@@ -122,12 +125,14 @@ fn on_gpu(name: &str, unloaded: &Arc<AtomicBool>) -> CreatedLlm {
         llm: Arc::new(FakeLlm {
             name: name.to_owned(),
             unloaded: Arc::clone(unloaded),
+            _server: None,
         }),
         server: Some(ServerFacts {
             context_size: 8_704,
             n_gpu_layers: 99,
-            kv_cache_quantization: false,
+            buffers: ServerBuffers::chat(false),
             degraded: None,
+            exit: None,
         }),
     }
 }
@@ -231,6 +236,7 @@ struct FakeIdleServer {
     stopped: Arc<AtomicBool>,
 }
 
+#[async_trait::async_trait]
 impl IdleServer for FakeIdleServer {
     fn name(&self) -> String {
         "embedding".to_owned()
@@ -238,7 +244,7 @@ impl IdleServer for FakeIdleServer {
     fn idle_gpu_bytes(&self) -> Option<u64> {
         self.bytes.filter(|_| !self.stopped.load(Ordering::SeqCst))
     }
-    fn stop(&self) {
+    async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
     }
 }
@@ -546,6 +552,68 @@ async fn an_idle_model_is_evicted_to_make_room_and_the_new_one_loads() {
     assert_eq!(loaded, vec![local_key("wanted").model]);
 }
 
+/// The GPU memory comes back when the process is gone, not when it is told to
+/// go.
+#[tokio::test]
+async fn the_next_server_is_priced_only_once_the_evicted_one_has_exited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (idle, wanted) = (
+        local_model(&dir, "idle", 7 * GIB),
+        local_model(&dir, "wanted", 1),
+    );
+    let instances = LlmInstances::new();
+    let (server, kill, exited) = SidecarHandle::with_test_signals();
+    instances
+        .acquire(
+            Acquire {
+                key: local_key("idle"),
+                epoch: instances.epoch(),
+                holder: None,
+                local: Some(&idle),
+                role: ModelRole::Chat,
+            },
+            &FakeBudget::always(fits()),
+            || async {
+                Ok(CreatedLlm {
+                    server: Some(ServerFacts {
+                        context_size: 8_704,
+                        n_gpu_layers: 99,
+                        buffers: ServerBuffers::chat(false),
+                        degraded: None,
+                        exit: server.exit(),
+                    }),
+                    llm: Arc::new(FakeLlm {
+                        name: "idle".into(),
+                        unloaded: Arc::default(),
+                        _server: Some(server),
+                    }),
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+    let budget = FakeBudget::always(short());
+    let unloaded = Arc::default();
+    let load = acquire_local(&instances, &budget, &wanted, None, &unloaded);
+    tokio::pin!(load);
+    tokio::select! {
+        biased;
+        _ = &mut load => panic!("it started beside a server that had not exited"),
+        () = kill.notified() => {}
+    }
+    assert!(futures::poll!(&mut load).is_pending());
+    assert_eq!(budget.asked.load(Ordering::SeqCst), 1);
+
+    exited.send(true).expect("the load is waiting for the exit");
+    load.await.expect("the wanted model loads");
+    assert_eq!(
+        budget.asked.load(Ordering::SeqCst),
+        2,
+        "priced again once the memory was free"
+    );
+}
+
 #[tokio::test]
 async fn no_room_beside_running_work_still_starts_and_unloads_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -632,6 +700,7 @@ async fn admission_is_skipped_when_the_gpu_reports_no_memory_and_for_remote_mode
                     llm: Arc::new(FakeLlm {
                         name: "qwen3:8b".into(),
                         unloaded: Arc::new(AtomicBool::new(false)),
+                        _server: None,
                     }),
                     server: None,
                 })
@@ -721,8 +790,9 @@ async fn a_degraded_start_is_carried_with_the_model() {
                     server: Some(ServerFacts {
                         context_size: 4_096,
                         n_gpu_layers: 0,
-                        kv_cache_quantization: false,
+                        buffers: ServerBuffers::chat(false),
                         degraded: Some(reason.to_owned()),
+                        exit: None,
                     }),
                     ..on_gpu("ornith", &Arc::new(AtomicBool::new(false)))
                 })
@@ -1396,4 +1466,95 @@ async fn get_loaded_matches_exact_key_until_unloaded_or_retired() {
         "asking for it again would start another server"
     );
     drop(pinned);
+}
+
+#[test]
+fn loaded_llm_gpu_bytes_respects_dedicated_gpu_and_slot_buffers() {
+    // Build a minimal hybrid-attention GGUF header (recurrent state + checkpoints)
+    // so `for_dedicated_gpu()` (ctx_checkpoints = 0) and `slots` visibly change
+    // `resident_bytes_of` and therefore `LoadedLlm::gpu_bytes`.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hybrid.gguf");
+    let mut bytes = Vec::new();
+    let push_str = |buf: &mut Vec<u8>, s: &str| {
+        buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    };
+    let push_u32 = |buf: &mut Vec<u8>, k: &str, v: u32| {
+        push_str(buf, k);
+        buf.extend_from_slice(&4u32.to_le_bytes()); // UINT32
+        buf.extend_from_slice(&v.to_le_bytes());
+    };
+    bytes.extend_from_slice(b"GGUF");
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&0u64.to_le_bytes()); // 0 tensors
+    bytes.extend_from_slice(&14u64.to_le_bytes()); // 14 kvs
+    push_str(&mut bytes, "general.architecture");
+    bytes.extend_from_slice(&8u32.to_le_bytes()); // STRING
+    push_str(&mut bytes, "qwen35");
+    push_u32(&mut bytes, "qwen35.block_count", 32);
+    push_u32(&mut bytes, "qwen35.context_length", 32_768);
+    push_u32(&mut bytes, "qwen35.embedding_length", 4096);
+    push_u32(&mut bytes, "qwen35.feed_forward_length", 12_288);
+    push_u32(&mut bytes, "qwen35.attention.head_count", 16);
+    push_u32(&mut bytes, "qwen35.attention.head_count_kv", 4);
+    push_u32(&mut bytes, "qwen35.attention.key_length", 256);
+    push_u32(&mut bytes, "qwen35.attention.value_length", 256);
+    push_u32(&mut bytes, "qwen35.full_attention_interval", 4);
+    push_u32(&mut bytes, "qwen35.ssm.conv_kernel", 4);
+    push_u32(&mut bytes, "qwen35.ssm.state_size", 128);
+    push_u32(&mut bytes, "qwen35.ssm.group_count", 16);
+    push_u32(&mut bytes, "qwen35.ssm.inner_size", 4096);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let local = LocalModel {
+        name: "hybrid".into(),
+        path: path.clone(),
+    };
+    let model_ref = ModelRef::Local {
+        model_id: "hybrid".into(),
+    };
+
+    let make = |buffers: ServerBuffers| {
+        LoadedLlm::new(
+            CreatedLlm {
+                llm: Arc::new(FakeLlm {
+                    name: "hybrid".into(),
+                    unloaded: Arc::new(AtomicBool::new(false)),
+                    _server: None,
+                }),
+                server: Some(ServerFacts {
+                    context_size: 8_192,
+                    n_gpu_layers: 99,
+                    buffers,
+                    degraded: None,
+                    exit: None,
+                }),
+            },
+            &model_ref,
+            Some(&local),
+        )
+        .gpu_bytes
+        .unwrap()
+    };
+
+    let unified_4_slots = make(ServerBuffers::chat(false));
+    let dedicated_4_slots = make(ServerBuffers::chat(false).for_dedicated_gpu());
+    let unified_1_slot = make(ServerBuffers {
+        slots: Some(1),
+        ..ServerBuffers::chat(false)
+    });
+
+    assert!(
+        dedicated_4_slots < unified_4_slots,
+        "dedicated GPU excludes host-RAM prompt checkpoints ({dedicated_4_slots} vs {unified_4_slots})"
+    );
+    assert!(
+        unified_1_slot < unified_4_slots,
+        "single-slot server accounts less recurrent/checkpoint state ({unified_1_slot} vs {unified_4_slots})"
+    );
+    assert_eq!(
+        dedicated_4_slots,
+        resident_bytes_of(&path, 8_192, ServerBuffers::chat(false).for_dedicated_gpu())
+    );
 }

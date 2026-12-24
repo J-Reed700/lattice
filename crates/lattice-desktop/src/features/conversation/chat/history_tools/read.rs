@@ -156,7 +156,7 @@ pub(super) async fn execute_read(
         }
         let from = floor_char_boundary(&message.content, offset);
         offset = 0;
-        let (text, clipped) = clip_to_bytes(&message.content[from..], remaining);
+        let (text, clipped) = clip_to_bytes(message.content.get(from..).unwrap_or(""), remaining);
         let end = from + text.len();
         remaining = remaining.saturating_sub(text.len());
         memo.bytes_delivered = memo.bytes_delivered.saturating_add(text.len());

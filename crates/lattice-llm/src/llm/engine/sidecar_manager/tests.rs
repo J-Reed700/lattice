@@ -1,4 +1,3 @@
-use super::child::ExitReport;
 use super::*;
 
 #[test]
@@ -930,36 +929,61 @@ fn sidecar_names_match_the_bundle_configuration() {
     }
 }
 
-#[test]
-fn registry_starts_empty() {
+#[tokio::test]
+async fn an_empty_registry_has_nothing_to_stop_however_often_it_is_swept() {
     let registry = SidecarRegistry::new();
     assert_eq!(registry.live_count(), 0);
-    assert_eq!(registry.kill_all(), 0);
-}
-
-#[test]
-fn registry_kill_all_is_idempotent_when_empty() {
-    let registry = SidecarRegistry::new();
-    registry.kill_all();
-    registry.kill_all();
-    registry.kill_all();
+    for _ in 0..2 {
+        assert_eq!(registry.kill_all_and_wait(Duration::from_secs(2)).await, 0);
+    }
     assert_eq!(registry.live_count(), 0);
 }
 
-#[test]
-fn registry_shutdown_closes_the_same_gate_used_for_registration() {
+#[tokio::test]
+async fn registry_shutdown_closes_the_same_gate_used_for_registration() {
     let registry = SidecarRegistry::new();
     let mut registrations = 0usize;
     assert_eq!(registry.with_open_entries(|_| registrations += 1), Some(()));
     assert_eq!(registrations, 1);
 
-    registry.kill_all();
+    registry.kill_all_and_wait(Duration::from_secs(2)).await;
     assert_eq!(
         registry.with_open_entries(|_| registrations += 1),
         None,
         "registration closure must not run after shutdown closes admission"
     );
     assert_eq!(registrations, 1);
+}
+
+#[tokio::test]
+async fn a_released_server_is_waited_for_until_its_process_has_exited() {
+    let (server, kill, exited) = SidecarHandle::with_test_signals();
+    let exit = server.exit().expect("it is running");
+    drop(server);
+    kill.notified().await;
+
+    let wait = exit.after_release();
+    tokio::pin!(wait);
+    assert!(futures::poll!(&mut wait).is_pending());
+    exited.send(true).expect("the exit is being waited for");
+    wait.await;
+}
+
+#[tokio::test]
+async fn a_server_somebody_still_uses_is_not_waited_for() {
+    let (server, _kill, _exited) = SidecarHandle::with_test_signals();
+    let exit = server.exit().expect("it is running");
+
+    exit.after_release().await;
+
+    assert!(server.is_running(), "waiting never stops a server");
+}
+
+#[tokio::test]
+async fn a_stopped_server_has_no_exit_left_to_wait_for() {
+    let (server, _kill, _exited) = SidecarHandle::with_test_signals();
+    server.stop();
+    assert!(server.exit().is_none());
 }
 
 #[test]
@@ -996,15 +1020,13 @@ fn bounded_probe_output_preserves_line_delimiters_and_caps_both_streams() {
 }
 
 /// Nothing listens on this port, so `/health` never answers and the
-/// oneshot is the only thing that can resolve the wait.
+/// startup phase is the only thing that can resolve the wait.
 const DEAD_ENDPOINT: &str = "http://127.0.0.1:18987";
 
-async fn wait(
-    rx: tokio::sync::oneshot::Receiver<Result<(), StartupEnd>>,
-) -> Result<(), StartupEnd> {
+async fn wait(phase: watch::Receiver<StartupPhase>) -> Result<(), StartupEnd> {
     let signals = StartupSignals::default();
     await_ready(
-        rx,
+        phase,
         DEAD_ENDPOINT,
         "token",
         &signals,
@@ -1013,41 +1035,162 @@ async fn wait(
     .await
 }
 
-/// `await_ready` should propagate the oneshot result faithfully:
-/// Ok(()) → Ok(()), Err(end) → Err(end), and a dropped sender →
-/// `MonitorGone`.
+/// When the listening log line fires, `await_ready` immediately probes `/health`
+/// and waits until `/health` responds `200 OK` (not `503 Loading`), rather than
+/// returning early while weights are still loading.
 #[tokio::test]
-async fn await_ready_propagates_ok() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    tx.send(Ok(())).expect("send");
-    assert!(wait(rx).await.is_ok());
+async fn await_ready_verifies_health_after_listening_line() {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1..)
+        .mount(&server)
+        .await;
+
+    let (_tx, phase) = watch::channel(StartupPhase::Listening);
+    let signals = StartupSignals::default();
+    let result = await_ready(
+        phase,
+        &server.uri(),
+        "token",
+        &signals,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await;
+    assert!(result.is_ok(), "{result:?}");
+    let hits = server.received_requests().await.expect("requests").len();
+    assert!(
+        hits >= 2,
+        "must poll past initial 503 after listening line; got {hits} /health probe(s)"
+    );
 }
 
+/// A server that listens while it loads its weights and then dies, as one
+/// that runs out of memory does, fails the start at once and keeps what it
+/// printed on the way down.
 #[tokio::test]
-async fn await_ready_propagates_err() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let end = StartupEnd::Exited {
-        code: None,
-        signal: Some(6),
+async fn a_sidecar_that_dies_after_the_listening_line_fails_the_start() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(path("/health"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    let DrainHarness {
+        tx,
+        phase,
+        tail,
+        signals,
+        background: _background,
+        ..
+    } = drain_harness();
+    let endpoint = server.uri();
+    let start = await_ready(
+        phase,
+        &endpoint,
+        "token",
+        &signals,
+        Instant::now() + Duration::from_secs(30),
+    );
+    let die = async {
+        for line in B8981_STARTUP {
+            send(&tx, stderr(line)).await;
+        }
+        while server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        send(&tx, stderr("ggml_metal: error: Insufficient Memory")).await;
+        send(
+            &tx,
+            ServerEvent::Terminated(ExitReport {
+                code: None,
+                signal: Some(9),
+            }),
+        )
+        .await;
     };
-    tx.send(Err(end.clone())).expect("send");
-    assert_eq!(wait(rx).await, Err(end));
+    let (ended, ()) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(start, die) })
+            .await
+            .expect("the exit ends the wait, not a timeout");
+    assert_eq!(
+        ended,
+        Err(StartupEnd::Exited {
+            code: None,
+            signal: Some(9)
+        })
+    );
+    assert!(
+        tail.lock()
+            .snapshot()
+            .iter()
+            .any(|line| line.contains("Insufficient Memory")),
+        "output after the listening line reaches the error report"
+    );
+}
+
+/// Whatever holds the port may answer `/health` for a server that already
+/// exited because it could not bind it.
+#[tokio::test]
+async fn a_healthy_answer_does_not_outrank_an_exit() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let end = StartupEnd::Exited {
+        code: Some(1),
+        signal: None,
+    };
+    let (_tx, phase) = watch::channel(StartupPhase::Ended(end.clone()));
+    let signals = StartupSignals::default();
+    let ended = await_ready(
+        phase,
+        &server.uri(),
+        "token",
+        &signals,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(ended, Err(end));
 }
 
 #[tokio::test]
 async fn await_ready_handles_dropped_sender() {
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), StartupEnd>>();
+    let (tx, phase) = watch::channel(StartupPhase::Starting);
     drop(tx);
-    assert_eq!(wait(rx).await, Err(StartupEnd::MonitorGone));
+    assert_eq!(wait(phase).await, Err(StartupEnd::MonitorGone));
 }
 
 /// The whole start is bounded once, not once per fallback attempt: a
 /// deadline already in the past ends the wait immediately.
 #[tokio::test]
 async fn await_ready_stops_at_the_shared_budget() {
-    let (_tx, rx) = tokio::sync::oneshot::channel::<Result<(), StartupEnd>>();
+    let (_tx, phase) = watch::channel(StartupPhase::Starting);
     let signals = StartupSignals::default();
-    let end = await_ready(rx, DEAD_ENDPOINT, "token", &signals, Instant::now()).await;
+    let end = await_ready(phase, DEAD_ENDPOINT, "token", &signals, Instant::now()).await;
     assert!(
         matches!(end, Err(StartupEnd::TimedOut(TimeoutKind::Budget(_)))),
         "{end:?}"
@@ -1064,7 +1207,7 @@ const B8981_STARTUP: &[&str] = &[
 
 struct DrainHarness {
     tx: tokio::sync::mpsc::Sender<ServerEvent>,
-    ready: tokio::sync::oneshot::Receiver<Result<(), StartupEnd>>,
+    phase: watch::Receiver<StartupPhase>,
     tail: Arc<SyncMutex<OutputTail>>,
     signals: Arc<StartupSignals>,
     child: Arc<SyncMutex<Option<ServerProcess>>>,
@@ -1079,7 +1222,7 @@ fn drain_harness() -> DrainHarness {
     let signals = Arc::new(StartupSignals::default());
     let child = Arc::new(SyncMutex::new(None));
     let background = lattice_core::shared::runtime::background::BackgroundTasks::default();
-    let ready = spawn_event_drain(
+    let phase = spawn_event_drain(
         &background,
         rx,
         DEAD_ENDPOINT.to_string(),
@@ -1089,7 +1232,7 @@ fn drain_harness() -> DrainHarness {
     );
     DrainHarness {
         tx,
-        ready,
+        phase,
         tail,
         signals,
         child,
@@ -1105,28 +1248,28 @@ fn stderr(line: &str) -> ServerEvent {
     ServerEvent::Stderr(line.as_bytes().to_vec())
 }
 
-async fn ready_then_exit(harness: DrainHarness) -> DrainHarness {
+/// Plays a sidecar that came up, was handed over as ready, and then exited,
+/// until its drain is done. Returns its child slot.
+async fn exit_once_ready(harness: DrainHarness) -> Arc<SyncMutex<Option<ServerProcess>>> {
+    let DrainHarness {
+        tx,
+        phase,
+        background,
+        child,
+        ..
+    } = harness;
     for line in B8981_STARTUP {
-        send(&harness.tx, stderr(line)).await;
+        send(&tx, stderr(line)).await;
     }
+    drop(phase);
     send(
-        &harness.tx,
+        &tx,
         ServerEvent::Terminated(ExitReport {
             code: Some(1),
             signal: None,
         }),
     )
     .await;
-    harness
-}
-
-async fn drain_finished(harness: DrainHarness) -> Arc<SyncMutex<Option<ServerProcess>>> {
-    let DrainHarness {
-        tx,
-        background,
-        child,
-        ..
-    } = harness;
     drop(tx);
     background.close();
     tokio::time::timeout(Duration::from_secs(2), background.wait())
@@ -1138,11 +1281,10 @@ async fn drain_finished(harness: DrainHarness) -> Arc<SyncMutex<Option<ServerPro
 #[tokio::test]
 async fn a_sidecar_we_stopped_is_not_logged_as_an_unexpected_exit() {
     let logs = lattice_core::shared::testing::logs::capture_logs(tracing::Level::WARN);
-    let harness = ready_then_exit(drain_harness()).await;
-    drain_finished(harness).await;
+    exit_once_ready(drain_harness()).await;
     assert!(
         !logs.text().contains("terminated unexpectedly"),
-        "a sidecar whose slot stop() or kill_all already emptied was stopped on purpose: {}",
+        "a sidecar whose slot stop() or the exit sweep already emptied was stopped on purpose: {}",
         logs.text()
     );
 }
@@ -1152,8 +1294,7 @@ async fn a_sidecar_that_dies_on_its_own_is_logged_as_an_unexpected_exit() {
     let logs = lattice_core::shared::testing::logs::capture_logs(tracing::Level::WARN);
     let harness = drain_harness();
     *harness.child.lock() = Some(ServerProcess::detached());
-    let harness = ready_then_exit(harness).await;
-    let child = drain_finished(harness).await;
+    let child = exit_once_ready(harness).await;
     assert!(
         logs.text().contains("terminated unexpectedly"),
         "a sidecar still in its slot died on its own: {}",
@@ -1165,26 +1306,39 @@ async fn a_sidecar_that_dies_on_its_own_is_logged_as_an_unexpected_exit() {
     );
 }
 
-async fn startup_end(harness: DrainHarness) -> Result<(), StartupEnd> {
-    let DrainHarness { tx, ready, .. } = harness;
+async fn startup_end(harness: DrainHarness) -> StartupEnd {
+    let DrainHarness { tx, mut phase, .. } = harness;
     drop(tx);
-    tokio::time::timeout(Duration::from_secs(2), ready)
-        .await
-        .expect("drain reported within 2 s")
-        .expect("drain did not drop the sender")
+    let ended = tokio::time::timeout(
+        Duration::from_secs(2),
+        phase.wait_for(|phase| matches!(phase, StartupPhase::Ended(_))),
+    )
+    .await
+    .expect("drain reported within 2 s")
+    .expect("drain did not drop the sender");
+    match &*ended {
+        StartupPhase::Ended(end) => end.clone(),
+        phase => unreachable!("waited for an end, got {phase:?}"),
+    }
+}
+
+async fn listening(phase: &mut watch::Receiver<StartupPhase>) {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        phase.wait_for(|phase| *phase == StartupPhase::Listening),
+    )
+    .await
+    .expect("listening within 2 s")
+    .expect("drain did not drop the sender");
 }
 
 #[tokio::test]
-async fn drain_signals_ready_on_the_real_b8981_startup_log() {
-    let harness = drain_harness();
+async fn drain_reports_listening_on_the_real_b8981_startup_log() {
+    let mut harness = drain_harness();
     for line in B8981_STARTUP {
         send(&harness.tx, stderr(line)).await;
     }
-    let ready = tokio::time::timeout(Duration::from_secs(2), harness.ready)
-        .await
-        .expect("readiness within 2 s")
-        .expect("drain did not drop the sender");
-    assert_eq!(ready, Ok(()));
+    listening(&mut harness.phase).await;
 
     let facts = harness.signals.facts();
     assert!(
@@ -1201,18 +1355,14 @@ async fn drain_signals_ready_on_the_real_b8981_startup_log() {
 }
 
 #[tokio::test]
-async fn drain_signals_ready_on_semver_engine_startup() {
-    let harness = drain_harness();
+async fn drain_reports_listening_on_semver_engine_startup() {
+    let mut harness = drain_harness();
     send(
         &harness.tx,
         stderr("I srv llama_server: listening on http://127.0.0.1:18099"),
     )
     .await;
-    let ready = tokio::time::timeout(Duration::from_secs(2), harness.ready)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ready, Ok(()));
+    listening(&mut harness.phase).await;
 }
 
 #[tokio::test]
@@ -1236,16 +1386,16 @@ async fn drain_reports_an_exit_before_readiness_and_keeps_the_bind_signal() {
     let end = startup_end(harness).await;
     assert_eq!(
         end,
-        Err(StartupEnd::Exited {
+        StartupEnd::Exited {
             code: Some(1),
             signal: None
-        })
+        }
     );
     // A port collision retries the same configuration rather than degrading to
     // CPU-only.
     let err = startup_failure(
         SidecarBinary::Primary,
-        &end.expect_err("exited"),
+        &end,
         &tail.lock().snapshot(),
         signals.facts(),
         262_144,
@@ -1258,7 +1408,7 @@ async fn drain_reports_an_exit_before_readiness_and_keeps_the_bind_signal() {
 async fn drain_reports_a_closed_stream_before_readiness() {
     let harness = drain_harness();
     send(&harness.tx, stderr("build: 8981 (deadbee) with clang")).await;
-    assert_eq!(startup_end(harness).await, Err(StartupEnd::StreamClosed));
+    assert_eq!(startup_end(harness).await, StartupEnd::StreamClosed);
 }
 
 #[tokio::test]
@@ -1267,7 +1417,7 @@ async fn drain_reports_an_error_event_before_readiness() {
     send(&harness.tx, ServerEvent::Error("pipe closed".to_string())).await;
     assert_eq!(
         startup_end(harness).await,
-        Err(StartupEnd::EventError("pipe closed".to_string()))
+        StartupEnd::EventError("pipe closed".to_string())
     );
 }
 
@@ -1349,6 +1499,18 @@ fn build_server_args_includes_required_flags() {
         .iter()
         .any(|a| a == &config::ALL_GPU_LAYERS.to_string()));
     assert!(args.iter().any(|a| a == "--jinja"));
+    assert!(
+        flag_value(&args, "--device").is_none(),
+        "GPU-offloaded chat server does not pass --device"
+    );
+
+    let cpu_args = build_server_args(&cfg.without_gpu_offload(), 12345);
+    assert_eq!(flag_value(&cpu_args, "-ngl"), Some("0"));
+    assert_eq!(
+        flag_value(&cpu_args, "--device"),
+        Some("none"),
+        "CPU fallback chat server disables GPU devices so no Vulkan/GPU scratch is allocated"
+    );
 }
 
 #[test]
@@ -1402,6 +1564,30 @@ fn build_server_args_checkpoint_the_prompt_cache_every_thousand_tokens() {
         !args.iter().any(|a| a == "-fa"),
         "flash attention is already the server's default"
     );
+}
+
+/// Past 8k tokens the spacing grows with the window, so the server's fixed
+/// number of checkpoints still spans it.
+#[test]
+fn checkpoint_min_step_scales_with_context_size_above_floor() {
+    for (context_size, step) in [
+        (0, "1024"),
+        (8_192, "1024"),
+        (32_768, "4096"),
+        (131_072, "16384"),
+        (262_144, "32768"),
+    ] {
+        let config = SidecarConfig {
+            context_size,
+            ..SidecarConfig::for_model(PathBuf::from("/models/qwen.gguf"))
+        };
+        let args = build_server_args(&config, 12345);
+        assert_eq!(
+            flag_value(&args, "--checkpoint-min-step"),
+            Some(step),
+            "context size {context_size}"
+        );
+    }
 }
 
 /// MTP drafting needs both the user's opt-in and a GGUF with the head, and

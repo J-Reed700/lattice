@@ -50,6 +50,21 @@ impl StartupPath {
     }
 }
 
+async fn read_manifest_async(index_path: &Path) -> Option<IndexManifest> {
+    let path = index_path.to_path_buf();
+    tokio::task::spawn_blocking(move || read_manifest(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn write_manifest_async(index_path: &Path, manifest: IndexManifest) -> Result<()> {
+    let path = index_path.to_path_buf();
+    tokio::task::spawn_blocking(move || write_manifest(&path, &manifest))
+        .await
+        .map_err(|e| AppError::InternalError(format!("Vector index manifest task failed: {e}")))?
+}
+
 /// Bring an already-opened index into agreement with SQLite, rebuilding only
 /// if it is not already there.
 ///
@@ -73,7 +88,7 @@ where
     let stamp = read_source_stamp(db, identity, dimension).await?;
     let config = index.index_config();
 
-    let mut mismatch = match read_manifest(index_path) {
+    let mut mismatch = match read_manifest_async(index_path).await {
         Some(manifest) => manifest.mismatch(generation, &config, index.count(), &stamp),
         None => Some(ManifestMismatch::Missing),
     };
@@ -115,10 +130,11 @@ where
     // The stamp was read before the rebuild started, so anything written to
     // SQLite while it ran leaves the manifest looking stale — a wasted rebuild
     // next launch, never a wrong index.
-    write_manifest(
+    write_manifest_async(
         index_path,
-        &IndexManifest::new(generation.to_string(), config, added, stamp),
-    )?;
+        IndexManifest::new(generation.to_string(), config, added, stamp),
+    )
+    .await?;
 
     tracing::info!(
         vectors = added,
@@ -154,7 +170,7 @@ where
     let started = Instant::now();
     let stamp = read_source_stamp(db, identity, dimension).await?;
     let config = index.index_config();
-    let mut mismatch = match read_manifest(index_path) {
+    let mut mismatch = match read_manifest_async(index_path).await {
         Some(manifest) => manifest.mismatch(generation, &config, index.count(), &stamp),
         None => Some(ManifestMismatch::Missing),
     };
@@ -170,7 +186,12 @@ where
     }
 
     let reason = mismatch.unwrap_or(ManifestMismatch::Missing);
-    index.begin_rebuild()?;
+    let begin_index = Arc::clone(index);
+    tokio::task::spawn_blocking(move || begin_index.begin_rebuild())
+        .await
+        .map_err(|e| {
+            AppError::InternalError(format!("Vector index begin_rebuild task failed: {e}"))
+        })??;
     let mut cursor = String::new();
     let mut added = 0usize;
     loop {
@@ -206,10 +227,11 @@ where
         .map_err(|e| {
             AppError::InternalError(format!("Vector index finalize task failed: {e}"))
         })??;
-    write_manifest(
+    write_manifest_async(
         index_path,
-        &IndexManifest::new(generation.to_string(), config, added, stamp),
-    )?;
+        IndexManifest::new(generation.to_string(), config, added, stamp),
+    )
+    .await?;
     tracing::info!(vectors = added, reason = %reason, took_ms = started.elapsed().as_millis(), "Vector index rebuilt from SQLite in bounded batches");
     Ok(StartupPath::Rebuilt {
         vectors: added,
@@ -318,10 +340,11 @@ impl IndexPersistence {
                 AppError::InternalError(format!("Vector index save task failed: {e}"))
             })??;
 
-        write_manifest(
+        write_manifest_async(
             &self.index_path,
-            &IndexManifest::new(self.generation.clone(), config, vectors, stamp),
-        )?;
+            IndexManifest::new(self.generation.clone(), config, vectors, stamp),
+        )
+        .await?;
         tracing::info!(
             vectors,
             took_ms = started.elapsed().as_millis(),

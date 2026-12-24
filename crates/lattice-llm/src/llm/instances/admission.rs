@@ -18,14 +18,16 @@ use crate::llm::loading::LlmRuntime;
 /// A bundled server outside the pool of loaded LLMs that admission may stop
 /// to make room, while it is idle: the embedding and reranking servers. Each
 /// is started again by the next request that needs it.
+#[async_trait]
 pub trait IdleServer: Send + Sync {
     /// What the logs call it.
     fn name(&self) -> String;
     /// The GPU memory stopping it would free, while it runs on the GPU with
     /// nothing in flight; `None` while it is busy, stopped, or on the CPU.
     fn idle_gpu_bytes(&self) -> Option<u64>;
-    /// Stop it now.
-    fn stop(&self);
+    /// Stop it, and return once its process has exited: its GPU memory is
+    /// only free for the next server then.
+    async fn stop(&self);
 }
 
 /// What starting a bundled server would ask of the machine's memory. Only a

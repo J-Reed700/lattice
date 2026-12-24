@@ -8,7 +8,9 @@ use std::time::Duration;
 use crate::llm::engine::sidecar_manager::SidecarRuntime;
 use lattice_core::application::ports::{AcceleratorProbe, ComputeType, GpuInfo};
 use lattice_core::domain::GpuType;
+use parking_lot::Mutex;
 use tokio::sync::OnceCell;
+use tokio::time::Instant;
 
 use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 
@@ -16,6 +18,12 @@ use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 /// `--version` but still bounded. Past this the answer is not worth waiting for
 /// and the heuristics take over.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long after a failed probe no other is started. Model loads and admission
+/// all ask, so without it a probe that hangs would cost each of them
+/// [`PROBE_TIMEOUT`]. The embedding runtime waits as long before it loads a
+/// failed model again.
+const REPROBE_AFTER_FAILURE: Duration = Duration::from_secs(60);
 
 /// One compute device as ggml reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,11 +39,9 @@ pub struct BackendDevice {
 impl BackendDevice {
     /// The alphabetic prefix of the id names the backend: `CUDA0` -> `CUDA`.
     pub fn backend(&self) -> &str {
-        let end = self
-            .id
-            .find(|c: char| c.is_ascii_digit())
-            .unwrap_or(self.id.len());
-        &self.id[..end]
+        self.id
+            .split_once(|c: char| c.is_ascii_digit())
+            .map_or(self.id.as_str(), |(prefix, _)| prefix)
     }
 
     /// Which vendor's hardware this is, decided by backend first because a
@@ -133,17 +139,14 @@ fn parse_device_line(line: &str) -> Option<BackendDevice> {
         return None;
     }
 
-    let open = rest.rfind('(')?;
-    let close = rest.rfind(')')?;
-    if close < open {
-        return None;
-    }
-    let name = rest[..open].trim().to_string();
+    let (before_open, after_open) = rest.rsplit_once('(')?;
+    let (memory_str, _) = after_open.rsplit_once(')')?;
+    let name = before_open.trim().to_string();
     if name.is_empty() {
         return None;
     }
 
-    let mut memory = rest[open + 1..close].split(',');
+    let mut memory = memory_str.split(',');
     let total_mib = parse_mib(memory.next()?)?;
     let free_mib = memory.next().and_then(parse_mib).unwrap_or(total_mib);
 
@@ -167,7 +170,7 @@ fn parse_mib(field: &str) -> Option<u64> {
     }
 }
 
-/// What the sidecar reported it can run on, probed once per app at startup:
+/// What the sidecar reported it can run on, probed successfully once per app:
 /// enumeration costs a backend init, the set of installed GPUs does not change
 /// while the app runs, and the memory fit check subtracts Lattice's own
 /// running servers from this startup baseline `free_mib` (re-probing after
@@ -179,6 +182,8 @@ fn parse_mib(field: &str) -> Option<u64> {
 #[derive(Debug, Default)]
 pub struct BackendDevices {
     probed: OnceCell<Vec<BackendDevice>>,
+    /// When the last failed probe ended.
+    failed_at: Mutex<Option<Instant>>,
 }
 
 impl BackendDevices {
@@ -186,16 +191,43 @@ impl BackendDevices {
         Self::default()
     }
 
-    /// Ask the sidecar what it can run on, caching the startup baseline answer.
+    /// Ask the sidecar what it can run on, caching the first successful probe.
     ///
-    /// An empty slice means the probe ran and found nothing, or could not run
-    /// at all; both leave the caller on its fallback path rather than asserting
-    /// a machine has no GPU.
+    /// A failure or timeout (`probe` returning `None`) is NOT cached, so one
+    /// does not mean CPU for the rest of the session. For
+    /// [`REPROBE_AFTER_FAILURE`] after it, calls (those already waiting for that
+    /// probe included) get no devices at once; the first call after that probes
+    /// again. An empty cached slice means the probe ran cleanly and found no
+    /// devices.
     pub async fn detect(&self, runtime: &SidecarRuntime) -> &[BackendDevice] {
-        self.probed
-            .get_or_init(|| async { probe(runtime).await.unwrap_or_default() })
-            .await
-            .as_slice()
+        self.detect_with(|| probe(runtime)).await
+    }
+
+    async fn detect_with<F, Fut>(&self, run: F) -> &[BackendDevice]
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<Vec<BackendDevice>>>,
+    {
+        // The cell runs one initialiser at a time, so a caller that waited for
+        // a failing probe reads that failure here.
+        let probed = self.probed.get_or_try_init(|| async {
+            let failed_lately = self
+                .failed_at
+                .lock()
+                .is_some_and(|at| at.elapsed() < REPROBE_AFTER_FAILURE);
+            if failed_lately {
+                return Err(());
+            }
+            let found = run().await;
+            if found.is_none() {
+                *self.failed_at.lock() = Some(Instant::now());
+            }
+            found.ok_or(())
+        });
+        match probed.await {
+            Ok(devices) => devices.as_slice(),
+            Err(()) => &[],
+        }
     }
 
     /// The cached answer for callers that cannot probe. `None` means nothing
@@ -546,6 +578,72 @@ Available devices:
         let metal = parse_device_line("MTL0: Apple M4 Max (48000 MiB, 46000 MiB free)").unwrap();
         assert_eq!(compute_type_for_device(&metal), ComputeType::Metal);
         assert_eq!(gpu_type_for_vendor(metal.vendor()), GpuType::AppleSilicon);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn transient_probe_failure_is_not_permanently_cached() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let devices = BackendDevices::new();
+        let attempts = AtomicUsize::new(0);
+        let fails = || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            None::<Vec<BackendDevice>>
+        };
+
+        // First probe times out / fails transiently (returns None).
+        assert!(devices.detect_with(fails).await.is_empty());
+        assert!(
+            devices.cached().is_none(),
+            "transient failure must leave cache uninitialized"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        // Straight after it, no other probe is started.
+        assert!(devices.detect_with(fails).await.is_empty());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        // After the interval the next call retries and caches the success.
+        tokio::time::advance(REPROBE_AFTER_FAILURE).await;
+        let expected = parse_list_devices(METAL);
+        let second = devices
+            .detect_with(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                Some(expected.clone())
+            })
+            .await;
+        assert_eq!(second, expected.as_slice());
+        assert_eq!(devices.cached(), Some(expected.as_slice()));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+        // Subsequent calls reuse the cached result without re-probing.
+        assert_eq!(devices.detect_with(fails).await, expected.as_slice());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn callers_waiting_for_a_failing_probe_do_not_probe_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let devices = BackendDevices::new();
+        let attempts = AtomicUsize::new(0);
+        let hangs = || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(PROBE_TIMEOUT).await;
+            None::<Vec<BackendDevice>>
+        };
+
+        let started = Instant::now();
+        let (first, second, third) = tokio::join!(
+            devices.detect_with(hangs),
+            devices.detect_with(hangs),
+            devices.detect_with(hangs),
+        );
+
+        assert!(first.is_empty() && second.is_empty() && third.is_empty());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        // One probe's wait for all three, not one each.
+        assert!(started.elapsed() < PROBE_TIMEOUT * 2);
     }
 
     /// The parser fixtures above are hand-written; this one runs the real

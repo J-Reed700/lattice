@@ -12,6 +12,7 @@ use lattice_core::application::ports::{LLMPort, SourceTrustStore, StoredJudgemen
 use lattice_core::application::services::source_trust::{
     claim_profile_key, judge_ownership, judge_standing, ownership_key, profile_claims,
     standing_key, ClaimToProfile, OwnershipRequest, ProfileRequest, OWNERSHIP_POLICY,
+    PREVIOUS_OWNERSHIP_POLICY,
 };
 use lattice_core::domain::provenance::{
     containment, effective_date, known_classes, markdown_links, shingles, trust_level, AddedBy,
@@ -497,8 +498,30 @@ impl Judgements {
         })
     }
 
+    /// The stored ownership judgement of `provenance`'s origin for
+    /// `subject` under `policy`.
+    async fn saved_authority(
+        &self,
+        provenance: &ProvenanceRecord,
+        subject: &ClaimSubject,
+        policy: &str,
+    ) -> Result<Option<AuthorityAssessment>> {
+        let saved = self
+            .store
+            .authority(
+                &self.program_id,
+                &provenance.origin.key,
+                &subject.key,
+                policy,
+                &self.model,
+            )
+            .await?;
+        Ok(saved.map(|saved| saved.value))
+    }
+
     /// Whether the version's origin owns `subject` (§12.2), judged once per
-    /// course, origin and subject.
+    /// course, origin and subject. With no `llm`, a judgement saved under the
+    /// previous policy answers where the current one has none.
     async fn authority(
         &self,
         llm: Option<&dyn LLMPort>,
@@ -506,19 +529,17 @@ impl Judgements {
         subject: &ClaimSubject,
     ) -> Result<AuthorityAssessment> {
         if let Some(saved) = self
-            .store
-            .authority(
-                &self.program_id,
-                &provenance.origin.key,
-                &subject.key,
-                OWNERSHIP_POLICY,
-                &self.model,
-            )
+            .saved_authority(provenance, subject, OWNERSHIP_POLICY)
             .await?
         {
-            return Ok(saved.value);
+            return Ok(saved);
         }
-        let llm = llm.ok_or_else(|| not_judged("ownership", &provenance.origin.key.0))?;
+        let Some(llm) = llm else {
+            return self
+                .saved_authority(provenance, subject, PREVIOUS_OWNERSHIP_POLICY)
+                .await?
+                .ok_or_else(|| not_judged("ownership", &provenance.origin.key.0));
+        };
         let request = OwnershipRequest {
             subject,
             origin: &provenance.origin,

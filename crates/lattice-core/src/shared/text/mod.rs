@@ -415,15 +415,21 @@ fn find_term_char_index(haystack: &str, term: &str) -> Option<usize> {
 
     // Fast path: direct match (case-sensitive)
     if let Some(byte_idx) = haystack.find(term) {
-        return Some(haystack[..byte_idx].chars().count());
+        return haystack
+            .get(..byte_idx)
+            .map(|prefix| prefix.chars().count());
     }
 
     // Unicode-safe fallback: case-insensitive search without relying on byte offsets
     let needle = term.to_lowercase();
     for (byte_idx, _) in haystack.char_indices() {
-        let slice = &haystack[byte_idx..];
+        let Some(slice) = haystack.get(byte_idx..) else {
+            continue;
+        };
         if slice.to_lowercase().starts_with(&needle) {
-            return Some(haystack[..byte_idx].chars().count());
+            return haystack
+                .get(..byte_idx)
+                .map(|prefix| prefix.chars().count());
         }
     }
 
@@ -489,13 +495,18 @@ pub fn split_into_parts(text: &str, max_chars: usize) -> Vec<&str> {
                 .nth(size - size / 5)
                 .map_or(end, |(offset, _)| offset)
                 .min(end);
-            let window = &rest[floor..end];
-            if let Some(found) = window.rfind('\n').or_else(|| window.rfind(' ')) {
-                cut = floor + found + 1;
+            if let Some(window) = rest.get(floor..end) {
+                if let Some(found) = window.rfind('\n').or_else(|| window.rfind(' ')) {
+                    cut = floor + found + 1;
+                }
             }
         }
-        parts.push(&rest[..cut]);
-        rest = &rest[cut..];
+        let Some((head, tail)) = rest.split_at_checked(cut) else {
+            parts.push(rest);
+            break;
+        };
+        parts.push(head);
+        rest = tail;
     }
     parts
 }

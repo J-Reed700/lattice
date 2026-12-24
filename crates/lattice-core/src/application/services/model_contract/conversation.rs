@@ -6,10 +6,15 @@
 //! asked with [`super::ask`], which is also what keeps this type the only one
 //! whose content a caller can edit.
 
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
 
 use super::request::CompletionRequest;
-use crate::application::ports::llm_port::{CompletionInput, ToolChoice, ToolDefinition};
+use crate::application::ports::llm_port::{
+    CompletionInput, InferencePriority, ThinkingMode, ToolChoice, ToolDefinition,
+};
 
 #[cfg(test)]
 mod tests;
@@ -47,6 +52,57 @@ impl Conversation {
         self
     }
 
+    /// Who is waiting on this conversation's rounds.
+    pub fn with_priority(mut self, priority: InferencePriority) -> Self {
+        self.0.priority = priority;
+        self
+    }
+
+    /// Fires when the caller no longer wants the round's answer.
+    pub fn with_cancel(mut self, cancel: Option<CancellationToken>) -> Self {
+        self.0.cancel = cancel;
+        self
+    }
+
+    /// Routes rounds sharing a prompt prefix to the same KV-cache slot.
+    pub fn with_cache_key(mut self, cache_key: Option<String>) -> Self {
+        self.0.cache_key = cache_key;
+        self
+    }
+
+    /// Caps wall-clock time across attempts for this conversation's rounds.
+    pub fn with_time_budget(mut self, time_budget: Option<Duration>) -> Self {
+        self.0.time_budget = time_budget;
+        self
+    }
+
+    /// Opts out of elapsed-time limits; stall detection and cancellation still apply.
+    pub fn with_no_time_limit(mut self, no_time_limit: bool) -> Self {
+        self.0.no_time_limit = no_time_limit;
+        self
+    }
+
+    /// Asks providers that support it for displayable reasoning text.
+    pub fn with_include_reasoning(mut self, include_reasoning: bool) -> Self {
+        self.0.include_reasoning = include_reasoning;
+        self
+    }
+
+    /// Sets whether the next round thinks before answering.
+    pub fn set_thinking(&mut self, thinking: ThinkingMode) {
+        self.0.thinking = thinking;
+    }
+
+    /// Sets the wall-clock time budget for the next round.
+    pub fn set_time_budget(&mut self, time_budget: Option<Duration>) {
+        self.0.time_budget = time_budget;
+    }
+
+    /// Sets whether the next round opts out of elapsed-time limits.
+    pub fn set_no_time_limit(&mut self, no_time_limit: bool) {
+        self.0.no_time_limit = no_time_limit;
+    }
+
     /// Everything said so far, to add to or trim.
     pub fn transcript_mut(&mut self) -> &mut Vec<CompletionInput> {
         &mut self.0.input
@@ -76,12 +132,5 @@ impl Deref for Conversation {
 
     fn deref(&self) -> &CompletionRequest {
         &self.0
-    }
-}
-
-/// How the request is sent is public on [`CompletionRequest`]; what it says is not.
-impl DerefMut for Conversation {
-    fn deref_mut(&mut self) -> &mut CompletionRequest {
-        &mut self.0
     }
 }

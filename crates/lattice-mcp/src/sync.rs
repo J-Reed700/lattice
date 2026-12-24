@@ -30,6 +30,16 @@ pub struct WireManifestPage {
     pub next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watermark: Option<String>,
+    /// Damaged rows the hub passed over; left out of the JSON when there are
+    /// none, which is also how a hub without this field reads.
+    #[serde(default, skip_serializing_if = "none_omitted")]
+    pub omitted: u64,
+}
+
+// Serde hands `skip_serializing_if` a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn none_omitted(omitted: &u64) -> bool {
+    *omitted == 0
 }
 
 /// Wire representation of a single document entry in a pull-sync manifest page.
@@ -78,6 +88,9 @@ pub struct WireMemorySyncPage {
     pub next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watermark: Option<String>,
+    /// As in [`WireManifestPage::omitted`].
+    #[serde(default, skip_serializing_if = "none_omitted")]
+    pub omitted: u64,
     pub scope_summary: WireMemorySyncScopeSummary,
 }
 
@@ -236,6 +249,7 @@ pub(crate) async fn handle_sync_documents(
                 items: page.items.iter().map(WireManifestEntry::from).collect(),
                 next_cursor: page.next.map(|c| c.into_inner()),
                 watermark: page.watermark.map(|c| c.into_inner()),
+                omitted: page.omitted,
             };
             (StatusCode::OK, Json(wire)).into_response()
         }
@@ -263,6 +277,7 @@ pub(crate) async fn handle_sync_memories(
                 items: page.items.iter().map(WireMemorySyncEntry::from).collect(),
                 next_cursor: page.next_cursor.map(|c| c.into_inner()),
                 watermark: page.watermark.map(|c| c.into_inner()),
+                omitted: page.omitted,
                 scope_summary: WireMemorySyncScopeSummary::from(&page.scope_summary),
             };
             (StatusCode::OK, Json(wire)).into_response()
@@ -296,8 +311,9 @@ impl From<&WithdrawReceipt> for WireWithdrawReceipt {
 /// Handles `DELETE /v1/proposals/{id}` so a spoke can withdraw its own pending
 /// proposal when the user forgets or corrects a memory before hub review.
 ///
-/// Requires `Capability::Propose` (enforced by `Hub::withdraw_proposal`) and
-/// isolates strictly to proposals owned by the authenticated principal.
+/// Requires `Capability::Propose` or `Capability::Revise` (enforced by
+/// `Hub::withdraw_proposal`) and isolates strictly to proposals owned by the
+/// authenticated principal.
 pub(crate) async fn handle_proposal_withdraw(
     State(state): State<AppState>,
     Extension(principal): Extension<Principal>,

@@ -17,13 +17,20 @@ pub enum ErrorClass {
 
 /// Whether the same work may succeed when sent in smaller parts.
 pub fn smaller_parts_may_succeed(error: &AppError) -> bool {
-    ErrorClass::of(error) == ErrorClass::DoesNotFit || matches!(error, AppError::AnswerCutOff(_))
+    match error {
+        AppError::Context { source, .. } => smaller_parts_may_succeed(source),
+        _ => {
+            ErrorClass::of(error) == ErrorClass::DoesNotFit
+                || matches!(error, AppError::AnswerCutOff(_))
+        }
+    }
 }
 
 impl ErrorClass {
     /// The one classification of an error, for every caller.
     pub fn of(error: &AppError) -> Self {
         match error {
+            AppError::Context { source, .. } => Self::of(source),
             AppError::Network(_) | AppError::RateLimitExceeded(_) | AppError::DatabaseBusy(_) => {
                 Self::Outage
             }
@@ -185,5 +192,16 @@ mod tests {
         ] {
             assert_eq!(ErrorClass::of(&stopped), ErrorClass::Fault, "{stopped}");
         }
+    }
+
+    #[test]
+    fn context_preserves_error_class_and_smaller_parts_hint() {
+        let busy = AppError::DatabaseBusy("locked".into()).with_context("saving note");
+        assert_eq!(ErrorClass::of(&busy), ErrorClass::Outage);
+        assert!(ErrorClass::of(&busy).is_temporary());
+
+        let cut_off = AppError::AnswerCutOff("truncated".into()).with_context("drafting");
+        assert_eq!(ErrorClass::of(&cut_off), ErrorClass::Unusable);
+        assert!(smaller_parts_may_succeed(&cut_off));
     }
 }

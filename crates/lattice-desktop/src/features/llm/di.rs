@@ -129,14 +129,6 @@ pub fn sidecar_runtime_from_app(app: &tauri::AppHandle) -> SidecarRuntime {
     SidecarRuntime::new(registry, background)
 }
 
-/// Shutdown's sidecar sweep: kills every child in the app's registry and
-/// returns how many, or `None` when no registry is managed.
-pub fn kill_registered_sidecars(app: &tauri::AppHandle) -> Option<usize> {
-    use tauri::Manager;
-    app.try_state::<Arc<SidecarRegistry>>()
-        .map(|registry| registry.kill_all())
-}
-
 struct TauriWarmupEventSink(tauri::AppHandle);
 
 impl WarmupEventSink for TauriWarmupEventSink {

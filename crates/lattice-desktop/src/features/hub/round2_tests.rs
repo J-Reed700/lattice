@@ -1254,7 +1254,7 @@ async fn resolved_status_updated_at_bumps_unindexed_reimport_and_client_evidence
                     .build()
                     .unwrap(),
             ),
-            &VaultSelector::only([VaultId::new("sp_work").unwrap()]),
+            &lattice_hub::ImportTarget::Vault(VaultId::new("sp_work").unwrap()),
         )
         .unwrap()
         .scope()
@@ -1527,7 +1527,7 @@ async fn reviewer_r2_fixes_local_forget_revocation_personal_tombstone_web_path_a
                     .build()
                     .unwrap(),
             ),
-            &VaultSelector::only([VaultId::new("sp_web").unwrap()]),
+            &lattice_hub::ImportTarget::Vault(VaultId::new("sp_web").unwrap()),
         )
         .unwrap()
         .scope()

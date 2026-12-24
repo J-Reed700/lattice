@@ -26,8 +26,8 @@ mod flow_repair;
 pub(in crate::lessons::content_verification) mod headings;
 mod units;
 
-use flow_repair::mend_section;
 pub(super) use flow_repair::{gap_around_code, gaps};
+use flow_repair::{mend_section, MendSection};
 #[cfg(test)]
 use flow_repair::{FlowInput, FlowRepair, Place};
 #[cfg(test)]
@@ -421,10 +421,17 @@ pub(super) async fn settle(
         let known = ledger.live_in(unit);
         let outcome = match mend_section(
             llm,
-            (shape.value(), output_tokens),
-            (unit, unit < blocks, &section),
-            (&taken, &protected),
-            (&edited, &wording),
+            MendSection {
+                schema: shape.value(),
+                output_tokens,
+                unit,
+                block: unit < blocks,
+                section: &section,
+                taken: &taken,
+                protected: &protected,
+                lesson: &edited,
+                wording: &wording,
+            },
         )
         .await
         {

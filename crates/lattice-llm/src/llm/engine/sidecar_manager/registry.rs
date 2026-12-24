@@ -2,16 +2,15 @@ use super::*;
 use crate::llm::engine::gguf_metadata::read_model_info;
 use lattice_core::domain::models::fit::Footprint;
 
-/// Process-wide registry of live sidecars, held as Tauri-managed state so the
-/// `RunEvent::ExitRequested` handler can drain it synchronously before the
-/// tokio runtime tears down. Each entry holds a strong reference to a child,
-/// so one whose only other owner is a cancelled startup future is reachable.
+/// Process-wide registry of live sidecars, held as Tauri-managed state so
+/// shutdown can stop them all before the tokio runtime tears down. Each entry
+/// holds a strong reference to a child, so one whose only other owner is a
+/// cancelled startup future is reachable.
 ///
 /// On every OS the kernel ends a sidecar when Lattice dies, however it dies:
 /// `BoundCommand` binds each child to this process. `Drop` on a handle and the
 /// exit sweep are the orderly path. The mutex is `parking_lot`, not tokio's,
-/// because the shutdown consumer is a synchronous callback where `block_on`
-/// can deadlock.
+/// because a handle's `Drop` releases its slot.
 pub struct SidecarRegistry {
     pub(super) entries: SyncMutex<RegistryState>,
 
@@ -71,7 +70,7 @@ impl SidecarRegistry {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
 
         let admitted = self.with_open_entries(|entries| {
-            // Admission and insertion share the state lock with `kill_all`.
+            // Admission and insertion share the state lock with the exit sweep.
             entries.retain(|entry| entry.child.lock().is_some());
             entries.push(RegistryEntry {
                 id,
@@ -111,31 +110,48 @@ impl SidecarRegistry {
         self.entries.lock().entries.retain(|e| e.id != id);
     }
 
-    /// Ask every registered sidecar to die, without waiting. Idempotent — call
-    /// from the Tauri RunEvent::ExitRequested handler. Returns the
-    /// number of children asked to die (for logging).
-    pub fn kill_all(&self) -> usize {
-        // Drain into a local Vec, then release entries lock immediately.
+    /// Ask every registered sidecar to terminate gracefully and wait up to
+    /// `wait_timeout` for all of them to exit and be reaped. Closes admission
+    /// first, so nothing can register behind the sweep. Idempotent. Returns
+    /// the number of children asked to die.
+    pub async fn kill_all_and_wait(&self, wait_timeout: Duration) -> usize {
         let drained: Vec<RegistryEntry> = {
             let mut state = self.entries.lock();
             state.closed = true;
             std::mem::take(&mut state.entries)
         };
 
-        let mut killed = 0;
+        let mut waiters = Vec::new();
         for entry in drained {
-            // Lock the per-child mutex briefly: take the ServerProcess
-            // out, then release before calling kill so a concurrent
-            // SidecarHandle::stop sees an empty slot and no-ops.
             let child_opt = entry.child.lock().take();
             if let Some(child) = child_opt {
+                let exited = child.exited_receiver();
                 child.kill();
-                killed += 1;
                 tracing::info!(
                     endpoint = %entry.endpoint,
-                    "Killed sidecar via registry shutdown"
+                    "Requested graceful shutdown for sidecar via registry"
                 );
+                waiters.push((entry.endpoint, exited));
             }
+        }
+        let killed = waiters.len();
+        if killed == 0 {
+            return 0;
+        }
+
+        let wait_all = futures::future::join_all(waiters.into_iter().map(
+            |(endpoint, mut exited)| async move {
+                let _ = exited.wait_for(|done| *done).await;
+                tracing::debug!(endpoint = %endpoint, "Sidecar exited during shutdown");
+            },
+        ));
+
+        if tokio::time::timeout(wait_timeout, wait_all).await.is_err() {
+            tracing::warn!(
+                count = killed,
+                timeout_ms = wait_timeout.as_millis() as u64,
+                "Timed out waiting for sidecar(s) to exit during shutdown"
+            );
         }
         killed
     }
@@ -389,8 +405,91 @@ impl SidecarRuntime {
     }
 }
 
+impl SidecarHandle {
+    /// Ask the sidecar to terminate gracefully and wait until the OS process
+    /// has exited and been reaped. Idempotent — safe to call on an already
+    /// stopped handle.
+    pub async fn stop_and_wait(&self) {
+        let child = self.child.lock().take();
+        if let Some(registration) = self.registration.as_ref() {
+            registration.release();
+        }
+        if let Some(child) = child {
+            child.stop_and_wait().await;
+            tracing::info!("Stopped llama-server sidecar at {}", self.endpoint);
+        }
+    }
+}
+
 impl Default for SidecarRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kill_all_and_wait_notifies_all_and_waits_for_exit() {
+        let registry = SidecarRegistry::new();
+        let (proc_a, kill_a, exited_a) = ServerProcess::with_test_signals();
+        let (proc_b, kill_b, exited_b) = ServerProcess::with_test_signals();
+        let slot_a = Arc::new(SyncMutex::new(Some(proc_a)));
+        let slot_b = Arc::new(SyncMutex::new(Some(proc_b)));
+        assert!(registry
+            .register(&slot_a, "http://127.0.0.1:10001")
+            .is_some());
+        assert!(registry
+            .register(&slot_b, "http://127.0.0.1:10002")
+            .is_some());
+
+        let responder = tokio::spawn(async move {
+            tokio::join!(kill_a.notified(), kill_b.notified());
+            let _ = exited_a.send(true);
+            let _ = exited_b.send(true);
+        });
+
+        let killed = registry.kill_all_and_wait(Duration::from_secs(2)).await;
+        assert_eq!(killed, 2);
+        assert_eq!(registry.live_count(), 0);
+        assert!(
+            registry
+                .register(
+                    &Arc::new(SyncMutex::new(Some(ServerProcess::detached()))),
+                    "http://127.0.0.1:10003",
+                )
+                .is_none(),
+            "admission must remain closed after kill_all_and_wait"
+        );
+        responder.await.expect("responder completes");
+    }
+
+    #[tokio::test]
+    async fn kill_all_and_wait_bounds_wait_on_unresponsive_child() {
+        let registry = SidecarRegistry::new();
+        let (proc_hung, _kill, _exited_tx) = ServerProcess::with_test_signals();
+        let slot = Arc::new(SyncMutex::new(Some(proc_hung)));
+        assert!(registry.register(&slot, "http://127.0.0.1:10004").is_some());
+
+        let started = Instant::now();
+        let killed = registry.kill_all_and_wait(Duration::from_millis(50)).await;
+        assert_eq!(killed, 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn server_process_stop_and_wait_resolves_once_exited() {
+        let (process, kill, exited_tx) = ServerProcess::with_test_signals();
+        let responder = tokio::spawn(async move {
+            kill.notified().await;
+            let _ = exited_tx.send(true);
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), process.stop_and_wait())
+            .await
+            .expect("stop_and_wait should resolve once exit is signalled");
+        responder.await.expect("responder completes");
     }
 }

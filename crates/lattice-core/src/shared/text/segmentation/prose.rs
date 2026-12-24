@@ -3,8 +3,8 @@
 //! (§2b), and lines, paragraphs, sections, clauses and words around them.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
-use once_cell::sync::Lazy;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::fences::{code_fences, CodeFence};
@@ -370,7 +370,7 @@ fn newlines_before(text: &str, at: usize) -> usize {
 
 /// CLDR's abbreviations and the honorifics, and the byte length of the
 /// longest.
-static ABBREVIATIONS: Lazy<(HashSet<&'static str>, usize)> = Lazy::new(|| {
+static ABBREVIATIONS: LazyLock<(HashSet<&'static str>, usize)> = LazyLock::new(|| {
     let all: HashSet<&'static str> = CLDR_EN.iter().chain(&HONORIFICS).copied().collect();
     let longest = all.iter().map(|entry| entry.len()).max().unwrap_or(0);
     (all, longest)

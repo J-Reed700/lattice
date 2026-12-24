@@ -491,13 +491,12 @@ fn quoted_spans(text: &str) -> Vec<&str> {
     let mut spans = Vec::new();
     for quote in ['"', '\''] {
         let mut rest = text;
-        while let Some(open) = rest.find(quote) {
-            let after = &rest[open + quote.len_utf8()..];
-            let Some(close) = after.find(quote) else {
+        while let Some((_, after)) = rest.split_once(quote) {
+            let Some((span, next)) = after.split_once(quote) else {
                 break;
             };
-            spans.push(&after[..close]);
-            rest = &after[close + quote.len_utf8()..];
+            spans.push(span);
+            rest = next;
         }
     }
     spans

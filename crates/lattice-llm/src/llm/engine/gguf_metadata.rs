@@ -141,15 +141,74 @@ pub fn file_supports_tool_calling(path: &Path, info: Option<&GgufModelInfo>) -> 
         || info.is_some_and(GgufModelInfo::supports_tool_calling)
 }
 
+/// Parse a llama.cpp split-GGUF shard filename (`<stem>-0000K-of-0000N.gguf`),
+/// returning `(stem, shard_index_1_based, total_shards)` when `filename` is a
+/// multi-shard GGUF file (`1 <= K <= N`, `N > 1`).
+pub(crate) fn parse_split_gguf_filename(filename: &str) -> Option<(&str, usize, usize)> {
+    let base = filename.rsplit('/').next().unwrap_or(filename);
+    let base = base.rsplit('\\').next().unwrap_or(base);
+    let (without_ext, ext) = base.rsplit_once('.')?;
+    if !ext.eq_ignore_ascii_case("gguf") {
+        return None;
+    }
+    let (prefix, total_str) = without_ext.rsplit_once("-of-")?;
+    let (stem, index_str) = prefix.rsplit_once('-')?;
+    if stem.is_empty() || index_str.len() != 5 || total_str.len() != 5 {
+        return None;
+    }
+    if !index_str.bytes().all(|b| b.is_ascii_digit())
+        || !total_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let index: usize = index_str.parse().ok()?;
+    let total: usize = total_str.parse().ok()?;
+    (index >= 1 && total > 1 && index <= total).then_some((stem, index, total))
+}
+
+/// True when `filename` is a secondary split-GGUF shard (`*-00002-of-0000N.gguf` .. `N`).
+pub(crate) fn is_secondary_split_gguf(filename: &str) -> bool {
+    parse_split_gguf_filename(filename).is_some_and(|(_, index, _)| index > 1)
+}
+
+/// True when `filename` is an accompanying multimodal projector GGUF (`mmproj*.gguf` or `*-mmproj.gguf`).
+pub(crate) fn is_projector_gguf(filename: &str) -> bool {
+    let base = filename.rsplit('/').next().unwrap_or(filename);
+    let base = base.rsplit('\\').next().unwrap_or(base);
+    let lower = base.to_ascii_lowercase();
+    lower.ends_with(".gguf") && lower.contains("mmproj")
+}
+
 /// Read what the GGUF header says about a model.
 ///
 /// Returns `None` when the file cannot be read or is not GGUF. A truncated or
 /// unfamiliar header yields whatever was learned before the reader gave up,
-/// because a partial answer is still better than a guess.
+/// because a partial answer is still better than a guess. When `path` is a
+/// secondary split-GGUF shard (`*-00002-of-0000N.gguf`) that omits model-level
+/// metadata, this falls back to sibling shard 1 if present on disk.
 pub fn read_model_info(path: &Path) -> Option<GgufModelInfo> {
     let file = File::open(path).ok()?;
     let file_len = file.metadata().ok()?.len();
-    read_model_info_from(file, file_len)
+    let info = read_model_info_from(file, file_len)?;
+    if info.architecture.is_none() {
+        if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+            if let Some((stem, index, total)) = parse_split_gguf_filename(file_name) {
+                if index > 1 {
+                    let shard1 = path.with_file_name(format!("{stem}-00001-of-{total:05}.gguf"));
+                    if let Ok(primary_file) = File::open(&shard1) {
+                        if let Ok(meta) = primary_file.metadata() {
+                            if let Some(primary_info) =
+                                read_model_info_from(primary_file, meta.len())
+                            {
+                                return Some(primary_info);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(info)
 }
 
 /// Read what the GGUF header says about a model from any seekable reader of a file `file_len`

@@ -194,7 +194,7 @@ async fn eviction_skips_pinned_instances() {
     assert_eq!(
         evicted
             .iter()
-            .map(|(key, bytes, _)| (*key, *bytes))
+            .map(|(key, bytes, ..)| (*key, *bytes))
             .collect::<Vec<_>>(),
         vec![("utility", 10)]
     );
@@ -248,7 +248,7 @@ async fn clients_of_one_server_are_priced_once_and_unloaded_together() {
     let mut keys: Vec<&str> = evicted.iter().map(|(key, ..)| *key).collect();
     keys.sort_unstable();
     assert_eq!(keys, vec!["a/chat", "a/utility"]);
-    assert_eq!(evicted.iter().map(|(_, bytes, _)| bytes).sum::<u64>(), 10);
+    assert_eq!(evicted.iter().map(|(_, bytes, ..)| bytes).sum::<u64>(), 10);
     assert!(pool.get(&"b/chat").is_some());
 }
 

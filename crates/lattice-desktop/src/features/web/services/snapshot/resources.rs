@@ -240,7 +240,7 @@ pub(super) async fn read_capped(
 
 /// Decode a `data:` URL under the same cap and type allowlist as a fetch.
 pub(super) fn resolve_data_url(url: &str, kind: ResourceKind, cap: usize) -> ResolvedResource {
-    let Some((meta, payload)) = url[5..].split_once(',') else {
+    let Some((meta, payload)) = url.get(5..).and_then(|rest| rest.split_once(',')) else {
         return dropped("bad_type");
     };
     let is_base64 = meta.trim_end().to_ascii_lowercase().ends_with(";base64");

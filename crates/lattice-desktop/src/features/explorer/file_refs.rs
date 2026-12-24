@@ -3,7 +3,7 @@
 //! A file the loop read is shown under a handle; the reply points at lines of
 //! it with the handle, and the app reads the words from the folder itself.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::reply::{self, Lines, Piece, Reference};
@@ -11,7 +11,6 @@ use lattice_core::application::services::model_contract::shown::Kind;
 use lattice_core::application::services::tool_handles::FolderFile;
 use lattice_core::shared::text::segmentation::{code_fences, code_spans, CodeFence, Span};
 use lattice_core::shared::{AppError, Result};
-use once_cell::sync::Lazy;
 use regex::Regex;
 
 use super::fs;
@@ -73,8 +72,8 @@ impl FileNames {
     }
 }
 
-static OLD_REFERENCE: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"^([A-Za-z0-9_@.+\-/]+):(\d+)(?:[-–](\d+))?$").ok());
+static OLD_REFERENCE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_@.+\-/]+):(\d+)(?:[-–](\d+))?$").ok());
 
 /// The path and lines of a span of inline code that is wholly the old grammar
 /// `path:line` or `path:first-last`; the path has a `/` or a `.` in it.

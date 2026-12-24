@@ -12,14 +12,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::mpsc::{channel, Receiver, Sender};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 /// Output is read as fast as the consumer drains it; one slot keeps a stalled
 /// consumer from letting the pipes buffer without bound.
 const EVENT_CHANNEL_CAPACITY: usize = 1;
 /// Graceful shutdown window before escalating `SIGTERM` to `SIGKILL`, so
 /// `llama-server` can release GPU allocations cleanly.
-const GRACEFUL_KILL_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const GRACEFUL_KILL_TIMEOUT: Duration = Duration::from_secs(2);
 /// OOM protection against a crashing or misbehaving child emitting newline-free
 /// or binary output: emit a chunk once a single line reaches 1 MiB rather than
 /// letting `Vec<u8>` grow without bound.
@@ -43,9 +43,11 @@ pub(in crate::llm::engine) enum ServerEvent {
     Terminated(ExitReport),
 }
 
-/// The handle to a running sidecar: a way to ask for its death.
+/// The handle to a running sidecar: a way to ask for its death and wait for
+/// the OS process to finish exiting.
 pub(in crate::llm::engine) struct ServerProcess {
     kill: Arc<Notify>,
+    exited: watch::Receiver<bool>,
 }
 
 impl ServerProcess {
@@ -56,11 +58,47 @@ impl ServerProcess {
         self.kill.notify_one();
     }
 
+    /// Waits until the OS child process has exited and been reaped.
+    pub(in crate::llm::engine) async fn wait_exited(&self) {
+        let mut exited = self.exited.clone();
+        let _ = exited.wait_for(|done| *done).await;
+    }
+
+    /// Asks the owning task to terminate the process gracefully and waits
+    /// until the OS process has exited and been reaped.
+    pub(in crate::llm::engine) async fn stop_and_wait(&self) {
+        self.kill();
+        self.wait_exited().await;
+    }
+
+    /// Clones the exit-completion watch receiver so a registry sweep can wait
+    /// on multiple sidecars concurrently after requesting shutdown.
+    pub(in crate::llm::engine) fn exited_receiver(&self) -> watch::Receiver<bool> {
+        self.exited.clone()
+    }
+
     #[cfg(test)]
     pub(in crate::llm::engine) fn detached() -> Self {
+        let (tx, exited) = watch::channel(true);
+        drop(tx);
         Self {
             kill: Arc::new(Notify::new()),
+            exited,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_test_signals() -> (Self, Arc<Notify>, watch::Sender<bool>) {
+        let kill = Arc::new(Notify::new());
+        let (exited_tx, exited) = watch::channel(false);
+        (
+            Self {
+                kill: Arc::clone(&kill),
+                exited,
+            },
+            kill,
+            exited_tx,
+        )
     }
 }
 
@@ -79,13 +117,18 @@ pub(super) async fn start(
     let stderr = child.stderr.take();
 
     let kill = Arc::new(Notify::new());
+    let (exited_tx, exited) = watch::channel(false);
     let (tx, rx) = channel(EVENT_CHANNEL_CAPACITY);
     let requested = Arc::clone(&kill);
 
     // raw-spawn: owns the child for its life; a runtime shutdown drops it, which kills it.
     tokio::spawn(async move {
         let (report, _, _) = tokio::join!(
-            wait_or_kill(&mut child, &requested),
+            async {
+                let report = wait_or_kill(&mut child, &requested).await;
+                let _ = exited_tx.send(true);
+                report
+            },
             read_pipe(stdout, &tx, ServerEvent::Stdout),
             read_pipe(stderr, &tx, ServerEvent::Stderr),
         );
@@ -96,7 +139,7 @@ pub(super) async fn start(
         let _ = tx.send(event).await;
     });
 
-    Ok((rx, ServerProcess { kill }))
+    Ok((rx, ServerProcess { kill, exited }))
 }
 
 async fn wait_or_kill(

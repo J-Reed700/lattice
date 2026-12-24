@@ -149,7 +149,7 @@ The other 57 references belong to PR 6 (download, model management, llm, embeddi
 
 ## 8. Closing note (PR 6d, 2026-10-17)
 
-`feature-edge` is 0, down from 297 references across 54 pairs when this plan was written, and is now held at zero (§5.5): the rule has no baseline, and any edge outside the allowlist fails, `--write-baseline` included. `infrastructure-imports-feature`, `feature-cycle`, `container-import`, `composition-root-import`, `raw-spawn`, `global-state` and `file-length` are all 0. How PR 6 got there is in `docs/design/2026-10-17-feature-graph-pr6-design.md`.
+`feature-edge` is 0, down from 297 references across 54 pairs when this plan was written, and is now held at zero (§5.5): the rule has no baseline, and any edge outside the allowlist fails, `--write-baseline` included. `infrastructure-imports-feature`, `feature-cycle`, `container-import`, `composition-root-import`, `raw-spawn`, `global-state` and `file-length` are all 0.
 
 Left deliberately:
 

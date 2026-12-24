@@ -79,9 +79,6 @@ fn run_app() -> Result<(), Box<dyn std::error::Error>> {
             app.manage(std::sync::Arc::new(
                 lattice::features::llm::engine::sidecar_manager::SidecarRegistry::new(),
             ));
-            app.manage(bootstrap::SidecarSweep(
-                lattice::features::llm::di::kill_registered_sidecars,
-            ));
 
             #[cfg(windows)]
             setup::microphone::allow_in_main_window(app);
@@ -140,6 +137,7 @@ fn run_app() -> Result<(), Box<dyn std::error::Error>> {
                         tracing::info!("Last window destroyed on macOS; triggering app shutdown");
                         setup::renderer_shutdown::mark_unready(app_handle);
                         bootstrap::graceful_shutdown(app_handle);
+                        setup::renderer_shutdown::finish_native_termination(app_handle);
                         app_handle.exit(0);
                     }
                 }

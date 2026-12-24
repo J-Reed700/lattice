@@ -751,10 +751,17 @@ async fn mend_in(
     let (section, _, _) = mended_section();
     mend_section(
         llm,
-        (&json!({"type":"object"}), 4_000),
-        (0, true, &section),
-        (taken, protected),
-        (lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type":"object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken,
+            protected,
+            lesson,
+            wording: &Default::default(),
+        },
     )
     .await
 }
@@ -847,10 +854,17 @@ async fn prompt_snapshot_flow_repair() -> Result<()> {
 
     mend_section(
         &llm,
-        (&json!({"type":"object"}), 4_000),
-        (0, true, &section),
-        (&taken, protected.as_slice()),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type":"object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: protected.as_slice(),
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await?;
 
@@ -896,10 +910,17 @@ async fn a_flow_repair_that_leaves_the_section_no_lesson_leaves_it_as_cut() -> R
 
     let repaired = mend_section(
         &llm,
-        (&json!({"type":"object"}), 4_000),
-        (0, true, &section),
-        (&taken, &[]),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type":"object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: &[],
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await?;
 
@@ -951,10 +972,17 @@ async fn mend_two(llm: &dyn LLMPort) -> Result<Option<Value>> {
     let lesson = json!({"blocks":[section.clone()],"questions":[]});
     mend_section(
         llm,
-        (&json!({"type":"object"}), 4_000),
-        (0, true, &section),
-        (&taken, &[]),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type":"object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: &[],
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await
 }
@@ -1498,10 +1526,17 @@ async fn an_orphaned_half_contrast_can_remove_its_verified_partner_while_keeping
 
     let repaired = mend_section(
         &llm,
-        (&json!({"type": "object"}), 4_000),
-        (0, true, &section),
-        (&taken, &protected),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type": "object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: &protected,
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await?
     .unwrap();
@@ -1592,10 +1627,17 @@ async fn a_flow_repair_crossing_a_heading_surfaces_the_heading_and_allows_insert
 
     let repaired = mend_section(
         &llm,
-        (&json!({"type": "object"}), 4_000),
-        (0, true, &section),
-        (&taken, &[]),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type": "object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: &[],
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await?
     .unwrap();
@@ -1643,10 +1685,17 @@ async fn a_flow_repair_can_remove_an_orphaned_unverified_heading_in_a_gap() -> R
 
     let repaired = mend_section(
         &llm,
-        (&json!({"type": "object"}), 4_000),
-        (0, true, &section),
-        (&taken, &[]),
-        (&lesson, &Default::default()),
+        MendSection {
+            schema: &json!({"type": "object"}),
+            output_tokens: 4_000,
+            unit: 0,
+            block: true,
+            section: &section,
+            taken: &taken,
+            protected: &[],
+            lesson: &lesson,
+            wording: &Default::default(),
+        },
     )
     .await?
     .unwrap();

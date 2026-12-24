@@ -5,8 +5,7 @@ use lattice_core::shared::process::BoundCommand;
 ///
 /// Holds the OS process and the channel of events from it. Dropping
 /// the handle terminates the child via `kill()`. The inner mutex uses
-/// `parking_lot::Mutex` so the registry's synchronous kill_all path
-/// can lock without an async runtime.
+/// `parking_lot::Mutex` so `Drop` can lock it without an async runtime.
 pub struct SidecarHandle {
     /// `127.0.0.1:<port>` — the HTTP base URL the LLM client posts to.
     pub(super) endpoint: String,
@@ -17,8 +16,7 @@ pub struct SidecarHandle {
     /// and read back the model path. Never logged.
     pub(super) api_token: String,
 
-    /// Process handle. Sync `Mutex` because the shutdown path runs from a sync
-    /// Tauri callback.
+    /// Process handle. Sync `Mutex` because `Drop` takes the child too.
     /// `Option` so the kill owner takes the child exactly once.
     pub(super) child: Arc<SyncMutex<Option<ServerProcess>>>,
 
@@ -134,6 +132,61 @@ impl SidecarHandle {
             child.kill();
             tracing::info!("Stopped llama-server sidecar at {}", self.endpoint);
         }
+    }
+
+    /// The exit of this server's process, for somebody who must know when it
+    /// is over without keeping the server alive. `None` once it has stopped.
+    pub(crate) fn exit(self: &Arc<Self>) -> Option<ServerExit> {
+        let exited = self.child.lock().as_ref()?.exited_receiver();
+        Some(ServerExit {
+            server: Arc::downgrade(self),
+            exited,
+        })
+    }
+}
+
+/// When a server's process is over, held without owning the server: the
+/// clients on it are what keep it running.
+#[derive(Debug, Clone)]
+pub struct ServerExit {
+    server: Weak<SidecarHandle>,
+    exited: watch::Receiver<bool>,
+}
+
+impl ServerExit {
+    /// Waits until the OS has reaped the process, and with it the GPU memory
+    /// it held. Returns at once while a client still owns the server, which
+    /// keeps running for it.
+    pub(crate) async fn after_release(mut self) {
+        if self.server.strong_count() > 0 {
+            return;
+        }
+        // An error means the task that owned the process is gone, and the
+        // process with it.
+        let _ = self.exited.wait_for(|exited| *exited).await;
+    }
+}
+
+#[cfg(test)]
+impl SidecarHandle {
+    /// A handle on no real process: the kill requests it makes, and the exit
+    /// the test decides on.
+    pub(crate) fn with_test_signals() -> (Arc<Self>, Arc<tokio::sync::Notify>, watch::Sender<bool>)
+    {
+        let (process, kill, exited) = ServerProcess::with_test_signals();
+        let handle = Self {
+            endpoint: "http://127.0.0.1:9".to_owned(),
+            api_token: String::new(),
+            child: Arc::new(SyncMutex::new(Some(process))),
+            context_size: 8_704,
+            binary: SidecarBinary::Primary,
+            n_gpu_layers: ALL_GPU_LAYERS,
+            registration: None,
+            _port: reserve_free_port(&Arc::default()).expect("a loopback port is free"),
+            degraded: None,
+            scheduler: tokio::sync::OnceCell::new(),
+        };
+        (Arc::new(handle), kill, exited)
     }
 }
 

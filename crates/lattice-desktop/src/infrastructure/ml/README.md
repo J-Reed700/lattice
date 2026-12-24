@@ -5,7 +5,7 @@ Shared model infrastructure lives here:
 | File | What it is | Who uses it |
 |------|------------|-------------|
 | `tokenizer.rs` | Loads a Hugging Face `tokenizer.json`. | the retrieval eval's production mode |
-| `compute_device.rs` | Picks the Candle device: Metal first, then CPU. | Whisper (`features/transcription/engine/whisper/load.rs`) |
+| `compute_device` | Picks the Candle device: Metal first, then CPU. Lives in `lattice-audio` (`crates/lattice-audio/src/compute_device.rs`) and is re-exported here. | Whisper (`crates/lattice-audio/src/transcription/engine/whisper/load.rs`) |
 | `embedding_generation.rs` | Resumable preparation of a new embedding model's vector space: embeds the library's chunks into `embedding_generation_vectors` before the model is activated. | activation (`features/model_management`) and the search runtime (`features/search`) |
 
 The parts that loading a model needs are in `crates/lattice-llm/src/ml/`;
@@ -30,9 +30,8 @@ server's own token counts (`POST /tokenize`). Tools that run without the app
 `interfaces/di/modules/standalone.rs`.
 
 The reranker runs the same way, on a `llama-server --reranking`
-(`features/search/engine/llama_reranker/`). Candle stays a dependency for
-Whisper and for the checkpoint rerankers `retrieval_eval` can still load; no
-embedding runs on it.
+(`features/search/engine/llama_reranker/`). Candle is a dependency of
+`lattice-audio`, for Whisper and Kokoro; no embedding runs on it.
 
 Fresh installs select their embedding model through `default_embedding_model`
 in `crates/lattice-core/src/domain/models/embedding_defaults.rs`. Catalog

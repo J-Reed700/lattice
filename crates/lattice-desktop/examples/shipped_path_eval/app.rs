@@ -53,8 +53,6 @@ pub async fn open(
     let container = Container::new(
         connection.database().clone(),
         None,
-        &settings.llm.ollama_url,
-        &settings.llm.model,
         data_dir.to_path_buf(),
         Arc::default(),
     )

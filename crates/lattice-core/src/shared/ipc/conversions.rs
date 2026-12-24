@@ -39,6 +39,7 @@ impl From<&ApplicationError> for ErrorCode {
 impl From<&AppError> for ErrorCode {
     fn from(err: &AppError) -> Self {
         match err {
+            AppError::Context { source, .. } => ErrorCode::from(source.as_ref()),
             AppError::Domain(domain_err) => ErrorCode::from(&**domain_err),
             AppError::Application(app_err) => ErrorCode::from(&**app_err),
             AppError::InvalidConfig(_) => ErrorCode::InvalidConfig,
@@ -191,6 +192,15 @@ impl From<AppError> for ApiError {
     fn from(err: AppError) -> Self {
         let code = ErrorCode::from(&err);
         match err {
+            AppError::Context { context, source } => {
+                let inner = ApiError::from(*source);
+                ApiError {
+                    code: inner.code,
+                    message: format!("{}: {}", context, inner.message),
+                    details: inner.details,
+                }
+            }
+
             // Domain errors
             AppError::Domain(domain_err) => (*domain_err).into(),
 
@@ -467,9 +477,16 @@ impl From<AppError> for ApiError {
                 message: "Storage error".to_string(),
                 details: Some(msg.clone()),
             },
-            AppError::InternalError(ref msg)
-            | AppError::Other(ref msg)
-            | AppError::LessonHeld(ref msg) => ApiError {
+            AppError::LessonHeld(ref msg) => ApiError {
+                code,
+                message: if msg.trim().is_empty() {
+                    "Lesson held back for review".to_string()
+                } else {
+                    msg.clone()
+                },
+                details: None,
+            },
+            AppError::InternalError(ref msg) | AppError::Other(ref msg) => ApiError {
                 code,
                 message: "Internal error".to_string(),
                 details: Some(msg.clone()),

@@ -92,6 +92,11 @@ pub fn build_server_args(config: &SidecarConfig, port: u16) -> Vec<String> {
         "--cache-reuse".to_string(),
         "256".to_string(),
     ];
+    if config.n_gpu_layers == 0 {
+        // Match pooling servers: disable GPU devices completely on CPU fallback
+        // so llama-server does not allocate Vulkan/GPU scratch buffers.
+        args.extend(["--device".to_string(), "none".to_string()]);
+    }
     if let Some(n_max) = config.mtp_draft() {
         // MTP drafting supports one slot only, so the server gives up its
         // parallel slots for it; the scheduler sizes itself from `/props`.
@@ -218,13 +223,39 @@ pub(super) fn refused_combination(output: &[String]) -> Option<AttemptError> {
         })
 }
 
+/// How far a starting sidecar has come, as its own events tell it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StartupPhase {
+    /// Nothing decisive yet.
+    Starting,
+    /// It printed that it listens. Its weights may still be loading, so only
+    /// `/health` can call it ready.
+    Listening,
+    /// It ended, or its events did.
+    Ended(StartupEnd),
+}
+
+/// Moves `phase` on. Nothing follows an end, so the first cause reported is
+/// the one the start fails with.
+fn advance(phase: &watch::Sender<StartupPhase>, next: StartupPhase) {
+    phase.send_if_modified(|current| {
+        if matches!(current, StartupPhase::Ended(_)) {
+            return false;
+        }
+        *current = next;
+        true
+    });
+}
+
 /// Spawns the long-lived event-drain task for a sidecar. It reads every
 /// `ServerEvent` for the sidecar's life (the event channel is bounded, so an
 /// unread receiver would stop the output), logs each line
-/// under `target = "llama_server"`, keeps the startup `tail`, clears the child
-/// slot on `Terminated` (an error if it was still occupied, a stop if not),
-/// and fires the returned oneshot once: `Ok(())` at the readiness needle, or
-/// how the sidecar ended before it.
+/// under `target = "llama_server"`, and clears the child slot on `Terminated`
+/// (an error if it was still occupied, a stop if not).
+///
+/// The sidecar is starting for as long as the returned receiver is held.
+/// Until it is dropped the drain also keeps the startup `tail` and `signals`,
+/// and an exit is reported through the receiver as the start's end.
 pub(super) fn spawn_event_drain(
     background: &lattice_core::shared::runtime::background::BackgroundTasks,
     rx: Receiver<ServerEvent>,
@@ -232,108 +263,79 @@ pub(super) fn spawn_event_drain(
     child_arc: Arc<SyncMutex<Option<ServerProcess>>>,
     tail: Arc<SyncMutex<OutputTail>>,
     signals: Arc<StartupSignals>,
-) -> tokio::sync::oneshot::Receiver<Result<(), StartupEnd>> {
-    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+) -> watch::Receiver<StartupPhase> {
+    let (phase, phase_rx) = watch::channel(StartupPhase::Starting);
 
     let _ = background.spawn(async move {
         let mut rx = rx;
-        let mut ready_tx = Some(ready_tx);
-
-        // Fires the readiness oneshot exactly once. After readiness is
-        // signaled we keep draining; the caller has moved on and ignores
-        // further outcomes from this task.
-        let signal_ready =
-            |ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), StartupEnd>>>,
-             result: Result<(), StartupEnd>| {
-                if let Some(tx) = ready_tx.take() {
-                    let _ = tx.send(result);
-                }
-            };
-
         while let Some(event) = rx.recv().await {
-            let readiness_pending = ready_tx.is_some();
+            let starting = !phase.is_closed();
             // Both streams get the same treatment. The pinned build prints
-            // everything, readiness line included, on stderr and nothing on
-            // stdout — but that is an upstream choice, not a contract.
-            let on_line = |trimmed: &str, prefix: &str| {
+            // everything, the listening line included, on stderr and nothing
+            // on stdout — but that is an upstream choice, not a contract.
+            let on_line = |line_bytes: &[u8], prefix: &str| {
+                let line = String::from_utf8_lossy(line_bytes);
+                let trimmed = line.trim_end();
                 if trimmed.is_empty() {
-                    return false;
+                    return;
                 }
                 tracing::debug!(target: "llama_server", "{prefix}{trimmed}");
-                if readiness_pending {
+                if starting {
                     tail.lock().push(trimmed);
                     signals.observe(trimmed);
-                    return trimmed.contains(READY_NEEDLE);
+                    if trimmed.contains(READY_NEEDLE) {
+                        advance(&phase, StartupPhase::Listening);
+                    }
                 }
-                false
             };
             match event {
-                ServerEvent::Stderr(line_bytes) => {
-                    let line = String::from_utf8_lossy(&line_bytes);
-                    if on_line(line.trim_end(), "") {
-                        tracing::info!("llama-server sidecar ready on {endpoint}");
-                        signal_ready(&mut ready_tx, Ok(()));
-                    }
-                }
-                ServerEvent::Stdout(line_bytes) => {
-                    let line = String::from_utf8_lossy(&line_bytes);
-                    if on_line(line.trim_end(), "stdout: ") {
-                        tracing::info!("llama-server sidecar ready on {endpoint}");
-                        signal_ready(&mut ready_tx, Ok(()));
-                    }
+                ServerEvent::Stderr(line) => on_line(&line, ""),
+                ServerEvent::Stdout(line) => on_line(&line, "stdout: "),
+                ServerEvent::Error(err) if starting => {
+                    advance(&phase, StartupPhase::Ended(StartupEnd::EventError(err)));
                 }
                 ServerEvent::Error(err) => {
-                    if readiness_pending {
-                        signal_ready(&mut ready_tx, Err(StartupEnd::EventError(err)));
-                    } else {
-                        // Mid-flight error post-readiness. Log it; the
-                        // request layer will surface its own HTTP error
-                        // when the next call fails.
-                        tracing::error!(
-                            target: "llama_server",
-                            endpoint = %endpoint,
-                            "llama-server sidecar emitted error event: {err}"
-                        );
-                    }
+                    // The request layer surfaces its own HTTP error when the
+                    // next call fails.
+                    tracing::error!(
+                        target: "llama_server",
+                        endpoint = %endpoint,
+                        "llama-server sidecar emitted error event: {err}"
+                    );
                 }
-                ServerEvent::Terminated(payload) => {
+                ServerEvent::Terminated(ExitReport { code, signal }) => {
+                    // The slot is empty from here, so the exit sweep skips a dead
+                    // PID and `is_running` reads false.
                     let died_on_its_own = child_arc.lock().take().is_some();
-                    if readiness_pending {
-                        signal_ready(
-                            &mut ready_tx,
-                            Err(StartupEnd::Exited {
-                                code: payload.code,
-                                signal: payload.signal,
-                            }),
+                    if starting {
+                        advance(
+                            &phase,
+                            StartupPhase::Ended(StartupEnd::Exited { code, signal }),
                         );
                     } else if died_on_its_own {
                         tracing::error!(
                             target: "llama_server",
                             endpoint = %endpoint,
-                            code = ?payload.code,
-                            signal = ?payload.signal,
+                            ?code,
+                            ?signal,
                             "llama-server sidecar terminated unexpectedly"
                         );
                     } else {
                         tracing::debug!(
                             target: "llama_server",
                             endpoint = %endpoint,
-                            code = ?payload.code,
-                            signal = ?payload.signal,
+                            ?code,
+                            ?signal,
                             "llama-server sidecar exited after a stop"
                         );
                     }
-                    // The slot is empty now, so kill_all skips a dead PID and
-                    // `is_running` reads false.
-                    // Channel will close after this; loop exits.
                 }
             }
         }
 
-        // Receiver closed without us seeing Terminated — the spawn
-        // side task ended without emitting a final event. Treat that
-        // as a silent crash if we were still waiting on readiness.
-        signal_ready(&mut ready_tx, Err(StartupEnd::StreamClosed));
+        // The events stopped without a `Terminated`: a silent crash, if the
+        // sidecar was still starting.
+        advance(&phase, StartupPhase::Ended(StartupEnd::StreamClosed));
 
         tracing::debug!(
             target: "llama_server",
@@ -342,7 +344,7 @@ pub(super) fn spawn_event_drain(
         );
     });
 
-    ready_rx
+    phase_rx
 }
 
 /// One `GET /health` answer. llama-server answers 503 while it is still
@@ -376,18 +378,19 @@ pub(super) async fn probe_health(
     }
 }
 
-/// Waits until the sidecar can serve: `/health` answering 200, or the
-/// readiness line on its output. Silence is bounded, not duration: the idle
-/// bound resets on every output line and every 503, an absolute cap bounds
-/// one attempt, and `deadline` bounds the whole start across fallbacks.
+/// Waits until the sidecar can serve: `/health` answering 200, asked on the
+/// poll cadence and at once when `phase` moves. A sidecar that ends first
+/// fails the wait however far it had come, the listening line included.
+/// Silence is bounded, not duration: the idle bound resets on every output
+/// line and every 503, an absolute cap bounds one attempt, and `deadline`
+/// bounds the whole start across fallbacks.
 pub(super) async fn await_ready(
-    ready_rx: tokio::sync::oneshot::Receiver<Result<(), StartupEnd>>,
+    mut phase: watch::Receiver<StartupPhase>,
     endpoint: &str,
     api_token: &str,
     signals: &StartupSignals,
     deadline: Instant,
 ) -> Result<(), StartupEnd> {
-    let mut ready_rx = ready_rx;
     // Without a client we still have the log line and the exit signal; a
     // failure to build one must not become a panic on a model load.
     let http = match lattice_core::shared::http::loopback_client_builder().build() {
@@ -407,27 +410,26 @@ pub(super) async fn await_ready(
     let mut seen_lines = signals.line_count();
 
     loop {
-        tokio::select! {
-            outcome = &mut ready_rx => {
-                return match outcome {
-                    Ok(result) => result,
-                    // Sender dropped without sending — drain task panicked
-                    // or exited unexpectedly.
-                    Err(_) => Err(StartupEnd::MonitorGone),
-                };
+        let health = match http.as_ref() {
+            Some(http) => Some(probe_health(http, endpoint, api_token).await),
+            None => None,
+        };
+        // Read after the probe: a sidecar that lost its port exits while
+        // whatever took the port answers in its place.
+        let listening = match &*phase.borrow_and_update() {
+            StartupPhase::Ended(end) => return Err(end.clone()),
+            StartupPhase::Listening => true,
+            StartupPhase::Starting => false,
+        };
+        match health {
+            Some(HealthProbe::Ready) => {
+                tracing::info!("llama-server sidecar answered /health on {endpoint}");
+                return Ok(());
             }
-            _ = tokio::time::sleep(HEALTH_POLL_INTERVAL) => {}
-        }
-
-        if let Some(http) = http.as_ref() {
-            match probe_health(http, endpoint, api_token).await {
-                HealthProbe::Ready => {
-                    tracing::info!("llama-server sidecar answered /health on {endpoint}");
-                    return Ok(());
-                }
-                HealthProbe::Loading => idle_deadline = Instant::now() + READINESS_IDLE_TIMEOUT,
-                HealthProbe::Unreachable => {}
-            }
+            Some(HealthProbe::Loading) => idle_deadline = Instant::now() + READINESS_IDLE_TIMEOUT,
+            Some(HealthProbe::Unreachable) => {}
+            None if listening => return Ok(()),
+            None => {}
         }
 
         let lines = signals.line_count();
@@ -452,29 +454,15 @@ pub(super) async fn await_ready(
                 READINESS_IDLE_TIMEOUT.as_secs(),
             )));
         }
-    }
-}
 
-#[cfg(test)]
-mod checkpoint_step_tests {
-    use super::*;
-
-    fn checkpoint_min_step(context_size: u32) -> Option<String> {
-        let mut cfg = SidecarConfig::for_model(PathBuf::from("/models/qwen.gguf"));
-        cfg.context_size = context_size;
-        let args = build_server_args(&cfg, 12345);
-        args.iter()
-            .position(|arg| arg == "--checkpoint-min-step")
-            .and_then(|idx| args.get(idx + 1))
-            .cloned()
-    }
-
-    #[test]
-    fn checkpoint_min_step_scales_with_context_size_above_floor() {
-        assert_eq!(checkpoint_min_step(0).as_deref(), Some("1024"));
-        assert_eq!(checkpoint_min_step(8_192).as_deref(), Some("1024"));
-        assert_eq!(checkpoint_min_step(32_768).as_deref(), Some("4096"));
-        assert_eq!(checkpoint_min_step(131_072).as_deref(), Some("16384"));
-        assert_eq!(checkpoint_min_step(262_144).as_deref(), Some("32768"));
+        tokio::select! {
+            moved = phase.changed() => {
+                // The drain went away without reporting an end.
+                if moved.is_err() {
+                    return Err(StartupEnd::MonitorGone);
+                }
+            }
+            () = tokio::time::sleep(HEALTH_POLL_INTERVAL) => {}
+        }
     }
 }

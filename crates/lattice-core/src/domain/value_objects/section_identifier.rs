@@ -117,7 +117,8 @@ const REFERENCE_CUES: &[&str] = &[
 
 fn split_parenthesized_suffix(text: &str) -> (&str, &str) {
     text.split_once('(')
-        .map_or((text, ""), |(stem, _)| (stem, &text[stem.len()..]))
+        .and_then(|(stem, _)| text.get(stem.len()..).map(|suffix| (stem, suffix)))
+        .unwrap_or((text, ""))
 }
 
 fn count_parenthesized_groups(mut suffix: &str) -> Option<usize> {
@@ -146,7 +147,7 @@ fn clean_reference_token(token: &str) -> &str {
         && token.bytes().filter(|&b| b == b'(').count()
             < token.bytes().filter(|&b| b == b')').count()
     {
-        &token[..token.len() - 1]
+        token.strip_suffix(')').unwrap_or(token)
     } else {
         token
     }

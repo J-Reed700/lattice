@@ -62,7 +62,7 @@ impl<'t> Stretch<'t> {
     /// reading on always gets somewhere.
     pub(super) fn of(text: &'t str, offset: usize, room: usize) -> Self {
         let start = floor_char_boundary(text, offset);
-        let rest = &text[start..];
+        let rest = text.get(start..).unwrap_or_default();
         let length = rest
             .char_indices()
             .nth(room.max(1))
@@ -79,7 +79,7 @@ impl<'t> Stretch<'t> {
     /// says how to read on. A text read whole from its start has neither.
     pub(super) fn fitting(text: &'t str, offset: usize, max_chars: usize) -> Self {
         let start = floor_char_boundary(text, offset);
-        let left = text[start..].chars().count();
+        let left = text.get(start..).unwrap_or_default().chars().count();
         let closing = if offset == 0 { 0 } else { CLOSING_CHARS };
         let room = if left + closing <= max_chars {
             left
@@ -91,8 +91,7 @@ impl<'t> Stretch<'t> {
 
     /// The stretch's own text.
     pub(super) fn text(&self) -> &'t str {
-        let whole: &'t str = self.whole;
-        &whole[self.start..self.end]
+        self.whole.get(self.start..self.end).unwrap_or_default()
     }
 
     /// The places the stretch is: from where it starts to where it ends.
@@ -109,9 +108,20 @@ impl<'t> Stretch<'t> {
     /// that it is the end of `what` when it reaches it. It counts characters,
     /// as the model's room is counted; the places the app keeps stay its own.
     pub(super) fn note(&self, what: &str) -> String {
-        let start = self.whole[..self.start].chars().count();
+        let start = self
+            .whole
+            .get(..self.start)
+            .unwrap_or_default()
+            .chars()
+            .count();
         let end = start + self.text().chars().count();
-        let total = end + self.whole[self.end..].chars().count();
+        let total = end
+            + self
+                .whole
+                .get(self.end..)
+                .unwrap_or_default()
+                .chars()
+                .count();
         if self.next().is_some() {
             format!("Characters {start} to {end} of {total}.")
         } else {

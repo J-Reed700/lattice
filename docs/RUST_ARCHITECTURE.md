@@ -7,24 +7,35 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Six library and adapter crates sit between them: `lattice-index` (the passage
-and vector indexes), `lattice-store` (workspace notes), `lattice-learning`
+Ten library, adapter, and transport crates sit alongside `lattice-core` and
+`lattice-desktop` in the 12-crate workspace: `lattice-index` (the passage and
+vector indexes), `lattice-store` (workspace notes), `lattice-learning`
 (Learning Studio's engine, on core, index and store), `lattice-llm` (model
 inference, on core: the LLM clients, scheduler and instance pool, the bundled
 `llama-server` sidecars, embedding generation and model downloads),
-`lattice-git` (read-only pure-Rust git and diff adapters over `gix` and
-`imara-diff`), and `lattice-forge` (GitHub and GitLab HTTPS adapters). None
-depends on the desktop crate; `lattice-git` and `lattice-forge` are named only
-by the desktop crate's composition root (`interfaces/di`). `lattice-llm` does
-not depend on the `tauri` runtime, only on `tauri-utils`, to find the running
-executable. The desktop crate keeps the learning plugin, its commands and the
-live evals, and reaches the engine through `features::learning`, which
-re-exports `lattice_learning`.
+`lattice-audio` (the on-device Whisper and Kokoro speech engines on Candle, on
+core),
+`lattice-git` (read-only
+pure-Rust git and diff adapters over `gix` and `imara-diff`), `lattice-forge`
+(GitHub and GitLab HTTPS adapters), `lattice-hub` (headless memory hub domain,
+authorization policy, ports and use cases), `lattice-mcp` (stateless Streamable
+HTTP MCP transport and auth guard over `lattice-hub`), and `lattice-mcp-stdio`
+(standalone stdio-to-Streamable-HTTP bridge for the memory hub). None depends
+on the desktop crate; `lattice-git` and `lattice-forge` are named only by the
+desktop crate's composition root (`interfaces/di`). `lattice-llm` does not
+depend on the `tauri` runtime, only on `tauri-utils`, to find the running
+executable. The desktop crate keeps the
+learning plugin, its commands, the live evals, and the `lattice-hub` binary
+entry point, reaching the learning engine through `features::learning`, which
+re-exports `lattice_learning`. It likewise keeps the speech and transcription
+commands and plugins, and reaches those engines through `features::speech` and
+`features::transcription`, which re-export `lattice_audio`.
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
 lattice-learning's own `test-support` feature holds the fixtures that the
-desktop crate's learning evals call, and lattice-llm's holds the mocks and
-test constructors that the desktop crate's tests use.
+desktop crate's learning evals call, lattice-llm's holds the mocks and test
+constructors that the desktop crate's tests use, and lattice-audio's holds the
+Whisper port that the desktop crate's ignored ingest test loads.
 Shared dependency pins, lints and build profiles live in the workspace
 manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
 and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
@@ -77,11 +88,12 @@ belong to their respective adapters, not the sync contracts.
   `bin/*` may reference it. Setup steps with no feature imports
   (directories, database, tracing, tokenizer, the renderer shutdown hook)
   stay in `infrastructure/setup/`.
-- `interfaces/di/container.rs` holds construction and runtime state. 26
+- `interfaces/di/container.rs` holds construction and runtime state. 32 of 44
   features expose accessors through an `impl Container` block in their own
-  `di.rs` (conversation's is `di/`). batch, cache, compare, corpus_shape,
-  daily_notes, download, explorer, huggingface, jobs, learning, qa and
-  references have no registrar. `AppContainer` is gone.
+  `di.rs` (conversation's is `di/`, llm's is `di.rs` + `di/`). `activity`,
+  `batch`, `cache`, `corpus_shape`, `download`, `edits`, `explorer`,
+  `huggingface`, `jobs`, `learning`, `qa` and `references` have no registrar.
+  `AppContainer` is gone.
 - Large modules are split by responsibility with façades that preserve public
   paths. This is an incremental convention, not an enforced line-count limit.
   Chat separates wire contracts, routing, tool selection, prompt migration,
@@ -89,6 +101,12 @@ belong to their respective adapters, not the sync contracts.
   process ownership, registry cleanup, startup policy, failure classification,
   preflight, readiness, and tests. Some workflow and repository files remain
   large and still need further decomposition.
+- The workspace manifest (`Cargo.toml`) enforces `unsafe_code = "deny"` (with
+  `#[allow(unsafe_code)]` restricted to audited OS FFI, SIMD, and Wasmtime
+  precompiled-module boundaries) plus `clippy::unwrap_used`, `expect_used`,
+  `panic`, `unwrap_in_result`, `indexing_slicing`, and `string_slice = "deny"`
+  in production code. On macOS, platform FFI goes through the typed
+  `objc2` bindings (`objc2-core-foundation`, `objc2-core-graphics`).
 - The crate has no blanket `dead_code`, `unused_imports`, `unused_variables`,
   or `deprecated` allowances. Unread fields that must exist (guards,
   `FromRow` columns, serialized DTO fields) carry a targeted `#[allow]` with a
@@ -165,9 +183,9 @@ belong to their respective adapters, not the sync contracts.
 
 Detached tasks go through `shared/runtime/background` (`background::spawn`).
 Shutdown closes admission, cancels expensive work, and joins final writes before
-closing SQLite. The ratchet allows one raw spawn (`bootstrap/app.rs`);
-any other deliberate detached task carries a `// raw-spawn: <reason>` marker
-(today: file plugin setup and the Learning lab and container child processes).
+closing SQLite. The `raw-spawn` ratchet baseline is now `0`; any deliberate
+detached task carries a `// raw-spawn: <reason>` marker (such as file plugin
+setup and the Learning lab and container child processes).
 
 Durable jobs use `shared/runtime/jobs`. Its `JobStore` is the only code that
 reads or writes the `jobs`, `job_events` and `job_checkpoints` tables; a feature
@@ -245,18 +263,21 @@ features, feature cycles, feature re-exports of
 import from the source), `Container` imports outside adapter files, the
 composition root (`bootstrap`) referenced outside the entry points, raw spawns
 outside `shared/runtime`, global state, and file length; the header of
-`baseline.txt` lists each rule. A new or rising count fails; so does a
-falling one, until `bash scripts/check-rust-layer-boundaries.sh --write-baseline`
+`baseline.txt` lists each rule. Today `baseline.txt` is down to 5
+`old-model-call` entries — `infrastructure-imports-feature`, `feature-cycle`,
+`feature-reexport`, `container-import`, `composition-root-import`, `raw-spawn`,
+`global-state`, and `file-length` are all at `0`. A new or rising count fails;
+so does a falling one, until `bash scripts/check-rust-layer-boundaries.sh --write-baseline`
 records it. That command also rewrites `scripts/tauri-command-orphans.baseline`.
 Commit the smaller file; never add lines to get a change through.
 
-Feature-to-feature edges (`feature-edge`) are held at zero: the rule has no
-baseline, `--write-baseline` does not record it, and any reference from one
-feature into another fails. A feature reaches another through a core port
-(`lattice_core::application::ports`) or a core contract, and the composition
-root (`interfaces/di`) wires the adapter in. The only exceptions are edges
-where one feature is built on a lower-level one, allowed in
-`scripts/rust-architecture-check/feature-graph.txt`, one
+Feature-to-feature edges (`feature-edge`) and cycles (`feature-cycle`) are both
+held at zero: `feature-edge` has no baseline, `--write-baseline` does not record
+it, and any reference from one feature into another fails. A feature reaches
+another through a core port (`lattice_core::application::ports`) or a core
+contract, and the composition root (`interfaces/di`) wires the adapter in. The
+only exceptions are 6 explicit edges where one feature is built on a lower-level
+one, allowed in `scripts/rust-architecture-check/feature-graph.txt`, one
 `allow features::<a> features::<b>  # <reason>` line each, reason required;
 adding one is a design decision for review. Their references leave
 `feature-edge` but still count toward `feature-cycle`; the allowed edges must

@@ -1,8 +1,8 @@
 //! Shared passage ranking. Token overlap only selects evidence; it never approves a claim.
 use crate::shared::text::normalize_whitespace;
-use once_cell::sync::Lazy;
 use rust_stemmers::{Algorithm, Stemmer};
 use std::collections::HashSet;
+use std::sync::LazyLock;
 pub(crate) const WINDOW_CHARS: usize = 1200;
 /// Windows overlap by a third so a sentence that straddles a boundary still
 /// lands whole in one of them.
@@ -138,7 +138,7 @@ fn rank_windows(claim: &str, windows: Vec<String>, max: usize) -> Vec<ScoredWind
 }
 
 pub fn extract_normalized_tokens(text: &str) -> HashSet<String> {
-    static STEMMER: Lazy<Stemmer> = Lazy::new(|| Stemmer::create(Algorithm::English));
+    static STEMMER: LazyLock<Stemmer> = LazyLock::new(|| Stemmer::create(Algorithm::English));
 
     let mut tokens = HashSet::new();
     let mut current = String::new();

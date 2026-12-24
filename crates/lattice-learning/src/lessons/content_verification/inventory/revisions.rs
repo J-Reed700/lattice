@@ -99,14 +99,23 @@ pub(in crate::lessons::content_verification) async fn save(
     Ok(())
 }
 
+/// Section snapshot being re-extracted incrementally after an edit.
+struct RevisedSection<'a> {
+    index: usize,
+    whole: &'a Value,
+    section: &'a Value,
+}
+
 /// The extractor's input for what an edit wrote into section `index`: `whole`
 /// is the section's input as a full extraction would give it; its passages
 /// become the spans written, cut into passages of their own, and the rest of
 /// the section, with a question and its options, is its context.
-fn written_input(
-    (index, whole, section): (usize, &Value, &Value),
-    changed: &[locations::Changed],
-) -> Value {
+fn written_input(revised: RevisedSection<'_>, changed: &[locations::Changed]) -> Value {
+    let RevisedSection {
+        index,
+        whole,
+        section,
+    } = revised;
     let mut passages: Vec<Value> = Vec::new();
     let mut context: Vec<Value> = whole["context"].as_array().cloned().unwrap_or_default();
     for (field, text) in locations::fields(section) {
@@ -119,7 +128,8 @@ fn written_input(
         for span in spans {
             rest(
                 &mut context,
-                (index, field.as_str()),
+                index,
+                field.as_str(),
                 text.get(from..span.start),
             );
             let written = text.get(span.clone()).unwrap_or_default();
@@ -131,7 +141,7 @@ fn written_input(
             }
             from = span.end;
         }
-        rest(&mut context, (index, field.as_str()), text.get(from..));
+        rest(&mut context, index, field.as_str(), text.get(from..));
     }
     let mut input = whole.clone();
     if let Some(object) = input.as_object_mut() {
@@ -146,7 +156,7 @@ fn written_input(
 
 /// Adds the unchanged `text` of `field` to `context`, trimmed, when it says
 /// anything.
-fn rest(context: &mut Vec<Value>, (index, field): (usize, &str), text: Option<&str>) {
+fn rest(context: &mut Vec<Value>, index: usize, field: &str, text: Option<&str>) {
     let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
         return;
     };
@@ -207,7 +217,14 @@ pub(in crate::lessons::content_verification) async fn update(
     let mut given = String::new();
     if !changed.is_empty() {
         if let Some(slot) = input.get_mut(index) {
-            *slot = written_input((index, &whole, section), &changed);
+            *slot = written_input(
+                RevisedSection {
+                    index,
+                    whole: &whole,
+                    section,
+                },
+                &changed,
+            );
         }
         let mut asked = BTreeMap::new();
         ask(

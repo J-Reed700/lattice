@@ -149,15 +149,14 @@ impl ArchiveRestorer {
         };
 
         let scratch = ArchiveConfig::scratch_dir(&self.app_data_dir);
+        let scratch_guard = super::ScratchDirGuard::new(scratch.clone());
         tokio::fs::create_dir_all(&scratch).await?;
 
         let outcome = self
             .restore_from_scratch(source, &header, &master, &scratch)
             .await;
 
-        if let Err(e) = tokio::fs::remove_dir_all(&scratch).await {
-            warn!(error = %e, scratch = %scratch.display(), "could not remove restore scratch directory");
-        }
+        scratch_guard.cleanup_async("restore").await;
 
         let outcome = outcome?;
 
