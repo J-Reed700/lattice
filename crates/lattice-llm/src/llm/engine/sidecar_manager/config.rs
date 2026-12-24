@@ -41,7 +41,8 @@ impl SidecarBinary {
     /// binaries while `tauri dev` was already watching or with a cached
     /// `build.rs`), fall back to the pinned binary in
     /// `crates/lattice-desktop/binaries/` so developers never hit a broken
-    /// install when the sidecar is already present on disk.
+    /// install when the sidecar is already present on disk. Unit tests and
+    /// builds with the `test-support` feature never fall back.
     pub fn installed_path(self) -> std::io::Result<PathBuf> {
         let exe = tauri_utils::platform::current_exe()?;
         let dir = exe.parent().ok_or_else(|| {
@@ -51,13 +52,12 @@ impl SidecarBinary {
             )
         })?;
         let beside = dir.join(self.file_name());
-        #[cfg(all(debug_assertions, not(test)))]
+        #[cfg(all(debug_assertions, not(any(test, feature = "test-support"))))]
         {
-            let staged =
-                option_env!("TAURI_ENV_TARGET_TRIPLE").map(|triple| self.staged_path(triple));
+            let staged = Some(self.host_staged_path());
             Ok(resolve_installed_path(beside, staged))
         }
-        #[cfg(not(all(debug_assertions, not(test))))]
+        #[cfg(not(all(debug_assertions, not(any(test, feature = "test-support")))))]
         Ok(beside)
     }
 
@@ -106,7 +106,8 @@ impl SidecarBinary {
     }
 }
 
-#[cfg(any(debug_assertions, test))]
+// Compiled where it is called: by the debug fallback above, and by its test.
+#[cfg(any(test, all(debug_assertions, not(feature = "test-support"))))]
 pub(super) fn resolve_installed_path(beside: PathBuf, staged: Option<PathBuf>) -> PathBuf {
     if !beside.is_file() {
         if let Some(staged) = staged.filter(|path| {

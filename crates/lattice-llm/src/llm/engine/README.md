@@ -1,20 +1,19 @@
 # LLM Engine
 
-`features::llm::engine` holds the clients Lattice uses to run a chat model, and
-the hardware and catalog helpers that size them. The default path is the
+`lattice_llm::llm::engine` holds the clients Lattice uses to run a chat model,
+and the hardware and catalog helpers that size them. The default path is the
 bundled `llama-server` (llama.cpp) sidecar; Ollama is the alternative local
-backend. The llama-server client lives next door in `features/llm/llama_cpp/`
-and serves both the bundled sidecar and a server the user runs; the two differ
-only in base URL, authentication and who owns the process. The OpenAI/Anthropic
-cloud adapters are in
-`features/llm/cloud.rs` (explicit selection only; `Auto` never sends local
-documents to a cloud provider).
+backend. The llama-server client lives next door in `llm/llama_cpp/` and serves
+both the bundled sidecar and a server the user runs; the two differ only in base
+URL, authentication and who owns the process. The OpenAI/Anthropic cloud
+adapters are in `llm/cloud.rs` (explicit selection only; `Auto` never sends
+local documents to a cloud provider).
 
 ## Module structure
 
 ```
 engine/
-├── mod.rs                    # Re-exports + ModelDownloader
+├── mod.rs                    # Re-exports
 ├── generation_config.rs      # GenerationConfig: sampling defaults, output ceiling
 ├── types.rs                  # LLMError, Ollama /api/chat wire types
 ├── factory.rs                # LLMConfig, create_llm
@@ -35,10 +34,11 @@ engine/
 ## How a model gets loaded
 
 1. Settings pick a provider (`LLMProvider`: `auto`, `local`, `ollama`,
-   `llamacpp`, `openai`, `anthropic`, in
-   `application/contracts/settings.rs`). `application/services/model_selection.rs`
-   resolves `auto`/`local`/`ollama`; `features/llm/loading.rs` builds
-   the client for each role (chat, router, utility).
+   `llamacpp`, `openai`, `anthropic`, in lattice-core's
+   `application/contracts/settings.rs`). lattice-core's
+   `application/services/model_selection.rs` resolves `auto`/`local`/`ollama`;
+   `llm/loading.rs` in this crate builds the client for each role (chat, router,
+   utility).
 2. Local models go through `factory::create_llm(LLMConfig::Local { .. })`.
    `SidecarManager::start_with_fallback` preflights the bundled binary, picks a
    free `127.0.0.1` port, spawns `llama-server` through `BoundCommand`,
@@ -55,10 +55,11 @@ engine/
    pins llama-server requests to a slot by cache key, aborts on cancellation,
    and calibrates the backend's token estimate from reported usage.
 
-Everything above returns `Arc<dyn LLMPort>` (`application/ports/llm_port.rs`),
-which is what features call: a typed `CompletionRequest` in, a
-`CompletionResponse` out. The response carries the provider's own replay
-items, which a tool loop appends to continue the conversation.
+Everything above returns `Arc<dyn LLMPort>` (lattice-core's
+`application/ports/llm_port.rs`), which is what features call: a typed
+`CompletionRequest` in, a `CompletionResponse` out. The response carries the
+provider's own replay items, which a tool loop appends to continue the
+conversation.
 
 ## Download compatibility check
 
@@ -71,8 +72,9 @@ that every quantization fits in memory or runs well on every machine.
 
 ## The llama-server binary
 
-`tauri.conf.json` bundles `binaries/lattice-llama-server` as an `externalBin`. The
-release is pinned by `crates/lattice-desktop/scripts/llama-server.lock`, fetched by
+`crates/lattice-desktop/tauri.conf.json` bundles `binaries/lattice-llama-server`
+as an `externalBin`. The release is pinned by
+`crates/lattice-desktop/scripts/llama-server.lock`, fetched by
 `crates/lattice-desktop/scripts/fetch-llama-binaries.sh` and checked by
 `crates/lattice-desktop/scripts/verify_llama_binaries.py`; CI builds come from
 `.github/workflows/llama-build.yml`.
@@ -81,9 +83,9 @@ release is pinned by `crates/lattice-desktop/scripts/llama-server.lock`, fetched
 
 ```bash
 cd crates/lattice-desktop
-cargo test --lib features::llm::engine
+cargo test --locked -p lattice-llm --lib llm::engine
 
 # Parse a real GGUF on this machine (ignored by default)
 LATTICE_GGUF_MODEL=/path/to/model.gguf \
-  cargo test --lib a_real_gguf_on_this_machine_parses -- --ignored
+  cargo test --locked -p lattice-llm --lib a_real_gguf_on_this_machine_parses -- --ignored
 ```

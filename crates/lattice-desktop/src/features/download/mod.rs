@@ -2,8 +2,10 @@
 //!
 //! Model file download pipeline: fetch model weights/config from a
 //! remote source (HuggingFace, GitHub release, etc.), verify checksums,
-//! track progress, persist download state, emit events for UI.
-//! Self-contained vertical slice.
+//! track progress, persist download state, emit events for UI. The engine,
+//! the manager, the download state repository and the vision projector fetch
+//! are in the `lattice-llm` crate and re-exported here; the saga, the UI
+//! event payloads and the Tauri surface are in this module.
 //!
 //! ## Public surface
 //!

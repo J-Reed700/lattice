@@ -1,9 +1,11 @@
 //! # LLM feature
 //!
-//! Local and remote LLM inference: the engine (clients, catalog, system
-//! capabilities), the scheduler in front of each backend, the instance pool
-//! of every loaded model, and model download orchestration. `LLMPort` itself
-//! lives in `application/ports/`.
+//! The desktop side of local and remote LLM inference: the Tauri commands,
+//! the dependency wiring (`di`) and model download orchestration. The engine
+//! (clients, catalog, system capabilities), the scheduler in front of each
+//! backend and the instance pool of every loaded model are in the
+//! `lattice-llm` crate, re-exported here where the desktop uses them.
+//! `LLMPort` itself lives in `application/ports/`.
 
 pub(crate) use lattice_llm::llm::activity;
 pub mod commands;

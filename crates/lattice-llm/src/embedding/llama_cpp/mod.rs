@@ -37,8 +37,10 @@ use lattice_core::shared::error::WithCauses;
 /// the same few recur; documents are embedded once and never cached.
 const QUERY_CACHE_CAPACITY: usize = 256;
 
-/// Passages a request needs to count as indexing: matches the passage index's
-/// `BATCH_SIZE` (16), which off the GPU takes about as long as a chat model takes to load.
+/// Passages a request needs to count as indexing: a full batch of the passage
+/// index, which off the GPU takes about as long as a chat model takes to load.
+/// The passage index is only a dev-dependency of this crate, so a test holds
+/// this equal to its `BATCH_SIZE`.
 const INDEXING_PASSAGES: usize = 16;
 
 /// How a dead server is brought back: the starter that started it and what

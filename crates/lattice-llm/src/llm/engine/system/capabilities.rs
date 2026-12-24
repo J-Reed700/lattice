@@ -102,9 +102,10 @@ pub async fn detect_capabilities() -> SystemCapabilities {
     detect_capabilities_inner(None).await
 }
 
-/// The form to use wherever a [`SidecarRuntime`] is available: GPU detection then
-/// comes from the sidecar's own device list rather than from heuristics. This
-/// matters because the answer picks `n_gpu_layers`, and getting it wrong is
+/// The form to use wherever a
+/// [`SidecarRuntime`](crate::llm::engine::sidecar_manager::SidecarRuntime) is
+/// available: GPU detection then comes from the sidecar's own device list rather
+/// than from heuristics. This matters because the answer picks `n_gpu_layers`, and getting it wrong is
 /// silent — the model simply runs on CPU and everything is slow.
 pub async fn detect_capabilities_with_sidecar(
     runtime: &crate::llm::engine::sidecar_manager::SidecarRuntime,

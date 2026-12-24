@@ -4,8 +4,10 @@
 //! - `events`: in-process commands, broadcast notifications, and event bridges
 //! - `fs_watch`: debounced watching of a directory tree, for the features that
 //!   follow files on disk
-//! - `llama_server`: the handle of a running bundled llama-server
-//! - `ml`: shared model caching and embedding exports
+//! - `llama_server`: the handle of a running bundled llama-server, from
+//!   `lattice-llm`
+//! - `ml`: the Candle device choice, the tokenizer loader, embedding
+//!   generations, and `lattice-llm`'s artifact identity
 //! - `passage_index`: per-directory passage indexes on disk (store, chunkers,
 //!   embedding loop, vectors file) that features build and search
 //! - `persistence`: SQLite setup, migrations, and cross-feature repositories

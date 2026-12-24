@@ -21,6 +21,7 @@ pub mod process;
 pub mod protocol;
 pub mod resilience;
 pub mod runtime;
+pub mod security;
 pub mod stored_references;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

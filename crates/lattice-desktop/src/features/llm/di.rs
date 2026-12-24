@@ -157,7 +157,7 @@ impl WarmupEventSink for TauriWarmupEventSink {
 ///
 /// Which model each role runs on, the loaded instances and their
 /// invalidation live here; the `Container` only owns the instances and the
-/// `AppHandle` the sidecar factory needs.
+/// `AppHandle` that the sidecar runtime handles and warm-up events come from.
 impl Container {
     /// Returns the stored AppHandle, if any.
     fn app_handle(&self) -> Option<tauri::AppHandle> {

@@ -207,17 +207,17 @@ pub struct Container {
     pub(crate) llm_runtime: crate::features::llm::loading::LlmRuntime,
 
     /// Tauri AppHandle, populated at app boot via
-    /// `with_app_handle()`. Required by the LLM factory's sidecar
-    /// dispatch, which registers the bundled `llama-server` child
-    /// process with the shutdown sweep. `None` only in test fixtures
+    /// `with_app_handle()`. The sidecar runtime handles the LLM factory
+    /// needs are read from it, so that the bundled `llama-server` child
+    /// process is registered with the shutdown sweep. `None` only in test fixtures
     /// (MockAppContainer covers most test paths); LLM-load-time
     /// `InvalidConfig` errors fire if a real path tries to use the
     /// LLM with no handle attached.
     ///
     /// This field is the audit P1-2 ("Container god-object") tradeoff
     /// made deliberately: the sidecar architecture genuinely
-    /// requires the AppHandle to reach the LLM factory, and threading
-    /// it through every call would add a parameter to dozens of
+    /// requires those handles to reach the LLM factory, and threading
+    /// them through every call would add a parameter to dozens of
     /// methods. The long-term cleanup is to split Container into a
     /// wiring layer + a runtime-state layer (audit P1-2).
     pub(crate) app_handle: Option<tauri::AppHandle>,

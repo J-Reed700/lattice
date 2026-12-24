@@ -51,15 +51,17 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-hub/src/` | Headless memory hub domain, authorization policy, ports, and use cases |
 | `crates/lattice-index/src/` | SQLite FTS5 passage index and USearch HNSW vector index |
 | `crates/lattice-learning/src/` | Learning Studio engine (curriculum, labs, practice, FSRS recall) |
+| `crates/lattice-llm/src/` | LLM clients, scheduler and instance pool, `llama-server` sidecar management, embedding generation and model downloads; the commands and dependency wiring stay in the desktop crate |
 | `crates/lattice-mcp/src/` | Stateless Streamable HTTP MCP transport, bearer auth, and origin/host guard for the memory hub |
 | `crates/lattice-mcp-stdio/src/` | Standalone stdio-to-Streamable-HTTP bridge for the memory hub |
 | `crates/lattice-store/src/` | Shared SQLite workspace-notes repository adapter |
 | `crates/lattice-sync/src/` | Optional sync service, organized into HTTP, sync, and persistence modules |
 | `scripts/` | Repository checks and evaluation runners |
 
-Keep code with its owner: embedding loading belongs in `features/embedding/`,
-LLM loading in `features/llm/`, messaging in `infrastructure/events/`, and
-cross-feature SQL adapters in `infrastructure/persistence/repositories/`.
+Keep code with its owner: embedding loading belongs in
+`crates/lattice-llm/src/embedding/`, LLM loading in `crates/lattice-llm/src/llm/`,
+messaging in `infrastructure/events/`, and cross-feature SQL adapters in
+`infrastructure/persistence/repositories/`.
 Avoid adding loose implementation files to the crate or infrastructure roots.
 `lib.rs`, `main.rs`, and each folder's `mod.rs` define entry points and module
 surfaces. Move callers to the new module path when reorganizing code.

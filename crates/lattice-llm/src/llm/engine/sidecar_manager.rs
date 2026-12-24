@@ -13,6 +13,7 @@ use crate::llm::engine::sidecar_pool::{Liveness, Origin, SharedProcesses};
 use crate::llm::engine::system::SystemCapabilities;
 use crate::llm::engine::types::LLMError;
 use crate::llm::scheduler::InferenceScheduler;
+use lattice_core::shared::security::new_api_token;
 use parking_lot::Mutex as SyncMutex;
 use std::collections::{BTreeSet, VecDeque};
 use std::net::TcpListener;
@@ -116,18 +117,6 @@ use preflight::*;
 use readiness::*;
 #[cfg(test)]
 use registry::*;
-
-/// Mint a bearer token for one local server process (128 bits from the OS CSPRNG).
-fn new_api_token() -> String {
-    use std::fmt::Write;
-
-    let mut bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
-    bytes.iter().fold(String::with_capacity(32), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
 
 #[cfg(test)]
 mod tests;

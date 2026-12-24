@@ -7,19 +7,24 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Five library and adapter crates sit between them: `lattice-index` (the passage
+Six library and adapter crates sit between them: `lattice-index` (the passage
 and vector indexes), `lattice-store` (workspace notes), `lattice-learning`
-(Learning Studio's engine, on core, index and store), `lattice-git` (read-only
-pure-Rust git and diff adapters over `gix` and `imara-diff`), and
-`lattice-forge` (GitHub and GitLab HTTPS adapters). None depends on the desktop
-crate; `lattice-git` and `lattice-forge` are named only by the desktop crate's
-composition root (`interfaces/di`). The desktop crate keeps the learning
-plugin, its commands and the live evals, and reaches the engine through
-`features::learning`, which re-exports `lattice_learning`.
+(Learning Studio's engine, on core, index and store), `lattice-llm` (model
+inference, on core: the LLM clients, scheduler and instance pool, the bundled
+`llama-server` sidecars, embedding generation and model downloads),
+`lattice-git` (read-only pure-Rust git and diff adapters over `gix` and
+`imara-diff`), and `lattice-forge` (GitHub and GitLab HTTPS adapters). None
+depends on the desktop crate; `lattice-git` and `lattice-forge` are named only
+by the desktop crate's composition root (`interfaces/di`). `lattice-llm` does
+not depend on the `tauri` runtime, only on `tauri-utils`, to find the running
+executable. The desktop crate keeps the learning plugin, its commands and the
+live evals, and reaches the engine through `features::learning`, which
+re-exports `lattice_learning`.
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
 lattice-learning's own `test-support` feature holds the fixtures that the
-desktop crate's learning evals call.
+desktop crate's learning evals call, and lattice-llm's holds the mocks and
+test constructors that the desktop crate's tests use.
 Shared dependency pins, lints and build profiles live in the workspace
 manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
 and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
@@ -49,15 +54,21 @@ belong to their respective adapters, not the sync contracts.
   `infrastructure/persistence/repositories/sqlite_model_repository.rs`
   re-exports `model_management`'s `SqliteModelRepository`). Callers import
   `crate::features::<name>::...` directly.
+- Model inference is the `lattice-llm` crate (`llm/`, `embedding/`,
+  `download/`, `ml/` and `llama_server`). The desktop crate's `features/llm`,
+  `features/embedding` and `features/download` keep the Tauri commands and
+  plugins, the dependency wiring, the embedding repository, the download saga
+  and the UI event payloads, and re-export the engine modules they use.
 - Modules used by one feature live in it: conversation memory
   (`features/conversation/memory/`), the chat intent classifier and router
   (`conversation/chat/{intent,router}.rs`), the article extractor and stealth
   fetching (`features/web/services/{article_extractor,stealth}.rs`). Model
-  files are fetched by the shared download manager (`features/download`).
+  files are fetched by the shared download manager (lattice-llm's
+  `download/manager.rs`, reached through `features/download`).
 - Domain values that the application layer depends on (search value objects
   and results, conversation aggregates, download sessions and snapshots, QA
-  interpretation types, model download events) live in `domain/`, not in a
-  feature, so the layer rules above remain checkable.
+  interpretation types) live in `domain/`, not in a feature, so the layer
+  rules above remain checkable.
 - `bootstrap/` is the composition root: the startup sequence
   (`initialize_app`), startup reconciliation (stale downloads, orphaned
   sessions and model files, stuck turns, interrupted verifications), worker
@@ -353,12 +364,12 @@ Design and as-built notes: `docs/design/2026-09-19-conversation-memory.md`.
   `generate*` methods, the engine `LLMClient` trait and the separate sidecar
   client are gone. Responses carry replay items in each provider's own shape.
 - The bundled llama-server sidecar and a remote llama.cpp server share one
-  client, `LlamaCppLlm` (`features/llm/llama_cpp/`): messages, streaming, retry,
-  `/props`, `/tokenize` and slot pinning (`id_slot` with `cache_prompt`). The
-  cloud provider (`features/llm/cloud.rs`) adapts OpenAI Responses and Anthropic
-  Messages and is used only when selected explicitly.
+  client, `LlamaCppLlm` (lattice-llm's `llm/llama_cpp/`): messages, streaming,
+  retry, `/props`, `/tokenize` and slot pinning (`id_slot` with `cache_prompt`).
+  The cloud provider (lattice-llm's `llm/cloud.rs`) adapts OpenAI Responses and
+  Anthropic Messages and is used only when selected explicitly.
 - Every model call is admitted by one `InferenceScheduler` per backend
-  (`features/llm/scheduler/`) by `InferencePriority` (interactive,
+  (lattice-llm's `llm/scheduler/`) by `InferencePriority` (interactive,
   verification, maintenance, background), with one slot kept for interactive
   work and estimated tokens reserved against the window. The per-feature
   limiters (Ollama semaphore, compaction and Learning gates, judge fan-out cap)

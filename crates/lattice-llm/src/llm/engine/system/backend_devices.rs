@@ -174,8 +174,8 @@ fn parse_mib(field: &str) -> Option<u64> {
 /// models load would double-subtract resident models on discrete GPUs).
 ///
 /// The container owns one. The model loads and the startup preflight probe
-/// through it; the system-info adapter, which has no `AppHandle`, reads what
-/// they found.
+/// through it; the system-info adapter, which cannot probe, reads what they
+/// found.
 #[derive(Debug, Default)]
 pub struct BackendDevices {
     probed: OnceCell<Vec<BackendDevice>>,
@@ -198,7 +198,7 @@ impl BackendDevices {
             .as_slice()
     }
 
-    /// The cached answer for callers with no `AppHandle`. `None` means nothing
+    /// The cached answer for callers that cannot probe. `None` means nothing
     /// has probed yet, which is different from "no devices".
     pub fn cached(&self) -> Option<&[BackendDevice]> {
         self.probed.get().map(Vec::as_slice)
@@ -551,7 +551,7 @@ Available devices:
     /// The parser fixtures above are hand-written; this one runs the real
     /// pinned binary. Ignored by default because it needs the sidecar built,
     /// but it is what proves the fixtures match reality on any dev machine:
-    /// `cargo test -- --ignored live_sidecar`.
+    /// `cargo test -p lattice-llm --lib live_sidecar -- --ignored`.
     #[test]
     #[ignore = "requires the llama-server sidecar to be built"]
     fn live_sidecar_device_list_parses_on_this_machine() {

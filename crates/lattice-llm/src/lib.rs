@@ -8,7 +8,8 @@
 //! Local and remote LLM inference, bundled `llama-server` sidecar management,
 //! embedding generation, and model download pipelines.
 //!
-//! This crate has zero `tauri` dependency: runtime handles (sidecar registry,
+//! This crate does not depend on the `tauri` runtime; it uses `tauri-utils`
+//! only to find the running executable. Runtime handles (sidecar registry,
 //! background shutdown scope, UI event sinks) are injected through traits and
 //! value handles so both the desktop shell and headless eval/test harnesses can
 //! drive the same engine.

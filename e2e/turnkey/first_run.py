@@ -332,8 +332,8 @@ def app_log_has(needle: str) -> bool:
 
 deadline = time.monotonic() + args.answer_timeout
 if args.first_text_only:
-    # Log lines from crates/lattice-desktop/src/features/llm/engine/sidecar_manager/
-    # readiness.rs and conversation/chat/tool_loop/generation.rs.
+    # Log lines from crates/lattice-llm/src/llm/engine/sidecar_manager/readiness.rs and
+    # crates/lattice-desktop/src/features/conversation/chat/tool_loop/generation.rs.
     while not (app_log_has("llama-server sidecar ready") and app_log_has("LLM first answer text received")):
         if app.poll() is not None:
             fail("first-text", f"the app exited with code {app.returncode} while answering")

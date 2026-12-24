@@ -370,6 +370,14 @@ fn off_the_gpu(uri: &str) -> Arc<RunningLlamaServer> {
     Arc::new(RunningLlamaServer::new(uri, KEY, None, Arc::new(|| true)))
 }
 
+#[test]
+fn indexing_threshold_stays_equal_to_the_passage_index_batch_size() {
+    assert_eq!(
+        INDEXING_PASSAGES,
+        lattice_index::passage_index::build::BATCH_SIZE
+    );
+}
+
 /// A batch big enough to count as indexing.
 fn full_batch() -> Vec<String> {
     (0..INDEXING_PASSAGES)

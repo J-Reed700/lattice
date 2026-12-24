@@ -12,7 +12,7 @@
 //! ```text
 //! LATTICE_EMBED_GGUF=/path/to/Qwen3-Embedding-0.6B-f16.gguf \
 //! LATTICE_EMBED_BENCH_PASSAGES=/path/to/passages.json \
-//!   cargo test --lib embedding_throughput -- --ignored --nocapture --test-threads=1
+//!   cargo test -p lattice-llm --lib embedding_throughput -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! `passages.json` is an object of named sets, each an array of passage

@@ -3,7 +3,9 @@
 //! Text embedding generation on a bundled llama-server, plus persistence of
 //! embeddings tied to document chunks. One of the most cross-consumed
 //! features in the app — search, indexing, qa, and mentions all depend on the
-//! shared ports this feature provides. Self-contained vertical slice.
+//! shared ports this feature provides. Generation is in the `lattice-llm`
+//! crate and re-exported here; persistence, the Tauri surface and the
+//! dependency wiring are in this module.
 //!
 //! ## Public surface
 //!
