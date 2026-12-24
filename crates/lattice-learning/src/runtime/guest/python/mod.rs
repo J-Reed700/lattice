@@ -10,9 +10,8 @@ use super::super::embedded_runtime::BuiltinLabExecutionSpec;
 use super::super::lab_runtime::{self, LearningLabExecutionResult, LearningLabRunStatus};
 use super::super::python_runtime::{self, PythonBundle, WASM_NAME};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::text::truncate_to_bytes;
-use rand::RngCore;
-use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -39,12 +38,9 @@ const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
 const COMPILED_DIGEST_EXTENSION: &str = "sha256";
 /// Held by the run compiling the interpreter into the module cache (and shared
-/// by readers verifying the `.cwasm` + MAC pair). Its extension is neither of
+/// by readers verifying the `.cwasm` and its digest). Its extension is neither of
 /// the above, so the stale-artifact sweep keeps it.
 const COMPILE_LOCK_NAME: &str = "compile.lock";
-/// Per-cache-directory 256-bit HMAC-SHA256 secret (`0o600` on Unix) used to
-/// authenticate cached `.cwasm` artifacts before `Module::deserialize`.
-const CACHE_KEY_NAME: &str = "cache.key";
 
 #[derive(Debug, PartialEq, Eq)]
 enum ModuleExit {
@@ -314,14 +310,14 @@ fn engine() -> std::result::Result<Engine, String> {
 }
 
 /// The compiled interpreter: from the disk cache when an artifact for this
-/// exact bundle and engine is there and passes keyed HMAC-SHA256 verification,
-/// otherwise compiled and cached for later runs.
+/// exact bundle and engine is there and passes SHA-256 verification, otherwise
+/// compiled and cached for later runs.
 ///
 /// Runs that start together on a cold cache, such as a lesson's checks being
 /// verified in parallel, would each compile the interpreter, multiplying the
 /// slowest step of a run by the number of runs. One run compiles under the
 /// cache's exclusive lock; readers take a shared lock so they never see a torn
-/// `.cwasm` + MAC pair while a writer persists an update. Called from a
+/// `.cwasm` and digest pair while a writer persists an update. Called from a
 /// blocking thread, so waiting on the lock holds no async worker.
 fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Module, String> {
     let wasm = bundle.root.join(WASM_NAME);
@@ -345,16 +341,19 @@ fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Mo
     Ok(module)
 }
 
-/// The module cached at `cached`, when its keyed MAC verifies and this engine
+/// The module cached at `cached`, when its digest verifies and this engine
 /// accepts it.
 fn load_cached_module(engine: &Engine, cached: &Path) -> Option<Module> {
     let bytes = read_verified_compiled_module(cached)?;
     // SAFETY: `bytes` was written by this executable's own Wasmtime engine
-    // from the digest-verified Python bundle into the `0o700` app cache dir
-    // (`0o600` files) under a filename bound to that bundle digest and engine
-    // compatibility hash. Readers hold a shared lock against writers and verify
-    // the keyed HMAC-SHA256 bound to `(filename, bytes)` in memory before
-    // deserializing; Wasmtime also validates engine/config compatibility.
+    // from the digest-verified Python bundle, into the app cache directory
+    // (`0o700`, files `0o600` on Unix) under a filename bound to that bundle
+    // digest and engine compatibility hash. The digest beside it, checked in
+    // memory above, guards against corruption and torn writes. It is not a
+    // defence against tampering: whoever can write the `.cwasm` can write its
+    // digest, and any key kept in this directory too, so that rests on the
+    // permissions alone. Wasmtime still validates engine and configuration
+    // compatibility on deserialize.
     #[allow(unsafe_code)]
     let loaded = unsafe { Module::deserialize(engine, &bytes) };
     loaded.ok()
@@ -411,78 +410,18 @@ fn compiled_digest_path(compiled: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn read_cache_key(directory: &Path) -> Option<[u8; 32]> {
-    fs::read(directory.join(CACHE_KEY_NAME))
-        .ok()?
-        .try_into()
-        .ok()
-}
-
-fn load_or_create_cache_key(directory: &Path) -> io::Result<[u8; 32]> {
-    if let Some(key) = read_cache_key(directory) {
-        return Ok(key);
-    }
-    let mut key = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut key);
-    write_atomic_private(directory, &directory.join(CACHE_KEY_NAME), &key)?;
-    Ok(key)
-}
-
-/// RFC 2104 HMAC-SHA256 over `(artifact_filename, 0x00, cwasm_bytes)` as hex.
-fn compiled_module_mac(key: &[u8; 32], path: &Path, payload: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let domain = path
-        .file_name()
-        .map_or(b"".as_slice(), |n| n.as_encoded_bytes());
-    let (mut ipad, mut opad) = ([0x36u8; 64], [0x5cu8; 64]);
-    for ((i, o), &k) in ipad.iter_mut().zip(opad.iter_mut()).zip(key.iter()) {
-        *i ^= k;
-        *o ^= k;
-    }
-    let inner = Sha256::new()
-        .chain_update(ipad)
-        .chain_update(domain)
-        .chain_update([0u8])
-        .chain_update(payload)
-        .finalize();
-    let mac = Sha256::new()
-        .chain_update(opad)
-        .chain_update(inner)
-        .finalize();
-
-    let mut hex = String::with_capacity(64);
-    for byte in mac {
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
-}
-
-/// Reads the cached `.cwasm` into memory and verifies its keyed HMAC-SHA256
-/// against the companion digest file before any `unsafe` deserialization.
+/// Reads the cached `.cwasm` into memory and verifies its SHA-256 against the
+/// digest file beside it before any `unsafe` deserialization.
 fn read_verified_compiled_module(cached: &Path) -> Option<Vec<u8>> {
     if !cached.is_file() {
         return None;
     }
-    let key = read_cache_key(cached.parent()?)?;
     let expected = fs::read_to_string(compiled_digest_path(cached)).ok()?;
-    let expected = expected.trim();
-    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
     let bytes = fs::read(cached).ok()?;
-    let actual = compiled_module_mac(&key, cached, &bytes);
-    let mac_matches = actual.len() == expected.len()
-        && actual
-            .as_bytes()
-            .iter()
-            .zip(expected.as_bytes())
-            .fold(0u8, |acc, (&x, &y)| acc | (x ^ y))
-            == 0;
-    if !mac_matches {
+    if sha256_hex(&bytes) != expected.trim() {
         tracing::warn!(
             path = %cached.display(),
-            "Compiled Python module cache MAC mismatch; recompiling from verified bundle"
+            "Compiled Python module cache digest mismatch; recompiling from verified bundle"
         );
         return None;
     }
@@ -507,13 +446,12 @@ fn store_compiled_module(module: &Module, path: &Path) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::other("The module cache path has no directory"))?;
     ensure_cache_dir(directory)?;
-    let key = load_or_create_cache_key(directory)?;
     let bytes = module.serialize().map_err(io::Error::other)?;
-    let mac_hex = compiled_module_mac(&key, path, &bytes);
+    let digest = sha256_hex(&bytes);
     let digest_path = compiled_digest_path(path);
 
     write_atomic_private(directory, path, &bytes)?;
-    write_atomic_private(directory, &digest_path, mac_hex.as_bytes())?;
+    write_atomic_private(directory, &digest_path, digest.as_bytes())?;
 
     for entry in fs::read_dir(directory)?.flatten() {
         let stale = entry.path();

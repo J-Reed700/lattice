@@ -88,8 +88,8 @@ belong to their respective adapters, not the sync contracts.
   `#[allow(unsafe_code)]` restricted to audited OS FFI, SIMD, and Wasmtime
   precompiled-module boundaries) plus `clippy::unwrap_used`, `expect_used`,
   `panic`, `unwrap_in_result`, `indexing_slicing`, and `string_slice = "deny"`
-  in production code. On macOS, platform FFI is moving off legacy `objc 0.2`
-  to typed `objc2` bindings (`objc2-core-foundation`, `objc2-core-graphics`).
+  in production code. On macOS, platform FFI goes through the typed
+  `objc2` bindings (`objc2-core-foundation`, `objc2-core-graphics`).
 - The crate has no blanket `dead_code`, `unused_imports`, `unused_variables`,
   or `deprecated` allowances. Unread fields that must exist (guards,
   `FromRow` columns, serialized DTO fields) carry a targeted `#[allow]` with a

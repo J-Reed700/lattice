@@ -155,7 +155,7 @@ async fn bounds_loop_output_and_cancellation() -> Result<()> {
 }
 
 #[test]
-fn compiled_module_cache_rejects_missing_or_tampered_digest() {
+fn compiled_module_cache_rejects_a_missing_or_wrong_digest() {
     let dir = tempfile::tempdir().unwrap();
     let cache_dir = dir.path().join("cache");
     ensure_cache_dir(&cache_dir).unwrap();
@@ -163,21 +163,13 @@ fn compiled_module_cache_rejects_missing_or_tampered_digest() {
     let payload = b"compiled-module-bytes";
     write_atomic_private(&cache_dir, &cached, payload).unwrap();
 
-    // Missing companion digest / key is rejected.
-    assert!(read_verified_compiled_module(&cached).is_none());
+    assert!(
+        read_verified_compiled_module(&cached).is_none(),
+        "an artifact without its digest is not trusted"
+    );
 
-    // Unkeyed SHA-256 sidecar is rejected.
-    let key = load_or_create_cache_key(&cache_dir).unwrap();
-    fs::write(
-        compiled_digest_path(&cached),
-        lattice_core::shared::hash::sha256_hex(payload),
-    )
-    .unwrap();
-    assert!(read_verified_compiled_module(&cached).is_none());
-
-    // Matching keyed HMAC-SHA256 succeeds.
-    let mac = compiled_module_mac(&key, &cached, payload);
-    write_atomic_private(&cache_dir, &compiled_digest_path(&cached), mac.as_bytes()).unwrap();
+    let digest = compiled_digest_path(&cached);
+    write_atomic_private(&cache_dir, &digest, sha256_hex(payload).as_bytes()).unwrap();
     assert_eq!(
         read_verified_compiled_module(&cached).as_deref(),
         Some(payload.as_slice())
@@ -186,29 +178,16 @@ fn compiled_module_cache_rejects_missing_or_tampered_digest() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(&cache_dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-        assert_eq!(
-            fs::metadata(&cached).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert_eq!(
-            fs::metadata(cache_dir.join(CACHE_KEY_NAME))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&cache_dir), 0o700);
+        assert_eq!(mode(&cached), 0o600);
+        assert_eq!(mode(&digest), 0o600);
     }
 
-    // Tampered binary or rotated key is rejected.
-    fs::write(&cached, b"tampered-module-bytes").unwrap();
+    fs::write(&cached, b"torn-module-bytes").unwrap();
     assert!(read_verified_compiled_module(&cached).is_none());
     fs::write(&cached, payload).unwrap();
-    fs::write(cache_dir.join(CACHE_KEY_NAME), [0xAAu8; 32]).unwrap();
+    fs::write(&digest, "not a digest").unwrap();
     assert!(read_verified_compiled_module(&cached).is_none());
 }
 
@@ -226,7 +205,7 @@ fn a_run_waits_while_another_compiles_into_the_cache() {
     });
     assert!(
         waited.recv_timeout(Duration::from_millis(200)).is_err(),
-        "readers must wait while a writer compiles and persists .cwasm + MAC"
+        "readers must wait while a writer compiles and persists the module"
     );
     drop(compiling);
     waited
