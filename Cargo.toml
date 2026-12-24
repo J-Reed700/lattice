@@ -89,6 +89,7 @@ panic = "deny"                 # Deny explicit panic!()
 # Additional safety lints
 unwrap_in_result = "deny"      # Deny unwrap inside Result-returning functions
 indexing_slicing = "deny"      # Deny array indexing without bounds check
+string_slice = "deny"          # Deny unchecked &str byte-index slicing (UTF-8 panic hazard)
 
 # Code quality
 missing_errors_doc = "allow"

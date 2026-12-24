@@ -22,20 +22,34 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 // termination request per process.
 static PENDING: AtomicBool = AtomicBool::new(false);
 
+const NS_TERMINATE_NOW: usize = 1;
+const NS_TERMINATE_LATER: usize = 2;
+
 // NSUInteger on both supported 64-bit macOS architectures. Returning
 // NSTerminateLater (2) keeps AppKit from destroying the webview. AppHandle::exit
 // queues Tauri's ExitRequested; after the renderer acknowledges its saves,
 // the native request is answered after graceful shutdown. This also allows
 // logout/system shutdown to wait for saves instead of always cancelling it.
-extern "C" fn should_terminate(_: &Object, _: Sel, _: *mut Object) -> usize {
+// If the AppHandle is unavailable or queueing exit panics, return
+// NSTerminateNow (1) so AppKit quit cannot wedge waiting for a reply that will
+// never arrive.
+extern "C" fn should_terminate(_: *mut Object, _: Sel, _: *mut Object) -> usize {
     // No Rust unwind may cross the Objective-C callback boundary.
-    let _ = std::panic::catch_unwind(|| {
+    match std::panic::catch_unwind(|| {
         if let Some(app) = APP.get() {
             PENDING.store(true, Ordering::SeqCst);
             app.exit(0);
+            NS_TERMINATE_LATER
+        } else {
+            NS_TERMINATE_NOW
         }
-    });
-    2
+    }) {
+        Ok(decision) => decision,
+        Err(_) => {
+            PENDING.store(false, Ordering::SeqCst);
+            NS_TERMINATE_NOW
+        }
+    }
 }
 
 /// Finish a deferred AppKit request, or cancel it when saving/cancellation fails.
@@ -78,7 +92,9 @@ pub(super) fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
     // SAFETY: setup runs on the main thread after NSApplication and Tao's
     // delegate exist. Both objects are runtime-owned for the application's
     // lifetime. We neither replace nor release them. The callback's ABI and
-    // encoding are NSUInteger (self: id, selector: SEL, sender: NSApplication*).
+    // encoding are NSUInteger (self: id, selector: SEL, sender: NSApplication*);
+    // both `id` arguments are received as raw `*mut Object` pointers (never
+    // dereferenced) to avoid Rust reference-aliasing assumptions across ObjC.
     #[allow(unsafe_code)]
     unsafe {
         let application_class = Class::get("NSApplication").ok_or_else(|| {
@@ -111,7 +127,7 @@ pub(super) fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
             ));
         }
         let implementation = std::mem::transmute::<
-            extern "C" fn(&Object, Sel, *mut Object) -> usize,
+            extern "C" fn(*mut Object, Sel, *mut Object) -> usize,
             Imp,
         >(should_terminate);
         if class_addMethod(

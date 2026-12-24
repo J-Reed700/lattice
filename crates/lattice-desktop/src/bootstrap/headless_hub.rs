@@ -25,6 +25,43 @@ use tokio_util::sync::CancellationToken;
 /// File storing the stable identity of this Lattice instance inside `data_dir`.
 pub const INSTANCE_ID_FILE_NAME: &str = ".lattice-instance-id";
 
+/// Default application data directory name under `dirs::data_local_dir()`.
+pub const APP_DATA_DIR_NAME: &str = "tech.lattice.app";
+
+/// Returns whether `data_dir` matches the platform default desktop app data
+/// directory (`dirs::data_local_dir()/tech.lattice.app`).
+pub fn is_default_data_dir(data_dir: &Path) -> bool {
+    let Some(default_dir) = dirs::data_local_dir().map(|base| base.join(APP_DATA_DIR_NAME)) else {
+        return false;
+    };
+    if data_dir == default_dir {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(data_dir),
+        std::fs::canonicalize(&default_dir),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Derives the Content-Addressed Storage (CAS) library root for `data_dir`.
+///
+/// - Default desktop `data_dir` (`dirs::data_local_dir()/tech.lattice.app`):
+///   uses the process's default library root (`$LATTICE_HOME/files` when set,
+///   else `~/.lattice/files` for processes that claimed the user's home) so
+///   headless hub and desktop share the same library for backwards compatibility.
+/// - Custom `--data-dir`: derives `<data_dir>/files` so isolated headless/CLI
+///   runs never read or write `~/.lattice/files/`.
+pub fn resolve_cas_library_root(data_dir: &Path) -> Result<PathBuf, String> {
+    if is_default_data_dir(data_dir) {
+        lattice_core::shared::fs::roots::library_root().map_err(|err| err.to_string())
+    } else {
+        Ok(data_dir.join("files"))
+    }
+}
+
 /// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
 pub fn load_or_create_instance_id(data_dir: &Path) -> Result<InstanceId, String> {
     let path = data_dir.join(INSTANCE_ID_FILE_NAME);
@@ -115,7 +152,7 @@ pub async fn mount_headless_hub(
         None,
         ollama_url,
         ollama_model,
-        data_dir,
+        data_dir.clone(),
         Arc::default(),
     )
     .await
@@ -136,10 +173,11 @@ pub async fn mount_headless_hub(
 
     // Reclaim orphaned `.tmp-*` CAS staging debris at startup and periodically
     // while headless hub runs (supervised via `container.core.background()` and
-    // cancelled by `handle.shutdown_token` or background shutdown).
-    match ContentAddressedStorage::new() {
-        Ok(cas) => {
-            let cas = Arc::new(cas);
+    // cancelled by `handle.shutdown_token` or background shutdown), using the
+    // exact CAS root derived from `data_dir` so it matches `Container`'s CAS.
+    match resolve_cas_library_root(&data_dir) {
+        Ok(cas_root) => {
+            let cas = Arc::new(ContentAddressedStorage::with_root(cas_root));
             let background = Arc::clone(container.core.background());
             let bg_token = background.token();
             let shutdown = handle.shutdown_token.clone();
@@ -172,5 +210,32 @@ async fn sweep_cas_tmp_once(cas: &ContentAddressedStorage) {
         Ok(0) => {}
         Ok(count) => tracing::info!(count, "Swept stale CAS staging temp files"),
         Err(error) => tracing::warn!(%error, "Failed to sweep stale CAS staging temp files"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_cas_library_root_isolates_custom_data_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let custom = tmp.path().join("custom-hub");
+        let cas_root = resolve_cas_library_root(&custom).unwrap();
+        assert_eq!(cas_root, custom.join("files"));
+        if let Some(home) = dirs::home_dir() {
+            assert!(!cas_root.starts_with(home.join(".lattice").join("files")));
+        }
+    }
+
+    #[test]
+    fn resolve_cas_library_root_preserves_default_root_for_default_data_dir() {
+        let Some(default_dir) = dirs::data_local_dir().map(|base| base.join(APP_DATA_DIR_NAME))
+        else {
+            return;
+        };
+        let resolved = resolve_cas_library_root(&default_dir).unwrap();
+        let expected = lattice_core::shared::fs::roots::library_root().unwrap();
+        assert_eq!(resolved, expected);
     }
 }

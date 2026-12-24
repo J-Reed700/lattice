@@ -140,9 +140,9 @@ pub(super) fn strip_comments(css: &str) -> String {
             }
             continue;
         }
-        if ch == '/' && css[i + 1..].starts_with('*') {
+        if ch == '/' && chars.peek().is_some_and(|&(_, next)| next == '*') {
             chars.next();
-            let rest = &css[i + 2..];
+            let rest = css.get(i + 2..).unwrap_or("");
             let skip = rest.find("*/").map(|end| end + 2).unwrap_or(rest.len());
             while chars.peek().is_some_and(|(j, _)| *j < i + 2 + skip) {
                 chars.next();
@@ -231,7 +231,7 @@ fn segments(css: &str) -> Vec<Segment<'_>> {
             b')' => parens = parens.saturating_sub(1),
             b'{' | b';' | b'}' if parens == 0 => {
                 let font_face = blocks.last().copied().unwrap_or(false);
-                let text = &css[start..i];
+                let text = css.get(start..i).unwrap_or("");
                 let end = match b {
                     b'{' => End::Open,
                     b';' => End::Semi,
@@ -260,7 +260,7 @@ fn segments(css: &str) -> Vec<Segment<'_>> {
     if start < bytes.len() {
         let font_face = blocks.last().copied().unwrap_or(false);
         out.push(Segment {
-            text: &css[start..],
+            text: css.get(start..).unwrap_or(""),
             end: End::Eof,
             font_face,
         });
@@ -346,11 +346,14 @@ fn import_target(statement: &str) -> Option<(String, String)> {
         .is_some_and(|p| p.eq_ignore_ascii_case("url("))
     {
         let token = url_tokens(rest).into_iter().next()?;
-        return Some((token.value, rest[token.end..].trim().to_string()));
+        return Some((
+            token.value,
+            rest.get(token.end..).unwrap_or("").trim().to_string(),
+        ));
     }
     let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
     let (value, end) = read_string(rest, 1, quote);
-    Some((value, rest[end..].trim().to_string()))
+    Some((value, rest.get(end..).unwrap_or("").trim().to_string()))
 }
 
 /// A declaration with its `url()`s inlined, or `None` to drop it: refused
@@ -379,16 +382,16 @@ fn inline_urls(text: &str, base: &Url, inliner: &dyn CssInliner) -> Option<Strin
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for token in url_tokens(text) {
-        out.push_str(&text[last..token.start]);
+        out.push_str(text.get(last..token.start)?);
         if is_fragment(&token.value) {
-            out.push_str(&text[token.start..token.end]);
+            out.push_str(text.get(token.start..token.end)?);
         } else {
             let data = inliner.data_url(&token.value, base)?;
             out.push_str(&format!("url(\"{data}\")"));
         }
         last = token.end;
     }
-    out.push_str(&text[last..]);
+    out.push_str(text.get(last..)?);
     Some(out)
 }
 
@@ -450,7 +453,7 @@ fn url_tokens(text: &str) -> Vec<UrlToken> {
     let lower = text.to_ascii_lowercase();
     let mut tokens = Vec::new();
     let mut from = 0;
-    while let Some(pos) = lower[from..].find("url(") {
+    while let Some(pos) = lower.get(from..).and_then(|s| s.find("url(")) {
         let start = from + pos;
         let preceded_by_ident = start
             .checked_sub(1)
@@ -474,14 +477,15 @@ fn url_tokens(text: &str) -> Vec<UrlToken> {
 /// Read the inside of `url(` starting at `pos`: a quoted string or a bare
 /// URL up to `)`. Returns the value and the index just past the `)`.
 fn read_url_body(text: &str, pos: usize) -> (String, usize) {
-    let rest = &text[pos..];
-    let skipped = rest.len() - rest.trim_start().len();
+    let rest = text.get(pos..).unwrap_or("");
+    let trimmed = rest.trim_start();
+    let skipped = rest.len() - trimmed.len();
     let start = pos + skipped;
-    let (value, mut end) = match text[start..].chars().next() {
+    let (value, mut end) = match trimmed.chars().next() {
         Some(q @ ('"' | '\'')) => read_string(text, start + 1, q),
         _ => read_bare_url(text, start),
     };
-    if let Some(close) = text[end..].find(')') {
+    if let Some(close) = text.get(end..).and_then(|s| s.find(')')) {
         end += close + 1;
     } else {
         end = text.len();
@@ -494,7 +498,7 @@ fn read_url_body(text: &str, pos: usize) -> (String, usize) {
 /// index just past the closing quote.
 fn read_string(text: &str, pos: usize, quote: char) -> (String, usize) {
     let mut value = String::new();
-    let mut chars = text[pos..].char_indices();
+    let mut chars = text.get(pos..).unwrap_or("").char_indices();
     while let Some((i, ch)) = chars.next() {
         match ch {
             '\\' => {
@@ -513,7 +517,7 @@ fn read_string(text: &str, pos: usize, quote: char) -> (String, usize) {
 /// Read an unquoted URL up to `)` (not consumed).
 fn read_bare_url(text: &str, pos: usize) -> (String, usize) {
     let mut value = String::new();
-    let mut chars = text[pos..].char_indices();
+    let mut chars = text.get(pos..).unwrap_or("").char_indices();
     while let Some((i, ch)) = chars.next() {
         match ch {
             ')' => return (value, pos + i),
@@ -545,12 +549,16 @@ fn split_top_level_commas(value: &str) -> Vec<&str> {
             (None, '(') => parens += 1,
             (None, ')') => parens = parens.saturating_sub(1),
             (None, ',') if parens == 0 => {
-                parts.push(&value[start..i]);
+                if let Some(part) = value.get(start..i) {
+                    parts.push(part);
+                }
                 start = i + 1;
             }
             _ => {}
         }
     }
-    parts.push(&value[start..]);
+    if let Some(tail) = value.get(start..) {
+        parts.push(tail);
+    }
     parts
 }

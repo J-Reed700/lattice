@@ -86,7 +86,9 @@ impl LinkParser {
             let display = capture.get(3).map(|m| m.as_str().trim().to_string());
 
             // Calculate line number (count newlines before match, then add 1)
-            let line_number = content[..full_match.start()]
+            let line_number = content
+                .get(..full_match.start())
+                .unwrap_or("")
                 .chars()
                 .filter(|&c| c == '\n')
                 .count()
@@ -101,7 +103,7 @@ impl LinkParser {
                 content,
                 full_match.end().saturating_add(50),
             );
-            let context = content[start..end].replace("\n", " ");
+            let context = content.get(start..end).unwrap_or("").replace('\n', " ");
 
             links.push(WikiLink {
                 source_path: source_path.to_string(),

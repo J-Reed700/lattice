@@ -9,6 +9,9 @@
 //! - `client list [--data-dir <dir>]`
 //! - `uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]`
 
+use lattice::bootstrap::headless_hub::{
+    is_default_data_dir, resolve_cas_library_root, APP_DATA_DIR_NAME,
+};
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::pull_sync::HubPullSyncService;
 use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
@@ -32,7 +35,6 @@ use std::sync::Arc;
 use url::Url;
 
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:7420";
-const APP_DATA_DIR_NAME: &str = "tech.lattice.app";
 
 enum Command {
     Serve(ServeArgs),
@@ -135,7 +137,55 @@ struct ClientRevokeArgs {
     id: String,
 }
 
+fn command_data_dir(command: &Command) -> Option<&Path> {
+    match command {
+        Command::Serve(args) => args.data_dir.as_deref(),
+        Command::PullSync(args) => args.data_dir.as_deref(),
+        Command::ClientCreate(args) => args.data_dir.as_deref(),
+        Command::ClientRevoke(args) => args.data_dir.as_deref(),
+        Command::ClientList { data_dir }
+        | Command::ProposalsList { data_dir, .. }
+        | Command::ProposalsDecide { data_dir, .. } => data_dir.as_deref(),
+        Command::UplinkSpace(args) => args.data_dir.as_deref(),
+        Command::Uplink(_) | Command::Help => None,
+    }
+}
+
+/// Configures process storage roots before spawning the Tokio runtime so
+/// `Container` (`CoreModule`, `IndexingModule` CAS) and CLI commands agree:
+/// - Custom `--data-dir`: sets `LATTICE_HOME` to that directory so CAS blobs
+///   live strictly under `<data_dir>/files` and never touch `~/.lattice/files/`.
+/// - Default data dir: claims the user's home so `lattice-hub` shares
+///   `~/.lattice/files/` (or an explicit `LATTICE_HOME`) with the desktop app.
+fn configure_storage_roots(command: &Command) {
+    if matches!(command, Command::Help | Command::Uplink(_)) {
+        return;
+    }
+    match command_data_dir(command) {
+        Some(custom_dir)
+            if !custom_dir.as_os_str().is_empty() && !is_default_data_dir(custom_dir) =>
+        {
+            std::env::set_var(
+                lattice_core::shared::fs::roots::LATTICE_HOME_ENV,
+                custom_dir,
+            );
+        }
+        _ => {
+            lattice_core::shared::fs::roots::use_the_users_home();
+        }
+    }
+}
+
 fn main() {
+    let command = match parse_args(std::env::args().skip(1)) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            std::process::exit(1);
+        }
+    };
+    configure_storage_roots(&command);
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -147,14 +197,13 @@ fn main() {
         }
     };
 
-    if let Err(err) = runtime.block_on(async_main()) {
+    if let Err(err) = runtime.block_on(async_main(command)) {
         eprintln!("Error: {err}");
         std::process::exit(1);
     }
 }
 
-async fn async_main() -> Result<(), String> {
-    let command = parse_args(std::env::args().skip(1))?;
+async fn async_main(command: Command) -> Result<(), String> {
     match command {
         Command::Help => {
             print_usage();
@@ -236,7 +285,8 @@ async fn run_pull_sync(args: PullSyncArgs) -> Result<(), String> {
         .await
         .map_err(|err| err.to_string())?;
 
-    let cas = Arc::new(ContentAddressedStorage::new().map_err(|err| err.to_string())?)
+    let cas_root = resolve_cas_library_root(&data_dir)?;
+    let cas = Arc::new(ContentAddressedStorage::with_root(cas_root))
         as Arc<dyn ContentAddressedStoragePort>;
     let service = HubPullSyncService::new(conn.database().clone(), cas, &data_dir)
         .with_allow_insecure_http(args.allow_insecure_http);

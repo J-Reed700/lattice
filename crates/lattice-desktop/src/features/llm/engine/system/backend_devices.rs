@@ -31,11 +31,9 @@ pub struct BackendDevice {
 impl BackendDevice {
     /// The alphabetic prefix of the id names the backend: `CUDA0` -> `CUDA`.
     pub fn backend(&self) -> &str {
-        let end = self
-            .id
-            .find(|c: char| c.is_ascii_digit())
-            .unwrap_or(self.id.len());
-        &self.id[..end]
+        self.id
+            .split_once(|c: char| c.is_ascii_digit())
+            .map_or(self.id.as_str(), |(prefix, _)| prefix)
     }
 
     /// Which vendor's hardware this is, decided by backend first because a
@@ -133,17 +131,14 @@ fn parse_device_line(line: &str) -> Option<BackendDevice> {
         return None;
     }
 
-    let open = rest.rfind('(')?;
-    let close = rest.rfind(')')?;
-    if close < open {
-        return None;
-    }
-    let name = rest[..open].trim().to_string();
+    let (before_open, after_open) = rest.rsplit_once('(')?;
+    let (memory_str, _) = after_open.rsplit_once(')')?;
+    let name = before_open.trim().to_string();
     if name.is_empty() {
         return None;
     }
 
-    let mut memory = rest[open + 1..close].split(',');
+    let mut memory = memory_str.split(',');
     let total_mib = parse_mib(memory.next()?)?;
     let free_mib = memory.next().and_then(parse_mib).unwrap_or(total_mib);
 

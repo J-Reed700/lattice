@@ -32,7 +32,10 @@ fn trailing_prefix_len(haystack: &str, needle: &str) -> usize {
     let max_len = haystack.len().min(needle.len().saturating_sub(1));
     for len in (1..=max_len).rev() {
         let start = haystack.len() - len;
-        if haystack.is_char_boundary(start) && needle.starts_with(&haystack[start..]) {
+        if haystack
+            .get(start..)
+            .is_some_and(|suffix| needle.starts_with(suffix))
+        {
             return len;
         }
     }
@@ -186,15 +189,17 @@ impl ContentFilter {
             if self.in_think {
                 if let Some(idx) = self.pending.find(THINK_CLOSE) {
                     let end = idx + THINK_CLOSE.len();
-                    out.push_str(&self.pending[..end]);
+                    if let Some(piece) = self.pending.get(..end) {
+                        out.push_str(piece);
+                    }
                     self.pending.drain(..end);
                     self.in_think = false;
                     continue;
                 }
                 let hold = trailing_prefix_len(&self.pending, THINK_CLOSE);
                 let emit_len = self.pending.len() - hold;
-                if emit_len > 0 {
-                    out.push_str(&self.pending[..emit_len]);
+                if let Some(piece) = self.pending.get(..emit_len).filter(|s| !s.is_empty()) {
+                    out.push_str(piece);
                     self.pending.drain(..emit_len);
                 }
                 return out;
@@ -216,17 +221,21 @@ impl ContentFilter {
             match next_tag {
                 Some((true, open)) => {
                     let end = open + THINK_OPEN.len();
-                    let before_tag = &self.pending[..open];
-                    self.public_before.push_str(before_tag);
-                    out.push_str(&self.pending[..end]);
+                    if let Some(before_tag) = self.pending.get(..open) {
+                        self.public_before.push_str(before_tag);
+                    }
+                    if let Some(piece) = self.pending.get(..end) {
+                        out.push_str(piece);
+                    }
                     self.pending.drain(..end);
                     self.in_think = true;
                 }
                 Some((false, close)) => {
                     let end = close + THINK_CLOSE.len();
-                    let before_tag = &self.pending[..close];
-                    self.public_before.push_str(before_tag);
-                    out.push_str(before_tag);
+                    if let Some(before_tag) = self.pending.get(..close) {
+                        self.public_before.push_str(before_tag);
+                        out.push_str(before_tag);
+                    }
                     self.pending.drain(..end);
                     let rest = std::mem::take(&mut self.pending);
                     self.mode = ContentMode::AfterClose(AfterCloseState {
@@ -239,8 +248,7 @@ impl ContentFilter {
                 None => {
                     let hold = trailing_tag_prefix_len(&self.pending);
                     let emit_len = self.pending.len() - hold;
-                    if emit_len > 0 {
-                        let piece = &self.pending[..emit_len];
+                    if let Some(piece) = self.pending.get(..emit_len).filter(|s| !s.is_empty()) {
                         self.public_before.push_str(piece);
                         out.push_str(piece);
                         self.pending.drain(..emit_len);

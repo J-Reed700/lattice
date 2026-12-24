@@ -132,7 +132,9 @@ fn unprotected_sentences(
             continue;
         };
         for (start, end) in lattice_core::shared::text::sentences(text) {
-            let sentence = &text[start..end];
+            let Some(sentence) = text.get(start..end) else {
+                continue;
+            };
             let guarded = protected.iter().any(|item| {
                 item.field == field
                     && (sentence.contains(item.quote.as_str()) || item.quote.contains(sentence))

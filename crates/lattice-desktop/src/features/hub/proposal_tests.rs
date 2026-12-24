@@ -24,10 +24,10 @@ use lattice_core::shared::runtime::jobs::{JobRuntime, JobStatus};
 use lattice_core::shared::testing::sqlite::migrated_in_memory;
 use lattice_hub::domain::{
     Capability, CapabilitySet, ClientId, EvidenceRef, FactKind, FactScope, Grant,
-    GrantableSensitivity, HubError, InstanceId, MemoryId, OperationId, PassageQuery, Principal,
-    Proposal, ProposalDisposition, ProposalId, ProposalPayload, ProposalState, ProposeRequest,
-    Provenance, QueueReason, RecallQuery, ReviseRequest, RevisionAction, SearchPage, Sensitivity,
-    Trust, Validity, VaultId, VaultSelector,
+    GrantableSensitivity, HubError, InstanceId, MemoryId, OperationId, PassageId, PassageQuery,
+    Principal, Proposal, ProposalDisposition, ProposalId, ProposalPayload, ProposalState,
+    ProposeRequest, Provenance, QueueReason, RecallQuery, ReviseRequest, RevisionAction,
+    SearchPage, Sensitivity, Trust, Validity, VaultId, VaultSelector,
 };
 use lattice_hub::policy::{EffectiveScope, Policy, Recall};
 use lattice_hub::ports::{AuditLog, PassageSearch, ProvenanceLookup};
@@ -872,4 +872,100 @@ async fn list_proposals_page_keyset_paginates_and_counts_total_pending() {
         .collect();
     ids.sort();
     assert_eq!(ids, vec!["prop_p_0", "prop_p_1", "prop_p_2"]);
+}
+
+#[tokio::test]
+async fn provenance_lookup_validates_passage_id_against_text_chunks() {
+    let (database, pool) = db().await;
+    insert_space(&pool, "sp_work", "Work", "personal").await;
+    insert_space(&pool, "sp_secret", "Secret", "restricted").await;
+
+    insert_doc(&pool, "doc_owner", "sp_work", "local", Some("owner")).await;
+    insert_doc(&pool, "doc_client", "sp_work", "local", Some("client")).await;
+    insert_doc(&pool, "doc_restricted", "sp_secret", "local", Some("owner")).await;
+
+    for (chunk_id, doc_id) in [
+        ("chunk_owner_0", "doc_owner"),
+        ("chunk_client_0", "doc_client"),
+        ("chunk_secret_0", "doc_restricted"),
+    ] {
+        sqlx::query(
+            "INSERT INTO text_chunks (id, document_id, content, chunk_index) \
+             VALUES (?, ?, 'passage body', 0)",
+        )
+        .bind(chunk_id)
+        .bind(doc_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::only([VaultId::new("sp_work").unwrap()]))
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .capabilities(CapabilitySet::single(Capability::Recall))
+        .build()
+        .unwrap();
+    let scope = Policy::new()
+        .permit::<Recall>(
+            &Principal::from_authenticated(ClientId::new("c1").unwrap(), grant),
+            &VaultSelector::All,
+        )
+        .unwrap()
+        .scope()
+        .clone();
+    let lookup = SqlProvenanceLookup::new(database, Sensitivity::Personal);
+
+    let cite = |doc_id: &str, passage_id: &str| EvidenceRef {
+        document_id: doc_id.to_owned(),
+        passage_id: Some(PassageId::new(passage_id).unwrap()),
+        quote: None,
+    };
+
+    // Valid passage_id belonging to an in-scope document resolves its provenance trust.
+    assert_eq!(
+        lookup
+            .trust_of(&[cite("doc_owner", "chunk_owner_0")], &scope)
+            .await
+            .unwrap(),
+        Trust::Owner
+    );
+    assert_eq!(
+        lookup
+            .trust_of(
+                &[
+                    cite("doc_owner", "chunk_owner_0"),
+                    cite("doc_client", "chunk_client_0"),
+                ],
+                &scope
+            )
+            .await
+            .unwrap(),
+        Trust::Client
+    );
+
+    // Mismatched document_id / passage_id and unknown passage_id fail closed to Untrusted.
+    assert_eq!(
+        lookup
+            .trust_of(&[cite("doc_owner", "chunk_client_0")], &scope)
+            .await
+            .unwrap(),
+        Trust::Untrusted
+    );
+    assert_eq!(
+        lookup
+            .trust_of(&[cite("doc_owner", "chunk_missing")], &scope)
+            .await
+            .unwrap(),
+        Trust::Untrusted
+    );
+
+    // Out-of-scope document with a valid passage_id still fails closed to Untrusted.
+    assert_eq!(
+        lookup
+            .trust_of(&[cite("doc_restricted", "chunk_secret_0")], &scope)
+            .await
+            .unwrap(),
+        Trust::Untrusted
+    );
 }

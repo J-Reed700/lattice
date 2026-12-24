@@ -303,6 +303,8 @@ struct PullSyncHarness {
     large_digest: ContentDigest,
     large_bytes: Vec<u8>,
     bad_mime_digest: ContentDigest,
+    html_digest: ContentDigest,
+    svg_digest: ContentDigest,
 }
 
 impl PullSyncHarness {
@@ -356,6 +358,10 @@ impl PullSyncHarness {
         let large_digest = digest_of(&large_bytes);
         let bad_mime_bytes = b"raw-bytes".to_vec();
         let bad_mime_digest = digest_of(&bad_mime_bytes);
+        let html_bytes = b"<html><script>alert(1)</script></html>".to_vec();
+        let html_digest = digest_of(&html_bytes);
+        let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg'></svg>".to_vec();
+        let svg_digest = digest_of(&svg_bytes);
 
         let seen_memory_callers = Arc::new(Mutex::new(Vec::new()));
         let mut builder = Hub::builder(
@@ -378,6 +384,11 @@ impl PullSyncHarness {
                 bad_mime_digest,
                 (bad_mime_bytes, Some("text/plain\r\nX-Evil: 1".to_owned())),
             );
+            blobs.insert(
+                html_digest,
+                (html_bytes, Some("text/html; charset=utf-8".to_owned())),
+            );
+            blobs.insert(svg_digest, (svg_bytes, Some("image/svg+xml".to_owned())));
             let entries = vec![
                 sample_entry("doc-1", "work", large_digest),
                 sample_entry("doc-2", "finance", bad_mime_digest),
@@ -429,6 +440,8 @@ impl PullSyncHarness {
             large_digest,
             large_bytes,
             bad_mime_digest,
+            html_digest,
+            svg_digest,
         }
     }
 
@@ -486,6 +499,12 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_sync_cap()
     );
     assert_eq!(
         headers
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok()),
+        Some("attachment")
+    );
+    assert_eq!(
+        headers
             .get(header::X_CONTENT_TYPE_OPTIONS)
             .and_then(|v| v.to_str().ok()),
         Some("nosniff")
@@ -496,6 +515,38 @@ async fn get_blob_streams_large_payload_enforces_security_headers_and_sync_cap()
             .and_then(|v| v.to_str().ok()),
         Some("private, no-store")
     );
+
+    // Active web MIME types (HTML, SVG) downgrade to application/octet-stream and
+    // always include Content-Disposition: attachment + X-Content-Type-Options: nosniff.
+    for active_digest in [h.html_digest, h.svg_digest] {
+        let (status, headers, _) = h
+            .get(
+                &format!("/v1/blobs/{active_digest}"),
+                "127.0.0.1:7420",
+                None,
+                Some(&h.sync_token),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/octet-stream")
+        );
+        assert_eq!(
+            headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment")
+        );
+        assert_eq!(
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+    }
 
     // Invalid MIME header value falls back safely to application/octet-stream.
     let (status, headers, _) = h

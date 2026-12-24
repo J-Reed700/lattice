@@ -223,6 +223,11 @@ impl Hub {
         &self.hub_instance
     }
 
+    /// Returns the hub's runtime timeout settings.
+    pub fn settings(&self) -> HubSettings {
+        self.settings
+    }
+
     /// Returns `true` if document import is configured on this hub.
     pub fn supports_import(&self) -> bool {
         self.uplink.is_some()

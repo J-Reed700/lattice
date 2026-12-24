@@ -336,7 +336,7 @@ fn take_last_chars(text: &str, max_chars: usize) -> String {
         .nth(start_char)
         .map(|(idx, _)| idx)
         .unwrap_or(0);
-    text[start_byte..].to_string()
+    text.get(start_byte..).unwrap_or_default().to_string()
 }
 
 #[cfg(test)]

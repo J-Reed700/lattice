@@ -134,7 +134,7 @@ fn clean_inline(text: &str) -> String {
 fn split_at_quote(plain: &str, quote: &str) -> Option<(String, String, String)> {
     let pieces: Vec<String> = sentences(plain)
         .into_iter()
-        .map(|(start, end)| normalize_whitespace(&plain[start..end]))
+        .filter_map(|(start, end)| plain.get(start..end).map(normalize_whitespace))
         .collect();
     let mut flat = String::new();
     let mut offsets = Vec::with_capacity(pieces.len());

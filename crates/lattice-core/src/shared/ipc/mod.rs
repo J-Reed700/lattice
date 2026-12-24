@@ -294,10 +294,7 @@ pub(crate) fn sanitize_database_error(msg: &str) -> String {
 
     // Truncate long messages
     if msg.len() > 200 {
-        format!(
-            "{}...",
-            &msg[..crate::shared::text::floor_char_boundary(msg, 200)]
-        )
+        format!("{}...", crate::shared::text::byte_prefix(msg, 200))
     } else {
         msg.to_string()
     }

@@ -151,7 +151,8 @@ fn build_recovered_replay(
 /// call parses and names one of `tools`.
 pub(super) fn recover(text: &str, tools: &[ToolDefinition]) -> Option<Recovered> {
     let start = leaked_tool_call_start(text)?;
-    let calls = read_calls(&text[start..])?
+    let (prefix, call_text) = text.split_at_checked(start)?;
+    let calls = read_calls(call_text)?
         .into_iter()
         .map(|call| {
             let tool = tools.iter().find(|tool| tool.name == call.name)?;
@@ -163,7 +164,7 @@ pub(super) fn recover(text: &str, tools: &[ToolDefinition]) -> Option<Recovered>
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Recovered {
-        text: text[..start].trim_end().to_string(),
+        text: prefix.trim_end().to_string(),
         calls,
     })
 }

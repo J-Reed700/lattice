@@ -42,9 +42,9 @@ impl MentionRepository {
 
     /// Extract context around a mention position
     fn extract_context(&self, text: &str, position: usize) -> String {
-        let start = position.saturating_sub(50);
-        let end = (position + 50).min(text.len());
-        text[start..end].to_string()
+        let start = text.floor_char_boundary(position.saturating_sub(50));
+        let end = text.ceil_char_boundary(position.saturating_add(50).min(text.len()));
+        text.get(start..end).unwrap_or_default().to_string()
     }
 
     /// Extract mentions from text using regex patterns
@@ -52,13 +52,13 @@ impl MentionRepository {
         let mut mentions: HashMap<String, Vec<(String, usize)>> = HashMap::new();
 
         for cap in at_mention_regex().captures_iter(text) {
-            // Defensive: cap[0] should always exist for captures_iter matches,
+            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
             // but we handle gracefully to avoid production panics
-            let Some(full_match) = cap.get(0) else {
-                tracing::warn!("Regex capture missing group 0 for @mention - skipping");
+            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
+                tracing::warn!("Regex capture missing group for @mention - skipping");
                 continue;
             };
-            let name = cap[1].to_string();
+            let name = name_match.as_str().to_string();
             let position = full_match.start();
 
             mentions
@@ -68,13 +68,13 @@ impl MentionRepository {
         }
 
         for cap in wikilink_regex().captures_iter(text) {
-            // Defensive: cap[0] should always exist for captures_iter matches,
+            // Defensive: groups 0 and 1 should always exist for captures_iter matches,
             // but we handle gracefully to avoid production panics
-            let Some(full_match) = cap.get(0) else {
-                tracing::warn!("Regex capture missing group 0 for wikilink - skipping");
+            let (Some(full_match), Some(name_match)) = (cap.get(0), cap.get(1)) else {
+                tracing::warn!("Regex capture missing group for wikilink - skipping");
                 continue;
             };
-            let name = cap[1].to_string();
+            let name = name_match.as_str().to_string();
             let position = full_match.start();
 
             mentions
@@ -637,5 +637,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(known, 1);
+    }
+
+    #[tokio::test]
+    async fn test_extract_context_handles_multibyte_utf8_across_boundaries() {
+        let pool = create_test_pool().await;
+        let repo = MentionRepository::new(Database::new(pool));
+
+        // Place each multi-byte UTF-8 character so it straddles `position - 50`
+        // and `position + 50`:
+        // - 48 ASCII bytes + multi-byte char (3 or 4 bytes) + padding => mention at byte 100
+        //   (`position - 50 == 50` lands strictly inside the leading multi-byte char)
+        // - `@[Alice]` (8 bytes, 100..108) + 41 ASCII bytes (108..149) + trailing multi-byte char
+        //   (`position + 50 == 150` lands strictly inside the trailing multi-byte char)
+        let cases = [
+            ("em-dash", "—", "—"),
+            ("curly quotes", "“", "”"),
+            ("CJK", "漢", "字"),
+            ("emoji", "🚀", "🎉"),
+        ];
+
+        for (label, leading, trailing) in cases {
+            let lead_len = leading.len();
+            let prefix = format!("{}{}{}", "a".repeat(48), leading, "b".repeat(52 - lead_len));
+            let mention = "@[Alice]";
+            let suffix = format!("{}{}tail", "c".repeat(41), trailing);
+            let text = format!("{prefix}{mention}{suffix}");
+
+            let position = text.find(mention).unwrap();
+            assert_eq!(position, 100, "unexpected mention offset for {label}");
+            assert!(
+                !text.is_char_boundary(position - 50),
+                "{label} start not mid-char"
+            );
+            assert!(
+                !text.is_char_boundary(position + 50),
+                "{label} end not mid-char"
+            );
+
+            let context = repo.extract_context(&text, position);
+            assert!(
+                context.contains(mention),
+                "context missing mention for {label}"
+            );
+            assert!(
+                context.contains(leading),
+                "context should expand to include leading {label}"
+            );
+            assert!(
+                context.contains(trailing),
+                "context should expand to include trailing {label}"
+            );
+
+            let stored = repo
+                .extract_and_store_mentions(&format!("doc-{label}"), &text)
+                .await
+                .unwrap();
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].context.as_deref(), Some(context.as_str()));
+        }
     }
 }

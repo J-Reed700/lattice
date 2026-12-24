@@ -415,7 +415,8 @@ impl LearningCanvasRepository {
                 "Pre-restore snapshot ID is already in use.".into(),
             ));
         }
-        let name = format!("Before restore · {}", &request.operation_id[..8]);
+        let short_op_id: String = request.operation_id.chars().take(8).collect();
+        let name = format!("Before restore · {short_op_id}");
         insert_snapshot(
             &mut tx,
             &request.pre_restore_snapshot_id,

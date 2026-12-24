@@ -223,6 +223,21 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     .await
     .map_err(StartupFailure::initialization)?;
 
+    // Reclaim any plaintext backup/restore scratch directories left behind by
+    // a previous hard crash or power loss before the backup scheduler starts.
+    match crate::features::backup::archive::sweep_backup_scratch(container.core.data_dir()).await {
+        Ok(0) => {}
+        Ok(removed) => {
+            tracing::info!(
+                removed,
+                "Cleaned up stale backup scratch directory(ies) on startup"
+            );
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to sweep stale backup scratch directories on startup");
+        }
+    }
+
     if let Err(e) = container
         .system
         .startup_auto_backup_use_case()

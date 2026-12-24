@@ -85,9 +85,13 @@ struct InitializeParams {
 /// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
 ///
 /// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
-/// browser CSRF guard). All routes except `/health` run [`require_auth`]
-/// **before** body limits or body extractors, so unauthenticated requests are
-/// rejected on headers with zero body bytes buffered.
+/// browser CSRF/CORS guard) running **before** [`require_auth`], so CORS
+/// preflight `OPTIONS` requests for allowlisted origins receive `204 No Content`
+/// with CORS headers without requiring bearer auth while disallowed origins are
+/// rejected with `403`. All non-preflight routes except `/health` run
+/// [`require_auth`] **before** body limits or body extractors, so
+/// unauthenticated requests are rejected on headers with zero body bytes
+/// buffered.
 pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy) -> Router {
     let state = AppState { hub };
     let authenticated = Router::new()

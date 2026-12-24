@@ -256,9 +256,8 @@ fn parse_identifier(raw: &str) -> Option<lattice_core::domain::sourcing::Identif
             return Some(Identifier::Rfc(n));
         }
     }
-    if (s.starts_with("Q") || s.starts_with("q"))
-        && s.len() > 1
-        && s[1..].chars().all(|c| c.is_ascii_digit())
+    if s.strip_prefix(['Q', 'q'])
+        .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
     {
         return Some(Identifier::WikidataQid(s.to_ascii_uppercase()));
     }

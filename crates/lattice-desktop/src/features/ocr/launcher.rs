@@ -38,7 +38,6 @@ pub struct LlamaServerLauncher {
     binaries: Vec<PathBuf>,
     /// A fixed port, for the live smoke check. `None` picks a free one.
     port: Option<u16>,
-    log_path: PathBuf,
 }
 
 impl LlamaServerLauncher {
@@ -52,10 +51,6 @@ impl LlamaServerLauncher {
         Self {
             binaries,
             port: None,
-            // One log per app process, rewritten by each start: the startup
-            // failure is what is worth reading, and it is never in our stderr.
-            log_path: std::env::temp_dir()
-                .join(format!("lattice-ocr-server-{}.log", std::process::id())),
         }
     }
 
@@ -75,8 +70,9 @@ impl LlamaServerLauncher {
             None => free_port().map_err(|error| format!("no free port: {error}"))?,
         };
         let api_key = new_api_token();
-        let log = std::fs::File::create(&self.log_path)
-            .map_err(|error| format!("cannot write {}: {error}", self.log_path.display()))?;
+        let log_file = create_ocr_log_file()
+            .map_err(|error| format!("cannot create OCR server log file: {error}"))?;
+        let (log, log_path) = log_file.into_parts();
         let child = match BoundCommand::new(binary)
             .args(server_args(model, port, gpu_layers))
             // The key goes in the environment, not argv: argv is readable by
@@ -92,11 +88,11 @@ impl LlamaServerLauncher {
         {
             Ok(child) => child,
             Err(error) => {
-                let _ = std::fs::remove_file(&self.log_path);
+                drop(log_path);
                 return Err(format!("could not start {}: {error}", binary.display()));
             }
         };
-        let mut pending = ChildProcess::new(child, self.log_path.clone());
+        let mut pending = ChildProcess::new(child, log_path);
         let endpoint = format!("http://127.0.0.1:{port}");
         let ready = match pending.child.as_mut() {
             Some(child) => wait_ready(child, &endpoint, &api_key).await,
@@ -105,7 +101,8 @@ impl LlamaServerLauncher {
         match ready {
             Ok(()) => Ok(RunningServer::new(endpoint, api_key, Box::new(pending))),
             Err(reason) => {
-                let message = format!("{reason}{}", log_tail(&self.log_path));
+                let tail = pending.log_path().map(log_tail).unwrap_or_default();
+                let message = format!("{reason}{tail}");
                 pending.kill_and_wait().await;
                 Err(message)
             }
@@ -232,39 +229,32 @@ fn free_port() -> std::io::Result<u16> {
         .port())
 }
 
-/// Bounded synchronous reap for a killed `llama-server` child so terminating
-/// it never leaves a `<defunct>` zombie behind.
-fn reap_sync(child: &mut tokio::process::Child) -> bool {
-    let deadline = Instant::now() + Duration::from_millis(250);
-    let mut pause = Duration::from_millis(1);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    return false;
-                }
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(20));
-            }
-            Err(_) => return true,
-        }
-    }
+/// Create an unpredictable, owner-only (`0o600` on Unix, `O_EXCL`) log file
+/// for one `llama-server` run.
+fn create_ocr_log_file() -> std::io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix("lattice-ocr-server-")
+        .suffix(".log")
+        .tempfile()
 }
 
 /// A spawned `llama-server` and its stderr log file. Killing or dropping it
-/// kills and reaps the child and deletes the temporary log file.
+/// terminates the child and deletes the temporary log file.
 struct ChildProcess {
     child: Option<tokio::process::Child>,
-    log_path: PathBuf,
+    log_path: Option<tempfile::TempPath>,
 }
 
 impl ChildProcess {
-    fn new(child: tokio::process::Child, log_path: PathBuf) -> Self {
+    fn new(child: tokio::process::Child, log_path: tempfile::TempPath) -> Self {
         Self {
             child: Some(child),
-            log_path,
+            log_path: Some(log_path),
         }
+    }
+
+    fn log_path(&self) -> Option<&Path> {
+        self.log_path.as_deref()
     }
 
     pub async fn kill_and_wait(&mut self) {
@@ -272,16 +262,23 @@ impl ChildProcess {
             let _ = child.start_kill();
             let _ = child.wait().await;
         }
-        let _ = tokio::fs::remove_file(&self.log_path).await;
+        if let Some(log_path) = self.log_path.take() {
+            let _ = tokio::task::spawn_blocking(move || drop(log_path)).await;
+        }
     }
 
+    /// Non-blocking synchronous kill fallback for `ServerProcess::kill` and
+    /// `Drop`. Never blocks a Tokio worker thread with `std::thread::sleep`:
+    /// after `start_kill()` + non-blocking `try_wait()`, dropping the
+    /// `tokio::process::Child` hands any not-yet-exited child to Tokio's
+    /// built-in orphan reaper (async callers use [`Self::kill_and_wait`]).
     fn terminate_and_cleanup(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();
-            let _ = reap_sync(&mut child);
+            let _ = child.try_wait();
             drop(child);
         }
-        let _ = std::fs::remove_file(&self.log_path);
+        self.log_path = None;
     }
 }
 
@@ -295,7 +292,7 @@ impl ServerProcess for ChildProcess {
             Ok(None) => false,
             Ok(Some(_)) | Err(_) => {
                 self.child = None;
-                let _ = std::fs::remove_file(&self.log_path);
+                self.log_path = None;
                 true
             }
         }
@@ -349,11 +346,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ocr_log_file_is_private_unpredictable_and_cleaned_on_drop() {
+        let first = create_ocr_log_file().unwrap();
+        let second = create_ocr_log_file().unwrap();
+        let first_path = first.path().to_path_buf();
+        let second_path = second.path().to_path_buf();
+        assert_ne!(
+            first_path, second_path,
+            "each server start must get a distinct unpredictable log file"
+        );
+        let name = first_path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("lattice-ocr-server-"));
+        assert!(name.ends_with(".log"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "OCR server log must be owner-only (0o600)");
+        }
+
+        drop(first);
+        drop(second);
+        assert!(!first_path.exists());
+        assert!(!second_path.exists());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
-    async fn child_process_kill_reaps_child_and_removes_log_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_path = dir.path().join("ocr-test.log");
+    async fn child_process_kill_terminates_child_and_removes_log_file() {
+        let log_file = create_ocr_log_file().unwrap();
+        let (_file, temp_path) = log_file.into_parts();
+        let log_path = temp_path.to_path_buf();
         std::fs::write(&log_path, b"startup log").unwrap();
         let child = BoundCommand::new("sleep")
             .arg("60")
@@ -363,7 +388,7 @@ mod tests {
             .spawn()
             .await
             .unwrap();
-        let mut process = ChildProcess::new(child, log_path.clone());
+        let mut process = ChildProcess::new(child, temp_path);
         assert!(!process.has_exited());
         process.kill();
         assert!(process.has_exited());
@@ -373,8 +398,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn child_process_kill_and_wait_reaps_async_and_removes_log_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_path = dir.path().join("ocr-async-test.log");
+        let log_file = create_ocr_log_file().unwrap();
+        let (_file, temp_path) = log_file.into_parts();
+        let log_path = temp_path.to_path_buf();
         std::fs::write(&log_path, b"startup log").unwrap();
         let child = BoundCommand::new("sleep")
             .arg("60")
@@ -384,7 +410,7 @@ mod tests {
             .spawn()
             .await
             .unwrap();
-        let mut process = ChildProcess::new(child, log_path.clone());
+        let mut process = ChildProcess::new(child, temp_path);
         assert!(!process.has_exited());
         process.kill_and_wait().await;
         assert!(process.has_exited());

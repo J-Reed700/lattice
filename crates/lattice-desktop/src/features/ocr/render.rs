@@ -23,6 +23,12 @@ const RENDER_DPI: f64 = 150.0;
 #[cfg(any(target_os = "macos", test))]
 const MAX_RENDER_PIXELS: f64 = 2_200_000.0;
 
+/// Physical per-axis pixel ceiling for CoreGraphics bitmap allocation and OOM
+/// safety: prevents extreme-aspect-ratio PDFs whose minor axis rounds up to
+/// 1 px from requesting multi-gigabyte RGBX bitmaps on the major axis.
+#[cfg(any(target_os = "macos", test))]
+const MAX_RENDER_DIM: usize = 8_192;
+
 /// Largest image file sent as-is. A phone photo is a few megabytes; anything
 /// past this is not a document snapshot.
 const MAX_IMAGE_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -109,13 +115,40 @@ pub(crate) fn render_size(width_pt: f64, height_pt: f64) -> Option<(usize, usize
     if !(width_pt.is_finite() && height_pt.is_finite() && width_pt >= 1.0 && height_pt >= 1.0) {
         return None;
     }
-    let mut scale = RENDER_DPI / 72.0;
-    let pixels = width_pt * height_pt * scale * scale;
+    // Cap scale to the single-axis bitmap ceiling first so `width_pt * height_pt`
+    // cannot overflow to infinity and extreme-aspect-ratio pages cannot exceed
+    // `MAX_RENDER_DIM` once the minor axis rounds up to 1 px.
+    let mut scale = (RENDER_DPI / 72.0)
+        .min(MAX_RENDER_DIM as f64 / width_pt)
+        .min(MAX_RENDER_DIM as f64 / height_pt);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let pixels = (width_pt * scale) * (height_pt * scale);
+    if !pixels.is_finite() || pixels <= 0.0 {
+        return None;
+    }
     if pixels > MAX_RENDER_PIXELS {
         scale *= (MAX_RENDER_PIXELS / pixels).sqrt();
     }
-    let width = (width_pt * scale).round().max(1.0) as usize;
-    let height = (height_pt * scale).round().max(1.0) as usize;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+
+    let max_dim = MAX_RENDER_DIM as f64;
+    let max_pixels = MAX_RENDER_PIXELS as usize;
+    let mut width = (width_pt * scale).round().clamp(1.0, max_dim) as usize;
+    let mut height = (height_pt * scale).round().clamp(1.0, max_dim) as usize;
+    if width.checked_mul(height).is_none_or(|px| px > max_pixels) {
+        width = (width_pt * scale).floor().clamp(1.0, max_dim) as usize;
+        height = (height_pt * scale).floor().clamp(1.0, max_dim) as usize;
+    }
+    if !width.checked_mul(height).is_some_and(|px| px <= max_pixels) {
+        return None;
+    }
+    if !(width as f64 / scale).is_finite() || !(height as f64 / scale).is_finite() {
+        return None;
+    }
     Some((width, height, scale))
 }
 
@@ -290,6 +323,32 @@ mod tests {
     fn a_page_without_area_is_refused() {
         assert_eq!(render_size(0.0, 792.0), None);
         assert_eq!(render_size(f64::NAN, 792.0), None);
+        assert_eq!(render_size(f64::INFINITY, 792.0), None);
+    }
+
+    #[test]
+    fn extreme_aspect_ratios_and_huge_pages_stay_bounded_and_finite() {
+        let cases = [(1e15, 1.0), (1.0, 1e15), (1e200, 1e200)];
+        for (w_pt, h_pt) in cases {
+            if let Some((width, height, scale)) = render_size(w_pt, h_pt) {
+                assert!((1..=MAX_RENDER_DIM).contains(&width), "width={width}");
+                assert!((1..=MAX_RENDER_DIM).contains(&height), "height={height}");
+                assert!(
+                    width
+                        .checked_mul(height)
+                        .is_some_and(|px| px <= MAX_RENDER_PIXELS as usize),
+                    "pixels overflowed budget for ({w_pt}, {h_pt}): {width}x{height}"
+                );
+                assert!(scale.is_finite() && scale > 0.0, "invalid scale={scale}");
+                assert!((width as f64 / scale).is_finite());
+                assert!((height as f64 / scale).is_finite());
+            }
+        }
+        // Extreme aspect ratios specifically clamp the major axis to MAX_RENDER_DIM.
+        let (w1, h1, _) = render_size(1e15, 1.0).unwrap();
+        assert_eq!((w1, h1), (MAX_RENDER_DIM, 1));
+        let (w2, h2, _) = render_size(1.0, 1e15).unwrap();
+        assert_eq!((w2, h2), (1, MAX_RENDER_DIM));
     }
 
     #[test]

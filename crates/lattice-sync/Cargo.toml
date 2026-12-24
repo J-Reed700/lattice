@@ -17,6 +17,7 @@ expect_used = "deny"
 panic = "deny"
 unwrap_in_result = "deny"
 indexing_slicing = "deny"
+string_slice = "deny"
 
 [dependencies]
 anyhow = "1.0"

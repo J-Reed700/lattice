@@ -163,11 +163,11 @@ fn heading_section_id(text: &str) -> Option<(String, usize)> {
 /// `3.1` → `3`, `706.07(a)(1)` → `706.07(a)`, `706.07(a)` → `706.07`).
 fn parent_section_id(id: &str) -> Option<&str> {
     if id.ends_with(')') {
-        let open = id.rfind('(')?;
-        return (open > 0).then_some(&id[..open]);
+        let (prefix, _) = id.rsplit_once('(')?;
+        return (!prefix.is_empty()).then_some(prefix);
     }
-    let dot = id.rfind('.')?;
-    (dot > 0).then_some(&id[..dot])
+    let (prefix, _) = id.rsplit_once('.')?;
+    (!prefix.is_empty()).then_some(prefix)
 }
 
 /// Group runs into visual lines, keeping the order the producer wrote them in.

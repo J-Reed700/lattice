@@ -1,146 +1,614 @@
-//! macOS has no parent-death signal. Between fork and exec the child forks a
-//! watcher that waits on a kqueue for this process and for the child to exit.
-//! If this process goes first the watcher kills the child; if the child goes
-//! first the watcher just ends. The watcher closes every fd, so it holds
-//! neither the exec error pipe nor the child's stdio pipes open.
+//! macOS has no parent-death signal. A single process-wide watcher process is
+//! started lazily on the first bound spawn, outside any `pre_exec` hook, so
+//! child spawns use `posix_spawn` directly without double-forking or running
+//! per-spawn file-descriptor close loops.
+//!
+//! The parent registers each newly spawned, unreaped child PID with the watcher
+//! over a Unix domain `socketpair` and waits for acknowledgment before
+//! returning the `Child`. The watcher monitors both this process and every
+//! registered child with a `kqueue` (`EVFILT_PROC` | `NOTE_EXIT` | `EV_ONESHOT`).
+//! When a child exits, the watcher forgets its PID. When this process exits
+//! (normally or via `SIGKILL`), the watcher first drains every pending child
+//! `NOTE_EXIT` event so exited/recycled PIDs are never signalled, then sends
+//! `SIGKILL` to every remaining live bound child and exits.
 
 use std::io;
+use std::mem::{size_of, zeroed};
+use std::ptr;
+use std::sync::{Mutex, OnceLock};
 
 use tokio::process::{Child, Command};
 
+/// Protocol bytes on the parent <-> watcher Unix domain socketpair.
+const READY_BYTE: u8 = b'R';
+const ACK_OK: u8 = b'O';
+const ACK_ERR: u8 = b'E';
+
+/// Fallback page size if `sysconf(_SC_PAGESIZE)` returns an unexpected value.
+const FALLBACK_PAGE_SIZE: usize = 16_384;
+
+// global-state: one process-wide watcher process tracks every bound child over
+// a socketpair and terminates them if this process dies, avoiding fork() inside
+// pre_exec (and per-spawn fd-closing loops) on every child spawn.
+static WATCHER: OnceLock<Result<Mutex<WatcherClient>, String>> = OnceLock::new();
+
+struct WatcherClient {
+    fd: libc::c_int,
+}
+
 pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
-    bind(&mut command, std::process::id() as libc::pid_t);
-    command.spawn()
+    let watcher = WATCHER
+        .get_or_init(start_watcher)
+        .as_ref()
+        .map_err(|message| io::Error::other(message.clone()))?;
+    let mut child = command.spawn()?;
+    if let Some(pid) = child.id().and_then(|id| libc::pid_t::try_from(id).ok()) {
+        if let Err(error) = register_child(watcher, pid) {
+            let _ = child.start_kill();
+            return Err(error);
+        }
+    }
+    Ok(child)
 }
 
-#[allow(unsafe_code)]
-fn bind(command: &mut Command, lattice: libc::pid_t) {
-    // SAFETY: the closure runs between fork and exec and forks the watcher, which uses only
-    // async-signal-safe calls and never returns.
+fn register_child(watcher: &Mutex<WatcherClient>, pid: libc::pid_t) -> io::Result<()> {
+    let client = watcher
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bytes = pid.to_ne_bytes();
+    // SAFETY: `client.fd` is the live parent end of the watcher socketpair, and
+    // `bytes` / `reply` are valid stack buffers for the exact byte counts passed.
+    #[allow(unsafe_code)]
     unsafe {
-        command.pre_exec(move || fork_watcher(lattice));
+        if !write_all_raw(client.fd, bytes.as_ptr(), bytes.len()) {
+            return Err(io::Error::other(
+                "macOS process watcher closed before accepting child pid",
+            ));
+        }
+        let mut reply = 0u8;
+        if !read_exact_raw(client.fd, &mut reply, 1) {
+            return Err(io::Error::other(
+                "macOS process watcher closed before acknowledging child pid",
+            ));
+        }
+        if reply != ACK_OK {
+            return Err(io::Error::other(
+                "macOS process watcher failed to bind child pid",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Computes an upper bound on file descriptors the watcher must close once at
+/// startup by inspecting `/dev/fd` in the parent before `fork()`.
+fn close_fd_limit(keep_fd: libc::c_int) -> libc::c_int {
+    // SAFETY: `getdtablesize` takes no arguments and cannot fail.
+    #[allow(unsafe_code)]
+    let table_size = unsafe { libc::getdtablesize() }.max(0);
+    let highest_open = std::fs::read_dir("/dev/fd").ok().and_then(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<libc::c_int>().ok())
+            .max()
+    });
+    match highest_open {
+        Some(max_fd) => max_fd
+            .max(keep_fd)
+            .saturating_add(1024)
+            .min(table_size.max(keep_fd.saturating_add(1))),
+        None => {
+            // Fallback only if `/dev/fd` is unavailable: macOS allows raising
+            // RLIMIT_NOFILE into the millions, so keep the one-time scan bounded.
+            const FALLBACK_MAX_CLOSE_FDS: libc::c_int = 65_536;
+            table_size.clamp(
+                keep_fd.saturating_add(1),
+                FALLBACK_MAX_CLOSE_FDS.max(keep_fd.saturating_add(1)),
+            )
+        }
     }
 }
 
 #[allow(unsafe_code)]
-fn fork_watcher(lattice: libc::pid_t) -> io::Result<()> {
-    // Capture the spawned child's PID *before* forking the watcher so that if the
-    // child exits before the watcher starts, `watch` never observes a reparented
-    // `getppid() == 1` (`launchd`) and attempts to signal PID 1.
-    // SAFETY: `getpid` and `fork` are async-signal-safe in this post-fork pre_exec hook.
-    let child = unsafe { libc::getpid() };
-    let pid = unsafe { libc::fork() };
-    if pid == 0 {
-        watch(lattice, child)
-    } else if pid < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+fn start_watcher() -> Result<Mutex<WatcherClient>, String> {
+    let mut fds: [libc::c_int; 2] = [-1, -1];
+    // SAFETY: `fds` is a valid 2-element array for `socketpair`.
+    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } != 0 {
+        return Err(format!(
+            "socketpair for macOS process watcher failed: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    let [parent_fd, child_fd] = fds;
+
+    // SAFETY: both descriptors were just opened by `socketpair`.
+    let configured =
+        unsafe { configure_socket(parent_fd).and_then(|()| configure_socket(child_fd)) };
+    if let Err(error) = configured {
+        // SAFETY: both descriptors are open and owned here.
+        unsafe {
+            libc::close(parent_fd);
+            libc::close(child_fd);
+        }
+        return Err(error);
+    }
+
+    let lattice = std::process::id() as libc::pid_t;
+    // SAFETY: `sysconf(_SC_PAGESIZE)` is a plain query with no side effects.
+    let page_size = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .ok()
+        .filter(|&size| size >= size_of::<libc::pid_t>())
+        .unwrap_or(FALLBACK_PAGE_SIZE);
+    let close_limit = close_fd_limit(child_fd);
+
+    // SAFETY: called from a normal parent thread (never inside `pre_exec`). The
+    // forked child executes only async-signal-safe syscalls in `watch` and exits
+    // via `_exit` without touching the allocator, Objective-C, or Rust std I/O.
+    let watcher_pid = unsafe { libc::fork() };
+    if watcher_pid == 0 {
+        // SAFETY: running in the forked watcher with owned `child_fd`.
+        unsafe { watch(lattice, child_fd, close_limit, page_size) }
+    }
+
+    // SAFETY: parent no longer needs the watcher's end of the socketpair.
+    unsafe {
+        libc::close(child_fd);
+    }
+
+    if watcher_pid < 0 {
+        let error = io::Error::last_os_error();
+        // SAFETY: `parent_fd` is open and owned here.
+        unsafe {
+            libc::close(parent_fd);
+        }
+        return Err(format!("fork for macOS process watcher failed: {error}"));
+    }
+
+    let mut ready = 0u8;
+    // SAFETY: `parent_fd` is open and `ready` is a 1-byte stack buffer.
+    let initialized = unsafe { read_exact_raw(parent_fd, &mut ready, 1) } && ready == READY_BYTE;
+    if !initialized {
+        // SAFETY: `parent_fd` is open; `watcher_pid` is our unreaped direct child.
+        unsafe {
+            libc::close(parent_fd);
+            libc::kill(watcher_pid, libc::SIGKILL);
+            waitpid_eintr(watcher_pid);
+        }
+        return Err("macOS process watcher exited before becoming ready".to_string());
+    }
+
+    Ok(Mutex::new(WatcherClient { fd: parent_fd }))
+}
+
+#[allow(unsafe_code)]
+unsafe fn configure_socket(fd: libc::c_int) -> Result<(), String> {
+    if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
+        return Err(format!(
+            "fcntl(FD_CLOEXEC) for macOS process watcher failed: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    let one: libc::c_int = 1;
+    if libc::setsockopt(
+        fd,
+        libc::SOL_SOCKET,
+        libc::SO_NOSIGPIPE,
+        (&one as *const libc::c_int).cast::<libc::c_void>(),
+        size_of::<libc::c_int>() as libc::socklen_t,
+    ) != 0
+    {
+        return Err(format!(
+            "setsockopt(SO_NOSIGPIPE) for macOS process watcher failed: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+unsafe fn waitpid_eintr(pid: libc::pid_t) {
+    let mut status: libc::c_int = 0;
+    loop {
+        if libc::waitpid(pid, &mut status, 0) >= 0 {
+            return;
+        }
+        if *libc::__error() != libc::EINTR {
+            return;
+        }
     }
 }
 
-/// Runs in the forked watcher: no allocation, no std I/O, no panics. A setup failure kills the
-/// child, so a child is never left running unbound.
+/// Runs in the forked watcher: no heap allocation, no std I/O, no panics, and
+/// no Objective-C / CoreFoundation / libdispatch calls.
+///
+/// # Safety
+/// Must be called only in the forked watcher child with an open `sock_fd`.
 #[allow(unsafe_code)]
-fn watch(lattice: libc::pid_t, child: libc::pid_t) -> ! {
-    // SAFETY: only async-signal-safe libc calls, on values owned by this process.
-    unsafe {
-        // Bound the post-fork close loop to 65,536 descriptors: when a parent
-        // raises RLIMIT_NOFILE into the millions on macOS, iterating up to
-        // `getdtablesize()` spends hundreds of milliseconds per child spawn
-        // closing unused fds. The watcher never calls `exec`, so `O_CLOEXEC`
-        // never fires and any fd >= 65,536 stays open until the watcher exits.
-        // The cap is safe because the pipes `spawn` creates for this child
-        // (including the exec-error pipe, which would block `spawn()` if left
-        // open) receive the lowest free fd numbers just before `fork` and sit
-        // well below 65,536 unless the app already holds 65,536 open fds.
-        const MAX_CLOSE_FDS: libc::c_int = 65_536;
-        let limit = libc::getdtablesize().clamp(0, MAX_CLOSE_FDS);
-        let mut fd = 0;
-        while fd < limit {
+unsafe fn watch(
+    lattice: libc::pid_t,
+    sock_fd: libc::c_int,
+    close_limit: libc::c_int,
+    page_size: usize,
+) -> ! {
+    // Close every inherited descriptor except `sock_fd` once at watcher startup
+    // so we hold neither parent pipes nor stdio open.
+    let mut fd: libc::c_int = 0;
+    while fd < close_limit {
+        if fd != sock_fd {
             libc::close(fd);
-            fd += 1;
         }
-        let kq = libc::kqueue();
-        if kq < 0 {
-            end(child, true);
-        }
-        if register(kq, lattice).is_err() {
-            end(child, true);
-        }
-        if let Err(errno) = register(kq, child) {
-            end(child, errno != libc::ESRCH);
-        }
-        // Close the race window if `child` exited before `EVFILT_PROC` was registered and
-        // we were already reparented away from `child`.
-        if libc::getppid() != child {
-            end(child, false);
-        }
-        let mut events: [libc::kevent; 2] = std::mem::zeroed();
-        loop {
-            let ready = libc::kevent(
-                kq,
-                std::ptr::null(),
-                0,
-                events.as_mut_ptr(),
-                events.len() as libc::c_int,
-                std::ptr::null(),
-            );
-            if ready < 0 {
-                if *libc::__error() == libc::EINTR {
-                    continue;
-                }
-                end(child, true);
+        fd += 1;
+    }
+
+    let kq = libc::kqueue();
+    if kq < 0 {
+        libc::_exit(1);
+    }
+    if register_proc(kq, lattice).is_err() {
+        libc::_exit(1);
+    }
+    // Close the race window if `lattice` exited before `EVFILT_PROC` was
+    // registered and we were already reparented away from `lattice`.
+    if libc::getppid() != lattice {
+        libc::_exit(1);
+    }
+    if register_read(kq, sock_fd).is_err() {
+        libc::_exit(1);
+    }
+
+    let ready_byte = READY_BYTE;
+    if !write_all_raw(sock_fd, &ready_byte, 1) {
+        libc::_exit(1);
+    }
+
+    let mut pids = PidTable::new(page_size);
+    let mut events: [libc::kevent; 64] = zeroed();
+    loop {
+        let ready = libc::kevent(
+            kq,
+            ptr::null(),
+            0,
+            events.as_mut_ptr(),
+            events.len() as libc::c_int,
+            ptr::null(),
+        );
+        if ready < 0 {
+            if *libc::__error() == libc::EINTR {
+                continue;
             }
-            let mut lattice_gone = false;
-            for event in events.iter().take(ready as usize) {
-                if event.ident == child as libc::uintptr_t {
-                    end(child, false);
-                }
+            // Only kill tracked children if our parent actually exited; never
+            // kill live children on an unexpected error while `lattice` runs.
+            if libc::getppid() != lattice {
+                drain_and_kill(kq, sock_fd, lattice, &mut pids);
+            }
+            libc::_exit(1);
+        }
+
+        let mut lattice_gone = false;
+        let mut cmd_ready = false;
+        let mut cmd_eof_empty = false;
+
+        for event in events.iter().take(ready as usize) {
+            if event.filter == libc::EVFILT_PROC {
                 if event.ident == lattice as libc::uintptr_t {
+                    lattice_gone = true;
+                } else {
+                    pids.remove(event.ident as libc::pid_t);
+                }
+            } else if event.filter == libc::EVFILT_READ && event.ident == sock_fd as libc::uintptr_t
+            {
+                if event.data > 0 {
+                    cmd_ready = true;
+                } else if (event.flags & libc::EV_EOF) != 0 {
+                    cmd_eof_empty = true;
+                }
+            }
+        }
+
+        if cmd_eof_empty {
+            lattice_gone = true;
+        }
+
+        if !lattice_gone && cmd_ready {
+            let mut buf = [0u8; size_of::<libc::pid_t>()];
+            if !read_exact_raw(sock_fd, buf.as_mut_ptr(), buf.len()) {
+                lattice_gone = true;
+            } else {
+                let child_pid = libc::pid_t::from_ne_bytes(buf);
+                let ack = if child_pid <= 1 {
+                    ACK_ERR
+                } else {
+                    match register_proc(kq, child_pid) {
+                        Ok(()) => {
+                            if pids.insert(child_pid) {
+                                ACK_OK
+                            } else {
+                                ACK_ERR
+                            }
+                        }
+                        // Child already exited before registration; nothing to watch.
+                        Err(libc::ESRCH) => ACK_OK,
+                        Err(_) => ACK_ERR,
+                    }
+                };
+                if !write_all_raw(sock_fd, &ack, 1) {
                     lattice_gone = true;
                 }
             }
-            if lattice_gone {
-                end(child, true);
-            }
+        }
+
+        if lattice_gone {
+            drain_and_kill(kq, sock_fd, lattice, &mut pids);
+            libc::_exit(0);
         }
     }
 }
 
-/// Registers an exit notification for `pid`; the error is errno (`ESRCH` when `pid` is gone).
+/// Removes every already-exited child whose `NOTE_EXIT` is pending in `kq`,
+/// then sends `SIGKILL` to every remaining live bound child.
 ///
 /// # Safety
-/// Must be called from the post-fork watcher with a valid kqueue file descriptor `kq`.
-/// Uses only async-signal-safe libc calls (`kevent`, `__error`) and zeroed POD `kevent`.
+/// Must be called only from the watcher process with valid `kq` and `sock_fd`.
 #[allow(unsafe_code)]
-unsafe fn register(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int> {
+unsafe fn drain_and_kill(
+    kq: libc::c_int,
+    sock_fd: libc::c_int,
+    lattice: libc::pid_t,
+    pids: &mut PidTable,
+) {
+    // Closing `sock_fd` removes its `EVFILT_READ` knote so the non-blocking
+    // drain loop below only sees `EV_ONESHOT` `EVFILT_PROC` events and always
+    // terminates.
+    libc::close(sock_fd);
+    let zero = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let mut events: [libc::kevent; 64] = zeroed();
+    loop {
+        let ready = libc::kevent(
+            kq,
+            ptr::null(),
+            0,
+            events.as_mut_ptr(),
+            events.len() as libc::c_int,
+            &zero,
+        );
+        if ready < 0 {
+            if *libc::__error() == libc::EINTR {
+                continue;
+            }
+            break;
+        }
+        if ready == 0 {
+            break;
+        }
+        for event in events.iter().take(ready as usize) {
+            if event.filter == libc::EVFILT_PROC && event.ident != lattice as libc::uintptr_t {
+                pids.remove(event.ident as libc::pid_t);
+            }
+        }
+    }
+    pids.kill_all();
+}
+
+/// Registers a one-shot exit notification for `pid`; returns errno (`ESRCH` when `pid` is gone).
+///
+/// # Safety
+/// Must be called with a valid kqueue descriptor `kq`.
+#[allow(unsafe_code)]
+unsafe fn register_proc(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int> {
     // SAFETY: `libc::kevent` is a C POD struct whose all-zero representation is valid.
-    let mut change: libc::kevent = std::mem::zeroed();
+    let mut change: libc::kevent = zeroed();
     change.ident = pid as libc::uintptr_t;
     change.filter = libc::EVFILT_PROC;
-    change.flags = libc::EV_ADD;
+    change.flags = libc::EV_ADD | libc::EV_ONESHOT;
     change.fflags = libc::NOTE_EXIT;
-    // SAFETY: `kq` is valid per caller contract; `change` points to 1 initialized `kevent`.
-    if libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) < 0 {
+    if libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) < 0 {
         Err(*libc::__error())
     } else {
         Ok(())
     }
 }
 
-/// Terminates the watched child (if requested) and exits the watcher immediately.
+/// Registers read-readiness notification for `fd`.
 ///
 /// # Safety
-/// Must be called only from the post-fork watcher process; invokes async-signal-safe
-/// `kill` and `_exit`, terminating the current process without running destructors.
+/// Must be called with valid `kq` and `fd`.
 #[allow(unsafe_code)]
-unsafe fn end(child: libc::pid_t, kill_child: bool) -> ! {
-    // Guard against signalling PID 0/1/negative process groups under any race.
-    if kill_child && child > 1 {
-        // SAFETY: `child > 1` guarantees a single positive non-init PID; `kill` is async-signal-safe.
-        libc::kill(child, libc::SIGKILL);
+unsafe fn register_read(kq: libc::c_int, fd: libc::c_int) -> Result<(), libc::c_int> {
+    // SAFETY: `libc::kevent` is a C POD struct whose all-zero representation is valid.
+    let mut change: libc::kevent = zeroed();
+    change.ident = fd as libc::uintptr_t;
+    change.filter = libc::EVFILT_READ;
+    change.flags = libc::EV_ADD;
+    if libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) < 0 {
+        Err(*libc::__error())
+    } else {
+        Ok(())
     }
-    // SAFETY: `_exit` is async-signal-safe and never returns.
-    libc::_exit(0)
+}
+
+#[allow(unsafe_code)]
+unsafe fn write_all_raw(fd: libc::c_int, mut ptr: *const u8, mut remaining: usize) -> bool {
+    while remaining > 0 {
+        let written = libc::write(fd, ptr.cast::<libc::c_void>(), remaining);
+        if written < 0 {
+            if *libc::__error() == libc::EINTR {
+                continue;
+            }
+            return false;
+        }
+        if written == 0 {
+            return false;
+        }
+        let n = written as usize;
+        ptr = ptr.add(n);
+        remaining -= n;
+    }
+    true
+}
+
+#[allow(unsafe_code)]
+unsafe fn read_exact_raw(fd: libc::c_int, mut ptr: *mut u8, mut remaining: usize) -> bool {
+    while remaining > 0 {
+        let read = libc::read(fd, ptr.cast::<libc::c_void>(), remaining);
+        if read < 0 {
+            if *libc::__error() == libc::EINTR {
+                continue;
+            }
+            return false;
+        }
+        if read == 0 {
+            return false;
+        }
+        let n = read as usize;
+        ptr = ptr.add(n);
+        remaining -= n;
+    }
+    true
+}
+
+/// Growable PID table backed directly by anonymous `mmap` pages so the
+/// post-fork watcher never touches the parent's heap allocator and imposes no
+/// fixed ceiling on concurrent bound children.
+struct PidTable {
+    ptr: *mut libc::pid_t,
+    len: usize,
+    cap_bytes: usize,
+    page_size: usize,
+}
+
+impl PidTable {
+    fn new(page_size: usize) -> Self {
+        Self {
+            ptr: ptr::null_mut(),
+            len: 0,
+            cap_bytes: 0,
+            page_size: page_size.max(size_of::<libc::pid_t>()),
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.cap_bytes / size_of::<libc::pid_t>()
+    }
+
+    #[allow(unsafe_code)]
+    unsafe fn contains(&self, pid: libc::pid_t) -> bool {
+        let mut i = 0;
+        while i < self.len {
+            if *self.ptr.add(i) == pid {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    #[allow(unsafe_code)]
+    unsafe fn insert(&mut self, pid: libc::pid_t) -> bool {
+        if self.contains(pid) {
+            return true;
+        }
+        if self.len == self.capacity() {
+            let Some(new_cap_bytes) = (if self.cap_bytes == 0 {
+                Some(self.page_size)
+            } else {
+                self.cap_bytes.checked_mul(2)
+            }) else {
+                return false;
+            };
+            let new_ptr = libc::mmap(
+                ptr::null_mut(),
+                new_cap_bytes,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            );
+            if new_ptr == libc::MAP_FAILED {
+                return false;
+            }
+            let typed_ptr = new_ptr.cast::<libc::pid_t>();
+            if !self.ptr.is_null() {
+                ptr::copy_nonoverlapping(self.ptr, typed_ptr, self.len);
+                libc::munmap(self.ptr.cast::<libc::c_void>(), self.cap_bytes);
+            }
+            self.ptr = typed_ptr;
+            self.cap_bytes = new_cap_bytes;
+        }
+        *self.ptr.add(self.len) = pid;
+        self.len += 1;
+        true
+    }
+
+    #[allow(unsafe_code)]
+    unsafe fn remove(&mut self, pid: libc::pid_t) {
+        let mut i = 0;
+        while i < self.len {
+            if *self.ptr.add(i) == pid {
+                self.len -= 1;
+                if i < self.len {
+                    *self.ptr.add(i) = *self.ptr.add(self.len);
+                }
+                return;
+            }
+            i += 1;
+        }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe fn kill_all(&self) {
+        let mut i = 0;
+        while i < self.len {
+            let pid = *self.ptr.add(i);
+            // Guard against signalling PID 0/1/negative process groups.
+            if pid > 1 {
+                libc::kill(pid, libc::SIGKILL);
+            }
+            i += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl Drop for PidTable {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.ptr.is_null() {
+                // SAFETY: `self.ptr` was allocated with `mmap` of size `self.cap_bytes`.
+                unsafe {
+                    libc::munmap(self.ptr.cast::<libc::c_void>(), self.cap_bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn pid_table_grows_deduplicates_and_removes_without_heap() {
+        let mut table = PidTable::new(4096);
+        // Exceed a single 4 KiB page (> 1,024 pid_t entries) to verify mmap growth.
+        for pid in 100..2200 {
+            assert!(unsafe { table.insert(pid) });
+        }
+        assert_eq!(table.len, 2100);
+        // Duplicate insert is a no-op.
+        assert!(unsafe { table.insert(500) });
+        assert_eq!(table.len, 2100);
+
+        unsafe {
+            table.remove(500);
+            table.remove(100);
+            table.remove(2199);
+            assert!(!table.contains(500));
+            assert!(!table.contains(100));
+            assert!(!table.contains(2199));
+            assert!(table.contains(501));
+        }
+        assert_eq!(table.len, 2097);
+    }
 }
