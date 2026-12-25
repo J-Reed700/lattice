@@ -1,41 +1,26 @@
-//! Persistent chat conversations: CRUD on conversations and messages, the
-//! conversation service and repository, and the chat-with-RAG pipeline
-//! (`chat`). Domain types live in `lattice_core::domain::conversation`.
+//! # Conversation desktop shell facade
+//!
+//! Thin Tauri shell over [`lattice_chat::conversation`]: Tauri command handlers
+//! (`commands`, `plugin`, `plugin_impl`), DI wiring (`di`), and Tauri window
+//! stream adapters (`chat::desktop`, `branching`).
 
-pub mod activity;
-mod branching;
-pub mod branching_dto;
-pub mod chat;
-pub mod code_tangent;
-pub mod commands;
-pub mod compaction;
-pub mod context_repository;
-pub mod di;
-pub mod dto;
-pub(crate) mod handoff;
-pub mod knowledge_dto;
-pub mod mapper;
-pub mod memory;
-pub mod memory_details;
-pub mod memory_dto;
-pub mod message_bookmark_dto;
-mod model_availability;
-pub mod plugin;
-pub mod plugin_impl;
-pub mod space_dto;
-pub mod space_repository;
-pub mod starters;
-pub mod starters_dto;
-pub mod starters_repository;
-mod synthesis;
-pub mod tangent_dto;
-pub mod trait_def;
-pub mod use_cases;
-pub mod workspace_dto;
+pub use lattice_chat::conversation::{
+    activity, branching_dto, code_tangent, compaction, context_repository, dto, handoff,
+    knowledge_dto, mapper, memory, memory_details, memory_dto, message_bookmark_dto,
+    model_availability, queries, repository, service, space_dto, space_repository, starters,
+    starters_dto, starters_repository, synthesis, tangent_dto, trait_def, use_cases, workspace_dto,
+    ConversationServiceTrait,
+};
 
 #[cfg(test)]
-pub mod mocks;
+pub use lattice_chat::conversation::mocks;
 
-pub use trait_def::ConversationServiceTrait;
-pub mod repository;
-pub mod service;
+pub mod branching;
+pub mod chat;
+pub mod commands;
+pub mod di;
+pub mod plugin;
+pub mod plugin_impl;
+
+#[cfg(test)]
+mod desktop_tests;

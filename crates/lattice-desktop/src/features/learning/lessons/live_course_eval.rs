@@ -15,7 +15,6 @@ use crate::features::learning::{
     outline_progress::OutlineRunRegistry,
     plan_dto::{LearningGenerationJobActionRequestDto, StartLearningGenerationJobRequestDto},
 };
-use crate::features::web::services::web::WebService;
 use lattice_core::application::contracts::settings::{
     LLMProvider, LLMSettingsDto, LlamaCppSettingsDto, ThinkingOverrideDto,
 };
@@ -664,7 +663,7 @@ async fn live_course_eval() -> Result<()> {
     let web_cache = dir.join("web");
     std::fs::create_dir_all(&web_cache)?;
     let web = Arc::new(TracedWeb::new(
-        Arc::new(WebService::new(&web_cache)?),
+        Arc::new(crate::features::web::di::build_web_service(&web_cache)?),
         mode,
         &trace_dir,
     )?);

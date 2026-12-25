@@ -1,32 +1,3 @@
-//! # Persistence Mappers
-//!
-//! Maps between database models (anemic DTOs) and domain entities (rich models).
-//!
-//! ## Architecture Pattern
-//!
-//! The mapper layer implements the **Data Mapper** pattern:
-//!
-//! ```text
-//! Domain Entity (rich) ←→ Mapper ←→ DB Model (anemic)
-//! ```
-//!
-//! - **Domain Entities**: Rich models with business logic (domain layer)
-//! - **DB Models**: Anemic structs for database persistence (infrastructure layer)
-//! - **Mappers**: Bidirectional conversion logic (infrastructure layer)
-//!
-//! ## Key Principles
-//!
-//! 1. **Unidirectional Dependency**: Mappers depend on domain, not vice versa
-//! 2. **Error Handling**: Validation errors during mapping return `Result<T>`
-//! 3. **Type Safety**: Use domain types (DocumentId, TagName, etc.)
-//! 4. **No Leakage**: DB models NEVER escape the infrastructure layer
+//! Persistence mappers re-exported from [`lattice_store::mappers`].
 
-pub mod chunk_mapper;
-pub mod document_mapper;
-
-pub use chunk_mapper::ChunkMapper;
-pub use document_mapper::DocumentMapper;
-
-// DB models are private to infrastructure crate (prevent leakage)
-pub(crate) use chunk_mapper::ChunkModel;
-pub(crate) use document_mapper::DocumentModel;
+pub use lattice_store::mappers::*;

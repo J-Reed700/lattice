@@ -1394,7 +1394,7 @@ def build_unanswerable(lib):
 # documents and queries keep their bytes and per-query comparisons still hold.
 
 # Chat chunks at 800 tokens with 120 of overlap (`ChunkerConfig::default`,
-# crates/lattice-desktop/src/features/indexing/engine/chunker.rs). 800 tokens of this
+# crates/lattice-indexing/src/engine/chunker.rs). 800 tokens of this
 # English is roughly 3,200 to 4,500 bytes; 6,000 bytes clears one chunk even at 7
 # bytes a token, so two planted facts can never share a chunk.
 MIN_FACT_GAP_BYTES = 6000

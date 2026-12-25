@@ -1,8 +1,10 @@
 #!/bin/bash
 # Update SQLX Offline Cache
 #
-# This script updates the SQLX offline query cache (.sqlx/ directory)
-# to ensure CI/CD pipelines can build without a live database connection.
+# This script updates the SQLX offline query cache (the .sqlx/ directory at the
+# repository root) so CI/CD pipelines can build without a live database
+# connection. The whole workspace shares that one cache: `query!` macros live in
+# lattice-desktop, lattice-indexing and lattice-store.
 
 set -euo pipefail
 
@@ -42,7 +44,7 @@ echo "Step 3: Checking if project compiles..."
 echo "NOTE: The project must compile without errors before SQLX cache can be updated"
 echo ""
 
-if ! cargo check --lib; then
+if ! cargo check --workspace --lib; then
     echo ""
     echo "❌ ERROR: Project has compilation errors"
     echo ""
@@ -65,21 +67,23 @@ echo ""
 
 # Step 4: Run cargo sqlx prepare
 echo "Step 4: Updating SQLX offline cache..."
-echo "Running: cargo sqlx prepare"
+echo "Running: cargo sqlx prepare --workspace -- --workspace --lib"
 echo ""
 
-if cargo sqlx prepare -- --lib; then
+# The first --workspace writes to the root .sqlx/; the second compiles every
+# library, so no crate's queries are dropped from the cache.
+if cargo sqlx prepare --workspace -- --workspace --lib; then
     echo ""
     echo "========================================="
     echo "✓ SUCCESS: SQLX cache updated"
     echo "========================================="
     echo ""
-    echo "The .sqlx/ directory has been updated with query metadata."
+    echo "The .sqlx/ directory at the repository root has been updated with query metadata."
     echo "This allows CI/CD to build without a live database."
     echo ""
     echo "Next steps:"
-    echo "  1. Review changes: git diff .sqlx/"
-    echo "  2. Commit the updated cache: git add .sqlx/"
+    echo "  1. From the repository root, review changes: git diff .sqlx/"
+    echo "  2. Commit the updated cache from there: git add .sqlx/"
     echo "  3. Verify CI/CD builds work"
     echo ""
 else

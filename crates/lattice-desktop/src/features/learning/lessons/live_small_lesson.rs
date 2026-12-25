@@ -357,9 +357,8 @@ pub(super) async fn run_and_confirm(
 ) -> Result<()> {
     let db = connection.database().clone();
     let web_dir = tempfile::tempdir()?;
-    let web: Arc<dyn lattice_core::application::ports::WebServiceTrait> = Arc::new(
-        crate::features::web::services::web::WebService::new(web_dir.path())?,
-    );
+    let web: Arc<dyn lattice_core::application::ports::WebServiceTrait> =
+        Arc::new(crate::features::web::di::build_web_service(web_dir.path())?);
     let runtime = lattice_core::shared::runtime::jobs::JobRuntime::new(db.clone());
     let worker = worker(&db, model, web, None);
     let result = run_job(runtime, worker, job_id, directory, &|_| Ok(())).await?;

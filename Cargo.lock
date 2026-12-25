@@ -5335,6 +5335,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-chat"
+version = "1.0.0"
+dependencies = [
+ "aho-corasick",
+ "async-trait",
+ "chrono",
+ "futures",
+ "hex",
+ "jsonschema",
+ "lattice-core",
+ "lattice-index",
+ "lattice-store",
+ "lazy-regex",
+ "lru",
+ "parking_lot 0.12.5",
+ "proptest",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "lattice-core"
 version = "1.0.0"
 dependencies = [
@@ -5352,6 +5389,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "mockall",
+ "notify-debouncer-full",
  "objc2",
  "parking_lot 0.12.5",
  "proptest",
@@ -5365,6 +5403,7 @@ dependencies = [
  "sha2 0.10.9",
  "specta",
  "sqlx",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -5384,7 +5423,6 @@ name = "lattice-desktop"
 version = "1.0.0"
 dependencies = [
  "aead-stream",
- "aho-corasick",
  "anyhow",
  "argon2",
  "async-trait",
@@ -5395,39 +5433,34 @@ dependencies = [
  "chrono",
  "criterion",
  "dirs",
- "encoding_rs",
  "futures",
  "hex",
  "hkdf 0.13.0",
  "ignore",
- "image",
- "imagesize",
- "infer",
  "insta",
- "jsonschema",
  "keyring",
  "lattice-audio",
+ "lattice-chat",
  "lattice-core",
  "lattice-forge",
  "lattice-git",
  "lattice-hub",
  "lattice-index",
+ "lattice-indexing",
  "lattice-learning",
  "lattice-llm",
  "lattice-mcp",
+ "lattice-review",
  "lattice-store",
+ "lattice-web",
  "lazy-regex",
- "lol_html",
  "lopdf",
  "lru",
  "md5",
  "mockall",
  "ndarray 0.16.1",
  "notify",
- "notify-debouncer-full",
  "objc2",
- "objc2-core-foundation",
- "objc2-core-graphics",
  "opener",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -5435,14 +5468,11 @@ dependencies = [
  "parking_lot 0.12.5",
  "petal-clustering",
  "petal-neighbors",
- "png 0.18.1",
  "proptest",
  "rand 0.8.6",
- "readability-js",
  "regex",
  "reqwest 0.12.28",
  "rquickjs",
- "scraper",
  "semver",
  "serde",
  "serde_json",
@@ -5469,7 +5499,6 @@ dependencies = [
  "tracing-appender",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-segmentation",
  "url",
  "urlencoding",
  "usearch",
@@ -5557,6 +5586,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-indexing"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "lattice-core",
+ "lattice-store",
+ "lazy-regex",
+ "lopdf",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "parking_lot 0.12.5",
+ "png 0.18.1",
+ "proptest",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
+]
+
+[[package]]
 name = "lattice-learning"
 version = "1.0.0"
 dependencies = [
@@ -5571,6 +5633,9 @@ dependencies = [
  "lattice-index",
  "lattice-store",
  "lazy-regex",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "parking_lot 0.12.5",
  "rand 0.8.6",
  "regex",
@@ -5672,13 +5737,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-review"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "futures",
+ "hex",
+ "ignore",
+ "lattice-core",
+ "lru",
+ "parking_lot 0.12.5",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "lattice-store"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "futures",
  "lattice-core",
+ "lazy-regex",
+ "regex",
+ "serde",
+ "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "lattice-web"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "encoding_rs",
+ "futures",
+ "image",
+ "imagesize",
+ "infer",
+ "lattice-core",
+ "lattice-store",
+ "lazy-regex",
+ "lol_html",
+ "parking_lot 0.12.5",
+ "rand 0.8.6",
+ "readability-js",
+ "regex",
+ "reqwest 0.12.28",
+ "scraper",
+ "serde",
+ "serde_json",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

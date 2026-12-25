@@ -21,29 +21,13 @@ use crate::features::indexing::commands::{
     chunk_tokens_for, delete_indexed_document, index_single_file, SingleFileIndexing,
     DEFAULT_CHUNK_TOKENS,
 };
-use crate::features::indexing::dto::{
-    ChunkingStrategyDto, IndexFileRequestDto, IndexFileResponseDto,
-};
+use crate::features::indexing::dto::{ChunkingStrategyDto, IndexFileRequestDto};
 use crate::features::indexing::engine::IndexingState;
-use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase, IndexRuns};
+use crate::features::indexing::use_cases::IndexRuns;
 use crate::infrastructure::security::FileAccessConfig;
 use lattice_core::application::ports::{DocumentRepository, NoteIndexSink};
 use lattice_core::shared::error::Result;
-
-/// The embedding model must be loaded and ready before a file is indexed.
-///
-/// Deliberately a one-method port rather than a `Container` or an
-/// `EmbeddingPort`: the index path only needs the readiness gate. The
-/// command path implements it over the container; for this sink the
-/// composition root implements it over the embedding runtime, which owns
-/// single-flight loading and the retry cooldown. Both apply
-/// `commands::require_embedding_ready`, so the check and its messages are
-/// one.
-#[async_trait]
-pub trait EmbeddingReadiness: Send + Sync {
-    /// Load the active model if needed and verify it is ready.
-    async fn ensure_ready(&self) -> Result<()>;
-}
+pub use lattice_indexing::ports::{EmbeddingReadiness, FileIndexPipeline, NoteRemovalPipeline};
 
 /// The one settings value the sink reads: the user's chunk-size
 /// preference, before the shared chunk-size policy is applied. Defined
@@ -53,40 +37,6 @@ pub trait EmbeddingReadiness: Send + Sync {
 pub trait ChunkSizePreference: Send + Sync {
     /// The user's chunk-size setting, unclamped.
     async fn chunk_size(&self) -> Result<u32>;
-}
-
-/// The half of the indexing pipeline the single-file path drives: one file
-/// in, document row and vectors out. Implemented by [`IndexFileUseCase`] so
-/// the sink runs the exact pipeline a user-initiated index runs, and by the
-/// recording fakes in the tests below.
-#[async_trait]
-pub trait FileIndexPipeline: Send + Sync {
-    /// Run the full index pipeline for one file.
-    async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto>;
-}
-
-#[async_trait]
-impl FileIndexPipeline for IndexFileUseCase {
-    async fn submit(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
-        self.execute(request).await
-    }
-}
-
-/// The ownership-aware half: drops a document row and its vectors, and
-/// the file on disk only when Lattice owns it. Implemented by
-/// [`DeleteDocumentUseCase`] so a mirrored note is removed exactly the
-/// way a user-initiated delete removes anything.
-#[async_trait]
-pub trait NoteRemovalPipeline: Send + Sync {
-    /// Delete the document with this id.
-    async fn remove(&self, document_id: String) -> Result<()>;
-}
-
-#[async_trait]
-impl NoteRemovalPipeline for DeleteDocumentUseCase {
-    async fn remove(&self, document_id: String) -> Result<()> {
-        self.execute(document_id).await.map(|_| ())
-    }
 }
 
 /// Persistence mapping between mirrored vault note ids (`<note_id>.md`) and

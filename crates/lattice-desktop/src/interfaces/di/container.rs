@@ -438,7 +438,9 @@ impl Container {
             as Arc<dyn EmbeddingServiceTrait>;
         // One service for the whole process: its page cache and its per-site
         // request queue are only worth anything if every caller shares them.
-        let web_service = Arc::new(WebService::new(core.data_dir())?);
+        let web_service = Arc::new(crate::features::web::di::build_web_service(
+            core.data_dir(),
+        )?);
 
         let function_executor = Arc::new(FunctionExecutor::new_with_custom_tools(
             FunctionExecutorServices {
@@ -550,10 +552,13 @@ impl Container {
             vault_writer.set_app_handle(handle.clone());
             vault_watcher.set_app_handle(handle.clone());
             allowed_roots.set_app_handle(handle.clone());
-            web_snapshot_events.attach(handle.clone());
+            crate::features::web::snapshots::attach_tauri_events(
+                &web_snapshot_events,
+                handle.clone(),
+            );
             // A page that refuses the HTTP client is read in a hidden window of
             // the app's own browser engine, which exists only from here on.
-            let browser = Arc::new(
+            let browser: Arc<dyn crate::features::web::traits::BrowserPageReader> = Arc::new(
                 crate::features::web::services::browser_reader::BrowserReader::new(handle.clone()),
             );
             web_service.attach_browser(Arc::clone(&browser));
@@ -656,6 +661,7 @@ impl Container {
             // so a container handle inside the sink would be a reference cycle
             // that keeps the writer's lifetime guard from ever dropping.
             use crate::features::indexing::note_index_sink::NoteIndexSinkAdapter;
+            use port_bindings::ActiveModelReadiness;
             let note_index_sink = NoteIndexSinkAdapter::new(
                 container.index_file_use_case(),
                 container.delete_document_use_case(),
@@ -663,7 +669,7 @@ impl Container {
                 Arc::new(ContainerVaultNoteDocuments(
                     container.core.database().clone(),
                 )),
-                Arc::new(container.active_embedding()),
+                Arc::new(ActiveModelReadiness(container.active_embedding())),
                 container.get_settings_use_case(),
                 container.file_access_config(),
                 Arc::clone(container.indexing.indexing_state()),
@@ -675,7 +681,7 @@ impl Container {
             container.vault_watcher.trigger_reconfigure();
             container
                 .watched_folders
-                .start(Arc::new(container.active_embedding()));
+                .start(Arc::new(ActiveModelReadiness(container.active_embedding())));
         }
 
         Ok(container)
