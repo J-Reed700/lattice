@@ -18,7 +18,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # The app's features, and the learning feature split out of them into its own crate.
-SOURCES=("$ROOT/crates/lattice-desktop/src/features" "$ROOT/crates/lattice-indexing/src" "$ROOT/crates/lattice-learning/src")
+SOURCES=("$ROOT/crates/lattice-desktop/src/features" "$ROOT/crates/lattice-audio/src" "$ROOT/crates/lattice-indexing/src" "$ROOT/crates/lattice-learning/src" "$ROOT/crates/lattice-llm/src")
 
 for src in "${SOURCES[@]}"; do
   if [[ ! -d "$src" ]]; then

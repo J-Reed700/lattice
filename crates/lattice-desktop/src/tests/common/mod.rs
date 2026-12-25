@@ -28,9 +28,7 @@ pub async fn setup_test_container() -> Result<Container> {
 
     Container::new(
         connection.database().clone(),
-        None,                     // No embedding model for smoke tests
-        "http://localhost:11434", // Ollama default (won't be called in smoke tests)
-        "llama2",                 // Default model
+        None, // No embedding model for smoke tests
         temp_dir,
         Arc::default(),
     )

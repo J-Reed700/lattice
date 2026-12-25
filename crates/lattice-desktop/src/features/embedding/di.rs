@@ -5,10 +5,20 @@
 //! [`AppEmbedders`], the embedder every passage index on disk builds with.
 
 use crate::features::embedding::llama_cpp::LlamaEmbeddingService;
-use crate::features::embedding::loading::EmbeddingLoader;
+use crate::features::embedding::loading::{EmbeddingLoader, ModelArtifactValidator};
 use crate::features::embedding::runtime::ActiveEmbedding;
+use crate::infrastructure::security::SecurityContext;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
+
+pub(crate) struct SecurityContextArtifactValidator(pub(crate) Arc<SecurityContext>);
+
+impl ModelArtifactValidator for SecurityContextArtifactValidator {
+    fn validate_model_artifact(&self, path: &Path) -> Result<PathBuf> {
+        self.0.input_validator().validate_model_artifact(path)
+    }
+}
 
 use crate::infrastructure::passage_index::EmbedderSource;
 use crate::interfaces::di::Container;
@@ -51,7 +61,9 @@ impl Container {
             Arc::clone(&self.embedding_runtime),
             EmbeddingLoader {
                 active_models: self.ai.active_models(),
-                security: self.core.security_context().clone(),
+                validator: Arc::new(SecurityContextArtifactValidator(
+                    self.core.security_context().clone(),
+                )),
                 index: self.search.runtime_index(),
                 starter: Arc::clone(&self.embedding_starter),
             },

@@ -8,8 +8,8 @@ Offline evaluation suite for Lattice's on-device speech-to-text (Whisper) and re
 
 ## Alignment with Shipped Voice Components
 
-- **Whisper STT** (`crates/lattice-desktop/src/features/transcription/engine/whisper/`): decodes 16 kHz mono PCM in 30 s mel windows with an 8-byte shingle compression-ratio check (`2.4`) to detect repetition loops. `voice_eval.py` evaluates transcripts with exact Levenshtein Word Error Rate (WER), Character Error Rate (CER), technical-term recall (with spoken-form equivalents), and the same compression-ratio loop diagnostic.
-- **Kokoro TTS & Markdown Cleaning** (`src/features/speech/model/speechText.ts` + `crates/lattice-desktop/src/features/speech/engine/kokoro/mod.rs`): Kokoro's ALBERT encoder has a hard 512-position window (`MAX_PHONEMES = 510`), and `speechChunks` bounds each utterance to `max = 300` characters (`target = 220`) while stripping code blocks, citations, raw URLs, math, and markdown formatting without splitting inside decimals, version numbers, or abbreviations.
+- **Whisper STT** (`crates/lattice-audio/src/transcription/engine/whisper/`): decodes 16 kHz mono PCM in 30 s mel windows with an 8-byte shingle compression-ratio check (`2.4`) to detect repetition loops. `voice_eval.py` evaluates transcripts with exact Levenshtein Word Error Rate (WER), Character Error Rate (CER), technical-term recall (with spoken-form equivalents), and the same compression-ratio loop diagnostic.
+- **Kokoro TTS & Markdown Cleaning** (`src/features/speech/model/speechText.ts` + `crates/lattice-audio/src/speech/engine/kokoro/mod.rs`): Kokoro's ALBERT encoder has a hard 512-position window (`MAX_PHONEMES = 510`), and `speechChunks` bounds each utterance to `max = 300` characters (`target = 220`) while stripping code blocks, citations, raw URLs, math, and markdown formatting without splitting inside decimals, version numbers, or abbreviations.
 
 ## Dataset Structure (`cases-v1.json`)
 

@@ -26,21 +26,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
 
-/// Clears a copied read-only bit for the owner only; group and world access
-/// stay exactly as the source had them.
-async fn make_owner_writable(path: &Path) -> std::io::Result<()> {
-    let mut permissions = fs::metadata(path).await?.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        permissions.set_mode(permissions.mode() | 0o200);
-    }
-    // The lint warns of world-writable files, which only Unix modes can give.
-    #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)]
-    permissions.set_readonly(false);
-    fs::set_permissions(path, permissions).await
-}
+#[path = "cas_staging.rs"]
+mod cas_staging;
 
 /// Drop unheld per-hash locks above this count after sweeps.
 const LOCK_CACHE_HIGH_WATER: usize = 256;
@@ -251,6 +238,13 @@ impl ContentAddressedStorage {
         }
 
         let hash_dir_existed = hash_dir.exists();
+        let tmp_path = self
+            .library_root
+            .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
+        let mut staging_guard = cas_staging::StagingGuard::new(
+            tmp_path.clone(),
+            (!hash_dir_existed).then(|| hash_dir.clone()),
+        );
         fs::create_dir_all(&hash_dir).await.map_err(|e| {
             AppError::FileStorage(format!("Failed to create hash directory: {}", e))
         })?;
@@ -259,16 +253,15 @@ impl ContentAddressedStorage {
         // Copy to a unique staging file, then atomically rename it into place.
         // `fs::copy` clones instantly on APFS and keeps the source's privacy
         // bits, but also a read-only bit, which must go before the fsync open.
-        let tmp_path = self
-            .library_root
-            .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
         let copy_result = async {
             fs::copy(source_path, &tmp_path).await.map_err(|e| {
                 AppError::FileStorage(format!("Failed to copy file to library staging: {e}"))
             })?;
-            make_owner_writable(&tmp_path).await.map_err(|e| {
-                AppError::FileStorage(format!("Failed to make staged file writable: {e}"))
-            })?;
+            cas_staging::make_owner_writable(&tmp_path)
+                .await
+                .map_err(|e| {
+                    AppError::FileStorage(format!("Failed to make staged file writable: {e}"))
+                })?;
             // Windows' `FlushFileBuffers` needs a handle opened for writing.
             let staged = fs::OpenOptions::new()
                 .write(true)
@@ -287,12 +280,12 @@ impl ContentAddressedStorage {
         }
         .await;
 
-        if let Err(err) = copy_result {
-            let _ = fs::remove_file(&tmp_path).await;
-            if !hash_dir_existed {
-                let _ = fs::remove_dir(&hash_dir).await;
+        match copy_result {
+            Ok(()) => staging_guard.disarm(),
+            Err(err) => {
+                staging_guard.cleanup_async().await;
+                return Err(err);
             }
-            return Err(err);
         }
 
         tracing::info!(

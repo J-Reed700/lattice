@@ -664,7 +664,10 @@ pub async fn prepare_lesson_with_references<'a>(
         policy,
         raw,
         references,
-        (output_tokens, &mut numbered),
+        crate::content_verification::VerificationBudget {
+            output_tokens,
+            numbered: &mut numbered,
+        },
         restart,
     )
     .await?;

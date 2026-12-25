@@ -23,9 +23,9 @@ where
     E: Into<AppError>,
 {
     fn context(self, msg: impl Into<String>) -> Result<T> {
-        self.map_err(|e| {
-            let base_error = e.into();
-            AppError::Other(format!("{}: {}", msg.into(), base_error))
+        self.map_err(|e| AppError::Context {
+            context: msg.into(),
+            source: Box::new(e.into()),
         })
     }
 
@@ -33,9 +33,9 @@ where
     where
         F: FnOnce() -> String,
     {
-        self.map_err(|e| {
-            let base_error = e.into();
-            AppError::Other(format!("{}: {}", f(), base_error))
+        self.map_err(|e| AppError::Context {
+            context: f(),
+            source: Box::new(e.into()),
         })
     }
 }

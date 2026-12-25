@@ -2139,7 +2139,10 @@ async fn a_claim_whose_sentence_still_stands_is_not_ended_removed_because_no_ext
         &model,
         &policy,
         &mut ledger,
-        (&lesson, &references),
+        passes::PassMaterial {
+            candidate: &lesson,
+            references: &references,
+        },
         extraction,
         &checks,
     )
@@ -2247,7 +2250,10 @@ async fn a_full_extraction_that_misses_a_claim_whose_sentence_stands_carries_it_
         &model,
         &policy,
         &mut ledger,
-        (&lesson, &references),
+        passes::PassMaterial {
+            candidate: &lesson,
+            references: &references,
+        },
         extraction,
         &checks,
     )
@@ -2338,7 +2344,10 @@ async fn two_claims_on_one_sentence_are_both_kept_when_the_extraction_names_one(
         &model,
         &policy,
         &mut ledger,
-        (&lesson, &references),
+        passes::PassMaterial {
+            candidate: &lesson,
+            references: &references,
+        },
         extraction,
         &checks,
     )

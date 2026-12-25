@@ -154,17 +154,20 @@ pub(super) fn normalize_web_search_query(raw: &str) -> String {
         .to_string();
 
     for prefix in ["search query:", "query:"] {
-        if line.to_ascii_lowercase().starts_with(prefix) {
-            line = line[prefix.len()..].trim().to_string();
+        if let Some((_, rest)) = line
+            .split_at_checked(prefix.len())
+            .filter(|(head, _)| head.eq_ignore_ascii_case(prefix))
+        {
+            line = rest.trim().to_string();
             break;
         }
     }
 
-    if line.starts_with('"') && line.ends_with('"') && line.len() >= 2 {
-        line = line[1..line.len() - 1].trim().to_string();
+    if let Some(inner) = line.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        line = inner.trim().to_string();
     }
-    if line.starts_with('\'') && line.ends_with('\'') && line.len() >= 2 {
-        line = line[1..line.len() - 1].trim().to_string();
+    if let Some(inner) = line.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        line = inner.trim().to_string();
     }
 
     let compact = line.split_whitespace().collect::<Vec<_>>().join(" ");

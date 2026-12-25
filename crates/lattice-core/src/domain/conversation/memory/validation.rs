@@ -43,15 +43,15 @@ fn locate_quote(
     }
     let mut starts = Vec::new();
     let mut from = 0usize;
-    while let Some(found) = haystack[from..].find(needle) {
+    while let Some(found) = haystack.get(from..).and_then(|s| s.find(needle)) {
         let absolute = from + found;
         starts.push(absolute);
         // Overlapping matches are still distinct occurrences, so advance by one
         // character rather than by the needle's length.
         from = absolute
-            + haystack[absolute..]
-                .chars()
-                .next()
+            + haystack
+                .get(absolute..)
+                .and_then(|s| s.chars().next())
                 .map_or(1, char::len_utf8);
         if from >= haystack.len() {
             break;

@@ -430,7 +430,8 @@ fn clip_to_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
         return (text, false);
     }
     let cut = floor_char_boundary(text, max_bytes);
-    (&text[..cut], cut < text.len())
+    let prefix = text.get(..cut).unwrap_or("");
+    (prefix, prefix.len() < text.len())
 }
 
 #[cfg(test)]

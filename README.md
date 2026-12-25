@@ -31,8 +31,17 @@ Check [Releases](https://github.com/J-Reed700/lattice/releases) for the latest *
 | System | Installer file | How to install |
 | --- | --- | --- |
 | **Windows 10/11 (x64)** | `Lattice_<version>_x64-setup.exe` | Double-click the `.exe`. If Windows SmartScreen warns you, click **More info** → **Run anyway**. Then open **Lattice** from the Start menu. |
-| **macOS (Apple Silicon)** | `Lattice_<version>_aarch64.dmg` | Open the `.dmg` and drag **Lattice** to **Applications**. On first launch, if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. |
+| **macOS (Apple Silicon)** | `Lattice_<version>_aarch64.dmg` | Install via [Homebrew](https://github.com/J-Reed700/homebrew-tap) (`brew tap j-reed700/tap && brew install --cask j-reed700/tap/lattice`), or open the `.dmg` and drag **Lattice** to **Applications**. On first launch, if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. |
 | **Ubuntu 24.04 (x64)** | `Lattice_<version>_amd64.deb` | Run `sudo apt install ./Lattice_<version>_amd64.deb`, then open **Lattice** from your apps menu. |
+
+On macOS (Apple Silicon) with Homebrew:
+
+```bash
+brew tap j-reed700/tap
+brew install --cask j-reed700/tap/lattice
+```
+
+*(If Homebrew prompts to trust a third-party tap, run `brew trust j-reed700/tap` first.)*
 
 > Prebuilt installers cover Windows (x64), macOS (Apple Silicon), and Ubuntu 24.04 (x64); Intel Macs are not included in release builds yet (see [platform support](docs/development/platform-support.md)). If there is no `Lattice_<version>` installer on the Releases page yet (or you want the very latest `main` build), use **Option B** below.
 
@@ -118,42 +127,35 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **11-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **13-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
      ┌───────────────────┬──────────────────┬─────────────┴───────┬────────────────────┐
      ▼                   ▼                  ▼                     ▼                    ▼
-lattice-index /    lattice-learning    lattice-git /         lattice-hub /        lattice-llama-server
-lattice-indexing   Curriculum, labs    lattice-forge         lattice-mcp          (Metal / Vulkan / CPU,
-FTS5 + USearch;    (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  128-bit OsRng bearer
-extraction, OCR    FSRS flashcards     imara-diff;           Streamable HTTP MCP  auth, SHA-256 locked)
-     │             (+ lattice-store)   GitHub/GitLab              ▲
-     └───────────────────┴──────────────────┘                     │ (HTTP)
-                         ▼                                 lattice-mcp-stdio
-        lattice-core (domain, ports, contracts,            Standalone stdio bridge
-                      SQLite RW lanes)
+lattice-index /    lattice-learning    lattice-git /         lattice-hub /        lattice-llm (on core)
+lattice-indexing   Curriculum, labs    lattice-forge         lattice-mcp          LLM clients, embeddings,
+FTS5 + USearch;    (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  model downloads and
+extraction, OCR    FSRS flashcards     imara-diff;           Streamable HTTP MCP  sidecar management
+     │             (+ lattice-store)   GitHub/GitLab              ▲                    │ (spawns, HTTP)
+     └───────────────────┴──────────────────┘                     │ (HTTP)             ▼
+                         ▼                                 lattice-mcp-stdio        lattice-llama-server
+        lattice-core (domain, ports, contracts,            Standalone stdio bridge  (Metal / Vulkan / CPU,
+                      SQLite RW lanes)                                              128-bit OsRng bearer
+                                                                                    auth, SHA-256 locked)
 ```
 
 - **Local inference runtime:** Bundled `lattice-llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
 - **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with document-level FTS5 BM25 (with identifier phrase matching), `USearch` HNSW vector indexes, NEON/AVX SIMD hot paths, lock-free `pread` full-precision rescoring (`lattice-index`), and NQC-adaptive hybrid rank fusion.
 - **Pure-Rust git & sandboxed labs:** `lattice-git` reads repositories strictly read-only through `gix` + `imara-diff` (no `git` subprocess, in-memory lockdown of `.gitattributes` filter/diff drivers). Coding labs execute in isolated Wasmtime / QuickJS runtimes.
-- **Safety, testing & boundary enforcement:** Workspace-wide `unsafe_code = "deny"` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
+- **Safety, testing & boundary enforcement:** Workspace-wide `unsafe_code = "deny"` (with `#[allow(unsafe_code)]` restricted to audited OS FFI, SIMD, and Wasmtime precompiled-module boundaries), plus `unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, `indexing_slicing`, and `string_slice` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
 
 ### Local retrieval benchmarks
 
-Measured on the shipped first-stage hybrid pipeline (`Qwen3-Embedding-0.6B` on-device, NQC-adaptive RRF, **no cross-encoder reranker and no LLM query rewrites**) using the reproducible harness in [`evals/`](evals/):
+The shipped first-stage hybrid pipeline runs `Qwen3-Embedding-0.6B` on-device with NQC-adaptive hybrid rank fusion (`FusionStrategy::AdaptiveReciprocalRank` by default, alongside `TM2C2` convex combination in `lattice-core`, with **no cross-encoder reranker and no LLM query rewrites**).
 
-| Eval set | Queries | Recall@5 | nDCG@5 | MRR@5 | Passage@5 / @10 |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `synthetic-library-v3` (Split B) | 88 | `0.8902` | `0.7974` | `0.8028` | `0.7557` / `0.9205` |
-| `synthetic-library-v3-terse` | 163 | `0.8466` | `0.7621` | `0.7752` | `0.6871` / `0.7975` |
-| `section-context-v1` (structured headings) | 24 | `1.0000` | `1.0000` | `1.0000` | `0.8750` / `1.0000`\* |
-
-\* `section-context-v1` is scored at `--k 10` and `--k 20` ([protocol](evals/retrieval/SECTION_CONTEXT_V1.md)), so its figures are Passage@10 / @20.
-
-The fusion method was chosen on Split B, so that row is not a held-out result. See [`evals/retrieval/`](evals/retrieval/) for the datasets, scoring scripts, and commands to reproduce locally.
+Reproducible evaluation datasets (`synthetic-library-v3`, `synthetic-library-v3-terse`, and `section-context-v1`), scoring scripts, and local benchmark commands live in [`evals/retrieval/`](evals/retrieval/). Historical baseline JSON/JSONL runs committed in `evals/retrieval/results/` predate the NQC-adaptive fusion default; run the harness in [`evals/retrieval/`](evals/retrieval/) locally to measure the current pipeline on your hardware.
 
 ## Developer setup
 
@@ -187,6 +189,7 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 ```text
 .
 ├── crates/
+│   ├── lattice-audio/      # On-device speech synthesis (Kokoro) and recognition (Whisper) engines
 │   ├── lattice-core/       # Domain, application ports, contracts and shared runtime; no Tauri
 │   ├── lattice-desktop/    # The Tauri app: features, infrastructure, commands,
 │   │                       # migrations, sidecar binaries and app configuration
@@ -196,6 +199,8 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 │   ├── lattice-index/      # Passage (FTS5) and vector (USearch HNSW) indexes
 │   ├── lattice-indexing/   # Document indexing, extraction, watched folders and OCR; commands stay in the app
 │   ├── lattice-learning/   # Learning Studio's engine; its plugin stays in the app
+│   ├── lattice-llm/        # LLM clients, llama-server sidecars, embeddings and model downloads;
+│   │                       # no Tauri runtime, its commands stay in the app
 │   ├── lattice-mcp/        # Stateless Streamable HTTP MCP transport and auth guard for the memory hub
 │   ├── lattice-mcp-stdio/  # Standalone stdio-to-Streamable-HTTP bridge for the memory hub
 │   ├── lattice-store/      # Shared SQLite repositories: documents, chunks, embeddings, notes
@@ -231,9 +236,10 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; run `npx vite build` or `mkdir -p dist` once so the desktop binary target compiles):
+Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; on a fresh clone, run `bash scripts/prepare-dev-placeholders.sh` once to create the `dist/` and sidecar placeholder files Tauri's build script expects, or check all library crates without Tauri placeholders via `cargo check --workspace --exclude lattice-desktop`):
 
 ```bash
+bash scripts/prepare-dev-placeholders.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib

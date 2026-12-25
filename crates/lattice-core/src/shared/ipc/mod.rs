@@ -289,18 +289,39 @@ pub(crate) fn sanitize_database_error(msg: &str) -> String {
     let msg = if msg.contains("://") {
         "Database connection error"
     } else {
-        msg
+        strip_schema_details(msg)
     };
 
     // Truncate long messages
     if msg.len() > 200 {
-        format!(
-            "{}...",
-            &msg[..crate::shared::text::floor_char_boundary(msg, 200)]
-        )
+        format!("{}...", crate::shared::text::byte_prefix(msg, 200))
     } else {
         msg.to_string()
     }
+}
+
+fn strip_schema_details(msg: &str) -> &str {
+    let lower = msg.to_ascii_lowercase();
+    for marker in [
+        "constraint failed:",
+        "no such table:",
+        "no such column:",
+        "no such index:",
+        "no such trigger:",
+        "no such view:",
+        "duplicate column name:",
+        "ambiguous column name:",
+    ] {
+        if let Some(pos) = lower.find(marker) {
+            // Strip the colon and any trailing table/column identifiers.
+            let keep_len = pos + marker.len().saturating_sub(1);
+            return crate::shared::text::byte_prefix(msg, keep_len).trim_end();
+        }
+    }
+    if lower.contains("has no column named") {
+        return "Database schema error";
+    }
+    msg
 }
 
 #[cfg(test)]

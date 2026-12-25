@@ -80,11 +80,11 @@ impl HyDEGenerator {
     /// Keep the model's normal reasoning behavior. A truncated or failed
     /// completion is an error, never a partial rewrite.
     async fn rewrite(&self, prompt: &str) -> Result<String> {
-        let mut request = Conversation::asking(prompt);
-        request.time_budget = Some(REWRITE_TIME_BUDGET);
-        // Rewrites run inside a chat turn, which someone is waiting on.
-        request.priority = InferencePriority::Interactive;
-        request.cancel = self.cancel.clone();
+        let request = Conversation::asking(prompt)
+            .with_time_budget(Some(REWRITE_TIME_BUDGET))
+            // Rewrites run inside a chat turn, which someone is waiting on.
+            .with_priority(InferencePriority::Interactive)
+            .with_cancel(self.cancel.clone());
         let response = self.llm.complete(&request).await?;
         if !response.tool_calls.is_empty() {
             return Err(AppError::InvalidState(

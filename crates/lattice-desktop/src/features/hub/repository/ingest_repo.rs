@@ -5,7 +5,7 @@ use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     ClientId, Denied, HubError, HubResult, InstanceId, Trust, VaultId, VaultSelector,
 };
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::WriteScope;
 use sqlx::Row;
 
 /// Metadata persisted atomically with a newly adopted hub document.
@@ -60,7 +60,7 @@ pub struct AdoptDocumentResult {
 pub async fn adopt_document_tx(
     db: &Database,
     params: &AdoptDocumentParams,
-    scope: &EffectiveScope,
+    scope: &WriteScope,
 ) -> HubResult<AdoptDocumentResult> {
     if params.target_vault.is_none() && !scope.vaults().is_all() {
         return Err(HubError::Denied(Denied::NoWriteAccess));
@@ -290,7 +290,7 @@ pub async fn find_existing_document_for_import(
     db: &Database,
     sha256: &str,
     target_vault: Option<&str>,
-    scope: &EffectiveScope,
+    scope: &WriteScope,
 ) -> HubResult<Option<ExistingImportDoc>> {
     match target_vault {
         Some(vault_id) => {

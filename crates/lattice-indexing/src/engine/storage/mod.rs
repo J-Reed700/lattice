@@ -32,7 +32,7 @@ use lattice_core::application::ports::IngestedDocumentStorePort;
 use lattice_core::domain::ports::article_archive::ArticleArchive;
 use lattice_core::domain::value_objects::ContextualizedChunk;
 use lattice_core::shared::persistence::{Database, WriteTx};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Main storage interface for indexed documents.
@@ -99,16 +99,6 @@ impl IndexStorage {
     /// Get total number of chunks.
     pub async fn get_total_chunks(&self) -> Result<i64> {
         stats::get_total_chunks(&self.db).await
-    }
-
-    // Batch operations
-
-    /// Store multiple documents in batch.
-    pub async fn batch_store_documents(
-        &self,
-        documents: chunks::ChunkedDocuments,
-    ) -> Result<Vec<String>> {
-        chunks::batch_store_documents(&self.db, documents).await
     }
 
     // Contextualized storage
@@ -209,13 +199,6 @@ impl IndexStorageTrait for IndexStorage {
 
     async fn get_total_chunks(&self) -> Result<i64> {
         self.get_total_chunks().await
-    }
-
-    async fn batch_store_documents(
-        &self,
-        documents: Vec<(PathBuf, String, Vec<TextChunk>, Vec<Vec<f32>>)>,
-    ) -> Result<Vec<String>> {
-        self.batch_store_documents(documents).await
     }
 
     async fn chunk_ids_in_order(

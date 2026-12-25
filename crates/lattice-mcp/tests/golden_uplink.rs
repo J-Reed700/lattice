@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::panic)]
 #![allow(clippy::indexing_slicing)]
+#![allow(clippy::string_slice)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,7 @@ use lattice_hub::domain::{
     MemoryFact, MemoryId, Passage, PassageQuery, RecallQuery, SearchPage, SourceRef, SourceText,
     StagedBlob, TokenDigest, VaultId, VaultSelector,
 };
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::{EffectiveScope, WriteScope};
 use lattice_hub::ports::{
     AuditLog, BlobStaging, BlobStream, GrantStore, Ingestor, MemoryRecall, PassageSearch,
     SourceReader,
@@ -99,7 +100,7 @@ impl BlobStaging for FakeStaging {
         &self,
         sha256: &ContentDigest,
         _client: &ClientId,
-        _scope: &EffectiveScope,
+        _scope: &WriteScope,
     ) -> HubResult<BlobPresence> {
         let guard = self.blobs.lock().unwrap();
         match guard.get(sha256) {
@@ -176,7 +177,7 @@ impl Ingestor for FakeIngestor {
     async fn import(
         &self,
         _client: &ClientId,
-        _scope: &EffectiveScope,
+        _scope: &WriteScope,
         req: ImportRequest,
     ) -> HubResult<ImportReceipt> {
         let present = self.staged.blobs.lock().unwrap().contains_key(&req.blob);
@@ -594,22 +595,38 @@ async fn put_blob_enforces_payload_limit_quota_and_feature_disabled() {
 
 #[tokio::test]
 async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
-    // Read-only hub omits `import` from tools/list and returns feature_disabled if called directly.
+    // Read-only hub omits `import` from tools/list; write-only spoke sees zero
+    // tools while a read-only caller sees search/read/recall.
     let ro = UplinkHarness::new(None, false);
-    let (_, list_ro) = ro
+    let (_, list_ro_spoke) = ro
         .call_mcp(
             &ro.spoke_token,
             "2025-06-18",
             json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
         )
         .await;
-    let names_ro: Vec<&str> = list_ro["result"]["tools"]
+    let names_ro_spoke: Vec<&str> = list_ro_spoke["result"]["tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names_ro, vec!["search", "read", "recall"]);
+    assert!(names_ro_spoke.is_empty());
+
+    let (_, list_ro_reader) = ro
+        .call_mcp(
+            &ro.read_only_token,
+            "2025-06-18",
+            json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }),
+        )
+        .await;
+    let names_ro_reader: Vec<&str> = list_ro_reader["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names_ro_reader, vec!["search", "read", "recall"]);
 
     let sample = b"hello lattice";
     let digest = digest_of(sample);
@@ -634,7 +651,8 @@ async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
         "feature_disabled"
     );
 
-    // Hub with BlobStaging + Ingestor exposes `import` in tools/list.
+    // Hub with BlobStaging + Ingestor exposes ONLY `import` to a write-only spoke
+    // (never `search`/`read`/`recall`), while a read-only client never sees `import`.
     let staging = Arc::new(FakeStaging::default());
     let h = UplinkHarness::new(Some(staging), true);
     let (_, list_rw) = h
@@ -645,8 +663,8 @@ async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
         )
         .await;
     let tools = list_rw["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
-    let import_tool = &tools[3];
+    assert_eq!(tools.len(), 1);
+    let import_tool = &tools[0];
     assert_eq!(import_tool["name"], "import");
     assert_eq!(import_tool["annotations"]["readOnlyHint"], false);
     assert_eq!(import_tool["annotations"]["destructiveHint"], false);
@@ -659,6 +677,21 @@ async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
     assert!(import_tool["inputSchema"]["properties"]
         .get("originInstance")
         .is_none());
+
+    let (_, list_rw_reader) = h
+        .call_mcp(
+            &h.read_only_token,
+            "2025-06-18",
+            json!({ "jsonrpc": "2.0", "id": 30, "method": "tools/list" }),
+        )
+        .await;
+    let reader_names: Vec<&str> = list_rw_reader["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(reader_names, vec!["search", "read", "recall"]);
 
     // Calling import before staging -> blob_not_found
     let (_, missing) = h

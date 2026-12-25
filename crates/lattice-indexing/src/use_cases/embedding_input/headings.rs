@@ -18,8 +18,12 @@ pub(super) fn parse_heading(line: &str) -> Option<(usize, String)> {
         return None;
     }
     let hashes = line.chars().take_while(|c| *c == '#').count();
-    if (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
-        let title = line[hashes..].trim().to_owned();
+    if let Some(rest) = line
+        .get(hashes..)
+        .filter(|_| (1..=6).contains(&hashes))
+        .and_then(|s| s.strip_prefix(' '))
+    {
+        let title = rest.trim().to_owned();
         if title.is_empty() {
             return None;
         }
@@ -48,7 +52,9 @@ fn has_sentence_break(text: &str) -> bool {
         return true;
     }
     for (dot_pos, _) in text.match_indices(". ") {
-        let before = &text[..dot_pos];
+        let Some(before) = text.get(..dot_pos) else {
+            continue;
+        };
         let token = before
             .rsplit(|c: char| c.is_whitespace())
             .next()

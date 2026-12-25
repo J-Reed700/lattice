@@ -29,6 +29,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
+tempfile = { workspace = true }
 tokenizers = { version = "0.15", default-features = false, features = ["progressbar", "onig"] }
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "fs", "io-util", "process"] }
 tokio-util = { workspace = true }
@@ -51,7 +52,6 @@ png = "0.18"
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 proptest = { workspace = true }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 wiremock = "0.6"
 

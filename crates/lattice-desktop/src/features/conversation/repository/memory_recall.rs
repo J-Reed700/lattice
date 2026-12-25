@@ -71,10 +71,7 @@ pub(super) fn build_recall_match(raw: &str) -> Option<String> {
 
 /// Trim an excerpt to a bounded number of characters on a char boundary.
 fn excerpt(content: &str) -> String {
-    match content.char_indices().nth(EXCERPT_CHARS) {
-        Some((cut, _)) => content[..cut].to_string(),
-        None => content.to_string(),
-    }
+    content.chars().take(EXCERPT_CHARS).collect()
 }
 
 #[derive(sqlx::FromRow)]

@@ -5,7 +5,7 @@ use std::net::Ipv6Addr;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -72,6 +72,15 @@ impl OriginHostPolicy {
 
     /// Validates `Host` (required, single value) and `Origin` (optional, single value).
     pub fn check_headers(&self, headers: &HeaderMap) -> Result<(), &'static str> {
+        self.check_headers_with_origin(headers).map(|_| ())
+    }
+
+    /// Validates `Host` and optional `Origin`, returning the canonical allowlisted
+    /// origin string when the request carried a permitted `Origin` header.
+    fn check_headers_with_origin(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<Option<String>, &'static str> {
         let host = validate_single_header(headers, header::HOST, "missing Host header")?;
         let parsed_host = parse_host_header(host).ok_or("invalid Host header")?;
         if !self.allowed_hosts.contains(&parsed_host) {
@@ -91,29 +100,90 @@ impl OriginHostPolicy {
             if !self.allowed_origins.contains(&normalized) {
                 return Err("Origin is not allowlisted");
             }
+            return Ok(Some(normalized));
         }
 
-        Ok(())
+        Ok(None)
     }
 }
 
-/// Axum middleware enforcing [`OriginHostPolicy`] on every incoming request.
+/// Axum middleware enforcing [`OriginHostPolicy`] on every incoming request,
+/// answering CORS preflight (`OPTIONS`) for explicitly allowlisted browser
+/// origins before authentication runs, and attaching `Access-Control-Allow-Origin`
+/// + `Vary: Origin` to responses for allowlisted origins.
 pub async fn enforce_origin_host(
     State(policy): State<OriginHostPolicy>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if let Err(reason) = policy.check_headers(request.headers()) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "forbidden",
-                "reason": reason,
-            })),
-        )
-            .into_response();
+    let allowed_origin = match policy.check_headers_with_origin(request.headers()) {
+        Ok(origin) => origin,
+        Err(reason) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "forbidden",
+                    "reason": reason,
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Some(origin) = allowed_origin {
+        let Ok(origin_header) = HeaderValue::from_str(&origin) else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "forbidden",
+                    "reason": "invalid Origin header",
+                })),
+            )
+                .into_response();
+        };
+
+        if request.method() == Method::OPTIONS {
+            let mut resp = StatusCode::NO_CONTENT.into_response();
+            let headers = resp.headers_mut();
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_header);
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, POST, PUT, DELETE, OPTIONS"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static(
+                    "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, MCP-Protocol-Version",
+                ),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static("600"),
+            );
+            append_vary_origin(headers);
+            return resp;
+        }
+
+        let mut resp = next.run(request).await;
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_header);
+        append_vary_origin(headers);
+        return resp;
     }
+
     next.run(request).await
+}
+
+fn append_vary_origin(headers: &mut HeaderMap) {
+    let already_present = headers.get_all(header::VARY).iter().any(|val| {
+        val.to_str().is_ok_and(|s| {
+            s.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("origin"))
+        })
+    });
+    if !already_present {
+        headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    }
 }
 
 fn validate_single_header<'a>(

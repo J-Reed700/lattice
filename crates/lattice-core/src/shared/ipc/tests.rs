@@ -133,6 +133,38 @@ fn test_sanitize_database_error() {
     assert!(!sanitized.contains("SELECT"));
     assert!(!sanitized.contains("secret"));
     assert!(!sanitized.contains("password"));
+
+    let unique = sanitize_database_error("UNIQUE constraint failed: documents.checksum");
+    assert_eq!(unique, "UNIQUE constraint failed");
+    assert!(!unique.contains("documents.checksum"));
+
+    let missing_table = sanitize_database_error("no such table: users");
+    assert_eq!(missing_table, "no such table");
+    assert!(!missing_table.contains("users"));
+
+    let missing_column = sanitize_database_error("no such column: documents.title");
+    assert_eq!(missing_column, "no such column");
+    assert!(!missing_column.contains("documents.title"));
+}
+
+#[test]
+fn lesson_held_converts_with_its_own_message_instead_of_internal_error() {
+    let api_err = ApiError::from(AppError::LessonHeld("held".into()));
+    assert_eq!(api_err.code, ErrorCode::LessonHeld);
+    assert_eq!(api_err.message, "held");
+    assert_ne!(api_err.message, "Internal error");
+    assert_eq!(api_err.details, None);
+}
+
+#[test]
+fn context_wrapped_error_preserves_inner_code_and_sanitized_details() {
+    let api_err = ApiError::from(
+        AppError::DatabaseBusy("UNIQUE constraint failed: documents.checksum".into())
+            .with_context("saving note"),
+    );
+    assert_eq!(api_err.code, ErrorCode::DatabaseBusy);
+    assert_eq!(api_err.message, "saving note: Database busy");
+    assert_eq!(api_err.details.as_deref(), Some("UNIQUE constraint failed"));
 }
 
 #[test]

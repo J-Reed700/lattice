@@ -346,11 +346,7 @@ impl IntentClassifier {
         if chars == 0 {
             return None;
         }
-        let end = turn
-            .char_indices()
-            .nth(chars)
-            .map_or(turn.len(), |(index, _)| index);
-        let mut head = turn[..end].to_string();
+        let mut head: String = turn.chars().take(chars).collect();
         // A word-counting tokenizer can still find the head too long; shed
         // words until it fits rather than send past the room.
         while self.llm.count_tokens(&head) > room {
@@ -359,7 +355,9 @@ impl IntentClassifier {
                 _ => return None,
             }
         }
-        let rest = turn[head.len()..].chars().count();
+        let rest = turn
+            .get(head.len()..)
+            .map_or(0, |tail| tail.chars().count());
         Some(format!("{head}{}", note(rest)))
     }
 

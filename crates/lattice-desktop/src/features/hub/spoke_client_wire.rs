@@ -1,10 +1,17 @@
 //! Wire parsers and bounded HTTP body helpers for [`super::spoke_client`].
 
-use super::spoke_client::{RemoteMemorySyncScopeSummary, SpokeError, SpokeRememberOutcome};
+use super::spoke_client::{
+    RemoteManifestPage, RemoteMemorySyncPage, RemoteMemorySyncScopeSummary, SpokeError,
+    SpokeRememberOutcome, SpokeWithdrawOutcome,
+};
 use crate::features::hub::repository::pull_sync_store::{
     RemoteManifestDoc, RemoteMemorySyncEntry, RemoteVaultSummary,
 };
-use lattice_hub::domain::{Sensitivity, Trust};
+use lattice_hub::domain::{GrantableSensitivity, Trust};
+use lattice_mcp::{
+    WireFactScope, WireManifestEntry, WireManifestPage, WireMemorySyncEntry, WireMemorySyncPage,
+    WireWithdrawReceipt,
+};
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::Response;
 use serde_json::Value;
@@ -92,190 +99,151 @@ pub(super) fn parse_proposal_outcome(
     })
 }
 
-pub(super) fn parse_scope_summary(
-    payload: &Value,
-) -> Result<RemoteMemorySyncScopeSummary, SpokeError> {
-    let summary = payload
-        .get("scopeSummary")
-        .ok_or_else(|| SpokeError::Protocol("memory sync missing scopeSummary".into()))?;
-    let include_personal_memory = summary
-        .get("includePersonalMemory")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| {
-            SpokeError::Protocol("memory sync scopeSummary missing includePersonalMemory".into())
-        })?;
-    let vaults_arr = summary
-        .get("accessibleVaults")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SpokeError::Protocol("memory sync scopeSummary missing accessibleVaults".into())
-        })?;
-    let mut accessible_vaults = Vec::with_capacity(vaults_arr.len());
-    for entry in vaults_arr {
-        let vault_id = entry.as_str().ok_or_else(|| {
-            SpokeError::Protocol("memory sync accessibleVaults must contain strings".into())
-        })?;
-        accessible_vaults.push(vault_id.to_owned());
+pub(super) fn parse_withdraw_receipt(
+    wire: WireWithdrawReceipt,
+) -> Result<SpokeWithdrawOutcome, SpokeError> {
+    if wire.state.trim().is_empty() {
+        return Err(SpokeError::Protocol(
+            "withdraw response missing state".into(),
+        ));
     }
-    Ok(RemoteMemorySyncScopeSummary {
-        include_personal_memory,
-        accessible_vaults,
+    Ok(SpokeWithdrawOutcome {
+        state: wire.state,
+        withdrawn: wire.withdrawn,
+        memory_id: wire.memory_id.filter(|s| !s.trim().is_empty()),
     })
 }
 
-pub(super) fn parse_remote_memory_sync_entry(
-    entry: &Value,
-) -> Result<RemoteMemorySyncEntry, SpokeError> {
-    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
-        obj.get(field)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SpokeError::Protocol(format!("memory sync entry missing '{field}'")))
-    };
-    let id = required_str(entry, "id")?;
-    let statement = required_str(entry, "statement")?;
-    let kind = required_str(entry, "kind")?;
-    let status = required_str(entry, "status")?;
-    let created_at = required_str(entry, "createdAt")?;
-    let updated_at = required_str(entry, "updatedAt")?;
-    let origin_operation_id = entry
-        .get("originOperationId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned);
-
-    let scope = entry
-        .get("scope")
-        .ok_or_else(|| SpokeError::Protocol("memory sync entry missing 'scope'".into()))?;
-    let scope_kind = required_str(scope, "kind")?;
-    let vault_id = match scope_kind.as_str() {
-        "personal" => None,
-        "space" => Some(required_str(scope, "vaultId")?),
-        other => {
-            return Err(SpokeError::Protocol(format!(
-                "unsupported memory sync scope '{other}'"
-            )));
-        }
-    };
-
-    let validity = entry.get("validity");
-    let valid_from = validity
-        .and_then(|v| v.get("validFrom"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let valid_until = validity
-        .and_then(|v| v.get("validUntil"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let verified_at = validity
-        .and_then(|v| v.get("verifiedAt"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    Ok(RemoteMemorySyncEntry {
-        id,
-        statement,
-        kind,
-        scope_kind,
-        vault_id,
-        status,
-        valid_from,
-        valid_until,
-        verified_at,
-        origin_operation_id,
-        created_at,
-        updated_at,
+pub(super) fn parse_manifest_page(
+    wire: WireManifestPage,
+) -> Result<RemoteManifestPage, SpokeError> {
+    if wire.hub_instance_id.trim().is_empty() {
+        return Err(SpokeError::Protocol(
+            "manifest missing hubInstanceId".into(),
+        ));
+    }
+    let mut items = Vec::with_capacity(wire.items.len());
+    for entry in wire.items {
+        items.push(convert_manifest_doc(entry, &wire.hub_instance_id)?);
+    }
+    Ok(RemoteManifestPage {
+        hub_instance_id: wire.hub_instance_id,
+        items,
+        next_cursor: wire.next_cursor.filter(|s| !s.trim().is_empty()),
+        watermark: wire.watermark.filter(|s| !s.trim().is_empty()),
+        omitted: wire.omitted,
     })
 }
 
-pub(super) fn parse_manifest_doc(
-    entry: &Value,
+fn convert_manifest_doc(
+    entry: WireManifestEntry,
     fallback_instance: &str,
 ) -> Result<RemoteManifestDoc, SpokeError> {
-    let required_str = |obj: &Value, field: &str| -> Result<String, SpokeError> {
-        obj.get(field)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SpokeError::Protocol(format!("manifest entry missing '{field}'")))
-    };
-    let document_id = required_str(entry, "documentId")?;
-    let sha256 = required_str(entry, "sha256")?;
-    let filename = required_str(entry, "filename")?;
-    let title = entry
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or(&filename)
-        .to_owned();
-    let mime_type = entry
-        .get("mimeType")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let source_url = entry
-        .get("sourceUrl")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let size_bytes = entry.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
-    let created_at = required_str(entry, "createdAt")?;
-    let updated_at = required_str(entry, "updatedAt")?;
-
-    let mut vaults = Vec::new();
-    if let Some(arr) = entry.get("vaults").and_then(Value::as_array) {
-        for v in arr {
-            let id = required_str(v, "id")?;
-            let name = v
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_owned();
-            let sens_raw = required_str(v, "sensitivity")?;
-            let sensitivity = Sensitivity::from_str(&sens_raw).map_err(|err| {
-                SpokeError::Protocol(format!("invalid vault sensitivity '{sens_raw}': {err}"))
-            })?;
-            vaults.push(RemoteVaultSummary {
-                id,
-                name,
-                sensitivity,
-            });
-        }
+    let mut vaults = Vec::with_capacity(entry.vaults.len());
+    for v in entry.vaults {
+        // Reject `Sensitivity::Restricted` and unknown sensitivity labels on the wire.
+        let grantable = GrantableSensitivity::from_str(&v.sensitivity).map_err(|err| {
+            SpokeError::Protocol(format!(
+                "invalid vault sensitivity '{}': {err}",
+                v.sensitivity
+            ))
+        })?;
+        let name = if v.name.is_empty() {
+            v.id.clone()
+        } else {
+            v.name
+        };
+        vaults.push(RemoteVaultSummary {
+            id: v.id,
+            name,
+            sensitivity: grantable.as_sensitivity(),
+        });
     }
 
-    let prov = entry.get("provenance");
-    let provenance_instance = prov
-        .and_then(|p| p.get("instance"))
-        .and_then(Value::as_str)
-        .unwrap_or(fallback_instance)
-        .to_owned();
-    let provenance_client = prov
-        .and_then(|p| p.get("client"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let provenance_trust = match prov.and_then(|p| p.get("trust")).and_then(Value::as_str) {
-        Some("owner") => Trust::Owner,
-        Some("client") => Trust::Client,
+    let title = if entry.title.is_empty() {
+        entry.filename.clone()
+    } else {
+        entry.title
+    };
+    let provenance_instance = if entry.provenance.instance.is_empty() {
+        fallback_instance.to_owned()
+    } else {
+        entry.provenance.instance
+    };
+    let provenance_trust = match entry.provenance.trust.as_str() {
+        "owner" => Trust::Owner,
+        "client" => Trust::Client,
         _ => Trust::Untrusted,
     };
-    let provenance_observed_at = prov
-        .and_then(|p| p.get("observedAt"))
-        .and_then(Value::as_str)
-        .unwrap_or(&created_at)
-        .to_owned();
+    let provenance_observed_at = if entry.provenance.observed_at.is_empty() {
+        entry.created_at.clone()
+    } else {
+        entry.provenance.observed_at
+    };
 
     Ok(RemoteManifestDoc {
-        document_id,
-        sha256,
-        filename,
+        document_id: entry.document_id,
+        sha256: entry.sha256,
+        filename: entry.filename,
         title,
-        mime_type,
-        source_url,
-        size_bytes,
+        mime_type: entry.mime_type,
+        source_url: entry.source_url,
+        size_bytes: entry.size_bytes,
         vaults,
         provenance_instance,
-        provenance_client,
+        provenance_client: entry.provenance.client,
         provenance_trust,
         provenance_observed_at,
-        created_at,
-        updated_at,
+        created_at: entry.created_at,
+        updated_at: entry.updated_at,
     })
+}
+
+pub(super) fn parse_memory_sync_page(
+    wire: WireMemorySyncPage,
+) -> Result<RemoteMemorySyncPage, SpokeError> {
+    if wire.hub_instance_id.trim().is_empty() {
+        return Err(SpokeError::Protocol(
+            "memory sync missing hubInstanceId".into(),
+        ));
+    }
+    let items = wire
+        .items
+        .into_iter()
+        .map(convert_memory_sync_entry)
+        .collect();
+    Ok(RemoteMemorySyncPage {
+        hub_instance_id: wire.hub_instance_id,
+        items,
+        next_cursor: wire.next_cursor.filter(|s| !s.trim().is_empty()),
+        watermark: wire.watermark.filter(|s| !s.trim().is_empty()),
+        omitted: wire.omitted,
+        scope_summary: RemoteMemorySyncScopeSummary {
+            include_personal_memory: wire.scope_summary.include_personal_memory,
+            accessible_vaults: wire.scope_summary.accessible_vaults,
+        },
+    })
+}
+
+fn convert_memory_sync_entry(entry: WireMemorySyncEntry) -> RemoteMemorySyncEntry {
+    let (scope_kind, vault_id) = match entry.scope {
+        WireFactScope::Personal => ("personal".to_owned(), None),
+        WireFactScope::Space { vault_id } => ("space".to_owned(), Some(vault_id)),
+    };
+    RemoteMemorySyncEntry {
+        id: entry.id,
+        statement: entry.statement,
+        kind: entry.kind,
+        scope_kind,
+        vault_id,
+        status: entry.status,
+        valid_from: entry.validity.valid_from,
+        valid_until: entry.validity.valid_until,
+        verified_at: entry.validity.verified_at,
+        origin_operation_id: entry.origin_operation_id.filter(|s| !s.trim().is_empty()),
+        created_at: entry.created_at,
+        updated_at: entry.updated_at,
+    }
 }
 
 pub(super) fn build_auth_header(token: &Zeroizing<String>) -> Result<HeaderValue, SpokeError> {

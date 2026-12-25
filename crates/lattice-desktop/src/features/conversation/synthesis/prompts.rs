@@ -102,15 +102,14 @@ pub(super) fn plan_journal_map_chunks(
 fn cited_ids(text: &str) -> Vec<u32> {
     let mut ids = Vec::new();
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find(']') else {
+    while let Some((_, after)) = rest.split_once('[') {
+        let Some((token, next)) = after.split_once(']') else {
             break;
         };
-        if let Ok(id) = after[..close].parse::<u32>() {
+        if let Ok(id) = token.parse::<u32>() {
             ids.push(id);
         }
-        rest = &after[close + 1..];
+        rest = next;
     }
     ids
 }
@@ -169,22 +168,23 @@ pub(super) fn rewrite_citation_ids<V: std::fmt::Display>(
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        let Some(close) = after_open.find(']') else {
-            out.push_str(&rest[open..]);
+    while let Some((before, after_open)) = rest.split_once('[') {
+        out.push_str(before);
+        let Some((token, next)) = after_open.split_once(']') else {
+            out.push('[');
+            out.push_str(after_open);
             return out;
         };
-        let token = &after_open[..close];
         if let Ok(old_id) = token.parse::<u32>() {
             if let Some(new_id) = remap.get(&old_id) {
                 out.push_str(&format!("[{new_id}]"));
             }
         } else {
-            out.push_str(&rest[open..open + close + 2]);
+            out.push('[');
+            out.push_str(token);
+            out.push(']');
         }
-        rest = &after_open[close + 1..];
+        rest = next;
     }
     out.push_str(rest);
     out

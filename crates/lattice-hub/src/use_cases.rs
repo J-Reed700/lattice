@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use crate::domain::{
     AcceptanceDecision, AcceptanceRules, AcceptedChange, BlobPresence, ContentDigest, Cursor,
-    Denied, FactScope, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    ManifestEntry, ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage,
-    PassageQuery, Proposal, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest,
-    Provenance, QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage,
-    SourceRef, SourceText, StagedBlob, Trust,
+    Denied, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage, ManifestEntry,
+    ManifestQuery, MemoryFact, MemorySyncPage, MemorySyncQuery, Passage, PassageQuery, Proposal,
+    ProposalId, ProposalPayload, ProposalReceipt, ProposalState, ProposeRequest, Provenance,
+    QueryValidationError, QueueReason, RecallQuery, ReviseRequest, SearchPage, SourceRef,
+    SourceText, StagedBlob, Trust, WithdrawReceipt,
 };
-use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Sync};
+use crate::policy::{Import, Permit, Propose, Read, Recall, Revise, Search, Stage, Sync, Withdraw};
 use crate::ports::{
     BlobDownload, BlobReader, BlobStaging, BlobStream, Clock, DocumentManifest, IdGenerator,
     Ingestor, MemoryRecall, MemorySyncFeed, MemoryWriter, PassageSearch, ProvenanceLookup,
@@ -109,7 +109,7 @@ impl StageBlob {
     /// Checks scoped blob presence under `permit`.
     pub async fn check(
         &self,
-        permit: Permit<Import>,
+        permit: Permit<Stage>,
         sha256: &ContentDigest,
     ) -> HubResult<BlobPresence> {
         self.staging
@@ -120,7 +120,7 @@ impl StageBlob {
     /// Streams and verifies an uploaded blob under `permit`.
     pub async fn stage(
         &self,
-        permit: Permit<Import>,
+        permit: Permit<Stage>,
         sha256: &ContentDigest,
         stream: BlobStream,
     ) -> HubResult<StagedBlob> {
@@ -185,8 +185,8 @@ impl ProposeMemory {
         }
     }
 
-    /// Validates, checks write scope for `Personal`, resolves evidence trust
-    /// server-side, and either auto-applies or queues the proposal.
+    /// Validates, resolves evidence trust server-side, and either auto-applies
+    /// or queues the proposal.
     pub async fn run(
         &self,
         permit: Permit<Propose>,
@@ -194,11 +194,6 @@ impl ProposeMemory {
     ) -> HubResult<ProposalReceipt> {
         req.validate()
             .map_err(|err| HubError::InvalidQuery(err.to_string()))?;
-
-        // Space-restricted clients cannot write global personal memories.
-        if matches!(req.scope, FactScope::Personal) && !permit.scope().vaults().is_all() {
-            return Err(HubError::Denied(Denied::NoWriteAccess));
-        }
 
         let evidence_trust = if req.evidence.is_empty() {
             Trust::Untrusted
@@ -323,20 +318,9 @@ impl ReviseMemory {
             return Err(HubError::NotFound);
         };
 
-        // Target is already visible in read scope, so checking write scope here
-        // leaks no hidden existence information.
-        match &target.scope {
-            FactScope::Personal => {
-                if !permit.scope().vaults().is_all() {
-                    return Err(HubError::Denied(Denied::NoWriteAccess));
-                }
-            }
-            FactScope::Space(vault_id) => {
-                if !permit.scope().vaults().contains(vault_id) {
-                    return Err(HubError::Denied(Denied::ForbiddenVault(vault_id.clone())));
-                }
-            }
-        }
+        permit
+            .authorize_target(&target.scope)
+            .map_err(HubError::Denied)?;
 
         let evidence_trust = if req.evidence.is_empty() {
             Trust::Untrusted
@@ -377,6 +361,27 @@ impl ReviseMemory {
             receipt,
             QueueReason::RevisionRequiresReview,
         ))
+    }
+}
+
+/// Atomically withdraws a pending proposal owned by the authenticated caller.
+pub struct WithdrawProposal {
+    queue: Arc<dyn ReviewQueue>,
+}
+
+impl WithdrawProposal {
+    /// Wires proposal withdrawal to a [`ReviewQueue`] port.
+    pub fn new(queue: Arc<dyn ReviewQueue>) -> Self {
+        Self { queue }
+    }
+
+    /// Withdraws `proposal_id` if owned by `permit.client()`.
+    pub async fn run(
+        &self,
+        permit: Permit<Withdraw>,
+        proposal_id: &ProposalId,
+    ) -> HubResult<WithdrawReceipt> {
+        self.queue.withdraw(permit.client(), proposal_id).await
     }
 }
 

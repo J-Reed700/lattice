@@ -64,13 +64,14 @@ pub fn length_biased(options: &[String], key: usize) -> bool {
 pub fn cloze_blanks(prompt: &str) -> Vec<usize> {
     let mut found = Vec::new();
     let mut rest = prompt;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { break };
-        if let Ok(n) = after[..end].trim().parse::<usize>() {
+    while let Some((_, after)) = rest.split_once("{{") {
+        let Some((inside, tail)) = after.split_once("}}") else {
+            break;
+        };
+        if let Ok(n) = inside.trim().parse::<usize>() {
             found.push(n);
         }
-        rest = &after[end + 2..];
+        rest = tail;
     }
     found
 }
