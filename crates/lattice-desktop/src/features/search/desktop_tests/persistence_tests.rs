@@ -2,7 +2,6 @@
 
 use crate::features::search::engine::vector_search::manifest::*;
 use crate::features::search::engine::vector_search::persistence::*;
-use crate::features::search::engine::vector_search::ports::VectorRestorePage;
 use crate::features::search::engine::vector_search::read_source_stamp;
 use lattice_core::application::ports::vector_search_port::VectorIndexEntry;
 use lattice_core::application::ports::VectorSearchPort;
@@ -10,6 +9,7 @@ use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use lattice_index::vector_index::USearchVectorIndex;
 use lattice_index::vector_index::{manifest_path_for, VectorIndexCompression};
+use lattice_store::embedding::generation::RestorePage;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -106,7 +106,7 @@ async fn incomplete_streamed_batch_cannot_receive_a_valid_manifest() {
     let index = open(&path);
     let result =
         open_or_rebuild_streaming(&index, &db, &path, GENERATION, GENERATION, DIM, |_| async {
-            Ok(VectorRestorePage {
+            Ok(RestorePage {
                 entries: vec![(
                     "emb_chunk0".into(),
                     vec![1.0],
@@ -157,7 +157,7 @@ async fn startup_rebuild_streams_bounded_pages_and_keeps_text_out_of_index() {
                     )
                 })
                 .collect();
-            Ok(VectorRestorePage {
+            Ok(RestorePage {
                 entries,
                 cursor: next,
             })

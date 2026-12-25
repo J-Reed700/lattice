@@ -1,4 +1,3 @@
-use crate::features::search::di::DesktopEmbeddingGenerationStore;
 use crate::features::search::engine::vector_search::runtime_index::*;
 use lattice_core::application::ports::{EmbeddingPort, SearchServiceTrait, VectorSearchPort};
 use lattice_core::shared::error::Result;
@@ -60,7 +59,6 @@ async fn first_download_binds_existing_consumers_and_survives_restart() {
         None,
         Database::new(pool.clone()),
         Arc::default(),
-        Arc::new(DesktopEmbeddingGenerationStore),
     ));
     // These handles exist before the user downloads their first model.
     let indexing: Arc<dyn VectorSearchPort> = runtime.clone();
@@ -113,7 +111,6 @@ async fn switching_models_hot_rebinds_existing_consumers_and_flushes_previous_ge
         None,
         Database::new(pool.clone()),
         Arc::default(),
-        Arc::new(DesktopEmbeddingGenerationStore),
     ));
     let indexing: Arc<dyn VectorSearchPort> = runtime.clone();
     let searching: Arc<dyn SearchServiceTrait> = runtime.clone();
@@ -181,7 +178,6 @@ async fn failed_preparation_leaves_unconfigured_index_retryable() {
         None,
         Database::new(pool.clone()),
         Arc::default(),
-        Arc::new(DesktopEmbeddingGenerationStore),
     );
     sqlx::query("DROP TABLE text_embeddings")
         .execute(&pool)
@@ -207,7 +203,6 @@ async fn failed_rebind_preserves_currently_bound_model() {
         None,
         Database::new(pool.clone()),
         Arc::default(),
-        Arc::new(DesktopEmbeddingGenerationStore),
     );
     runtime.bind_first(&Model("sha256:first", 2)).await.unwrap();
     runtime
@@ -247,7 +242,6 @@ async fn first_bind_opens_the_index_as_startup_would() {
         None,
         Database::new(pool.clone()),
         Arc::default(),
-        Arc::new(DesktopEmbeddingGenerationStore),
     );
     runtime.bind_first(&Model("sha256:first", 2)).await.unwrap();
     assert_eq!(runtime.current().compression(), &compression);

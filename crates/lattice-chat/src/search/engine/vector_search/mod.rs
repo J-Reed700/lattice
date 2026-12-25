@@ -8,7 +8,6 @@
 
 pub mod manifest;
 pub mod persistence;
-pub mod ports;
 mod repository;
 pub mod runtime_index;
 
@@ -17,5 +16,4 @@ pub use manifest::{
     MANIFEST_FORMAT_VERSION,
 };
 pub use persistence::{IndexPersistence, StartupPath};
-pub use ports::{EmbeddingGenerationStore, VectorRestorePage};
 pub use repository::read_source_stamp;

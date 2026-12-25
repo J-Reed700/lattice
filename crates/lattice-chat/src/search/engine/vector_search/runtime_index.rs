@@ -1,6 +1,5 @@
 //! A shared index handle that binds or hot-rebinds embedding models at
 //! runtime without restarting Lattice.
-use super::ports::EmbeddingGenerationStore;
 use super::IndexPersistence;
 use lattice_core::application::contracts::search::engine::SearchResult;
 use lattice_core::application::contracts::search::SearchResultRecord;
@@ -12,6 +11,7 @@ use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::background::BackgroundTasks;
 use lattice_index::vector_index::{USearchVectorIndex, VectorIndexCompression};
+use lattice_store::embedding::{generation, prepare};
 use parking_lot::RwLock;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
@@ -47,12 +47,9 @@ pub struct RuntimeVectorIndex {
     database: Database,
     /// Where the persistence worker runs, so shutdown and rebind flush and stop it.
     background: Arc<BackgroundTasks>,
-    /// Desktop port that prepares and streams persisted embedding generations.
-    generation_store: Arc<dyn EmbeddingGenerationStore>,
 }
 
 impl RuntimeVectorIndex {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         initial: Arc<USearchVectorIndex>,
         identity: Option<String>,
@@ -61,7 +58,6 @@ impl RuntimeVectorIndex {
         persistence: Option<Arc<IndexPersistence>>,
         database: Database,
         background: Arc<BackgroundTasks>,
-        generation_store: Arc<dyn EmbeddingGenerationStore>,
     ) -> Self {
         let bound = identity.map(|identity| BoundIndex {
             identity,
@@ -77,7 +73,6 @@ impl RuntimeVectorIndex {
             compression,
             database,
             background,
-            generation_store,
         }
     }
 
@@ -123,7 +118,7 @@ impl RuntimeVectorIndex {
         }
 
         let pool = &self.database;
-        self.generation_store.prepare(pool, model).await?;
+        prepare::prepare(pool, model).await?;
         // Opened exactly as startup opens a bound index — same file name, same
         // compression, coalesced saves and streaming page-by-page restore — so
         // the next launch finds this index trustworthy instead of rebuilding it.
@@ -155,12 +150,7 @@ impl RuntimeVectorIndex {
         let restore = |cursor: String| {
             let database = pool.clone();
             let identity = identity.clone();
-            let generation_store = Arc::clone(&self.generation_store);
-            async move {
-                generation_store
-                    .restore_page(&database, &identity, dimension, &cursor, 128)
-                    .await
-            }
+            async move { generation::restore_page(&database, &identity, dimension, &cursor, 128).await }
         };
         super::persistence::open_or_rebuild_streaming(
             &index,

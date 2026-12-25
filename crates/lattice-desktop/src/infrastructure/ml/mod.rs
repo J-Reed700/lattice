@@ -5,5 +5,4 @@
 
 pub use lattice_audio::compute_device;
 pub use lattice_llm::ml::artifact_identity;
-pub mod embedding_generation;
 pub mod tokenizer;

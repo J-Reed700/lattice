@@ -161,7 +161,7 @@ pub async fn open_or_rebuild_streaming<F, Fut>(
 ) -> Result<StartupPath>
 where
     F: FnMut(String) -> Fut,
-    Fut: std::future::Future<Output = Result<super::ports::VectorRestorePage>>,
+    Fut: std::future::Future<Output = Result<lattice_store::embedding::generation::RestorePage>>,
 {
     let started = Instant::now();
     let stamp = read_source_stamp(db, identity, dimension).await?;

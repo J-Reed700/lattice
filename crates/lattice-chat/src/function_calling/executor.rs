@@ -68,15 +68,9 @@ pub struct FunctionExecutor {
     web_service: Arc<dyn WebServiceTrait>,
 
     /// Custom tools loaded from user settings.
-    #[cfg(any(test, feature = "test-support"))]
-    pub custom_tools: RwLock<HashMap<String, CustomToolSettingsDto>>,
-    #[cfg(not(any(test, feature = "test-support")))]
     custom_tools: RwLock<HashMap<String, CustomToolSettingsDto>>,
 
     /// The public-web client the Wikipedia tools read with.
-    #[cfg(any(test, feature = "test-support"))]
-    pub http_client: Client,
-    #[cfg(not(any(test, feature = "test-support")))]
     http_client: Client,
 
     /// The client a custom tool's endpoint is called with.
@@ -122,6 +116,21 @@ fn runnable(
 }
 
 impl FunctionExecutor {
+    /// The client the Wikipedia tools read with, for tests of its address guard.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn http_client(&self) -> &Client {
+        &self.http_client
+    }
+
+    /// The custom tools a call would reach, for tests of what may be one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn custom_tool_names(&self) -> Vec<String> {
+        self.custom_tools
+            .read()
+            .map(|tools| tools.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Create a new function executor with no custom tools
     pub fn new(services: FunctionExecutorServices) -> Self {
         Self::new_with_custom_tools(services, HashMap::new())

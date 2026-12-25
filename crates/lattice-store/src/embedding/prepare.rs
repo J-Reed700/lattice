@@ -1,7 +1,5 @@
 //! Resumable preparation of a new vector space. Existing vectors remain untouched.
-use crate::infrastructure::persistence::repositories::embedding::generation::{
-    chunk_page_after, prepared_hashes, store_prepared_batch, PreparedChunk,
-};
+use super::generation::{chunk_page_after, prepared_hashes, store_prepared_batch, PreparedChunk};
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
@@ -166,7 +164,7 @@ pub async fn prepare(database: &Database, model: &dyn EmbeddingPort) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::persistence::repositories::embedding::generation::restore;
+    use crate::embedding::generation::restore;
     use lattice_core::application::ports::embedding_port::EmbeddingTextChunk;
     use sqlx::SqlitePool;
     use std::sync::atomic::{AtomicUsize, Ordering};

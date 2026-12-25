@@ -992,7 +992,7 @@ async fn wiki_tools_client_refuses_a_name_that_resolves_to_this_machine() {
         Arc::new(MockWebService::new()) as Arc<dyn WebServiceTrait>,
     ));
 
-    guard_probe::assert_refuses_a_name_that_resolves_to_this_machine(&executor.http_client).await;
+    guard_probe::assert_refuses_a_name_that_resolves_to_this_machine(executor.http_client()).await;
 }
 
 #[tokio::test]
@@ -1002,7 +1002,7 @@ async fn wiki_tools_client_refuses_a_redirect_through_a_local_server() {
         Arc::new(MockWebService::new()) as Arc<dyn WebServiceTrait>,
     ));
 
-    guard_probe::assert_refuses_a_redirect_through_a_local_server(&executor.http_client).await;
+    guard_probe::assert_refuses_a_redirect_through_a_local_server(executor.http_client()).await;
 }
 
 /// The web service here lets every URL through, so only the tool's client
@@ -1207,7 +1207,7 @@ async fn a_custom_tool_named_after_a_shipped_tool_never_displaces_it() {
             "a custom tool replaced the built-in '{name}'"
         );
         assert!(
-            executor.custom_tools.read().unwrap().is_empty(),
+            executor.custom_tool_names().is_empty(),
             "the executor would route '{name}' to a custom endpoint"
         );
 
