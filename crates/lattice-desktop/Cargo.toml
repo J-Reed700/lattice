@@ -52,6 +52,7 @@ lattice-indexing = { path = "../lattice-indexing" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
 lattice-llm = { path = "../lattice-llm" }
 lattice-mcp = { path = "../lattice-mcp" }
+lattice-review = { path = "../lattice-review" }
 lattice-store = { path = "../lattice-store" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 tauri = { version = "=2.11.1", features = ["protocol-asset"] }
@@ -179,6 +180,7 @@ lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-indexing = { path = "../lattice-indexing", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
 lattice-llm = { path = "../lattice-llm", features = ["test-support"] }
+lattice-review = { path = "../lattice-review", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }
