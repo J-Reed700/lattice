@@ -75,7 +75,7 @@ pub(super) fn told(why: &Why, handle: &str) -> Option<Correction> {
             is_refusal: false,
         }),
         Why::Contradicted(what) => Some(Correction {
-            told: format!("{} Answer again and say one thing.", sentence(what)),
+            told: format!("{what} Answer again and say one thing."),
             restate_schema: false,
             is_refusal: false,
         }),

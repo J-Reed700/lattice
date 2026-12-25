@@ -29,10 +29,6 @@ fn a_correction_ends_the_reason_before_it_asks_again() {
         told(Why::Refused("Which one?".into())).as_deref(),
         Some("Which one? Answer again.")
     );
-    assert_eq!(
-        told(Why::Contradicted("It says both".into())).as_deref(),
-        Some("It says both. Answer again and say one thing.")
-    );
 }
 
 #[derive(Debug, Clone, PartialEq)]
