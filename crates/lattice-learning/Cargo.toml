@@ -25,6 +25,9 @@ fsrs = "=6.6.2"
 futures = { workspace = true }
 jsonschema = { workspace = true }
 lazy-regex = "3"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
 parking_lot = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
