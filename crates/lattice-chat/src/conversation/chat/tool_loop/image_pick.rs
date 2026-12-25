@@ -78,7 +78,7 @@ impl Answered for ImagePick {
             .collect();
         let task = format!(
             "Subject: {}\nContext: {}\nCandidates, in the order of the pictures: {}\n\
-             Answer with `picks`, the list of the candidates to keep. Leave it empty to keep none.",
+             Answer with `picks`, the list of the candidates to keep.",
             input.subject.0,
             input.question.0,
             listed.join(", ")
