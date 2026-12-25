@@ -11,8 +11,9 @@ use std::sync::Arc;
 use lattice_core::shared::error::{AppError, Result};
 
 use super::current_server::CurrentServer;
+use crate::features::llm::di::sidecar_runtime_from_app;
 use crate::features::llm::engine::sidecar_manager::{
-    resident_bytes_of, SidecarConfig, SidecarManager,
+    resident_bytes_of, SidecarConfig, SidecarManager, SidecarRuntime,
 };
 use crate::features::llm::engine::system::backend_devices::spare_device;
 use crate::features::llm::instances::{GpuClaim, LlmInstances, SidecarBudget};
@@ -49,9 +50,10 @@ impl PoolingServers {
         let Some(app) = self.app.as_ref() else {
             return false;
         };
+        let sidecar_runtime = sidecar_runtime_from_app(app);
         self.runtime
             .devices
-            .detect(app)
+            .detect(&sidecar_runtime)
             .await
             .iter()
             .any(|device| device.is_accelerator())
@@ -70,11 +72,12 @@ impl PoolingServers {
         let app = self.app.as_ref().ok_or_else(|| {
             AppError::ModelLoadFailed(format!("The {role} can only start inside the running app"))
         })?;
+        let sidecar_runtime = sidecar_runtime_from_app(app);
         let (config, turn) = match claim {
-            Some(claim) => self.place(app, &name, config, claim).await,
+            Some(claim) => self.place(&sidecar_runtime, &name, config, claim).await,
             None => (config, None),
         };
-        let handle = SidecarManager::start_shared(app, config.clone()).await;
+        let handle = SidecarManager::start_shared(&sidecar_runtime, config.clone()).await;
         drop(turn);
         let handle = handle
             .map_err(|e| AppError::ModelLoadFailed(format!("The {role} did not start: {e}")))?;
@@ -99,12 +102,12 @@ impl PoolingServers {
     /// it has started when it takes the GPU.
     async fn place(
         &self,
-        app: &tauri::AppHandle,
+        sidecar_runtime: &SidecarRuntime,
         name: &str,
         config: SidecarConfig,
         claim: GpuClaim,
     ) -> (SidecarConfig, Option<tokio::sync::MutexGuard<'_, ()>>) {
-        let budget = SidecarBudget::new(Some(app.clone()), self.runtime.clone());
+        let budget = SidecarBudget::new(Some(sidecar_runtime.clone()), self.runtime.clone());
         let (seated, turn) = self
             .instances
             .claim_gpu(name, &config, claim, &budget)
@@ -112,7 +115,7 @@ impl PoolingServers {
         if seated {
             return (config, turn);
         }
-        let devices = self.runtime.devices.detect(app).await;
+        let devices = self.runtime.devices.detect(sidecar_runtime).await;
         let spare = spare_device(devices).map(|device| device.id.as_str());
         (config.off_the_gpu(spare), None)
     }

@@ -1,4 +1,4 @@
-"""The replays' requests sent to Claude as the app's Claude adapter sends them (features/llm/cloud.rs).
+"""The replays' requests sent to Claude as the app's Claude adapter sends them (lattice-llm's llm/cloud.rs).
 
 A replay builds an OpenAI-style chat request for a llama-server; `call` turns it into a Messages request the way
 `cloud.rs` does for a Claude model and answers in the replays' reply shape:

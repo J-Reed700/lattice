@@ -1,5 +1,7 @@
-//! Per-crate dependency and import boundaries for the Memory Hub crates
-//! (design doc `docs/design/2026-12-20-memory-hub.md` §3) and `lattice-audio`.
+//! Per-crate dependency and import boundaries: the Memory Hub crates (design
+//! doc `docs/design/2026-12-20-memory-hub.md` §3), and `lattice-llm` and
+//! `lattice-audio`, which must build without the desktop shell or the `tauri`
+//! runtime.
 //!
 //! Each rule is enforced on both the crate's `Cargo.toml` (all dependency
 //! tables, including `dev-dependencies`, `build-dependencies`, `target.*`,
@@ -131,6 +133,16 @@ const RULES: &[CrateRule] = &[
         reason: "non-desktop crates may not depend on tauri or tauri-* crates",
     },
     CrateRule {
+        crate_name: "lattice-llm",
+        // Exact names: `tauri-utils`, which lattice-llm uses, is allowed.
+        forbidden_packages: &["tauri", "lattice-desktop"],
+        forbidden_package_prefixes: &[],
+        // `lattice-desktop`'s library crate is named `lattice`.
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
+        forbidden_import_prefixes: &[],
+        reason: "lattice-llm may not depend on lattice-desktop or the tauri runtime",
+    },
+    CrateRule {
         crate_name: "lattice-audio",
         // `lattice` is `lattice-desktop`'s library crate name.
         forbidden_packages: &["lattice-desktop", "lattice", "tauri", "sqlx"],
@@ -176,8 +188,8 @@ pub fn check(libraries: &[PathBuf], failures: &mut usize) -> Result<(), Error> {
             continue;
         };
         let manifest = crate_dir.join("Cargo.toml");
-        let manifest_text = fs::read_to_string(&manifest)
-            .map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let manifest_text =
+            fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
         for (line, pkg) in forbidden_manifest_deps(&manifest_text, rule) {
             eprintln!(
                 "VIOLATION: {}:{} depends on {pkg} ({})",
@@ -555,8 +567,10 @@ impl<'ast> Visit<'ast> for ImportVisitor<'_> {
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
         let name = item.ident.to_string();
         if self.rule.forbids_import(&name) {
-            self.violations
-                .push((item.ident.span().start().line, format!("extern crate {name}")));
+            self.violations.push((
+                item.ident.span().start().line,
+                format!("extern crate {name}"),
+            ));
         }
     }
 
@@ -680,6 +694,53 @@ lattice-mcp = { path = "../lattice-mcp" }
                 .map(|(_, pkg)| pkg)
                 .collect();
         assert_eq!(found, vec!["lattice-core", "lattice-hub", "lattice-mcp"]);
+    }
+
+    #[test]
+    fn manifest_check_keeps_llm_off_tauri_and_desktop_but_allows_tauri_utils() {
+        let manifest = r#"
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+sqlx = { workspace = true }
+tauri-utils = "2.9.3"
+tauri = "2"
+
+[dev-dependencies]
+shell = { package = "lattice-desktop", path = "../lattice-desktop" }
+"#;
+        let found: Vec<String> = forbidden_manifest_deps(manifest, rule_for("lattice-llm"))
+            .into_iter()
+            .map(|(_, pkg)| pkg)
+            .collect();
+        assert_eq!(found, vec!["tauri", "lattice-desktop"]);
+    }
+
+    #[test]
+    fn import_check_keeps_llm_off_tauri_and_desktop_but_allows_tauri_utils() {
+        let source = r#"
+use lattice_core::shared::error::AppError;
+use sqlx::SqlitePool;
+use tauri_utils::platform;
+use tauri::AppHandle;
+use lattice_desktop::features;
+fn paths() {
+    let _ = tauri_utils::platform::current_exe();
+    let _ = lattice::container();
+}
+"#;
+        let found: Vec<String> = inspect_imports(source, rule_for("lattice-llm"))
+            .unwrap()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "tauri::AppHandle",
+                "lattice_desktop::features",
+                "lattice::container",
+            ]
+        );
     }
 
     #[test]

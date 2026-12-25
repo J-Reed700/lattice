@@ -34,7 +34,10 @@ impl SidecarMachineProfileProbe {
 
     async fn listed_devices(&self) -> &[BackendDevice] {
         match &self.app {
-            Some(app) => self.devices.detect(app).await,
+            Some(app) => {
+                let sidecar_runtime = crate::features::llm::di::sidecar_runtime_from_app(app);
+                self.devices.detect(&sidecar_runtime).await
+            }
             None => {
                 let cached = self.devices.cached();
                 if cached.is_none() {

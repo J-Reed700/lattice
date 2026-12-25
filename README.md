@@ -127,22 +127,23 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with an **11-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **12-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
      ┌───────────────────┬──────────────────┬─────────────┴───────┬────────────────────┐
      ▼                   ▼                  ▼                     ▼                    ▼
-lattice-index      lattice-learning    lattice-git /         lattice-hub /        lattice-llama-server
-SQLite FTS5 +      Curriculum, labs    lattice-forge         lattice-mcp          (Metal / Vulkan / CPU,
-USearch HNSW +     (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  128-bit OsRng bearer
-pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP  auth, SHA-256 locked)
-     │             (+ lattice-store)   GitHub/GitLab              ▲
-     └───────────────────┴──────────────────┘                     │ (HTTP)
-                         ▼                                 lattice-mcp-stdio
-        lattice-core (domain, ports, contracts,            Standalone stdio bridge
-                      SQLite RW lanes)
+lattice-index      lattice-learning    lattice-git /         lattice-hub /        lattice-llm (on core)
+SQLite FTS5 +      Curriculum, labs    lattice-forge         lattice-mcp          LLM clients, embeddings,
+USearch HNSW +     (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  model downloads and
+pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP  sidecar management
+     │             (+ lattice-store)   GitHub/GitLab              ▲                    │ (spawns, HTTP)
+     └───────────────────┴──────────────────┘                     │ (HTTP)             ▼
+                         ▼                                 lattice-mcp-stdio        lattice-llama-server
+        lattice-core (domain, ports, contracts,            Standalone stdio bridge  (Metal / Vulkan / CPU,
+                      SQLite RW lanes)                                              128-bit OsRng bearer
+                                                                                    auth, SHA-256 locked)
 ```
 
 - **Local inference runtime:** Bundled `lattice-llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
@@ -197,6 +198,8 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 │   ├── lattice-hub/        # Headless memory hub domain, authorization policy, ports and use cases
 │   ├── lattice-index/      # Passage (FTS5) and vector (USearch HNSW) indexes
 │   ├── lattice-learning/   # Learning Studio's engine; its plugin stays in the app
+│   ├── lattice-llm/        # LLM clients, llama-server sidecars, embeddings and model downloads;
+│   │                       # no Tauri runtime, its commands stay in the app
 │   ├── lattice-mcp/        # Stateless Streamable HTTP MCP transport and auth guard for the memory hub
 │   ├── lattice-mcp-stdio/  # Standalone stdio-to-Streamable-HTTP bridge for the memory hub
 │   ├── lattice-store/      # Shared workspace notes repository adapter

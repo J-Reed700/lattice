@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Lattice desktop application shell: Tauri v2 backend, features, infrastructure, SQLite migrations, and llama-server sidecar runtime."
+description = "Lattice desktop application shell: Tauri v2 backend, features, infrastructure, SQLite migrations, and the bundled llama-server binaries."
 default-run = "lattice-desktop"
 
 [lints]
@@ -49,6 +49,7 @@ lattice-forge = { path = "../lattice-forge" }
 lattice-hub = { path = "../lattice-hub" }
 lattice-index = { path = "../lattice-index" }
 lattice-learning = { path = "../lattice-learning", default-features = false }
+lattice-llm = { path = "../lattice-llm" }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-store = { path = "../lattice-store" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
@@ -131,7 +132,6 @@ tracing-opentelemetry = { version = "0.33", optional = true }
 regex = { workspace = true }
 lazy-regex = "3"
 async-trait = { workspace = true }
-tokio-stream = "0.1"
 tokio-util = { workspace = true }
 # Rust modernization dependencies
 parking_lot = { workspace = true }
@@ -193,6 +193,7 @@ lattice-audio = { path = "../lattice-audio", features = ["test-support"] }
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
+lattice-llm = { path = "../lattice-llm", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }
@@ -203,10 +204,6 @@ wiremock = "0.6"
 md5 = "0.7"        # checksum fixtures in embedding/metadata integration tests
 tokio = { workspace = true, features = ["test-util"] }   # paused clocks for the stream-timeout tests
 
-
-# Marks the multi-GiB model files tests create as sparse, so they take no disk space.
-[target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.52", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
 
 [features]
 default = ["custom-protocol", "learning-labs"]

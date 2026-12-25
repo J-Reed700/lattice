@@ -3,7 +3,9 @@
 //! Text embedding generation on a bundled llama-server, plus persistence of
 //! embeddings tied to document chunks. One of the most cross-consumed
 //! features in the app — search, indexing, qa, and mentions all depend on the
-//! shared ports this feature provides. Self-contained vertical slice.
+//! shared ports this feature provides. Generation is in the `lattice-llm`
+//! crate and re-exported here; persistence, the Tauri surface and the
+//! dependency wiring are in this module.
 //!
 //! ## Public surface
 //!
@@ -20,22 +22,25 @@
 //! Ports (EmbeddingPort, EmbeddingRepositoryPort, UnavailableEmbedding)
 //! stay in `application/ports/`.
 
-pub(crate) mod activity;
+pub(crate) use lattice_llm::embedding::activity;
 pub mod commands;
 pub mod di;
-pub mod dto;
-pub mod input_policy;
-pub mod llama_cpp;
-pub(crate) mod loading;
+pub use lattice_llm::embedding::dto;
+pub use lattice_llm::embedding::input_policy;
+pub use lattice_llm::embedding::llama_cpp;
+pub(crate) use lattice_llm::embedding::loading;
 pub mod plugin;
-pub mod prefixes;
+pub use lattice_llm::embedding::prefixes;
 pub mod repository;
-pub(crate) mod runtime;
-pub mod service;
-pub mod use_cases;
+pub(crate) use lattice_llm::embedding::runtime;
+pub use lattice_llm::embedding::service;
+pub use lattice_llm::embedding::use_cases;
 
 #[cfg(test)]
-pub mod mocks;
+pub use lattice_llm::embedding::mocks;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_repository;
+
+#[cfg(test)]
+mod loading_tests;

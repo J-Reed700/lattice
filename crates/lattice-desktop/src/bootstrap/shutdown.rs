@@ -90,7 +90,9 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
                 // background workers concurrently so sidecars can finish
                 // `SIGTERM` cleanup alongside in-flight work settling.
                 let sidecars_phase = async {
-                    if let Some(registry) = app_handle.try_state::<SidecarRegistry>() {
+                    if let Some(registry) =
+                        app_handle.try_state::<std::sync::Arc<SidecarRegistry>>()
+                    {
                         let killed = registry.kill_all_and_wait(SIDECAR_SHUTDOWN_TIMEOUT).await;
                         if killed > 0 {
                             tracing::info!(
