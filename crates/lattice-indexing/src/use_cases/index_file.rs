@@ -290,20 +290,20 @@ impl IndexFileUseCase {
         let library_hash = lease.hash().to_string();
         // Status and the complete chunk/vector set commit in the same transaction.
         document.mark_indexed();
-        let document_id = document.id().to_string();
-        let stale_chunk_ids = match save_document(database, &document, &embeddings).await {
-            Ok(stale_chunk_ids) => stale_chunk_ids,
-            Err(error) => {
-                // Nothing will reference the blob now; release it before the
-                // error propagates.
-                drop(lease);
-                if imported_new {
-                    self.release_failed_import(&library_hash, import_intent)
-                        .await;
+        let (document_id, stale_chunk_ids) =
+            match save_document(database, &document, &embeddings).await {
+                Ok(saved) => saved,
+                Err(error) => {
+                    // Nothing will reference the blob now; release it before the
+                    // error propagates.
+                    drop(lease);
+                    if imported_new {
+                        self.release_failed_import(&library_hash, import_intent)
+                            .await;
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
-        };
+            };
         // The row is durable, so the document itself now protects the blob and
         // this import's lease and record have done their job.
         drop(lease);
@@ -317,7 +317,8 @@ impl IndexFileUseCase {
                 .await
                 .map_err(|e| AppError::Other(format!("Search cleanup task failed: {e}")))??;
         }
-        self.publish_document(&document, embeddings).await?;
+        self.publish_document(&document_id, &document, embeddings)
+            .await?;
         self.invalidate_query_cache();
         // Summaries are a background tier: this returns before the model is
         // even consulted, and does nothing at all while the tier is off.
@@ -337,13 +338,15 @@ impl IndexFileUseCase {
             .await?
             .ok_or_else(|| AppError::NotFound(format!("Saved document {document_id} not found")))?;
         let embeddings = self.embedding_repo.find_by_document_id(document_id).await?;
-        self.publish_document(&document, embeddings).await?;
+        self.publish_document(document_id, &document, embeddings)
+            .await?;
         self.invalidate_query_cache();
         Ok(())
     }
 
     async fn publish_document(
         &self,
+        document_id: &str,
         document: &Document,
         embeddings: Vec<EmbeddingWithVector>,
     ) -> Result<()> {
@@ -372,31 +375,32 @@ impl IndexFileUseCase {
                 })
             })
             .collect();
-        publish_chunks_to_live_index(
-            search,
-            self.query_cache.as_deref(),
-            &document.id().to_string(),
-            chunks?,
-        )
-        .await
+        publish_chunks_to_live_index(search, self.query_cache.as_deref(), document_id, chunks?)
+            .await
     }
 }
 
 /// Writes the document with its chunks and vectors in one unit of work, and
-/// returns the chunk ids whose vectors the new set replaces.
+/// returns the persisted document id along with the chunk ids whose vectors
+/// the new set replaces.
 async fn save_document(
     database: &Database,
     document: &Document,
     embeddings: &[EmbeddingWithVector],
-) -> Result<Vec<String>> {
+) -> Result<(String, Vec<String>)> {
     let mut tx = database.begin_write().await?;
-    let stale_chunk_ids = embedding::ops::find_by_document_id(&mut tx, &document.id().to_string())
+    let file_path = document.file_path().display().to_string();
+    let existing_id = document::ops::find_id_by_path(&mut tx, &file_path).await?;
+    let lookup_id = existing_id
+        .as_deref()
+        .unwrap_or_else(|| document.id().as_str());
+    let stale_chunk_ids = embedding::ops::find_by_document_id(&mut tx, lookup_id)
         .await?
         .into_iter()
         .map(|(embedding, _)| embedding.chunk_id().to_string())
         .collect();
-    document::ops::save(&mut tx, document).await?;
+    let persisted_id = document::ops::save_aggregate(&mut tx, document).await?;
     embedding::ops::save_batch(&mut tx, embeddings.to_vec()).await?;
     tx.commit().await?;
-    Ok(stale_chunk_ids)
+    Ok((persisted_id, stale_chunk_ids))
 }

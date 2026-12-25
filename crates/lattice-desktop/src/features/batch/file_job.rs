@@ -105,10 +105,12 @@ impl ItemImporter for FileImporter {
 
     async fn import(&self, context: &JobContext, item: &BatchItem) -> Result<ItemResult> {
         let request: FileImportRequest = serde_json::from_value(context.job().requested.clone())?;
-        let outcome = self
-            .index_file
-            .prepare_for_indexing(self.index_request(&request, item)?)
-            .await;
+        let index_request = self.index_request(&request, item)?;
+        let outcome = if request.owner_conversation_id.is_some() {
+            self.index_file.prepare_for_attachment(index_request).await
+        } else {
+            self.index_file.prepare_for_indexing(index_request).await
+        };
         // Preparation copies the file into the library before any document
         // row exists. A stop gives that copy back now rather than leaving an
         // orphan for the next startup sweep.

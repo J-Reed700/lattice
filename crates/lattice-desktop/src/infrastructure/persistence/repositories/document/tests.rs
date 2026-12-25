@@ -568,3 +568,149 @@ async fn a_delete_waiting_behind_a_held_write_lock_outlasts_the_busy_timeout() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn save_aggregate_on_file_path_conflict_with_new_id_preserves_source_context_and_chunks() {
+    use lattice_core::domain::{
+        entities::{chunk::Chunk, Document},
+        value_objects::{
+            source_context::{SourceContext, SourceGroup, StructureMode},
+            Checksum,
+        },
+    };
+    use lattice_core::shared::types::ValidatedFilePath;
+
+    let (repo, pool) = repository().await;
+    let db = Database::new(pool.clone());
+
+    let shared_path =
+        ValidatedFilePath::new(std::path::PathBuf::from("/conflict/shared.txt")).unwrap();
+    let mut first = Document::new(
+        shared_path.clone(),
+        "shared.txt".into(),
+        "text/plain".into(),
+        10,
+        Checksum::new("a".repeat(64)).unwrap(),
+    );
+    let first_chunk = Chunk::new(first.id().clone(), "first chunk".into(), 0);
+    first = first.from_parts(vec![first_chunk], vec![]).unwrap();
+    first.set_source_context(Some(SourceContext {
+        group: SourceGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "First Group".into(),
+            edition: None,
+            description: None,
+            ordered: true,
+            structure: StructureMode::Sections,
+        },
+        position: 0,
+    }));
+
+    let mut tx = db.begin_write().await.unwrap();
+    let first_persisted_id = ops::save_aggregate(&mut tx, &first).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(first_persisted_id, first.id().as_str());
+
+    // Build a second aggregate with a brand new DocumentId targeting the same file_path.
+    let mut second = Document::new(
+        shared_path,
+        "shared.txt".into(),
+        "text/plain".into(),
+        20,
+        Checksum::new("b".repeat(64)).unwrap(),
+    );
+    assert_ne!(second.id(), first.id());
+    let second_chunk = Chunk::new(second.id().clone(), "replacement chunk".into(), 0);
+    second = second.from_parts(vec![second_chunk], vec![]).unwrap();
+    let updated_context = SourceContext {
+        group: SourceGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "Second Group".into(),
+            edition: Some("2nd".into()),
+            description: None,
+            ordered: false,
+            structure: StructureMode::Pages,
+        },
+        position: 5,
+    };
+    second.set_source_context(Some(updated_context.clone()));
+
+    let mut tx = db.begin_write().await.unwrap();
+    let second_persisted_id = ops::save_aggregate(&mut tx, &second).await.unwrap();
+    tx.commit().await.unwrap();
+
+    // ON CONFLICT(file_path) retains the existing row id and persists both
+    // source_context and chunks against that retained id without FK errors.
+    assert_eq!(second_persisted_id, first.id().as_str());
+    assert!(repo
+        .find_by_id(second.id().as_str())
+        .await
+        .unwrap()
+        .is_none());
+
+    let loaded = repo
+        .find_by_id(&second_persisted_id)
+        .await
+        .unwrap()
+        .expect("retained document row must exist");
+    assert_eq!(loaded.source_context(), Some(&updated_context));
+    assert_eq!(loaded.chunks().len(), 1);
+    assert_eq!(loaded.chunks()[0].content(), "replacement chunk");
+    assert_eq!(
+        loaded.chunks()[0].document_id().as_str(),
+        second_persisted_id
+    );
+
+    let fk_violations: Vec<sqlx::sqlite::SqliteRow> = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(fk_violations.is_empty());
+}
+
+#[tokio::test]
+async fn find_by_checksum_ignores_conversation_owned_attachments() {
+    use lattice_core::domain::value_objects::Checksum;
+
+    let (repo, pool) = repository().await;
+    let db = Database::new(pool.clone());
+    let shared_checksum = Checksum::new("a".repeat(64)).unwrap();
+
+    let attached = aggregate(&db, "chat-attached").await;
+    repo.save(&attached).await.unwrap();
+    sqlx::query("UPDATE documents SET owner_conversation_id = 'chat-private' WHERE id = ?")
+        .bind(attached.id().as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Private chat attachment must never shadow Library checksum lookups.
+    assert!(repo
+        .find_by_checksum(&shared_checksum)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        repo.count_by_checksum(shared_checksum.as_str())
+            .await
+            .unwrap(),
+        1,
+        "blob reference counting must still include private chat attachments"
+    );
+
+    // Once a Library copy exists with the same checksum, find_by_checksum returns it.
+    let library = aggregate(&db, "library-copy").await;
+    repo.save(&library).await.unwrap();
+    let found = repo
+        .find_by_checksum(&shared_checksum)
+        .await
+        .unwrap()
+        .expect("library document must be found");
+    assert_eq!(found.id(), library.id());
+    assert_eq!(
+        repo.count_by_checksum(shared_checksum.as_str())
+            .await
+            .unwrap(),
+        2
+    );
+}

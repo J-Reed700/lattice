@@ -1378,3 +1378,84 @@ async fn the_history_gives_the_limit_the_caller_asked_for() -> anyhow::Result<()
     assert_eq!(harness.imports.list(Some(7), None).await?.len(), 7);
     Ok(())
 }
+
+#[tokio::test]
+async fn library_import_is_not_shadowed_by_private_chat_attachment() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let harness = ImportHarness::new(dir.path()).await?;
+    harness
+        .execute("INSERT INTO conversations (id, title) VALUES ('chat-private', 'Private')")
+        .await?;
+
+    let file = dir.path().join("notes.txt");
+    std::fs::write(
+        &file,
+        "identical content attached privately then imported to library",
+    )?;
+
+    // 1. Attach the file to a private chat first.
+    let chat_job = harness
+        .imports
+        .start_files(FileImport {
+            file_paths: vec![file.to_string_lossy().into_owned()],
+            space_id: None,
+            owner_conversation_id: Some("chat-private".to_owned()),
+            indexing: None,
+        })
+        .await?;
+    let chat_status = harness.wait(&chat_job).await?;
+    assert_eq!(chat_status.completed_items, 1);
+
+    // 2. Import the same file into the Library (owner_conversation_id = None).
+    let lib_job = harness
+        .imports
+        .start_files(FileImport {
+            file_paths: vec![file.to_string_lossy().into_owned()],
+            space_id: Some("space_general".to_owned()),
+            owner_conversation_id: None,
+            indexing: None,
+        })
+        .await?;
+    let lib_status = harness.wait(&lib_job).await?;
+    assert_eq!(lib_status.completed_items, 1);
+
+    let mut read = harness.db.database().begin_read().await?;
+    let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, file_path, file_name, owner_conversation_id \
+         FROM documents ORDER BY (owner_conversation_id IS NOT NULL) ASC",
+    )
+    .fetch_all(&mut *read)
+    .await?;
+    read.commit().await?;
+
+    assert_eq!(
+        rows.len(),
+        2,
+        "private attachment and library import must coexist as independent rows"
+    );
+    let (lib_id, lib_path, lib_name, lib_owner) = &rows[0];
+    let (att_id, att_path, att_name, att_owner) = &rows[1];
+    assert_eq!(lib_owner.as_deref(), None);
+    assert_eq!(att_owner.as_deref(), Some("chat-private"));
+    assert_ne!(lib_id, att_id);
+    assert_ne!(lib_path, att_path);
+    assert_eq!(lib_name, "notes.txt");
+    assert_eq!(att_name, "notes.txt");
+    assert!(Path::new(lib_path).is_file());
+    assert!(Path::new(att_path).is_file());
+
+    // 3. Re-importing into the Library deduplicates against the Library row.
+    let lib_retry = harness
+        .imports
+        .start_files(FileImport {
+            file_paths: vec![file.to_string_lossy().into_owned()],
+            space_id: Some("space_general".to_owned()),
+            owner_conversation_id: None,
+            indexing: None,
+        })
+        .await?;
+    let retry_status = harness.wait(&lib_retry).await?;
+    assert_eq!(retry_status.completed_items, 1);
+    assert_eq!(harness.count("SELECT count(*) FROM documents").await?, 2);
+    Ok(())
+}

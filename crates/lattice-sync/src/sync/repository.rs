@@ -72,6 +72,7 @@ pub trait SyncRepository: Send + Sync {
     async fn resolve_conflict(
         &self,
         user_id: i64,
+        device_id: Uuid,
         conflict_id: i64,
         resolution: ConflictResolution,
         merged_content: Option<String>,

@@ -2,7 +2,6 @@
 
 use super::parts::save_chunks;
 use crate::file_intents::{record_releases_sql, run_id, FileStore};
-use crate::mappers::DocumentModel;
 use lattice_core::domain::entities::Document as DocumentEntity;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::bind_limit::rows_per_statement;
@@ -16,7 +15,8 @@ pub async fn save(tx: &mut WriteTx, entity: &DocumentEntity) -> Result<()> {
     // since the document was read.
     // Saving only the document row causes FK failures when embeddings are saved
     // against chunk IDs that were never persisted.
-    save_aggregate(tx, entity).await
+    save_aggregate(tx, entity).await?;
+    Ok(())
 }
 
 /// [`delete`], recording first, in the same transaction, that the document's
@@ -45,50 +45,41 @@ pub async fn delete(tx: &mut WriteTx, id: &str) -> Result<()> {
 }
 
 #[instrument(skip(tx, aggregate), fields(document_id = %aggregate.id().as_str()))]
-pub async fn save_aggregate(tx: &mut WriteTx, aggregate: &DocumentEntity) -> Result<()> {
+pub async fn save_aggregate(tx: &mut WriteTx, aggregate: &DocumentEntity) -> Result<String> {
     use lattice_core::domain::entities::document::DocumentStatus as EntityStatus;
 
     let start = Instant::now();
 
     let status = match aggregate.status() {
-        EntityStatus::Pending => "pending".to_string(),
-        EntityStatus::Processing => "processing".to_string(),
-        EntityStatus::Indexed => "indexed".to_string(),
-        EntityStatus::Failed => "failed".to_string(),
+        EntityStatus::Pending => "pending",
+        EntityStatus::Processing => "processing",
+        EntityStatus::Indexed => "indexed",
+        EntityStatus::Failed => "failed",
     };
 
-    let model = DocumentModel {
-        id: aggregate.id().as_str().to_string(),
-        file_path: aggregate.file_path().display().to_string(),
-        file_name: aggregate.file_name().to_string(),
-        file_type: aggregate.file_type().map(|s| s.to_string()),
-        mime_type: Some(aggregate.mime_type().to_string()),
-        size_bytes: aggregate.size_bytes(),
-        modified_at: aggregate.modified_at().to_rfc3339(),
-        indexed_at: aggregate.indexed_at().to_rfc3339(),
-        checksum: aggregate.checksum().as_str().to_string(),
-        status,
-        error_message: aggregate.error_message().map(|s| s.to_string()),
-        language: Some(aggregate.language().to_string()),
-        category: Some(aggregate.category().to_string()),
-        quality_score: Some(aggregate.quality_score() as f64),
-        access_count: Some(aggregate.access_count() as i64),
-        last_accessed_at: aggregate.last_accessed_at().map(|dt| dt.to_rfc3339()),
-        word_count: Some(aggregate.word_count() as i64),
-        content: aggregate.content().to_string(),
-        source_context: aggregate
-            .source_context()
-            .map(|v| serde_json::json!(v).to_string()),
-    };
+    let file_path = aggregate.file_path().display().to_string();
+    let modified_at = aggregate.modified_at().to_rfc3339();
+    let indexed_at = aggregate.indexed_at().to_rfc3339();
+    let language = aggregate.language().to_string();
+    let category = aggregate.category().to_string();
+    let last_accessed_at = aggregate.last_accessed_at().map(|dt| dt.to_rfc3339());
+    let source_context = aggregate
+        .source_context()
+        .map(serde_json::to_string)
+        .transpose()?;
 
-    sqlx::query!(
+    // Use `RETURNING id` so an `ON CONFLICT(file_path) DO UPDATE` that retains
+    // an existing row's `id` writes `source_context` and `text_chunks` against
+    // the actually persisted `documents.id` rather than the uninserted incoming id.
+    let persisted_id: String = sqlx::query_scalar(
         r#"
         INSERT INTO documents (
             id, file_path, file_name, file_type, mime_type,
             size_bytes, modified_at, indexed_at, checksum, status, error_message,
-            language, category, quality_score, access_count, last_accessed_at, word_count
+            language, category, quality_score, access_count, last_accessed_at, word_count,
+            source_context
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(file_path) DO UPDATE SET
             file_path = excluded.file_path,
             file_name = excluded.file_name,
@@ -106,52 +97,45 @@ pub async fn save_aggregate(tx: &mut WriteTx, aggregate: &DocumentEntity) -> Res
             access_count = excluded.access_count,
             last_accessed_at = excluded.last_accessed_at,
             word_count = excluded.word_count,
+            source_context = excluded.source_context,
             updated_at = CURRENT_TIMESTAMP
+        RETURNING id
         "#,
-        model.id,
-        model.file_path,
-        model.file_name,
-        model.file_type,
-        model.mime_type,
-        model.size_bytes,
-        model.modified_at,
-        model.indexed_at,
-        model.checksum,
-        model.status,
-        model.error_message,
-        model.language,
-        model.category,
-        model.quality_score,
-        model.access_count,
-        model.last_accessed_at,
-        model.word_count
     )
-    .execute(&mut **tx)
+    .bind(aggregate.id().as_str())
+    .bind(&file_path)
+    .bind(aggregate.file_name())
+    .bind(aggregate.file_type())
+    .bind(aggregate.mime_type())
+    .bind(aggregate.size_bytes())
+    .bind(&modified_at)
+    .bind(&indexed_at)
+    .bind(aggregate.checksum().as_str())
+    .bind(status)
+    .bind(aggregate.error_message())
+    .bind(&language)
+    .bind(&category)
+    .bind(aggregate.quality_score() as f64)
+    .bind(aggregate.access_count() as i64)
+    .bind(&last_accessed_at)
+    .bind(aggregate.word_count() as i64)
+    .bind(&source_context)
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| AppError::Database(format!("Failed to save document: {}", e)))?;
 
-    let doc_id = aggregate.id().as_str();
-    sqlx::query("UPDATE documents SET source_context = ? WHERE id = ?")
-        .bind(
-            aggregate
-                .source_context()
-                .map(serde_json::to_string)
-                .transpose()?,
-        )
-        .bind(doc_id)
-        .execute(&mut **tx)
-        .await?;
-    save_chunks(tx, doc_id, aggregate.chunks()).await?;
+    save_chunks(tx, &persisted_id, aggregate.chunks()).await?;
 
     let elapsed = start.elapsed();
     info!(
         duration_ms = elapsed.as_millis(),
         total_operation_time = elapsed.as_secs_f64(),
         chunk_count = aggregate.chunks().len(),
+        persisted_document_id = %persisted_id,
         "Document aggregate saved successfully"
     );
 
-    Ok(())
+    Ok(persisted_id)
 }
 
 /// A batch has exactly the same aggregate semantics as repeated saves.

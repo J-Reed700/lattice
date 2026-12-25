@@ -130,14 +130,32 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
     assert_eq!(status.server_high_watermark_seq, stale.high_watermark_seq);
 
     assert!(matches!(
-        repo.resolve_conflict(10, conflict_id, ConflictResolution::ResolvedLocal, None)
-            .await,
+        repo.resolve_conflict(
+            10,
+            writer,
+            conflict_id,
+            ConflictResolution::ResolvedLocal,
+            None
+        )
+        .await,
         Err(AppError::NotFound(_))
     ));
     assert!(matches!(
         repo.resolve_conflict(
             9,
+            writer,
             conflict_id + 1_000,
+            ConflictResolution::ResolvedLocal,
+            None
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        repo.resolve_conflict(
+            9,
+            Uuid::new_v4(),
+            conflict_id,
             ConflictResolution::ResolvedLocal,
             None
         )
@@ -146,12 +164,25 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
     ));
     repo.resolve_conflict(
         9,
+        writer,
         conflict_id,
         ConflictResolution::ResolvedMerge,
         Some("Observed three herons and an egret.".into()),
     )
     .await
     .unwrap();
+    // Already-resolved conflicts must be rejected cleanly instead of overwritten.
+    assert!(matches!(
+        repo.resolve_conflict(
+            9,
+            writer,
+            conflict_id,
+            ConflictResolution::ResolvedRemote,
+            None
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
     let (stored_status, merged): (String, Option<String>) =
         sqlx::query_as("SELECT status::text, resolution_content FROM conflicts WHERE id = $1")
             .bind(conflict_id)
@@ -163,12 +194,44 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
         merged.as_deref(),
         Some("Observed three herons and an egret.")
     );
+    let (head_version, head_content, head_hash): (i64, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT version, content, content_hash FROM document_heads \
+             WHERE user_id = 9 AND path = 'herons.md'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(head_version, 2);
+    assert_eq!(
+        head_content.as_deref(),
+        Some("Observed three herons and an egret.")
+    );
     assert!(
-        repo.pull_changes(9, reader, 0, 100)
+        head_hash.as_ref().is_some_and(|h| h.len() == 64),
+        "resolved merge must compute a 64-hex SHA-256 content_hash"
+    );
+
+    let after_resolve = repo.pull_changes(9, reader, 0, 100).await.unwrap();
+    assert!(after_resolve.conflicts.is_empty());
+    assert_eq!(
+        after_resolve.changes.len(),
+        2,
+        "other devices must pull the resolved merge operation"
+    );
+    assert_eq!(after_resolve.changes[1].applied_version, Some(2));
+    assert_eq!(
+        after_resolve.changes[1].content.as_deref(),
+        Some("Observed three herons and an egret.")
+    );
+    let outbox_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM outbox WHERE key = '9:herons.md'")
+            .fetch_one(&pool)
             .await
-            .unwrap()
-            .conflicts
-            .is_empty()
+            .unwrap();
+    assert_eq!(
+        outbox_count, 2,
+        "initial create and conflict merge must each emit an outbox event"
     );
 
     repo.ack_checkpoint(9, reader, first.high_watermark_seq)
@@ -238,4 +301,102 @@ async fn pull_bounds_pending_conflicts_per_response_and_orders_oldest_first(pool
     assert_eq!(pulled.conflicts.len(), 200);
     assert_eq!(pulled.conflicts[0].path, "note-000.md");
     assert_eq!(pulled.conflicts[199].path, "note-199.md");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+async fn resolve_conflict_propagates_resolved_local_and_preserves_head_on_resolved_remote(
+    pool: PgPool,
+) {
+    let repo = PgSyncRepository::new(Database::from(pool.clone()));
+    let writer = device(&repo, 12, "desktop").await;
+    let reader = device(&repo, 12, "laptop").await;
+
+    // 1. Seed `local-win.md` at v1, then trigger a conflict with different incoming content.
+    repo.push_changes(12, writer, vec![create("local-win.md")])
+        .await
+        .unwrap();
+    let mut incoming_local = create("local-win.md");
+    incoming_local.action = SyncAction::Update;
+    incoming_local.content = Some("Local branch wins.".into());
+    incoming_local.base_version = Some(0);
+    let stale_local = repo
+        .push_changes(12, writer, vec![incoming_local])
+        .await
+        .unwrap();
+    assert_eq!(stale_local.conflicts.len(), 1);
+    let local_conflict_id = stale_local.conflicts[0].id;
+
+    // Resolving as `ResolvedLocal` applies the incoming op to head, appends an
+    // applied `document_ops` row, and queues an outbox event.
+    repo.resolve_conflict(
+        12,
+        writer,
+        local_conflict_id,
+        ConflictResolution::ResolvedLocal,
+        None,
+    )
+    .await
+    .unwrap();
+    let (head_ver, head_body): (i64, Option<String>) = sqlx::query_as(
+        "SELECT version, content FROM document_heads WHERE user_id = 12 AND path = 'local-win.md'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(head_ver, 2);
+    assert_eq!(head_body.as_deref(), Some("Local branch wins."));
+    let pulled = repo.pull_changes(12, reader, 0, 100).await.unwrap();
+    assert_eq!(pulled.changes.len(), 2);
+    assert_eq!(pulled.changes[1].applied_version, Some(2));
+    assert_eq!(
+        pulled.changes[1].content.as_deref(),
+        Some("Local branch wins.")
+    );
+    let local_outbox: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM outbox WHERE key = '12:local-win.md'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(local_outbox, 2);
+
+    // 2. Seed `remote-win.md` at v1, trigger a conflict, and resolve as `ResolvedRemote`.
+    repo.push_changes(12, writer, vec![create("remote-win.md")])
+        .await
+        .unwrap();
+    let mut incoming_remote = create("remote-win.md");
+    incoming_remote.content = Some("Discarded local write.".into());
+    let stale_remote = repo
+        .push_changes(12, writer, vec![incoming_remote])
+        .await
+        .unwrap();
+    assert_eq!(stale_remote.conflicts.len(), 1);
+    let remote_conflict_id = stale_remote.conflicts[0].id;
+
+    repo.resolve_conflict(
+        12,
+        writer,
+        remote_conflict_id,
+        ConflictResolution::ResolvedRemote,
+        None,
+    )
+    .await
+    .unwrap();
+    let (remote_ver, remote_body): (i64, Option<String>) = sqlx::query_as(
+        "SELECT version, content FROM document_heads WHERE user_id = 12 AND path = 'remote-win.md'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remote_ver, 1);
+    assert_eq!(
+        remote_body.as_deref(),
+        Some("Observed three herons at dawn.")
+    );
+    let remote_outbox: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM outbox WHERE key = '12:remote-win.md'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remote_outbox, 1);
 }

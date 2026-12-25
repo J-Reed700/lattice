@@ -182,6 +182,7 @@ impl<R: SyncRepository> SyncService for SyncServiceImpl<R> {
         self.repository
             .resolve_conflict(
                 user_id,
+                request.device_id,
                 request.conflict_id,
                 request.resolution,
                 request.merged_content,
@@ -283,12 +284,13 @@ mod tests {
         async fn resolve_conflict(
             &self,
             user: i64,
+            device: Uuid,
             id: i64,
             _: ConflictResolution,
             content: Option<String>,
         ) -> AppResult<()> {
             self.record(format!(
-                "resolve:{user}:{id}:{}",
+                "resolve:{user}:{device}:{id}:{}",
                 content.unwrap_or_default()
             ));
             Ok(())
@@ -466,7 +468,7 @@ mod tests {
                 assert_eq!(calls.len(), 1);
             } else {
                 result.unwrap();
-                assert_eq!(calls[1], "resolve:42:1:merged");
+                assert_eq!(calls[1], format!("resolve:42:{device_id}:1:merged"));
             }
         }
     }

@@ -764,7 +764,7 @@ async fn bug4_reverse_vault_mapping_pulls_docs_and_memories_into_local_space() {
         created_at: "2026-12-01T00:00:00Z".into(),
         updated_at: "2026-12-01T00:00:00Z".into(),
     };
-    let (doc_id, inserted, primary_local_space) = pull_sync_store::commit_pulled_document(
+    let committed = pull_sync_store::commit_pulled_document(
         &spoke_db,
         &pull_sync_store::CommitPulledDocumentParams {
             local_document_id: "ldoc_1".into(),
@@ -774,8 +774,9 @@ async fn bug4_reverse_vault_mapping_pulls_docs_and_memories_into_local_space() {
     )
     .await
     .unwrap();
-    assert!(inserted);
-    assert_eq!(primary_local_space.as_deref(), Some("local_s"));
+    let doc_id = committed.document_id;
+    assert!(committed.inserted);
+    assert_eq!(committed.primary_local_space.as_deref(), Some("local_s"));
 
     pull_sync_store::reconcile_memory_page(
         &spoke_db,
@@ -1627,4 +1628,219 @@ async fn reviewer_r2_fixes_local_forget_revocation_personal_tombstone_web_path_a
             .await
             .unwrap();
     assert_eq!(origin_op, "op_corr_origin_1");
+}
+
+#[tokio::test]
+async fn hub_pull_sync_and_ingest_do_not_deadlock_on_private_chat_attachment_cas_path() {
+    use crate::features::hub::repository::ingest_repo::{self, AdoptDocumentParams};
+
+    let payload = b"shared private attachment and hub document bytes";
+    let sha = sha256_hex(payload);
+
+    // 1. Hub pull sync (`commit_pulled_document`) colliding with a private chat attachment.
+    let (spoke_db, spoke_pool) = db().await;
+    let pull_cas_dir = tempfile::tempdir().unwrap();
+    let hash_dir = pull_cas_dir.path().join(&sha);
+    tokio::fs::create_dir_all(&hash_dir).await.unwrap();
+    let attachment_path = hash_dir.join("secret.txt");
+    tokio::fs::write(&attachment_path, payload).await.unwrap();
+    let attachment_path_str = attachment_path.to_string_lossy().into_owned();
+
+    sqlx::query(
+        "INSERT INTO documents \
+            (id, file_path, file_name, size_bytes, modified_at, checksum, status, owner_conversation_id) \
+         VALUES ('chat_att_pull', ?, 'secret.txt', ?, '2026-12-01T00:00:00Z', ?, 'indexed', 'chat-private')",
+    )
+    .bind(&attachment_path_str)
+    .bind(payload.len() as i64)
+    .bind(&sha)
+    .execute(&spoke_pool)
+    .await
+    .unwrap();
+
+    let remote_doc = RemoteManifestDoc {
+        document_id: "rdoc_collision".into(),
+        sha256: sha.clone(),
+        filename: "public.txt".into(),
+        title: "Public".into(),
+        mime_type: Some("text/plain".into()),
+        source_url: None,
+        size_bytes: payload.len() as u64,
+        vaults: vec![RemoteVaultSummary {
+            id: "sp_pull".into(),
+            name: "Pull Space".into(),
+            sensitivity: Sensitivity::Personal,
+        }],
+        provenance_instance: "hub-c".into(),
+        provenance_client: None,
+        provenance_trust: Trust::Owner,
+        provenance_observed_at: "2026-12-01T00:00:00Z".into(),
+        created_at: "2026-12-01T00:00:00Z".into(),
+        updated_at: "2026-12-01T00:00:00Z".into(),
+    };
+
+    let committed = pull_sync_store::commit_pulled_document(
+        &spoke_db,
+        &pull_sync_store::CommitPulledDocumentParams {
+            local_document_id: "ldoc_pull_1".into(),
+            library_path: attachment_path_str.clone(),
+            doc: remote_doc.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(committed.inserted);
+    assert_eq!(committed.document_id, "ldoc_pull_1");
+    assert_eq!(committed.primary_local_space.as_deref(), Some("sp_pull"));
+    let pulled_id = committed.document_id;
+
+    // Private attachment stays completely untouched and unexposed.
+    let (att_owner, att_path, att_spaces): (Option<String>, String, i64) = sqlx::query_as(
+        "SELECT d.owner_conversation_id, d.file_path, \
+                (SELECT COUNT(*) FROM document_space_memberships m WHERE m.document_id = d.id) \
+         FROM documents d WHERE d.id = 'chat_att_pull'",
+    )
+    .fetch_one(&spoke_pool)
+    .await
+    .unwrap();
+    assert_eq!(att_owner.as_deref(), Some("chat-private"));
+    assert_eq!(att_path, attachment_path_str);
+    assert_eq!(att_spaces, 0);
+
+    // Pulled document has its own non-colliding readable sibling file on disk.
+    let (pulled_owner, pulled_path, pulled_name): (Option<String>, String, String) =
+        sqlx::query_as(
+            "SELECT owner_conversation_id, file_path, file_name FROM documents WHERE id = ?",
+        )
+        .bind(&pulled_id)
+        .fetch_one(&spoke_pool)
+        .await
+        .unwrap();
+    assert_eq!(pulled_owner, None);
+    assert_eq!(pulled_name, "public.txt");
+    assert_eq!(pulled_path, committed.file_path);
+    assert_ne!(pulled_path, attachment_path_str);
+    assert_eq!(tokio::fs::read(&pulled_path).await.unwrap(), payload);
+
+    // Retrying pull sync deduplicates against the new Library row and does NOT
+    // leak an extra orphan alias file in the hash directory.
+    let dedup = pull_sync_store::commit_pulled_document(
+        &spoke_db,
+        &pull_sync_store::CommitPulledDocumentParams {
+            local_document_id: "ldoc_pull_2".into(),
+            library_path: attachment_path_str,
+            doc: remote_doc,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!dedup.inserted);
+    assert_eq!(dedup.document_id, pulled_id);
+    assert_eq!(dedup.file_path, pulled_path);
+    let pull_dir_entries = std::fs::read_dir(&hash_dir).unwrap().count();
+    assert_eq!(
+        pull_dir_entries, 2,
+        "pull dedup retry must not leak orphan CAS alias files"
+    );
+
+    // 2. Hub ingest (`adopt_document_tx`) colliding with a private chat attachment.
+    let (hub_db, hub_pool) = db().await;
+    insert_space(&hub_pool, "sp_ingest", "Ingest Space", "personal").await;
+    let ingest_cas_dir = tempfile::tempdir().unwrap();
+    let ingest_hash_dir = ingest_cas_dir.path().join(&sha);
+    tokio::fs::create_dir_all(&ingest_hash_dir).await.unwrap();
+    let ingest_att_path = ingest_hash_dir.join("private_note.txt");
+    tokio::fs::write(&ingest_att_path, payload).await.unwrap();
+    let ingest_att_path_str = ingest_att_path.to_string_lossy().into_owned();
+
+    sqlx::query(
+        "INSERT INTO documents \
+            (id, file_path, file_name, size_bytes, modified_at, checksum, status, owner_conversation_id) \
+         VALUES ('chat_att_ingest', ?, 'private_note.txt', ?, '2026-12-01T00:00:00Z', ?, 'indexed', 'chat-private')",
+    )
+    .bind(&ingest_att_path_str)
+    .bind(payload.len() as i64)
+    .bind(&sha)
+    .execute(&hub_pool)
+    .await
+    .unwrap();
+
+    let write_scope = Policy::new()
+        .permit::<lattice_hub::policy::Import>(
+            &Principal::from_authenticated(
+                ClientId::new("spoke-ingest").unwrap(),
+                Grant::builder()
+                    .write_vaults(VaultSelector::only([VaultId::new("sp_ingest").unwrap()]))
+                    .capabilities(CapabilitySet::single(Capability::Import))
+                    .build()
+                    .unwrap(),
+            ),
+            &lattice_hub::ImportTarget::Vault(VaultId::new("sp_ingest").unwrap()),
+        )
+        .unwrap()
+        .scope()
+        .clone();
+
+    let adopt_params = AdoptDocumentParams {
+        document_id: "hub_doc_1".into(),
+        sha256: sha.clone(),
+        library_path: ingest_att_path_str.clone(),
+        filename: "ingested.txt".into(),
+        mime_type: Some("text/plain".into()),
+        size_bytes: payload.len() as u64,
+        source_url: None,
+        target_vault: Some("sp_ingest".into()),
+        origin_instance: InstanceId::new("hub-i").unwrap(),
+        client_id: ClientId::new("spoke-ingest").unwrap(),
+        trust: Trust::Client,
+    };
+
+    // A failing/rejected ingest (e.g. non-existent target vault) must clean up
+    // any freshly materialized alias file and leave only the original attachment.
+    let mut bad_vault_params = adopt_params.clone();
+    bad_vault_params.document_id = "hub_doc_bad".into();
+    bad_vault_params.target_vault = Some("sp_does_not_exist".into());
+    assert!(
+        ingest_repo::adopt_document_tx(&hub_db, &bad_vault_params, &write_scope)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read_dir(&ingest_hash_dir).unwrap().count(),
+        1,
+        "failed ingest must unlink any freshly materialized CAS alias"
+    );
+
+    let adopted = ingest_repo::adopt_document_tx(&hub_db, &adopt_params, &write_scope)
+        .await
+        .unwrap();
+    assert!(!adopted.already_existed);
+    assert_eq!(adopted.document_id, "hub_doc_1");
+    assert_ne!(adopted.file_path, ingest_att_path_str);
+    assert_eq!(tokio::fs::read(&adopted.file_path).await.unwrap(), payload);
+
+    // Private chat attachment stays untouched.
+    let att_owner: Option<String> = sqlx::query_scalar(
+        "SELECT owner_conversation_id FROM documents WHERE id = 'chat_att_ingest'",
+    )
+    .fetch_one(&hub_pool)
+    .await
+    .unwrap();
+    assert_eq!(att_owner.as_deref(), Some("chat-private"));
+
+    // Subsequent ingest of the same blob deduplicates against the adopted Library
+    // row and does NOT leak an extra orphan alias file in the hash directory.
+    let mut second_params = adopt_params;
+    second_params.document_id = "hub_doc_2".into();
+    let second = ingest_repo::adopt_document_tx(&hub_db, &second_params, &write_scope)
+        .await
+        .unwrap();
+    assert!(second.already_existed);
+    assert_eq!(second.document_id, "hub_doc_1");
+    assert_eq!(second.file_path, adopted.file_path);
+    assert_eq!(
+        std::fs::read_dir(&ingest_hash_dir).unwrap().count(),
+        2,
+        "ingest dedup retry must not leak orphan CAS alias files"
+    );
 }
