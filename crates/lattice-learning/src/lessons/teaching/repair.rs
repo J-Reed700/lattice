@@ -21,11 +21,11 @@ use lattice_core::{
         self, ask_each, Alone, Answered, Refusal, Says, Settled, Why,
     },
     application::services::model_contract::packed::Packed,
-    application::services::model_contract::shape::{Authored, Each, Fields, Form},
+    application::services::model_contract::shape::{Authored, Each, Fields, Form, RawJson, Schema},
     application::services::model_contract::shown::{
         Drawn, Internal, Kind, Picked, Scope, Showing, Told,
     },
-    application::services::model_contract::{Contract, ContractCall, ContractId, PromptInput},
+    application::services::model_contract::{Contract, ContractId},
     protocol,
     shared::error::{AppError, Result},
     shared::protocol::Protocol,
@@ -707,12 +707,51 @@ pub(super) async fn mend(llm: &dyn LLMPort, request: &Request<'_>) -> Result<Men
     })
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct RewriteInput {
+    system: String,
+    prompt: Map<String, Value>,
+    excerpts: Option<WriterExcerpts>,
+    included_excerpts: Option<Vec<Value>>,
+    schema: Value,
+    output_tokens: usize,
+}
+
 /// The repair of a lesson's findings, answered as the whole corrected lesson.
 pub(crate) struct TeachingRewrite;
 
 impl Contract for TeachingRewrite {
     const ID: ContractId = ContractId::new("teaching-rewrite");
-    type Input = PromptInput;
+    type Input = RewriteInput;
+}
+
+impl Answered for TeachingRewrite {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &RewriteInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        let mut prompt = input.prompt.clone();
+        if let (Some(excerpts), Some(Value::Object(context))) = (
+            input.included_excerpts.clone(),
+            prompt.get_mut("originalRequirements"),
+        ) {
+            context.insert("sources".into(), Value::Array(excerpts));
+        }
+        Ok(Says::new(&input.system, Value::Object(prompt).to_string())
+            .with_output_tokens(input.output_tokens))
+    }
+
+    fn dynamic_schema(input: &RewriteInput) -> Option<Schema> {
+        Some(Schema::from_json(input.schema.clone()))
+    }
+
+    fn within(input: &RewriteInput, room: usize) -> Option<RewriteInput> {
+        input.excerpts.as_ref().map(|excerpts| {
+            let mut next = input.clone();
+            next.included_excerpts = Some(excerpts.within(room));
+            next
+        })
+    }
 }
 
 /// The corrected lesson a rewrite reply holds: its text, as the schema holds it.
@@ -776,21 +815,29 @@ pub(super) async fn rewrite(llm: &dyn LLMPort, request: &Request<'_>) -> Result<
     let mut requirements = request.authoring.clone();
     let excerpts = WriterExcerpts::take(llm, &mut requirements, request.candidate);
     let prompt = rewrite_prompt(request, requirements);
-    let wr = writer_excerpts::Request {
-        subject: "the teaching repair",
-        system: &system,
-        prompt: &prompt,
-        context: "originalRequirements",
+    let input = RewriteInput {
+        system,
+        prompt,
+        excerpts,
+        included_excerpts: None,
         schema,
         output_tokens: request.output_tokens,
     };
-    let call = ContractCall::of::<TeachingRewrite>(&PromptInput {
-        system: system.clone(),
-        prompt: Value::Object(prompt.clone()).to_string(),
-    })?;
-    let result =
-        writer_excerpts::complete(llm, &call, &wr, excerpts.as_ref(), None, None, read_rewrite)
-            .await;
+    let settled = ask::ask_once::<TeachingRewrite>(
+        llm,
+        &Asking {
+            progress: None,
+            reasoning: None,
+        },
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
+    )
+    .await?;
+    let result = match settled {
+        Settled::Answered(raw) => read_rewrite(&raw),
+        Settled::Unanswered(why) => Err(ask::failed(&why)),
+    };
     if let Ok(raw) = &result {
         crate::lesson_drafts::record_checkpoint(&key, json!({"answer": raw})).await?;
     }

@@ -10,13 +10,17 @@ use serde_json::{json, Value};
 use crate::model_call::ErrorClass;
 use crate::outline_progress::OutlineProgress;
 use crate::{lesson_drafts, lesson_progress, model_call};
-use lattice_core::application::ports::llm_port::{CompletionResponse, Finish, ThinkingMode};
+#[cfg(test)]
+use lattice_core::application::ports::llm_port::CompletionResponse;
+use lattice_core::application::ports::llm_port::{Finish, ThinkingMode};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::{
     self, GroundedOutput, GroundedRequest, Streaming,
 };
+use lattice_core::application::services::model_contract::ask;
+#[cfg(test)]
 use lattice_core::application::services::model_contract::{
-    answer, ask, tagged, ContractCall, CutOffRemedy, Transport, CORRECTION_LEAD,
+    answer, tagged, ContractCall, CutOffRemedy, Transport, CORRECTION_LEAD,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::protocol::Protocol;
@@ -57,6 +61,7 @@ fn answer_step_task() -> String {
 
 /// Closes a task sent again without the answer it refused, for a window too
 /// full to carry that answer. Like [`ANSWER_STEP_LEAD`] it names no format.
+#[cfg(test)]
 const RESTATE: &str = "An earlier answer to this task could not be used, so avoid this:";
 
 /// What a learning call's window refusal says does not fit.
@@ -114,6 +119,7 @@ impl Step {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn complete_json(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -125,6 +131,7 @@ pub(crate) async fn complete_json(
     complete_json_with_progress(llm, call, system, prompt, schema, output_tokens, None).await
 }
 
+#[cfg(test)]
 pub(crate) async fn complete_json_with_progress(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -185,6 +192,7 @@ pub(crate) async fn complete_reasoned_json(
 /// more in the same conversation, saying what was wrong; only the answer step
 /// is asked again, so a two-step call keeps its draft. A second refusal fails
 /// the call with [`AppError::ModelAnswerUnusable`] and the second reason.
+#[cfg(test)]
 pub(crate) async fn complete_checked<T>(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -225,6 +233,7 @@ async fn discard_draft_on(key: &str, error: &AppError) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 async fn one_step_call<T>(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -244,6 +253,7 @@ async fn one_step_call<T>(
     answer(llm, call, &direct, request, &accept).await
 }
 
+#[cfg(test)]
 pub(crate) async fn complete_checked_request<T>(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -285,8 +295,12 @@ pub(crate) async fn complete_checked_request<T>(
 
 /// Who sends a draft: the old driver under a contract's call, or the layer's transport as plain steps.
 enum DraftBy<'a> {
+    #[cfg(test)]
     Call(&'a ContractCall),
     Steps,
+    #[cfg(not(test))]
+    #[allow(dead_code)]
+    _Marker(std::marker::PhantomData<&'a ()>),
 }
 
 /// How `complete_checked_request` or `Asking::send` runs a request.
@@ -475,6 +489,7 @@ async fn write_draft(
     // A declined or cut-off draft is no draft: the one-step request
     // asks for no prose of its own and may still be answered.
     let written = match by {
+        #[cfg(test)]
         DraftBy::Call(call) => {
             let draft_call = call.draft();
             let writing = Learning {
@@ -488,6 +503,8 @@ async fn write_draft(
             .await
         }
         DraftBy::Steps => written_in_steps(llm, plan, progress).await,
+        #[cfg(not(test))]
+        DraftBy::_Marker(_) => unreachable!(),
     };
     match written {
         Ok(text) if !text.trim().is_empty() => Ok(Some(text)),
@@ -611,12 +628,14 @@ impl ask::Transport for Asking<'_> {
 
 /// The learning side of one model call: sends a grounded request, streams its
 /// text to the running progress, and builds the request that asks again.
+#[cfg(test)]
 struct Learning<'a> {
     call: &'a ContractCall,
     progress: Option<&'a OutlineProgress>,
     step: Step,
 }
 
+#[cfg(test)]
 impl Learning<'_> {
     /// The refusal for a correction `restated` that the window cannot hold: for
     /// a packer's call, with the size the planner measured; otherwise the
@@ -660,6 +679,7 @@ impl Learning<'_> {
     }
 }
 
+#[cfg(test)]
 #[async_trait::async_trait]
 impl Transport for Learning<'_> {
     type Request = GroundedRequest;
@@ -735,6 +755,7 @@ impl Transport for Learning<'_> {
 /// `request` continued with the answer it drew and a request to answer again.
 /// Learning requests carry their whole user message in `task`, so moving it
 /// into the history keeps every message the first request sent.
+#[cfg(test)]
 pub(crate) fn reask(request: GroundedRequest, rejected: &str, reason: &str) -> GroundedRequest {
     request.corrected(
         rejected,
@@ -744,6 +765,7 @@ pub(crate) fn reask(request: GroundedRequest, rejected: &str, reason: &str) -> G
 
 /// `request` sent again with `reason` added to its task, for a window too
 /// full to carry the refused answer as well.
+#[cfg(test)]
 fn restate(request: GroundedRequest, reason: &str) -> GroundedRequest {
     request.restated(&format!("{RESTATE} {reason}"))
 }

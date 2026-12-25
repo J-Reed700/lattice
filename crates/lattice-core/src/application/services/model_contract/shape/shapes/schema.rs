@@ -199,8 +199,11 @@ fn array_or_empty(items: Value, allowed: bool, pointers: Held) -> Value {
 fn field_schema(field: &Field, showing: &Showing<'_>, pointers: Held) -> Value {
     match field {
         Field::Text => json!({ "type": "string" }),
+        Field::Texts => array(json!({ "type": "string" })),
         Field::Word(list) => words(list),
+        Field::Flag => json!({ "type": "boolean" }),
         Field::Number => json!({ "type": "integer" }),
+        Field::Real => json!({ "type": "number" }),
         Field::Point {
             prefix,
             among,

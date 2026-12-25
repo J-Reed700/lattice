@@ -1,6 +1,7 @@
 //! Bounded company research whose captured evidence remains in the source library.
 use crate::{
     dto::{LearningSourceKind, LearningSourcePolicy},
+    lessons::structured_call::Asking,
     practical_dto::{LearningInterviewPlanDto, LearningInterviewTargetDto},
     references::{
         source_library::{
@@ -12,9 +13,12 @@ use crate::{
         web_research::{self, Candidate, PlannedNeed, Room, NEED_GUIDE},
     },
 };
-use lattice_core::application::services::model_contract::{
-    Contract, ContractCall, ContractId, PromptInput,
+use lattice_core::application::services::model_contract::ask::{
+    self, Alone, Answered, Refusal, Says, Settled,
 };
+use lattice_core::application::services::model_contract::shape::{RawJson, Schema};
+use lattice_core::application::services::model_contract::shown::{Scope, Showing};
+use lattice_core::application::services::model_contract::{Contract, ContractId, PromptInput};
 use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::{
@@ -91,6 +95,15 @@ pub fn validate_target(target: &LearningInterviewTargetDto) -> Result<LearningIn
 #[serde(deny_unknown_fields)]
 struct PlannedSearches {
     needs: Vec<PlannedNeed>,
+}
+
+fn planned_searches_schema() -> Schema {
+    Schema::from_json(serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["needs"],
+        "properties": {"needs": {"type": "array", "items": web_research::need_schema()}}
+    }))
 }
 
 fn copies_private_marker(field: &str, private: &[&str]) -> bool {
@@ -258,6 +271,25 @@ impl Contract for InterviewCompanySearches {
     type Input = PromptInput;
 }
 
+impl Answered for InterviewCompanySearches {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(1_200))
+    }
+
+    fn dynamic_schema(_input: &PromptInput) -> Option<Schema> {
+        Some(planned_searches_schema())
+    }
+
+    fn accept(_input: &PromptInput, raw: &String) -> std::result::Result<(), Refusal> {
+        serde_json::from_str::<PlannedSearches>(raw)
+            .map(|_| ())
+            .map_err(|_| Refusal("The company research plan was malformed.".into()))
+    }
+}
+
 /// Returns newly captured and reused active versions. Search snippets never count
 /// as evidence. Prompt-only intake can identify a company via research planning.
 pub async fn research_interview_target(
@@ -376,43 +408,38 @@ pub async fn research_interview_target(
         "companyContext": target.company_context, "learnerBrief": learner_brief,
         "lessonTitle": lesson_title, "roundKind": target.round_kind,
     });
-    let schema = serde_json::json!({
-        "type":"object", "additionalProperties":false, "required":["needs"],
-        "properties":{"needs":{"type":"array","items":web_research::need_schema()}}
-    });
     let private = [
         learner_brief,
         target.company_context.as_deref().unwrap_or_default(),
         lesson_title,
     ];
-    let prompt = payload.to_string();
-    let call = ContractCall::of::<InterviewCompanySearches>(&PromptInput {
-        system: system.clone(),
-        prompt: prompt.clone(),
-    })?;
-    let planned = crate::generation::complete_checked(
+    let input = PromptInput {
+        system,
+        prompt: payload.to_string(),
+    };
+    let planned = ask::ask::<InterviewCompanySearches>(
         llm,
-        &call,
-        &system,
-        prompt,
-        schema,
-        1_200,
-        None,
-        None,
-        |raw| {
-            let parsed: PlannedSearches = serde_json::from_str(raw)
-                .map_err(|_| invalid("The company research plan was malformed."))?;
-            Ok(parsed
-                .needs
-                .into_iter()
-                .flat_map(|need| public_needs(need, &private))
-                .take(COMPANY_SEARCHES)
-                .collect::<Vec<_>>())
+        &Asking {
+            progress: None,
+            reasoning: None,
         },
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
     )
     .await;
     let mut needs = match planned {
-        Ok(needs) => needs,
+        Ok(Settled::Answered(raw)) => serde_json::from_str::<PlannedSearches>(&raw)
+            .map(|parsed| {
+                parsed
+                    .needs
+                    .into_iter()
+                    .flat_map(|need| public_needs(need, &private))
+                    .take(COMPANY_SEARCHES)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        Ok(Settled::Unanswered(_)) => Vec::new(),
         Err(err) => {
             tracing::warn!(%err, "Company research planning unavailable; retaining captured context");
             Vec::new()
@@ -428,10 +455,49 @@ pub async fn research_interview_target(
     Ok(versions.into_iter().collect())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AnswerSearchesInput {
+    system: String,
+    prompt: String,
+    private: Vec<String>,
+    has_non_behavioral: bool,
+}
+
 struct InterviewAnswerSearches;
 impl Contract for InterviewAnswerSearches {
     const ID: ContractId = ContractId::new("interview-answer-searches");
-    type Input = PromptInput;
+    type Input = AnswerSearchesInput;
+}
+
+impl Answered for InterviewAnswerSearches {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &AnswerSearchesInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(1_600))
+    }
+
+    fn dynamic_schema(_input: &AnswerSearchesInput) -> Option<Schema> {
+        Some(planned_searches_schema())
+    }
+
+    fn accept(input: &AnswerSearchesInput, raw: &String) -> std::result::Result<(), Refusal> {
+        let parsed: PlannedSearches = serde_json::from_str(raw)
+            .map_err(|_| Refusal("The interview answer research plan was malformed.".into()))?;
+        let private: Vec<&str> = input.private.iter().map(String::as_str).collect();
+        let filtered = parsed
+            .needs
+            .into_iter()
+            .flat_map(|need| public_needs(need, &private))
+            .take(ANSWER_SEARCHES)
+            .count();
+        if input.has_non_behavioral && filtered == 0 {
+            return Err(Refusal(
+                "Plan at least one public concept or official_docs search for non-behavioral interview questions without copying private text.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Research underlying answer concepts after the exact questions exist. The
@@ -468,27 +534,35 @@ pub async fn research_interview_answers(
     let has_non_behavioral = plan.questions.iter().any(|question| {
         question.round != crate::practical_dto::LearningInterviewRoundKind::Behavioral
     });
-    let prompt = payload.to_string();
-    let call = ContractCall::of::<InterviewAnswerSearches>(&PromptInput {
-        system: system.clone(),
-        prompt: prompt.clone(),
-    })?;
-    let needs = crate::generation::complete_checked(
-        llm, &call, &system, prompt,
-        serde_json::json!({"type":"object","additionalProperties":false,"required":["needs"],"properties":{
-            "needs":{"type":"array","items":web_research::need_schema()}
-        }}), 1_600, None, None,
-        |raw| {
-            let parsed: PlannedSearches = serde_json::from_str(raw).map_err(|_| invalid("The interview answer research plan was malformed."))?;
-            let filtered = parsed.needs.into_iter().flat_map(|need| public_needs(need, &private)).take(ANSWER_SEARCHES).collect::<Vec<_>>();
-            if has_non_behavioral && filtered.is_empty() {
-                return Err(invalid("Plan at least one public concept or official_docs search for non-behavioral interview questions without copying private text."));
-            }
-            Ok(filtered)
+    let input = AnswerSearchesInput {
+        system,
+        prompt: payload.to_string(),
+        private: private.iter().map(|s| (*s).to_owned()).collect(),
+        has_non_behavioral,
+    };
+    let needs = ask::ask::<InterviewAnswerSearches>(
+        llm,
+        &Asking {
+            progress: None,
+            reasoning: None,
         },
-    ).await;
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
+    )
+    .await;
     let needs = match needs {
-        Ok(needs) => needs,
+        Ok(Settled::Answered(raw)) => serde_json::from_str::<PlannedSearches>(&raw)
+            .map(|parsed| {
+                parsed
+                    .needs
+                    .into_iter()
+                    .flat_map(|need| public_needs(need, &private))
+                    .take(ANSWER_SEARCHES)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        Ok(Settled::Unanswered(_)) => Vec::new(),
         Err(error) => {
             tracing::warn!(%error, "Interview answer research unavailable; answer guides must disclose evidence gaps");
             Vec::new()

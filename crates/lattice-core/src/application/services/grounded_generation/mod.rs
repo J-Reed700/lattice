@@ -123,6 +123,8 @@ pub struct CallOptions {
     pub no_time_limit: bool,
     pub reasoning_effort: Option<String>,
     pub thinking: ThinkingMode,
+    /// Ask for first-token log-probabilities when supported by the backend.
+    pub want_logprobs: bool,
 }
 
 /// Where answer text goes while the model writes it.
@@ -146,6 +148,8 @@ pub struct GroundedOutput {
     pub finish_reason: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// First-token log-probabilities when requested via `CallOptions::want_logprobs`.
+    pub first_token_logprobs: Option<Vec<(String, f32)>>,
 }
 
 impl GroundedOutput {
@@ -250,6 +254,11 @@ fn plan(llm: &dyn LLMPort, request: &GroundedRequest) -> Result<Planned, Grounde
     } else {
         message_tokens(llm, "system", request.instructions())
     };
+    let image_tokens: usize = request
+        .images()
+        .iter()
+        .map(|image| image.tokens as usize)
+        .sum();
     let task_tokens = message_tokens(
         llm,
         "user",
@@ -259,7 +268,8 @@ fn plan(llm: &dyn LLMPort, request: &GroundedRequest) -> Result<Planned, Grounde
             request.closing(),
         ]
         .join("\n\n"),
-    );
+    )
+    .saturating_add(image_tokens);
     let history_tokens: usize = request
         .history()
         .iter()
@@ -607,17 +617,33 @@ fn assemble(request: &GroundedRequest, carried: &[&EvidencePassage]) -> Vec<Comp
         role: "user".into(),
         content: render_user_message(request, carried),
     });
+    if !request.images().is_empty() {
+        crate::application::services::completion_input::attach_images_to_last_user(
+            &mut input,
+            request.images().to_vec(),
+        );
+    }
     input
 }
 
 /// The text a tokenizer reads in `input`: each message's role and content,
 /// joined by newlines, as the scheduler renders a request to count it.
-/// [`assemble`] writes nothing but messages.
 fn prompt_text(input: &[CompletionInput]) -> String {
     input
         .iter()
         .flat_map(|item| match item {
             CompletionInput::Message { role, content } => vec![role.as_str(), content.as_str()],
+            CompletionInput::Multimodal { role, parts } => {
+                let mut text = vec![role.as_str()];
+                for part in parts {
+                    if let crate::application::ports::llm_port::ContentPart::Text { text: body } =
+                        part
+                    {
+                        text.push(body.as_str());
+                    }
+                }
+                text
+            }
             _ => Vec::new(),
         })
         .collect::<Vec<_>>()
@@ -679,6 +705,7 @@ async fn run(
         finish_reason: response.finish_reason,
         input_tokens: response.input_tokens,
         output_tokens: response.output_tokens,
+        first_token_logprobs: response.first_token_logprobs,
     })
 }
 

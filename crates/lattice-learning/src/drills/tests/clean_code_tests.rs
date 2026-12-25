@@ -409,10 +409,7 @@ async fn refused_then_accepted(bad: String, fragment: &str) -> Result<()> {
     let requests = model.requests();
     assert_eq!(requests.len(), 3, "{fragment}");
     let reask = last(&requests[2]);
-    assert!(
-        reask.starts_with("That answer could not be used:"),
-        "{reask}"
-    );
+    assert!(reask.contains("Answer again"), "{reask}");
     assert!(reask.contains(fragment), "{fragment} in {reask}");
     Ok(())
 }
@@ -484,7 +481,7 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
             "`suite` is empty",
         ),
         (answer(Vec::new(), Some(SUITE)), "There are no files"),
-        ("{\"title\": \"cut off".to_owned(), "malformed"),
+        ("{\"title\": \"cut off".to_owned(), "could not be read"),
     ];
     for (bad, fragment) in cases {
         refused_then_accepted(bad, fragment).await?;
@@ -675,7 +672,7 @@ fn check_schema() -> Value {
         "additionalProperties": false,
         "required": ["reason", "lessonTeachesWhatCodeCanShow"],
         "properties": {
-            "reason": {"type": "string", "minLength": 1},
+            "reason": {"type": "string"},
             "lessonTeachesWhatCodeCanShow": {"type": "boolean"}
         }
     })

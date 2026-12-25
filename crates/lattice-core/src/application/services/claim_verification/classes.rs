@@ -5,6 +5,13 @@
 //! reads, under the prompts the replay measured
 //! (evals/grounding/claim-classes/replay_classes.py).
 use super::*;
+use crate::application::services::model_contract::ask::{
+    self, Alone, Answered as Asked, Plain, Refusal, Says, Settled,
+};
+use crate::application::services::model_contract::shape::{
+    Authored, Fields, Form, Held, Shape, Value as ShapeValue, Vocabulary,
+};
+use crate::application::services::model_contract::shown::{Scope, Showing};
 #[cfg(any(test, feature = "test-support"))]
 use crate::application::services::model_contract::test_support::RenderAnswer;
 use crate::domain::learning::acceptance::KNOWLEDGE_SAMPLES;
@@ -110,11 +117,19 @@ impl KnowledgeStopRule {
 }
 
 fn consistency_schema() -> Value {
-    verdict_schema(&["consistent", "contradicted", "unfounded_specific"])
+    let mut scope = Scope::for_question();
+    let showing = scope.request();
+    <ShapeValue<ConsistencyOutcome> as Shape>::schema(&showing, Held::Enums)
+        .map(|schema| schema.as_json().clone())
+        .unwrap_or_default()
 }
 
 fn knowledge_schema() -> Value {
-    verdict_schema(&["true_common", "false", "needs_source"])
+    let mut scope = Scope::for_question();
+    let showing = scope.request();
+    <ShapeValue<KnowledgeSample> as Shape>::schema(&showing, Held::Enums)
+        .map(|schema| schema.as_json().clone())
+        .unwrap_or_default()
 }
 
 /// The model call of the consistency judge.
@@ -125,6 +140,8 @@ pub struct Consistency;
 pub struct ConsistencyInput {
     pub statement: String,
     pub passages: Vec<String>,
+    #[serde(skip)]
+    pub(super) room: u32,
 }
 
 impl Contract for Consistency {
@@ -140,6 +157,8 @@ pub struct Knowledge;
 pub struct KnowledgeInput {
     pub statement: String,
     pub case: Option<String>,
+    #[serde(skip)]
+    pub(super) room: u32,
 }
 
 impl Contract for Knowledge {
@@ -173,6 +192,7 @@ pub enum ConsistencyVerdict {
     UnfoundedSpecific,
 }
 
+#[cfg(test)]
 impl ConsistencyVerdict {
     fn from_word(word: &str) -> Option<Self> {
         match word {
@@ -214,6 +234,7 @@ pub enum KnowledgeVerdict {
     NeedsSource,
 }
 
+#[cfg(test)]
 impl KnowledgeVerdict {
     fn from_word(word: &str) -> Option<Self> {
         match word {
@@ -286,25 +307,123 @@ impl KnowledgeOutcome {
     }
 }
 
-/// The reply's shape: a brief reason first, then a verdict from `verdicts`.
-/// The model writes fields in schema order, so `reason` is declared before `verdict` and it
-/// reasons before committing its verdict instead of spiraling inside `reason`. The names also
-/// sort that way (`"reason" < "verdict"`), which keeps the order on a server that sorts schema
-/// keys (one eval server did).
-fn verdict_schema(verdicts: &[&str]) -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "reason": {"type": "string"},
-            "verdict": {"type": "string", "enum": verdicts},
-        },
-        "required": ["reason", "verdict"],
-        "additionalProperties": false,
-    })
+impl Vocabulary for ConsistencyVerdict {
+    const WORDS: &'static [(&'static str, Self)] = &[
+        ("consistent", Self::Consistent),
+        ("contradicted", Self::Contradicted),
+        ("unfounded_specific", Self::UnfoundedSpecific),
+    ];
+}
+
+impl Vocabulary for KnowledgeVerdict {
+    const WORDS: &'static [(&'static str, Self)] = &[
+        ("true_common", Self::TrueCommon),
+        ("false", Self::False),
+        ("needs_source", Self::NeedsSource),
+    ];
+}
+
+impl Authored for ConsistencyOutcome {
+    fn form() -> Form {
+        // `reason` declared before `verdict` so the model reasons before committing its verdict.
+        Form::new()
+            .text("reason")
+            .word::<ConsistencyVerdict>("verdict")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let reason = fields.text("reason")?.trim().to_owned();
+        let verdict = fields.word::<ConsistencyVerdict>("verdict")?;
+        Some(Self { verdict, reason })
+    }
+}
+
+impl Authored for KnowledgeSample {
+    fn form() -> Form {
+        Form::new()
+            .text("reason")
+            .word::<KnowledgeVerdict>("verdict")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let reason = fields.text("reason")?.trim().to_owned();
+        let verdict = fields.word::<KnowledgeVerdict>("verdict")?;
+        Some(Self { verdict, reason })
+    }
+}
+
+impl Asked for Consistency {
+    type Answer = ShapeValue<ConsistencyOutcome>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &ConsistencyInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        let room = if input.room > 0 {
+            input.room
+        } else {
+            VERDICT_ANSWER_TOKENS
+        };
+        Ok(Says::new(
+            CONSISTENCY_SYSTEM,
+            consistency_prompt(&input.statement, &input.passages),
+        )
+        .with_output_tokens(usize::try_from(room).unwrap_or(usize::MAX)))
+    }
+
+    fn accept(
+        _input: &ConsistencyInput,
+        outcome: &ConsistencyOutcome,
+    ) -> std::result::Result<(), Refusal> {
+        if outcome.reason.trim().is_empty() {
+            return Err(Refusal(
+                "reply with one JSON object holding a verdict from the list and a non-empty reason"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Asked for Knowledge {
+    type Answer = ShapeValue<KnowledgeSample>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &KnowledgeInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        let (system, prompt) = match input.case.as_deref() {
+            Some(case) => (
+                format!("{KNOWLEDGE_SYSTEM}{KNOWLEDGE_CASE}"),
+                format!("Case:\n{case}\n\nStatement: {}", input.statement),
+            ),
+            None => (
+                KNOWLEDGE_SYSTEM.to_owned(),
+                format!("Statement: {}", input.statement),
+            ),
+        };
+        let room = if input.room > 0 {
+            input.room
+        } else {
+            VERDICT_ANSWER_TOKENS
+        };
+        Ok(Says::new(system, prompt)
+            .with_output_tokens(usize::try_from(room).unwrap_or(usize::MAX)))
+    }
+
+    fn accept(
+        _input: &KnowledgeInput,
+        sample: &KnowledgeSample,
+    ) -> std::result::Result<(), Refusal> {
+        if sample.reason.trim().is_empty() {
+            return Err(Refusal(
+                "reply with one JSON object holding a verdict from the list and a non-empty reason"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The verdict word and the reason of a judge's reply, when it is one JSON
 /// object holding both.
+#[cfg(any(test, feature = "test-support"))]
 fn read_reply(text: &str) -> Option<(String, String)> {
     #[derive(Deserialize)]
     struct Reply {
@@ -322,6 +441,7 @@ fn read_reply(text: &str) -> Option<(String, String)> {
 }
 
 /// The consistency verdict a reply holds.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
     let (word, reason) = read_reply(text)?;
     Some(ConsistencyOutcome {
@@ -331,6 +451,7 @@ pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
 }
 
 /// The knowledge sample a reply holds.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn read_sample(text: &str) -> Option<KnowledgeSample> {
     let (word, reason) = read_reply(text)?;
     Some(KnowledgeSample {
@@ -360,20 +481,12 @@ impl ClaimChecker<'_> {
         if !matches!(self.policy, CheckPolicy::Consistency) {
             return ClassJudgment::Unusable;
         }
-        let schema = consistency_schema();
         let input = ConsistencyInput {
             statement: statement.to_owned(),
             passages: passages.to_vec(),
+            room: self.max_output_tokens,
         };
-        self.class_judged::<Consistency, _>(
-            &input,
-            CONSISTENCY_SYSTEM,
-            &consistency_prompt(statement, passages),
-            &schema,
-            self.sampling,
-            read_consistency,
-        )
-        .await
+        self.ask_class::<Consistency>(&input, self.sampling).await
     }
 
     /// Ask the model alone, up to [`KNOWLEDGE_SAMPLES`] times, whether `statement`
@@ -388,32 +501,15 @@ impl ClaimChecker<'_> {
         if !matches!(self.policy, CheckPolicy::Knowledge) {
             return ClassJudgment::Unusable;
         }
-        let schema = knowledge_schema();
-        let (system, prompt) = match case {
-            Some(case) => (
-                format!("{KNOWLEDGE_SYSTEM}{KNOWLEDGE_CASE}"),
-                format!("Case:\n{case}\n\nStatement: {statement}"),
-            ),
-            None => (
-                KNOWLEDGE_SYSTEM.to_owned(),
-                format!("Statement: {statement}"),
-            ),
-        };
         let input = KnowledgeInput {
             statement: statement.to_owned(),
             case: case.map(str::to_owned),
+            room: self.max_output_tokens,
         };
         let mut samples = Vec::new();
         for _ in 0..KNOWLEDGE_SAMPLES {
             let sample = self
-                .class_judged::<Knowledge, _>(
-                    &input,
-                    &system,
-                    &prompt,
-                    &schema,
-                    KNOWLEDGE_SAMPLING,
-                    read_sample,
-                )
+                .ask_class::<Knowledge>(&input, KNOWLEDGE_SAMPLING)
                 .await;
             match sample {
                 Judgment::Judged(sample) => {
@@ -444,86 +540,28 @@ impl ClaimChecker<'_> {
         )
     }
 
-    /// A judge's judgment: its reply read by `read`, and asked for once more,
-    /// quoting what was wrong, when it cannot be read. An outage is left as
-    /// the error it is.
-    async fn class_judged<C: Contract, T>(
+    /// Asks a class-judge contract through [`ask::ask`]: one correction on an
+    /// unreadable or refused reply; outages stay as `Judgment::Failed`.
+    async fn ask_class<C>(
         &self,
         input: &C::Input,
-        system: &str,
-        prompt: &str,
-        schema: &Value,
         sampling: SamplingOverride,
-        read: impl Fn(&str) -> Option<T> + Send + Sync,
-    ) -> ClassJudgment<T> {
-        self.class_judged_counted::<C, T>(
-            input,
-            system,
-            prompt,
-            schema,
-            sampling,
-            "reply with one JSON object holding a verdict from the list and a reason",
-            read,
-        )
-        .await
-        .0
-    }
-
-    /// [`Self::class_judged`] for a reply of another shape, which `expected`
-    /// describes, with the output tokens the replies took.
-    pub(super) async fn class_judged_counted<C: Contract, T>(
-        &self,
-        input: &C::Input,
-        system: &str,
-        prompt: &str,
-        schema: &Value,
-        sampling: SamplingOverride,
-        expected: &str,
-        read: impl Fn(&str) -> Option<T> + Send + Sync,
-    ) -> (ClassJudgment<T>, u64) {
-        let call = match ContractCall::of::<C>(input) {
-            Ok(call) => call,
-            Err(error) => return (Judgment::of_error(error), 0),
-        };
-        let judging = Judging::default();
-        let outcome = answer(
-            self.llm,
-            &call,
-            &judging,
-            self.class_request(system, prompt, schema, sampling),
-            |text| read(text).ok_or_else(|| unreadable(expected)),
-        )
-        .await;
-        let judgment = outcome.map_or_else(Judgment::of_error, Judgment::Judged);
-        (judgment, judging.spent())
-    }
-
-    /// The request that asks `prompt` under `system`, its reply shaped by `schema`.
-    fn class_request(
-        &self,
-        system: &str,
-        prompt: &str,
-        schema: &Value,
-        sampling: SamplingOverride,
-    ) -> CompletionRequest {
-        legacy::completion(legacy::Completion {
-            input: vec![
-                CompletionInput::Message {
-                    role: "system".into(),
-                    content: system.to_owned(),
-                },
-                CompletionInput::Message {
-                    role: "user".into(),
-                    content: prompt.to_owned(),
-                },
-            ],
-            json_schema: Some(schema.clone()),
-            sampling: Some(sampling),
-            max_output_tokens: Some(self.max_output_tokens),
-            no_time_limit: true,
+    ) -> ClassJudgment<<C::Answer as Shape>::Statement>
+    where
+        C: Asked,
+        C::Answer: Single,
+    {
+        let call = CallOptions {
             priority: InferencePriority::Verification,
-            ..Default::default()
-        })
+            sampling: Some(sampling),
+            no_time_limit: true,
+            ..CallOptions::default()
+        };
+        match ask::ask::<C>(self.llm, &Plain, &mut Scope::for_question(), input, &call).await {
+            Ok(Settled::Answered(value)) => Judgment::Judged(value),
+            Ok(Settled::Unanswered(why)) => Judgment::of_error(ask::failed(&why)),
+            Err(error) => Judgment::of_error(error),
+        }
     }
 }
 

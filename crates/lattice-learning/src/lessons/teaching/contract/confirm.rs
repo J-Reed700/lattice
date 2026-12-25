@@ -7,7 +7,7 @@ use super::asks::{Mark, Verdict};
 use super::reading::{follows, hit_at, hits_of, Clash, Hit, Reading, Use};
 use super::sentence::{self, Lesson, Spot, Whose};
 use super::{shown_parts, Item, Part, ANSWER_TOKENS, POLICY};
-use crate::lessons::structured_call::{self, Asking, CallKind, ReasonFirst};
+use crate::lessons::structured_call::{Asking, CallKind, ReasonFirst};
 use lattice_core::application::services::model_contract::ask::{
     self as layer, Alone, Answered, Refusal, Says, Settled as Answer,
 };
@@ -21,7 +21,7 @@ use lattice_core::application::services::model_contract::units::{Grain, Texts, U
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::{
     application::ports::LLMPort,
-    application::services::model_contract::{Contract, ContractCall, ContractId, PromptInput},
+    application::services::model_contract::{Contract, ContractId, PromptInput},
     shared::error::{AppError, Result},
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use std::marker::PhantomData;
 
 /// The reply of one kind of confirming read, and the contract it is asked under.
-pub(crate) trait ConfirmQuestion: DeserializeOwned + Serialize {
+pub(crate) trait ConfirmQuestion: Authored + DeserializeOwned + Serialize {
     const ID: ContractId;
 }
 
@@ -41,7 +41,17 @@ impl<Q: ConfirmQuestion> Contract for Confirm<Q> {
     type Input = PromptInput;
 }
 
+impl<Q: ConfirmQuestion> Answered for Confirm<Q> {
+    type Answer = One<Q>;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(ANSWER_TOKENS))
+    }
+}
+
 /// The reply to a confirming read.
+#[cfg(any(test, feature = "test-support"))]
 fn read_question<Q: ConfirmQuestion>(raw: &str) -> Result<Q> {
     crate::generation::parse_json::<Q>(raw)
 }
@@ -107,6 +117,19 @@ fn asking<'a>(subject: &'a str, brief: &'a str) -> Asking<'a> {
 struct Conflict {
     case: String,
     contradict: bool,
+}
+
+impl Authored for Conflict {
+    fn form() -> Form {
+        Form::new().text("case").flag("contradict")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            case: fields.text("case")?,
+            contradict: fields.flag("contradict")?,
+        })
+    }
 }
 
 impl ConfirmQuestion for Conflict {
@@ -713,26 +736,22 @@ async fn ask<T: ConfirmQuestion>(
     {
         return Ok(saved);
     }
-    let call = ContractCall::of::<Confirm<T>>(&PromptInput {
+    let input = PromptInput {
         system: CLASH_SYSTEM.to_owned(),
-        prompt: prompt.clone(),
-    })?;
-    let answer = structured_call::complete_checked(
-        llm,
-        &call,
-        CLASH_SYSTEM,
         prompt,
-        schema,
-        ANSWER_TOKENS,
-        None,
-        Some(ReasonFirst {
-            kind: CallKind::Classifier,
-            subject,
-            brief,
-        }),
-        read_question::<T>,
+    };
+    let settled = layer::ask::<Confirm<T>>(
+        llm,
+        &asking(subject, brief),
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
     )
     .await?;
+    let answer = match settled {
+        Answer::Answered(answer) => answer,
+        Answer::Unanswered(why) => return Err(layer::failed(&why)),
+    };
     crate::lesson_drafts::record_checkpoint(&key, serde_json::to_value(&answer)?).await?;
     Ok(answer)
 }

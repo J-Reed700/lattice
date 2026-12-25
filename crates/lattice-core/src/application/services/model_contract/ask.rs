@@ -15,10 +15,10 @@
 use async_trait::async_trait;
 
 use super::request::GroundedRequest;
-use super::shape::{Ended, FieldError, Found, Listed, PerItem, Shape, Single, Written};
+use super::shape::{Ended, FieldError, Found, Listed, PerItem, Schema, Shape, Single, Written};
 use super::shown::{Kind, Picked, Scope, Showing};
 use super::{tagged, Contract, ContractCall};
-use crate::application::ports::llm_port::{Finish, LLMPort};
+use crate::application::ports::llm_port::{Finish, ImagePart, LLMPort};
 use crate::application::services::grounded_generation::{
     CallOptions, EvidencePassage, EvidenceSelection, GroundedGenerationError, GroundedOutput,
     HistoryItem,
@@ -26,7 +26,7 @@ use crate::application::services::grounded_generation::{
 use crate::shared::error::{AppError, Result};
 
 #[cfg(test)]
-pub(super) use super::shape::{Held, Schema};
+pub(super) use super::shape::Held;
 #[cfg(test)]
 pub(super) use crate::application::services::grounded_generation;
 #[cfg(test)]
@@ -115,6 +115,12 @@ pub trait Answered: Contract {
     /// [`ask_new`] fails so only while nothing it asked stands, and after that
     /// ends with what stands; [`ask_each`] asks a batch in halves. Zero asks
     /// with whatever room there is, none included.
+    /// Optional schema computed dynamically from `input` when the contract's
+    /// shape is [`RawJson`](super::shape::RawJson).
+    fn dynamic_schema(_input: &Self::Input) -> Option<Schema> {
+        None
+    }
+
     fn least_room(_llm: &dyn LLMPort, _input: &Self::Input) -> usize {
         0
     }
@@ -148,6 +154,8 @@ pub struct Says {
     pub closing: String,
     /// Sent whole ahead of the task.
     pub history: Vec<HistoryItem>,
+    /// Images attached to the user message when calling a vision-capable model.
+    pub images: Vec<ImagePart>,
     /// The output room the answer is promised. Zero takes the planner's default.
     pub output_tokens: usize,
     pub output_fills_window: bool,
@@ -163,6 +171,7 @@ impl Says {
             selection: EvidenceSelection::All,
             closing: String::new(),
             history: Vec::new(),
+            images: Vec::new(),
             output_tokens: 0,
             output_fills_window: false,
         }
@@ -199,6 +208,8 @@ pub struct Sent {
     pub text: String,
     pub finish: Finish,
     pub usage: Usage,
+    /// First-token log-probabilities when requested via `CallOptions::want_logprobs`.
+    pub first_token_logprobs: Option<Vec<(String, f32)>>,
 }
 
 impl Sent {
@@ -215,6 +226,7 @@ impl Sent {
             text: output.text,
             finish,
             usage,
+            first_token_logprobs: output.first_token_logprobs,
         }
     }
 }
@@ -313,6 +325,47 @@ where
         Settled::Answered(((), statement)) => Settled::Answered(statement),
         Settled::Unanswered(why) => Settled::Unanswered(why),
     })
+}
+
+/// Sends one request for `C` without a larger-send or correction round-trip,
+/// for latency-bounded interactive fallbacks where a single reply settles the
+/// call.
+pub async fn ask_once<C>(
+    llm: &dyn LLMPort,
+    transport: &impl Transport,
+    scope: &mut Scope,
+    input: &C::Input,
+    call: &CallOptions,
+) -> Result<Settled<<C::Answer as Shape>::Statement>>
+where
+    C: Answered,
+    C::Answer: Single,
+{
+    let cut = match fitted::<C>(llm, scope, input, call).await? {
+        Fit::Unpacked => None,
+        Fit::Cut(cut) => Some(cut),
+        Fit::Short(short) => return Err(short.refusal(llm)),
+    };
+    let input = cut.as_ref().unwrap_or(input);
+    let contract = ContractCall::of::<C>(input)?;
+    let tagging = tagged(llm, &contract);
+    let llm: &dyn LLMPort = &tagging;
+    let (showing, request, _) = render_validated::<C>(llm, scope, input, call)?;
+    let sent = transport.send(llm, request).await?;
+    let settled = match <C::Answer as Single>::read(&written(&sent), &showing) {
+        Settled::Answered(statement) => match ruling::rule::<C>(input, &showing, &statement) {
+            Ok(()) => Settled::Answered(statement),
+            Err(Refusal(why)) => Settled::Unanswered(Why::Refused(why)),
+        },
+        Settled::Unanswered(why) => Settled::Unanswered(why),
+    };
+    if let Settled::Unanswered(why) = &settled {
+        trace::<C>("", reason(why));
+        if C::ALONE == Alone::Fails {
+            return Err(failed(why));
+        }
+    }
+    Ok(settled)
 }
 
 /// Asks for new things with `input`. Each item that closed stands, also in an
@@ -528,6 +581,7 @@ fn written(sent: &Sent) -> Written<'_> {
     Written {
         text: &sent.text,
         ended: ended(sent.finish),
+        first_token_logprobs: sent.first_token_logprobs.as_deref(),
     }
 }
 

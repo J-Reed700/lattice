@@ -112,6 +112,7 @@ fn entry(rows: &Rows, quotes: &Quotes, given: Value) -> Edits {
     let written = Written {
         text: &answer,
         ended: Ended::Complete,
+        first_token_logprobs: None,
     };
     match <Whole<Edits> as Single>::read(&written, &showing) {
         Settled::Answered(edits) => edits,

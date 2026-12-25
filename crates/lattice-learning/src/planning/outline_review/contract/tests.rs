@@ -220,6 +220,7 @@ fn an_answer_cut_off_after_an_entry_keeps_that_entry_and_is_not_complete() {
         &Written {
             text: cut,
             ended: Ended::CutOff,
+            first_token_logprobs: None,
         },
         &showing,
     );

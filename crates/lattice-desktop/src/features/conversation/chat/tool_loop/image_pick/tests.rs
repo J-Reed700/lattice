@@ -4,7 +4,9 @@ use std::time::Duration;
 use lattice_core::application::contracts::images::NO_PICTURE_NOTE;
 use lattice_core::application::contracts::settings::ToolOutputSettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
-use lattice_core::application::ports::llm_port::{CompletionResponse, ContentPart};
+use lattice_core::application::ports::llm_port::{
+    CompletionInput, CompletionRequest, CompletionResponse, ContentPart,
+};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::{AppError, Result};
 use serde_json::json;
@@ -72,7 +74,7 @@ impl LLMPort for Judge {
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
-        false
+        true
     }
 }
 

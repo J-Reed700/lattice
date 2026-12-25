@@ -804,6 +804,7 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
             text: bad_reply,
             finish: Finish::Complete,
             usage: Usage::default(),
+            first_token_logprobs: None,
         },
         &correction,
         None,

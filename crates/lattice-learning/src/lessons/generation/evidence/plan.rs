@@ -1,16 +1,19 @@
 use std::collections::HashSet;
 
-use lattice_core::application::services::model_contract::{
-    Contract, ContractCall, ContractId, PromptInput,
+use lattice_core::application::services::model_contract::ask::{
+    self, Alone, Answered, Says, Settled,
 };
+use lattice_core::application::services::model_contract::shape::{RawJson, Schema};
+use lattice_core::application::services::model_contract::shown::{Scope, Showing};
+use lattice_core::application::services::model_contract::{Contract, ContractId, PromptInput};
 use serde_json::{json, Value};
 
 use super::{
-    checkpoint, complete_json, invalid, parse_json, record_checkpoint, sha256_hex, trace,
-    ErrorClass, LLMPort, LearningLessonDto, LearningProgramDto, ReferenceCollection, Result, Topic,
-    POLICY,
+    checkpoint, invalid, parse_json, record_checkpoint, sha256_hex, trace, ErrorClass, LLMPort,
+    LearningLessonDto, LearningProgramDto, ReferenceCollection, Result, Topic, POLICY,
 };
 use crate::lessons::course_plan::CoursePlan;
+use crate::lessons::structured_call::Asking;
 use crate::planning::course_depth::DepthPolicy;
 
 /// The plan answer's reservation; inside a lesson job an answer may take
@@ -94,21 +97,24 @@ pub(in crate::lessons::generation) async fn plan(
         fields.insert("referenceCatalog".into(), references.catalog(llm));
     }
     let prompt = prompt.to_string();
-    let contract = ContractCall::of::<EvidencePlan>(&PromptInput {
+    let input = PromptInput {
         system: PLAN_SYSTEM.to_owned(),
-        prompt: prompt.clone(),
-    })?;
-    let planned = match complete_json(
-        llm,
-        &contract,
-        PLAN_SYSTEM,
         prompt,
-        plan_schema(),
-        PLAN_OUTPUT_TOKENS,
+    };
+    let planned = match ask::ask_once::<EvidencePlan>(
+        llm,
+        &Asking {
+            progress: None,
+            reasoning: None,
+        },
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
     )
     .await
     {
-        Ok(raw) => parse_plan(&raw),
+        Ok(Settled::Answered(raw)) => parse_plan(&raw),
+        Ok(Settled::Unanswered(_)) => None,
         Err(error) if ErrorClass::of(&error) == ErrorClass::Unusable => None,
         Err(error) => return Err(error),
     };
@@ -147,6 +153,19 @@ pub(crate) struct EvidencePlan;
 impl Contract for EvidencePlan {
     const ID: ContractId = ContractId::new("evidence-plan");
     type Input = PromptInput;
+}
+
+impl Answered for EvidencePlan {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(PLAN_OUTPUT_TOKENS))
+    }
+
+    fn dynamic_schema(_input: &PromptInput) -> Option<Schema> {
+        Some(Schema::from_json(plan_schema()))
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -200,9 +219,13 @@ fn read_topics(raw: &str) -> Result<Vec<PlannedTopic>> {
 /// The usable topics of a plan answer: each named, with at least one search,
 /// searches and topics each once. None when no topic is usable.
 pub(super) fn parse_plan(raw: &str) -> Option<Vec<Topic>> {
+    let planned = read_topics(raw).ok()?;
+    clean_plan(&planned)
+}
+
+fn clean_plan(planned: &[PlannedTopic]) -> Option<Vec<Topic>> {
     let mut names = HashSet::new();
-    let topics: Vec<Topic> = read_topics(raw)
-        .ok()?
+    let topics: Vec<Topic> = planned
         .iter()
         .filter_map(|entry| {
             let topic = entry.topic.trim();

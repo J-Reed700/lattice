@@ -101,6 +101,34 @@ impl<'r, 's> Fields<'r, 's> {
         self.string(name).map(str::to_owned)
     }
 
+    /// A list of strings the model authored.
+    pub fn texts(&mut self, name: &'static str) -> Option<Vec<String>> {
+        let list_path = self.field_path(name);
+        self.strings_at(&list_path, self.object, name)
+            .map(|items| items.into_iter().map(str::to_owned).collect())
+    }
+
+    /// A boolean judgement written in `name`.
+    pub fn flag(&mut self, name: &'static str) -> Option<bool> {
+        let Some(value) = self.value(name) else {
+            return self.fail_at(
+                self.field_path(name),
+                FieldErrorKind::MissingField,
+                "missing required boolean field",
+                Why::NotRead,
+            );
+        };
+        match value.as_bool() {
+            Some(flag) => Some(flag),
+            None => self.fail_at(
+                self.field_path(name),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("boolean", value),
+                Why::NotRead,
+            ),
+        }
+    }
+
     /// The meaning of the word written in `name`.
     pub fn word<W: Vocabulary>(&mut self, name: &'static str) -> Option<W> {
         let written = self.string(name)?;
@@ -141,6 +169,27 @@ impl<'r, 's> Fields<'r, 's> {
                 self.field_path(name),
                 FieldErrorKind::InvalidNumber,
                 format!("expected a non-negative integer, got {value}"),
+                Why::NotRead,
+            ),
+        }
+    }
+
+    /// A finite floating-point number written in `name`.
+    pub fn real(&mut self, name: &'static str) -> Option<f32> {
+        let Some(value) = self.value(name) else {
+            return self.fail_at(
+                self.field_path(name),
+                FieldErrorKind::MissingField,
+                "missing required number field",
+                Why::NotRead,
+            );
+        };
+        match value.as_f64().filter(|n| n.is_finite()) {
+            Some(number) => Some(number as f32),
+            None => self.fail_at(
+                self.field_path(name),
+                FieldErrorKind::InvalidNumber,
+                format!("expected a finite number, got {value}"),
                 Why::NotRead,
             ),
         }

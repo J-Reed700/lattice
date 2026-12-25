@@ -1,16 +1,23 @@
 //! Shared evidence judge used by chat and lesson publication.
 //! Strict checking never substitutes a nearby quote for a missing model citation.
-use crate::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, CompletionResponse, InferencePriority, SamplingOverride,
-    ANSWER_EFFORT,
-};
+#[cfg(test)]
+use crate::application::ports::llm_port::CompletionRequest;
+use crate::application::ports::llm_port::{InferencePriority, SamplingOverride, ANSWER_EFFORT};
 use crate::application::ports::LLMPort;
-use crate::application::services::model_contract::legacy;
+use crate::application::services::context_assembler::BudgetError;
+use crate::application::services::grounded_generation::{
+    self, CallOptions, GroundedGenerationError, GroundedRequest,
+};
+use crate::application::services::model_contract::ask::{
+    self, Alone, Answered as Asked, Followup, Refusal, Says, Sent, Settled,
+};
+use crate::application::services::model_contract::shape::{
+    Ended, Held, Schema, Shape, Single, Why, Written,
+};
+use crate::application::services::model_contract::shown::{Scope, Showing};
 #[cfg(any(test, feature = "test-support"))]
 use crate::application::services::model_contract::test_support::RenderAnswer;
-use crate::application::services::model_contract::{
-    answer, refusal, Contract, ContractCall, ContractId, CutOffRemedy, Plain, Transport,
-};
+use crate::application::services::model_contract::{refusal, Contract, ContractId};
 use crate::domain::learning::acceptance::Outcome;
 use crate::domain::learning::claim_review::{CheckResult, VerdictKind};
 use crate::shared::error::{AppError, ErrorClass, Result};
@@ -18,7 +25,6 @@ use crate::shared::text::same_text;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 use tracing::warn;
 
 /// What the lesson's own figures are, in the words every judge and the writer are given
@@ -260,79 +266,62 @@ pub type ClaimJudgment = Judgment<JudgeOutcome>;
 type OnText<'a> = &'a (dyn Fn(String) -> Result<()> + Send + Sync);
 type OnRetry<'a> = &'a (dyn Fn(usize) -> Result<()> + Send + Sync);
 
-/// Sends a judge's request as [`Plain`] does and keeps what its replies
-/// reported beside the text: the output tokens and the first token's
-/// alternatives.
+/// Sends a single-claim check through grounded generation, preserving
+/// [`AppError::PromptExceedsWindow`] when the prompt overflows the window and
+/// accumulating output tokens across retries.
 #[derive(Default)]
-struct Judging<'a> {
-    progress: Option<(OnText<'a>, OnRetry<'a>)>,
+struct ClaimTransport {
     spent: AtomicU64,
-    logprobs: Mutex<Option<Vec<(String, f32)>>>,
 }
 
-impl<'a> Judging<'a> {
-    /// Output tokens every reply took, a corrected one's too.
+impl ClaimTransport {
     fn spent(&self) -> u64 {
         self.spent.load(Ordering::Relaxed)
-    }
-
-    /// The first token's alternatives of the latest reply, when reported.
-    fn logprobs(&self) -> Option<Vec<(String, f32)>> {
-        self.logprobs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 }
 
 #[async_trait]
-impl Transport for Judging<'_> {
-    type Request = CompletionRequest;
-
-    async fn send(
-        &self,
-        llm: &dyn LLMPort,
-        request: &CompletionRequest,
-    ) -> Result<CompletionResponse> {
-        let response = match self.progress {
-            None => llm.complete(request).await?,
-            Some((on_text, on_retry)) => {
-                llm.complete_with_retry_progress(request, on_text, on_retry)
-                    .await?
-            }
-        };
+impl ask::Transport for ClaimTransport {
+    async fn send(&self, llm: &dyn LLMPort, request: GroundedRequest) -> Result<Sent> {
+        let output = grounded_generation::generate(llm, request.clone())
+            .await
+            .map_err(|error| match error {
+                GroundedGenerationError::Budget(BudgetError::Overflow(overflow)) => {
+                    AppError::PromptExceedsWindow {
+                        prompt_tokens: overflow.required,
+                        window: llm.max_context_tokens(),
+                        counted_exactly: false,
+                        message: overflow.to_string(),
+                    }
+                }
+                other => ask::send_error(other),
+            })?;
         self.spent
-            .fetch_add(response.output_tokens, Ordering::Relaxed);
-        *self.logprobs.lock().unwrap_or_else(PoisonError::into_inner) =
-            response.first_token_logprobs.clone();
-        Ok(response)
+            .fetch_add(output.output_tokens, Ordering::Relaxed);
+        Ok(Sent::of(request, output))
     }
 
-    async fn correction(
-        &self,
-        llm: &dyn LLMPort,
-        request: &CompletionRequest,
-        previous: &CompletionResponse,
-        refusal: &str,
-    ) -> Result<CompletionRequest> {
-        Plain {
-            request: request.clone(),
-        }
-        .correction(llm, request, previous, refusal)
-        .await
-    }
-
-    async fn cut_off(
-        &self,
-        _llm: &dyn LLMPort,
-        _request: &CompletionRequest,
-    ) -> CutOffRemedy<CompletionRequest> {
-        CutOffRemedy::Correct
+    async fn follow(&self, llm: &dyn LLMPort, step: Followup) -> Result<Sent> {
+        self.send(llm, step.into_request()).await
     }
 }
 
 /// The model call of a claim check, single or located.
 pub struct ClaimCheck;
+
+/// Runtime rendering and parsing context carried alongside [`CheckInput`],
+/// omitted from contract serialization so snapshots and test doubles only see
+/// the semantic inputs.
+#[derive(Debug, Clone, Default)]
+pub(super) struct CheckRender {
+    pub(super) system: String,
+    pub(super) prompt: String,
+    pub(super) evidence_text: String,
+    pub(super) evidence_quote: Option<String>,
+    pub(super) strict: bool,
+    pub(super) chat_policy: bool,
+    pub(super) max_output_tokens: u32,
+}
 
 /// What a claim check is asked: the claim, the passages it is shown, and how the reply is laid out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,11 +331,71 @@ pub struct CheckInput {
     pub passages: Vec<String>,
     pub located: bool,
     pub reasoned: bool,
+    #[serde(skip)]
+    pub(super) render: CheckRender,
 }
 
 impl Contract for ClaimCheck {
     const ID: ContractId = ContractId::new("claim-check");
     type Input = CheckInput;
+}
+
+/// Raw text and optional first-token log-probabilities returned by a text-form claim check.
+#[derive(Debug, Clone)]
+pub struct ClaimReply {
+    pub text: String,
+    pub logprobs: Option<Vec<(String, f32)>>,
+}
+
+/// Text-form shape for [`ClaimCheck`] (no JSON schema; preserves first-token log-probabilities).
+pub struct ClaimReplyShape;
+
+impl Shape for ClaimReplyShape {
+    type Statement = ClaimReply;
+
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
+    }
+}
+
+impl Single for ClaimReplyShape {
+    fn read(written: &Written<'_>, _showing: &Showing<'_>) -> Settled<ClaimReply> {
+        match written.ended {
+            Ended::Declined => Settled::Unanswered(Why::Declined),
+            Ended::CutOff => Settled::Unanswered(Why::CutOff),
+            Ended::Complete => Settled::Answered(ClaimReply {
+                text: written.text.to_owned(),
+                logprobs: written.first_token_logprobs.map(<[(String, f32)]>::to_vec),
+            }),
+        }
+    }
+}
+
+impl Asked for ClaimCheck {
+    type Answer = ClaimReplyShape;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &CheckInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        let mut says = Says::new(input.render.system.clone(), input.render.prompt.clone());
+        if input.render.strict {
+            says.output_fills_window = true;
+            says.output_tokens = 1;
+        } else {
+            says.output_tokens = usize::try_from(input.render.max_output_tokens).unwrap_or(0);
+        }
+        Ok(says)
+    }
+
+    fn accept(input: &CheckInput, reply: &ClaimReply) -> std::result::Result<(), Refusal> {
+        parse_claim_reply(
+            &reply.text,
+            reply.logprobs.as_deref(),
+            &input.render,
+            input.located.then_some(input.passages.as_slice()),
+        )
+        .map(|_| ())
+        .map_err(|error| Refusal(refusal(&error)))
+    }
 }
 
 /// A reply the judge cannot use, as the correction quotes it.
@@ -537,74 +586,103 @@ impl<'a> ClaimChecker<'a> {
         let reasoned = locations.is_some() && self.policy.strict();
         let prompt = self.compose_prompt(claim, evidence, reasoned, locations.is_some(), context);
         let system = self.system_prompt(locations.is_some(), reasoned);
-        let request = self.request(&system, &prompt, reasoned);
-        let call = ContractCall::of::<ClaimCheck>(&CheckInput {
+        let render = CheckRender {
+            system,
+            prompt,
+            evidence_text: evidence.text.clone(),
+            evidence_quote: evidence.quote.clone(),
+            strict: self.policy.strict(),
+            chat_policy: matches!(self.policy, CheckPolicy::Chat),
+            max_output_tokens: self.max_output_tokens,
+        };
+        let input = CheckInput {
             claim: claim.to_owned(),
             passages: locations.map_or_else(|| vec![evidence.text.clone()], <[String]>::to_vec),
             located: locations.is_some(),
             reasoned,
-        })?;
-        let judging = Judging::default();
-        let outcome = answer(self.llm, &call, &judging, request, |text| {
-            self.read_judgment(text, judging.logprobs(), evidence, locations)
-        })
+            render,
+        };
+        let call = CallOptions {
+            priority: InferencePriority::Verification,
+            sampling: Some(self.sampling),
+            no_time_limit: true,
+            reasoning_effort: self.policy.strict().then(|| ANSWER_EFFORT.into()),
+            want_logprobs: !reasoned,
+            ..CallOptions::default()
+        };
+        let transport = ClaimTransport::default();
+        let settled = ask::ask::<ClaimCheck>(
+            self.llm,
+            &transport,
+            &mut Scope::for_question(),
+            &input,
+            &call,
+        )
         .await;
-        *spent = spent.saturating_add(judging.spent());
-        outcome
+        *spent = spent.saturating_add(transport.spent());
+        match settled? {
+            Settled::Answered(reply) => parse_claim_reply(
+                &reply.text,
+                reply.logprobs.as_deref(),
+                &input.render,
+                locations,
+            ),
+            Settled::Unanswered(why) => Err(ask::failed(&why)),
+        }
     }
+}
 
-    /// The outcome a reply's `text` makes, or why it cannot be used.
-    fn read_judgment(
-        &self,
-        text: &str,
-        logprobs: Option<Vec<(String, f32)>>,
-        evidence: &ClaimEvidence,
-        locations: Option<&[String]>,
-    ) -> Result<JudgeOutcome> {
-        if let Some(passages) = locations.filter(|_| self.policy.strict()) {
-            return read_reasoned(text, passages);
-        }
-        let text = without_field_emphasis(text);
-        let written = parse_verdict_word(&text);
-        let decided = logprobs
-            .as_deref()
-            .and_then(verdict_from_logprobs)
-            .map(|(verdict, p)| (verdict, Some(p)))
-            .or_else(|| written.map(|verdict| (verdict, None)));
-        let Some((verdict, confidence)) = decided else {
-            return Err(unreadable("the reply holds no verdict"));
-        };
-        let mut explanation = parse_judge_explanation(&text, evidence, verdict);
-        if let Some(passages) = locations {
-            explanation.quote = located_quote(&text, passages);
-        }
-        let cites = matches!(
-            verdict,
-            ClaimVerdict::Supported | ClaimVerdict::Contradicted
-        );
-        if verdict == ClaimVerdict::Contradicted && explanation.reason.is_none() {
-            return Err(unreadable("a contradiction needs a factual explanation"));
-        }
-        // The quote is what the verdict rests on. An unsupported claim rests on
-        // nothing, and showing the nearest sentence beside it would read as
-        // though it did.
-        let quote = if cites {
-            explanation.quote.or_else(|| {
-                matches!(self.policy, CheckPolicy::Chat)
-                    .then(|| evidence.quote.clone())
-                    .flatten()
-            })
-        } else {
-            None
-        };
-        Ok(JudgeOutcome {
-            verdict,
-            quote,
-            reason: explanation.reason,
-            confidence,
-            uncertain: false,
-        })
+/// The outcome a reply's `text` makes, or why it cannot be used.
+fn parse_claim_reply(
+    text: &str,
+    logprobs: Option<&[(String, f32)]>,
+    render: &CheckRender,
+    locations: Option<&[String]>,
+) -> Result<JudgeOutcome> {
+    if let Some(passages) = locations.filter(|_| render.strict) {
+        return read_reasoned(text, passages);
     }
+    let text = without_field_emphasis(text);
+    let written = parse_verdict_word(&text);
+    let decided = logprobs
+        .and_then(verdict_from_logprobs)
+        .map(|(verdict, p)| (verdict, Some(p)))
+        .or_else(|| written.map(|verdict| (verdict, None)));
+    let Some((verdict, confidence)) = decided else {
+        return Err(unreadable("the reply holds no verdict"));
+    };
+    let evidence = ClaimEvidence {
+        text: render.evidence_text.clone(),
+        quote: render.evidence_quote.clone(),
+    };
+    let mut explanation = parse_judge_explanation(&text, &evidence, verdict);
+    if let Some(passages) = locations {
+        explanation.quote = located_quote(&text, passages);
+    }
+    let cites = matches!(
+        verdict,
+        ClaimVerdict::Supported | ClaimVerdict::Contradicted
+    );
+    if verdict == ClaimVerdict::Contradicted && explanation.reason.is_none() {
+        return Err(unreadable("a contradiction needs a factual explanation"));
+    }
+    // The quote is what the verdict rests on. An unsupported claim rests on
+    // nothing, and showing the nearest sentence beside it would read as
+    // though it did.
+    let quote = if cites {
+        explanation
+            .quote
+            .or_else(|| render.chat_policy.then(|| evidence.quote.clone()).flatten())
+    } else {
+        None
+    };
+    Ok(JudgeOutcome {
+        verdict,
+        quote,
+        reason: explanation.reason,
+        confidence,
+        uncertain: false,
+    })
 }
 
 /// The three labelled lines a located, reasoned claim check answers.

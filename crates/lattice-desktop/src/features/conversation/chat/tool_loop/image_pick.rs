@@ -10,12 +10,20 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use lattice_core::application::contracts::images::{ChatImageDto, FoundImage};
-use lattice_core::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, InferencePriority, SamplingOverride,
+use lattice_core::application::ports::llm_port::{ImagePart, InferencePriority, SamplingOverride};
+use lattice_core::application::services::grounded_generation::CallOptions;
+use lattice_core::application::services::model_contract::ask::{
+    self, Alone, Answered, Plain, Says, Settled,
 };
-use lattice_core::application::services::completion_input::attach_images_to_last_user;
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::shape::{
+    Authored, Ended, Fields, Form, RawJson, Schema, Single, Value as ShapeValue, Written,
+};
+use lattice_core::application::services::model_contract::shown::{Scope, Showing, Told};
+use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::domain::models::vision::VisionGeometry;
+use lattice_core::shared::error::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tracing::info;
 
 use super::calls::{run_tool_bounded, CallScope, ToolRun};
@@ -75,7 +83,30 @@ pub(super) async fn pick(
         return None;
     }
     let tokens: usize = parts.iter().map(|part| part.tokens as usize).sum();
-    let request = pick_request(scope, query, &judged, parts);
+    let candidates_input: Vec<CandidateImage> = judged
+        .iter()
+        .zip(parts)
+        .map(|(found, part)| CandidateImage {
+            r#ref: found.r#ref.clone(),
+            caption: Told(found.caption.clone()),
+            part: Some(part),
+        })
+        .collect();
+    let input = ImagePickInput {
+        query: Told(query.trim().to_owned()),
+        question: Told(scope.question.trim().to_owned()),
+        candidates: candidates_input,
+    };
+    let call = CallOptions {
+        sampling: Some(SamplingOverride::deterministic()),
+        // Part of the turn the reader is waiting on: Stop cancels it, and
+        // the turn's clock bounds it rather than a timeout of its own.
+        priority: InferencePriority::Interactive,
+        cancel: Some(scope.cancel.clone()),
+        no_time_limit: true,
+        cache_key: Some(format!("{}:image-pick", scope.conv_id)),
+        ..CallOptions::default()
+    };
 
     let remaining = match scope.clock.remaining() {
         Ok(remaining) => remaining,
@@ -84,14 +115,15 @@ pub(super) async fn pick(
             return None;
         }
     };
-    let response = match run_tool_bounded(
-        scope.llm.complete(&request),
+    let mut scope_ids = Scope::for_question();
+    let settled = match run_tool_bounded(
+        ask::ask_once::<ImagePick>(scope.llm.as_ref(), &Plain, &mut scope_ids, &input, &call),
         remaining,
         scope.cancel.cancelled(),
     )
     .await
     {
-        ToolRun::Finished(Ok(response)) => response,
+        ToolRun::Finished(Ok(settled)) => settled,
         ToolRun::Finished(Err(error)) => {
             skipped(&error.to_string());
             return None;
@@ -105,13 +137,17 @@ pub(super) async fn pick(
             return None;
         }
     };
-    let Some(verdict) = parse_keep(&response.text) else {
+    let Settled::Answered(raw) = settled else {
+        skipped("the verdict could not be read");
+        return None;
+    };
+    let Some(chosen) = parse_keep(&raw) else {
         skipped("the verdict could not be read");
         return None;
     };
     let mut kept: HashSet<String> = judged
         .iter()
-        .filter(|candidate| verdict.contains(&candidate.r#ref))
+        .filter(|candidate| chosen.contains(&candidate.r#ref))
         .map(|candidate| candidate.r#ref.clone())
         .collect();
     kept.extend(unjudged);
@@ -132,71 +168,105 @@ fn skipped(reason: &str) {
     info!(reason, "chat.image_pick_skipped");
 }
 
-/// The side request: the constant instruction, then the candidates and what
-/// they were found for, answered as JSON naming the refs to keep.
-fn pick_request(
-    scope: &CallScope<'_>,
-    query: &str,
-    judged: &[&FoundImage],
-    parts: Vec<lattice_core::application::ports::llm_port::ImagePart>,
-) -> CompletionRequest {
-    let refs: Vec<&str> = judged.iter().map(|found| found.r#ref.as_str()).collect();
-    let listed: Vec<String> = judged
-        .iter()
-        .map(|found| format!("{} {:?}", found.r#ref, found.caption))
-        .collect();
-    let user = format!(
-        "Subject: {}\nContext: {}\nCandidates in order: {}\nReturn JSON.",
-        query.trim(),
-        scope.question.trim(),
-        listed.join(", ")
-    );
-    let mut input = vec![
-        CompletionInput::Message {
-            role: "system".into(),
-            content: PICK_SYSTEM.into(),
-        },
-        CompletionInput::Message {
-            role: "user".into(),
-            content: user,
-        },
-    ];
-    attach_images_to_last_user(&mut input, parts);
-    legacy::completion(legacy::Completion {
-        input,
-        json_schema: Some(serde_json::json!({
+struct ImagePick;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CandidateImage {
+    r#ref: String,
+    caption: Told<String>,
+    #[serde(skip)]
+    part: Option<ImagePart>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ImagePickInput {
+    query: Told<String>,
+    question: Told<String>,
+    candidates: Vec<CandidateImage>,
+}
+
+#[derive(Debug, Clone)]
+struct ImageKeep {
+    keep: Vec<String>,
+}
+
+impl Authored for ImageKeep {
+    fn form() -> Form {
+        Form::new().texts("keep")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            keep: fields.texts("keep")?,
+        })
+    }
+}
+
+impl Contract for ImagePick {
+    const ID: ContractId = ContractId::new("chat-image-pick");
+    type Input = ImagePickInput;
+}
+
+impl Answered for ImagePick {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &ImagePickInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        let mut listed = Vec::with_capacity(input.candidates.len());
+        let mut images = Vec::with_capacity(input.candidates.len());
+        for candidate in &input.candidates {
+            listed.push(format!("{} {:?}", candidate.r#ref, candidate.caption.0));
+            if let Some(mut part) = candidate.part.clone() {
+                part.alt = candidate.r#ref.clone();
+                images.push(part);
+            }
+        }
+        let user = format!(
+            "Subject: {}\nContext: {}\nCandidates in order: {}\nReturn JSON.",
+            input.query.0,
+            input.question.0,
+            listed.join(", ")
+        );
+        let mut says = Says::new(PICK_SYSTEM, user);
+        says.images = images;
+        Ok(says)
+    }
+
+    fn dynamic_schema(input: &ImagePickInput) -> Option<Schema> {
+        let refs: Vec<serde_json::Value> = input
+            .candidates
+            .iter()
+            .map(|candidate| json!(candidate.r#ref))
+            .collect();
+        Some(Schema::from_json(json!({
             "type": "object",
             "properties": {
                 "keep": {
                     "type": "array",
-                    "items": { "type": "string", "enum": refs }
+                    "items": {
+                        "type": "string",
+                        "enum": refs
+                    }
                 }
             },
-            "required": ["keep"]
-        })),
-        sampling: Some(SamplingOverride::deterministic()),
-        // Part of the turn the reader is waiting on: Stop cancels it, and
-        // the turn's clock bounds it rather than a timeout of its own.
-        priority: InferencePriority::Interactive,
-        cancel: Some(scope.cancel.clone()),
-        no_time_limit: true,
-        cache_key: Some(format!("{}:image-pick", scope.conv_id)),
-        ..Default::default()
-    })
+            "required": ["keep"],
+            "additionalProperties": false
+        })))
+    }
 }
 
-/// The `keep` list of a verdict, read leniently: the first JSON object in the
-/// reply, whatever surrounds it.
-fn parse_keep(text: &str) -> Option<HashSet<String>> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    let value: serde_json::Value = serde_json::from_str(text.get(start..=end)?).ok()?;
-    let keep = value.get("keep")?.as_array()?;
-    Some(
-        keep.iter()
-            .filter_map(|entry| entry.as_str().map(str::to_string))
-            .collect(),
-    )
+fn parse_keep(raw: &str) -> Option<HashSet<String>> {
+    let mut scope = Scope::for_question();
+    let showing = scope.request();
+    let written = Written {
+        text: raw,
+        ended: Ended::Complete,
+        first_token_logprobs: None,
+    };
+    match ShapeValue::<ImageKeep>::read(&written, &showing) {
+        Settled::Answered(verdict) => Some(verdict.keep.into_iter().collect()),
+        Settled::Unanswered(_) => None,
+    }
 }
 
 #[cfg(test)]

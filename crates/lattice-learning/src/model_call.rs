@@ -6,27 +6,30 @@
 //! size refusal. No learning call has a wall-clock limit; stall detection, the
 //! output reservation and cancellation end calls instead.
 
+#[cfg(test)]
 use std::future::Future;
 
 use lattice_core::application::ports::llm_port::ANSWER_EFFORT;
 use lattice_core::application::ports::LLMPort;
 pub(crate) use lattice_core::application::services::grounded_generation::fits;
-use lattice_core::application::services::grounded_generation::{
-    self, CallOptions, GroundedGenerationError, GroundedOutput, GroundedRequest, Measured,
-    Streaming,
-};
-use lattice_core::application::services::model_contract::legacy;
 #[cfg(test)]
-use lattice_core::application::services::model_contract::{tagged, ContractCall};
+use lattice_core::application::services::grounded_generation::Measured;
+use lattice_core::application::services::grounded_generation::{
+    self, CallOptions, GroundedGenerationError, GroundedOutput, GroundedRequest, Streaming,
+};
+#[cfg(test)]
+use lattice_core::application::services::model_contract::{legacy, tagged, ContractCall};
 pub use lattice_core::shared::error::ErrorClass;
 use lattice_core::shared::error::{AppError, Result};
 
+#[cfg(test)]
 tokio::task_local! {
     /// Set while a packer's call runs: a size refusal there makes it send less.
     pub(crate) static PACKED: ();
 }
 
 /// Whether the running call was sent by a packer that sends less on a size refusal.
+#[cfg(test)]
 pub(crate) fn sent_by_packer() -> bool {
     PACKED.try_with(|_| ()).is_ok()
 }
@@ -45,6 +48,7 @@ pub(crate) const REASON_FIRST_CLASSIFIERS: bool = false;
 /// A strict-JSON request: the system instructions, a prompt the model reads
 /// whole, and the schema its answer must match. `output_tokens` is the
 /// answer's reservation; the planner clamps it to what the model can give.
+#[cfg(test)]
 pub(crate) fn structured(
     system: &str,
     prompt: String,
@@ -148,6 +152,7 @@ pub(crate) fn source_room(llm: &dyn LLMPort, request: &GroundedRequest, ceiling:
 /// The room [`fit_room`] settled on and the request built at it. Room zero
 /// means the request carries no material: none fits beside the skeleton, or
 /// the skeleton itself does not fit.
+#[cfg(test)]
 pub(crate) struct Fit {
     pub room: usize,
     pub request: GroundedRequest,
@@ -156,6 +161,7 @@ pub(crate) struct Fit {
     pub measured: Option<Measured>,
 }
 
+#[cfg(test)]
 impl Fit {
     /// Whether `request` fits the window as measured.
     pub fn fits(&self) -> bool {
@@ -177,6 +183,7 @@ pub(crate) async fn fit_room(
 }
 
 /// [`fit_room`], with the skeleton's estimate the shrinking measured from.
+#[cfg(test)]
 async fn settle(
     llm: &dyn LLMPort,
     first: usize,
@@ -235,6 +242,7 @@ async fn settle(
     }
 }
 
+#[cfg(test)]
 fn log_fit(first: usize, fit: &Fit, counts: usize) {
     tracing::info!(
         room = first,
@@ -256,6 +264,7 @@ fn log_fit(first: usize, fit: &Fit, counts: usize) {
 /// # Errors
 ///
 /// Whatever `call` fails with, other than a size refusal.
+#[cfg(test)]
 pub(crate) async fn send_fitted<T, F>(
     llm: &dyn LLMPort,
     room: usize,
