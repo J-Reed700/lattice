@@ -17,7 +17,7 @@ use crate::infrastructure::storage::content_addressed_storage::{
 use crate::interfaces::di::Container;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::InstanceId;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 

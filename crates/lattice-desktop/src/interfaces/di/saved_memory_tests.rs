@@ -38,15 +38,8 @@ async fn a_memory_saved_on_the_memory_page_is_found_by_meaning() -> anyhow::Resu
     let database = DatabaseConnection::new(data.path().join("app.db")).await?;
     initialize_database(database.database()).await?;
     let db = database.database().clone();
-    let container = Container::new(
-        db.clone(),
-        None,
-        "http://127.0.0.1:1",
-        "test-model",
-        data.path().to_path_buf(),
-        Arc::default(),
-    )
-    .await?;
+    let container =
+        Container::new(db.clone(), None, data.path().to_path_buf(), Arc::default()).await?;
     let embedder: Arc<dyn EmbeddingPort> = Arc::new(OneMeaning);
     let loaded = Arc::clone(&embedder);
     container
