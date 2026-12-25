@@ -446,6 +446,16 @@ pub(super) fn read_sample(text: &str) -> Option<KnowledgeSample> {
     })
 }
 
+/// How a class judge's call is sent.
+fn class_call(sampling: SamplingOverride) -> CallOptions {
+    CallOptions {
+        priority: InferencePriority::Verification,
+        sampling: Some(sampling),
+        no_time_limit: true,
+        ..CallOptions::default()
+    }
+}
+
 /// The consistency judge's user message: the passages, then the statement.
 fn consistency_prompt(statement: &str, passages: &[String]) -> String {
     let evidence = passages
@@ -467,11 +477,7 @@ impl ClaimChecker<'_> {
         if !matches!(self.policy, CheckPolicy::Consistency) {
             return ClassJudgment::Unusable;
         }
-        let input = ConsistencyInput {
-            statement: statement.to_owned(),
-            passages: passages.to_vec(),
-            room: self.max_output_tokens,
-        };
+        let input = self.consistency_input(statement, passages);
         self.ask_class::<Consistency>(&input, self.sampling).await
     }
 
@@ -514,16 +520,17 @@ impl ClaimChecker<'_> {
     /// Whether a consistency check of `statement` against `passages` fits the
     /// window beside its answer.
     pub fn consistency_fits(&self, statement: &str, passages: &[String]) -> bool {
-        self.consistency_tokens(statement, passages)
-            .saturating_add(self.max_output_tokens as usize)
-            <= self.llm.max_context_tokens()
+        let input = self.consistency_input(statement, passages);
+        ask::room::<Consistency>(self.llm, &input, &class_call(self.sampling))
+            .is_ok_and(|room| room > 0)
     }
 
-    fn consistency_tokens(&self, statement: &str, passages: &[String]) -> usize {
-        self.llm.count_tokens(CONSISTENCY_SYSTEM).saturating_add(
-            self.llm
-                .count_tokens(&consistency_prompt(statement, passages)),
-        )
+    fn consistency_input(&self, statement: &str, passages: &[String]) -> ConsistencyInput {
+        ConsistencyInput {
+            statement: statement.to_owned(),
+            passages: passages.to_vec(),
+            room: self.max_output_tokens,
+        }
     }
 
     /// Asks a class-judge contract through [`ask::ask`]: one correction on an
@@ -537,12 +544,7 @@ impl ClaimChecker<'_> {
         C: Asked,
         C::Answer: Single,
     {
-        let call = CallOptions {
-            priority: InferencePriority::Verification,
-            sampling: Some(sampling),
-            no_time_limit: true,
-            ..CallOptions::default()
-        };
+        let call = class_call(sampling);
         match ask::ask::<C>(self.llm, &Plain, &mut Scope::for_question(), input, &call).await {
             Ok(Settled::Answered(value)) => Judgment::Judged(value),
             Ok(Settled::Unanswered(why)) => Judgment::of_error(ask::failed(&why)),

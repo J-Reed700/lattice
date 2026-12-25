@@ -458,12 +458,15 @@ impl<'a> ClaimChecker<'a> {
         Self::new(llm, sampling, policy.answer_tokens(), policy)
     }
 
-    /// Tokens of source text one [`Self::check`] of `claim` can carry: the window
-    /// less both prompts and the answer's room. More is judged in a further call.
+    /// Tokens of source text one [`Self::check`] of `claim` can carry: what the
+    /// request leaves without any. More is judged in a further call.
     pub fn evidence_room_tokens(&self, claim: &str) -> usize {
-        let prompts = self.llm.count_tokens(&self.system_prompt(false, false))
-            + self.llm.count_tokens(&render_claim_check("", claim));
-        (self.llm.max_context_tokens()).saturating_sub(prompts + self.max_output_tokens as usize)
+        let bare = ClaimEvidence {
+            text: String::new(),
+            quote: None,
+        };
+        let (input, call) = self.single_check(claim, &bare, None, None);
+        ask::room::<ClaimCheck>(self.llm, &input, &call).unwrap_or(0)
     }
 
     /// Judge `claim` against `evidence` with the quote protocol; a strict
@@ -572,6 +575,43 @@ impl<'a> ClaimChecker<'a> {
             .map_or_else(Judgment::of_error, Judgment::Judged)
     }
 
+    /// What a check of `claim` alone asks, and how: what [`Self::judged`]
+    /// sends and what every measure of its room reads.
+    fn single_check(
+        &self,
+        claim: &str,
+        evidence: &ClaimEvidence,
+        locations: Option<&[String]>,
+        context: Option<FidelityContext<'_>>,
+    ) -> (CheckInput, CallOptions) {
+        let located = locations.is_some();
+        let reasoned = located && self.policy.strict();
+        let input = CheckInput {
+            claim: claim.to_owned(),
+            passages: locations.map_or_else(|| vec![evidence.text.clone()], <[String]>::to_vec),
+            located,
+            reasoned,
+            render: CheckRender {
+                system: self.system_prompt(located, reasoned),
+                prompt: self.compose_prompt(claim, evidence, reasoned, located, context),
+                evidence_text: evidence.text.clone(),
+                evidence_quote: evidence.quote.clone(),
+                strict: self.policy.strict(),
+                chat_policy: matches!(self.policy, CheckPolicy::Chat),
+                max_output_tokens: self.max_output_tokens,
+            },
+        };
+        let call = CallOptions {
+            priority: InferencePriority::Verification,
+            sampling: Some(self.sampling),
+            no_time_limit: true,
+            reasoning_effort: self.policy.strict().then(|| ANSWER_EFFORT.into()),
+            want_logprobs: !reasoned,
+            ..CallOptions::default()
+        };
+        (input, call)
+    }
+
     /// The outcome of judging `claim`, or the error of a call that failed or
     /// whose reply stayed unusable after its one correction. Every reply's
     /// output tokens are added to `spent`.
@@ -583,33 +623,7 @@ impl<'a> ClaimChecker<'a> {
         context: Option<FidelityContext<'_>>,
         spent: &mut u64,
     ) -> Result<JudgeOutcome> {
-        let reasoned = locations.is_some() && self.policy.strict();
-        let prompt = self.compose_prompt(claim, evidence, reasoned, locations.is_some(), context);
-        let system = self.system_prompt(locations.is_some(), reasoned);
-        let render = CheckRender {
-            system,
-            prompt,
-            evidence_text: evidence.text.clone(),
-            evidence_quote: evidence.quote.clone(),
-            strict: self.policy.strict(),
-            chat_policy: matches!(self.policy, CheckPolicy::Chat),
-            max_output_tokens: self.max_output_tokens,
-        };
-        let input = CheckInput {
-            claim: claim.to_owned(),
-            passages: locations.map_or_else(|| vec![evidence.text.clone()], <[String]>::to_vec),
-            located: locations.is_some(),
-            reasoned,
-            render,
-        };
-        let call = CallOptions {
-            priority: InferencePriority::Verification,
-            sampling: Some(self.sampling),
-            no_time_limit: true,
-            reasoning_effort: self.policy.strict().then(|| ANSWER_EFFORT.into()),
-            want_logprobs: !reasoned,
-            ..CallOptions::default()
-        };
+        let (input, call) = self.single_check(claim, evidence, locations, context);
         let transport = ClaimTransport::default();
         let settled = ask::ask::<ClaimCheck>(
             self.llm,
