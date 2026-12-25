@@ -11,8 +11,9 @@ use tracing::{debug, warn};
 
 use lattice_core::application::ports::llm_port::chars_within_tokens;
 use lattice_core::application::ports::LLMPort;
+use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::application::services::model_contract::ask::{
-    ask, ask_each, Alone, Answered, Plain, Says, Settled,
+    ask, ask_each, room, Alone, Answered, Plain, Says, Settled,
 };
 use lattice_core::application::services::model_contract::edit::Change;
 use lattice_core::application::services::model_contract::shape::{
@@ -592,39 +593,28 @@ fn summary_output_tokens(target_tokens: usize) -> usize {
 }
 
 /// Characters of new passages one fold step can carry in the summariser's
-/// own window, after its answer room, a 5% margin, the system prompt, the
-/// request's fixed fields and the running summary, written to its target.
+/// own window, beside the request without them and the running summary,
+/// written to its target.
 fn fold_room_chars(
     llm: &dyn LLMPort,
     mandatory_labels: &[String],
     forgotten_labels: &[String],
     target_tokens: usize,
 ) -> usize {
-    let window = llm.max_context_tokens();
-    let output = summary_output_tokens(target_tokens);
-    let template = fold_task(
-        &FoldInput::of(
-            None,
-            &[],
-            mandatory_labels,
-            forgotten_labels,
-            target_tokens,
-            false,
-        ),
+    let bare = FoldInput::of(
         None,
+        &[],
+        mandatory_labels,
+        forgotten_labels,
+        target_tokens,
+        false,
     );
-    let fixed = llm
-        .count_tokens(&editor_system("previous_summary"))
-        .saturating_add(llm.count_tokens(&template))
-        // The running summary rides in every step after the first; the answer
-        // room above is the next one being written, not this one again.
-        .saturating_add(target_tokens);
-    let room = window
-        .saturating_sub(output)
-        .saturating_sub(window / 20)
-        .saturating_sub(fixed)
+    let tokens = room::<MemoryFold>(llm, &bare, &CallOptions::default())
+        .unwrap_or(0)
+        // The running summary rides in every step after the first.
+        .saturating_sub(target_tokens)
         .max(MIN_FOLD_TOKENS);
-    chars_within_tokens(room, llm.chars_per_token())
+    chars_within_tokens(tokens, llm.chars_per_token())
 }
 
 /// A message, or one part of a message too long for one fold step.

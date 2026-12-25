@@ -32,7 +32,7 @@ use lattice_core::domain::conversation::memory::{
 };
 use lattice_core::shared::error::{AppError, Result};
 
-use super::segment::{clip_chars, segment_message};
+use super::segment::{clip_chars, halves, segment_message};
 use super::selection::select_boundary;
 use super::{
     CompactionConfig, CompactionJob, CompactionRequest, CompactionSlots, CompactionStatus,
@@ -1585,6 +1585,73 @@ async fn an_unreadable_answer_is_asked_for_once_more_and_then_commits_nothing() 
     assert_eq!(port.commits(), 0);
     assert_eq!(port.watermark(), 0);
     assert_eq!(port.errors(), vec!["malformed_json".to_string()]);
+}
+
+/// A batch divides down to single characters, and its parts still tile the message.
+#[test]
+fn dividing_a_batch_loses_none_of_its_text() {
+    let body = "Café opens at nine. It closes at six!\n\nThe quay → is behind it.";
+    let mut waiting = vec![segment_message(
+        &message("m1", 1, SourceRole::User, body),
+        40,
+        8,
+    )];
+    let mut ends = 0;
+    let mut ids = HashSet::new();
+    while let Some(batch) = waiting.pop() {
+        if let Some((first, rest)) = halves(&batch, 8) {
+            waiting.push(rest);
+            waiting.push(first);
+            continue;
+        }
+        let [only] = batch.as_slice() else {
+            panic!("a batch of {} was not divided", batch.len());
+        };
+        assert_eq!(only.start_byte, ends);
+        assert_eq!(body.get(only.start_byte..only.end_byte), Some(&*only.text));
+        assert!(ids.insert(only.id.clone()), "{} twice", only.id);
+        ends = only.end_byte;
+    }
+    assert_eq!(ends, body.len());
+    assert_eq!(ids.len(), body.chars().count());
+}
+
+/// Text the model's window cannot hold in one request is read in several, all
+/// of it, and the conversation's memory moves on past it.
+#[tokio::test]
+async fn messages_longer_than_the_window_are_read_in_parts() {
+    let paragraphs: Vec<String> = (0..250)
+        .map(|at| {
+            format!("Paragraph {at} says how the harbour ferry timetable is kept up to date.")
+        })
+        .collect();
+    let mut messages = four_turns();
+    messages[0] = message("m1", 1, SourceRole::User, &paragraphs.join("\n\n"));
+    let port = FakePort::new(messages, Vec::new(), 0);
+    let nothing = || Ok(extraction_response(vec![], vec![], &[]));
+    let llm = FakeLlm::new(
+        (0..32).map(|_| nothing()).collect(),
+        vec![],
+        (0..32)
+            .map(|_| Ok("The ferry timetable.".to_string()))
+            .collect(),
+    );
+    let job = job(port.clone(), llm.clone(), small_config());
+
+    let outcome = job
+        .run(CONVERSATION, CompactionRequest::default())
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.processed_through_sequence, 4);
+    let read = llm.prompts_for(Task::Extract);
+    assert!(read.len() > 1, "{} requests", read.len());
+    for paragraph in &paragraphs {
+        assert!(
+            read.iter().any(|prompt| prompt.contains(paragraph)),
+            "{paragraph}"
+        );
+    }
 }
 
 #[tokio::test]
