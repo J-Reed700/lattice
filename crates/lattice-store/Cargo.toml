@@ -24,10 +24,11 @@ regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }

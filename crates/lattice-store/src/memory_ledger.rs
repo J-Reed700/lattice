@@ -12,9 +12,7 @@
 //! evidence, suppressions, revision bumps, and audit events commit atomically.
 
 use lattice_core::application::ports::llm_port::estimate_tokens;
-use lattice_core::domain::conversation::memory::{
-    compute_digest, effective_shareable_scope, MEMORY_SCHEMA_VERSION,
-};
+use lattice_core::domain::conversation::memory::{compute_digest, MEMORY_SCHEMA_VERSION};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::Row;
