@@ -21,7 +21,7 @@ pub use headless_hub::{load_or_create_instance_id, mount_headless_hub, register_
 pub use instance_lock::{
     acquire_instance_lock, try_acquire_instance_lock, InstanceLockAttempt, InstanceLockGuard,
 };
-pub use shutdown::{graceful_shutdown, SidecarSweep};
+pub use shutdown::graceful_shutdown;
 
 pub fn show_error_dialog(app: &tauri::AppHandle, title: &str, message: &str) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};

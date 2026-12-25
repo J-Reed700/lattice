@@ -1,6 +1,7 @@
 //! The core module: the database pool, security context, data directory,
 //! background scope and credentials.
 
+use crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository;
 use crate::infrastructure::security::{FileAccessConfig, SecurityContext};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::background::BackgroundTasks;
@@ -13,10 +14,8 @@ use crate::features::credentials::use_cases::SetApiKeyUseCase;
 // Application Ports
 use lattice_core::application::ports::CredentialsPort;
 
-/// Core shared infrastructure used by all modules
-///
-/// **Fields**: ~10
-/// - Database connection pool
+/// Core shared infrastructure used by all modules:
+/// - Database connection pool and shared downloaded-model repository
 /// - Security context and file access config
 /// - Application data directory and the app's own readable folders
 /// - Background scope for spawned work
@@ -25,6 +24,7 @@ use lattice_core::application::ports::CredentialsPort;
 pub struct CoreModule {
     // Cross-cutting shared infrastructure — not owned by any feature slice.
     database: Database,
+    downloaded_models: Arc<DownloadedModelRepository>,
     security_context: Arc<SecurityContext>,
     file_access_config: Arc<FileAccessConfig>,
     data_dir: PathBuf,
@@ -42,6 +42,7 @@ impl CoreModule {
         data_dir: PathBuf,
         background: Arc<BackgroundTasks>,
     ) -> lattice_core::shared::error::Result<Self> {
+        let downloaded_models = Arc::new(DownloadedModelRepository::new(database.clone()));
         let security_context = Arc::new(SecurityContext::new());
 
         // The app's own folders exist before the policy resolves them.
@@ -67,6 +68,7 @@ impl CoreModule {
 
         Ok(Self {
             database,
+            downloaded_models,
             security_context,
             file_access_config,
             data_dir,
@@ -79,6 +81,11 @@ impl CoreModule {
     // Infrastructure getters
     pub fn database(&self) -> &Database {
         &self.database
+    }
+
+    /// Shared downloaded-model repository reused across startup and feature modules.
+    pub fn downloaded_models(&self) -> &Arc<DownloadedModelRepository> {
+        &self.downloaded_models
     }
 
     pub fn security_context(&self) -> &Arc<SecurityContext> {

@@ -237,8 +237,6 @@ mod tests {
         let container = Container::new(
             db_conn.database().clone(),
             None, // No embedding model for tests
-            "http://localhost:11434",
-            "llama3.1:8b",
             temp_dir.path().to_path_buf(),
             std::sync::Arc::default(),
         )

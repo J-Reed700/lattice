@@ -536,7 +536,10 @@ pub fn search_counting(
             let line = text.trim_end_matches(['\n', '\r']);
             if let Some(found) = matcher.find(line) {
                 if matches.len() < max_results {
-                    let column = column_base + line[..found.start()].chars().count();
+                    let column = column_base
+                        + line
+                            .get(..found.start())
+                            .map_or(0, |head| head.chars().count());
                     matches.push(ExplorerSearchMatchDto {
                         path: relative.clone(),
                         line: number,
@@ -572,8 +575,9 @@ pub fn search_counting(
 fn preview(line: &str, match_start: usize) -> String {
     let leading = line.len() - line.trim_start().len();
     let trimmed = line.trim();
-    let start_chars =
-        line[..match_start.max(leading)].chars().count() - line[..leading].chars().count();
+    let start_chars = line
+        .get(leading..match_start.max(leading))
+        .map_or(0, |head| head.chars().count());
     let total = trimmed.chars().count();
     if total <= PREVIEW_CHARS {
         return trimmed.to_string();

@@ -163,6 +163,12 @@ impl ClaimReviewService {
         let edit_data = self
             .review_edit_data(lesson_id, sections, published)
             .await?;
+        let lesson_context = ReviewLessonContext {
+            lesson_id,
+            units: &units,
+            titles: titles.as_slice(),
+            edit_data: &edit_data,
+        };
         let mut claims = Vec::with_capacity(ledger.claims.len());
         for entry in &ledger.claims {
             let passages = shown.get(entry.claim_id()).map_or(&[][..], Vec::as_slice);
@@ -176,7 +182,7 @@ impl ClaimReviewService {
                 entry,
                 &ledger.claims,
                 &context,
-                (lesson_id, &units, titles.as_slice(), &edit_data),
+                &lesson_context,
                 published,
             )?);
         }
@@ -529,14 +535,28 @@ fn location_address(
     }
 }
 
+/// Lesson-level metadata shared across every claim card in a review view.
+struct ReviewLessonContext<'a> {
+    lesson_id: &'a str,
+    units: &'a Value,
+    titles: &'a [String],
+    edit_data: &'a ReviewEditData,
+}
+
 /// One claim card.
 fn item(
     entry: &ClaimLedgerEntry,
     claims: &[ClaimLedgerEntry],
     context: &SupportContext<'_>,
-    (lesson_id, units, titles, edit_data): (&str, &Value, &[String], &ReviewEditData),
+    lesson: &ReviewLessonContext<'_>,
     published: bool,
 ) -> Result<ClaimReviewItemDto> {
+    let ReviewLessonContext {
+        lesson_id,
+        units,
+        titles,
+        edit_data,
+    } = *lesson;
     let SupportContext {
         shown,
         texts,

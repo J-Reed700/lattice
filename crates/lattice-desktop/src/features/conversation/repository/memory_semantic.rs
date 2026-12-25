@@ -10,30 +10,82 @@ use lattice_core::shared::persistence::embedding_encoding::decode_embedding_into
 use lattice_core::shared::vector_ops::cosine_similarity_simd;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::sync::Arc;
+
+#[derive(sqlx::FromRow)]
+struct VectorScanRow {
+    message_id: String,
+    sequence: i64,
+    embedding: Vec<u8>,
+}
 
 /// Min-heap wrapper ordering the *worst* retained hit at the top so a 64 MiB
-/// scan page never retains more than `limit` candidate excerpts in RAM.
-struct RankedCandidate(RecallCandidate);
+/// scan page never retains more than `limit` candidate identifiers in RAM.
+struct ScoredRow {
+    message_id: String,
+    sequence: i64,
+    score: f32,
+}
 
-impl PartialEq for RankedCandidate {
+impl PartialEq for ScoredRow {
     fn eq(&self, other: &Self) -> bool {
-        self.0.score.to_bits() == other.0.score.to_bits() && self.0.sequence == other.0.sequence
+        self.score.to_bits() == other.score.to_bits() && self.sequence == other.sequence
     }
 }
-impl Eq for RankedCandidate {}
-impl PartialOrd for RankedCandidate {
+impl Eq for ScoredRow {}
+impl PartialOrd for ScoredRow {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
-impl Ord for RankedCandidate {
+impl Ord for ScoredRow {
     fn cmp(&self, other: &Self) -> Ordering {
         other
-            .0
             .score
-            .total_cmp(&self.0.score)
-            .then_with(|| self.0.sequence.cmp(&other.0.sequence))
+            .total_cmp(&self.score)
+            .then_with(|| self.sequence.cmp(&other.sequence))
     }
+}
+
+fn push_bounded(best: &mut BinaryHeap<ScoredRow>, candidate: ScoredRow, limit: usize) {
+    if best.len() < limit {
+        best.push(candidate);
+    } else if best.peek().is_some_and(|worst| candidate < *worst) {
+        best.pop();
+        best.push(candidate);
+    }
+}
+
+fn score_page(
+    rows: Vec<VectorScanRow>,
+    query: &[f32],
+    limit: usize,
+) -> (Option<i64>, Vec<ScoredRow>) {
+    let mut min_sequence: Option<i64> = None;
+    let mut stored = Vec::with_capacity(query.len());
+    let mut page_best: BinaryHeap<ScoredRow> = BinaryHeap::with_capacity(limit.saturating_add(1));
+    for row in rows {
+        min_sequence = Some(min_sequence.map_or(row.sequence, |prev| prev.min(row.sequence)));
+        if decode_embedding_into(&row.embedding, &mut stored).is_err() {
+            continue;
+        }
+        let Some(score) = cosine(query, &stored) else {
+            continue;
+        };
+        if score <= 0.0 {
+            continue;
+        }
+        push_bounded(
+            &mut page_best,
+            ScoredRow {
+                message_id: row.message_id,
+                sequence: row.sequence,
+                score,
+            },
+            limit,
+        );
+    }
+    (min_sequence, page_best.into_vec())
 }
 
 impl ConversationRepository {
@@ -54,49 +106,34 @@ impl ConversationRepository {
             return Ok(lexical);
         };
         let query: String = query.chars().take(2048).collect();
-        let vector = match tokio::time::timeout(
+        let Some(query_vec) = (match tokio::time::timeout(
             std::time::Duration::from_secs(5),
             embedder.embed_query(&query),
         )
         .await
         {
-            Ok(Ok(vector))
-                if !vector.is_empty()
-                    && vector.iter().all(|v| v.is_finite())
-                    && vector.iter().any(|&v| v != 0.0) =>
-            {
-                vector
-            }
-            _ => {
-                lexical.index_error = Some("semantic_query_unavailable".into());
-                return Ok(lexical);
-            }
+            Ok(Ok(vector)) if has_direction(&vector) => Some(Arc::new(vector)),
+            _ => None,
+        }) else {
+            lexical.index_error = Some("semantic_query_unavailable".into());
+            return Ok(lexical);
         };
-        #[derive(sqlx::FromRow)]
-        struct Row {
-            message_id: String,
-            sequence: i64,
-            role: String,
-            content: String,
-            embedding: Vec<u8>,
-        }
         // Hydrate only live, byte-identical sources. Model identity and dimension
         // prevent comparing vectors from different embedding spaces. Every
         // vector is scored, newest first, a page at a time: a page is sized so
-        // its vectors stay within a fixed amount of memory, and only the best
-        // `limit` hits are carried between pages.
-        let page = (SCAN_PAGE_BYTES / (vector.len().max(1) * 4)).max(1);
+        // its vectors stay within a fixed amount of memory, only the best
+        // `limit` message IDs are carried between pages, and message excerpts
+        // are fetched only for the final top-`limit` winners.
+        let page = (SCAN_PAGE_BYTES / (query_vec.len().max(1) * 4)).max(1);
         let mut before = i64::MAX;
-        let mut best: BinaryHeap<RankedCandidate> =
-            BinaryHeap::with_capacity(limit.saturating_add(1));
-        let mut stored = Vec::with_capacity(vector.len());
+        let mut best: BinaryHeap<ScoredRow> = BinaryHeap::with_capacity(limit.saturating_add(1));
         let Ok(mut tx) = self.db.begin_read().await else {
             lexical.index_error = Some("semantic_index_unavailable".into());
             return Ok(lexical);
         };
         loop {
-            let rows = sqlx::query_as::<_, Row>("SELECT m.id AS message_id, m.sequence, m.role, substr(m.content, 1, 2400) AS content, v.embedding FROM conversation_memory_vectors v JOIN conversation_messages m ON m.id=v.message_id AND m.conversation_id=v.conversation_id WHERE m.conversation_id=? AND v.embedding_model=? AND v.dimension=? AND v.content=m.content AND (m.role='user' OR m.status='completed') AND m.sequence < ? ORDER BY m.sequence DESC LIMIT ?")
-                .bind(conversation).bind(embedder.model_identity()).bind(vector.len() as i64).bind(before).bind(page as i64).fetch_all(&mut *tx).await;
+            let rows = sqlx::query_as::<_, VectorScanRow>("SELECT m.id AS message_id, m.sequence, v.embedding FROM conversation_memory_vectors v JOIN conversation_messages m ON m.id=v.message_id AND m.conversation_id=v.conversation_id WHERE m.conversation_id=? AND v.embedding_model=? AND v.dimension=? AND v.content=m.content AND (m.role='user' OR m.status='completed') AND m.sequence < ? ORDER BY m.sequence DESC LIMIT ?")
+                .bind(conversation).bind(embedder.model_identity()).bind(query_vec.len() as i64).bind(before).bind(page as i64).fetch_all(&mut *tx).await;
             let rows = match rows {
                 Ok(rows) => rows,
                 Err(_) => {
@@ -106,40 +143,83 @@ impl ConversationRepository {
             };
             lexical.semantic_ran = true;
             let read = rows.len();
-            for row in rows {
-                before = before.min(row.sequence);
-                if decode_embedding_into(&row.embedding, &mut stored).is_err() {
-                    continue;
+            if read == 0 {
+                break;
+            }
+            let query_for_page = Arc::clone(&query_vec);
+            let scored =
+                tokio::task::spawn_blocking(move || score_page(rows, &query_for_page, limit)).await;
+            let (min_sequence, page_winners) = match scored {
+                Ok(result) => result,
+                Err(_) => {
+                    lexical.index_error = Some("semantic_index_unavailable".into());
+                    return Ok(lexical);
                 }
-                let Some(score) = cosine_finite_query(&vector, &stored) else {
-                    continue;
-                };
-                if score <= 0.0 {
-                    continue;
-                }
-                let candidate = RankedCandidate(RecallCandidate {
-                    message_id: row.message_id,
-                    sequence: row.sequence,
-                    role: row.role.parse()?,
-                    excerpt: row.content,
-                    score,
-                    exact_identifier: false,
-                    similarity: Some(score),
-                });
-                if best.len() < limit {
-                    best.push(candidate);
-                } else if best.peek().is_some_and(|worst| candidate < *worst) {
-                    best.pop();
-                    best.push(candidate);
-                }
+            };
+            if let Some(min_seq) = min_sequence {
+                before = before.min(min_seq);
+            }
+            for candidate in page_winners {
+                push_bounded(&mut best, candidate, limit);
             }
             if read < page {
                 break;
             }
         }
+        let mut ranked: Vec<ScoredRow> = best.into_vec();
+        ranked.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.sequence.cmp(&b.sequence))
+        });
+        ranked.truncate(limit);
+
+        let mut semantic = Vec::with_capacity(ranked.len());
+        if !ranked.is_empty() {
+            #[derive(sqlx::FromRow)]
+            struct HydratedRow {
+                message_id: String,
+                role: String,
+                content: String,
+            }
+            let winner_ids: Vec<&str> = ranked.iter().map(|r| r.message_id.as_str()).collect();
+            let ids_json = serde_json::to_string(&winner_ids)?;
+            let hydrated_rows = sqlx::query_as::<_, HydratedRow>(
+                "SELECT id AS message_id, role, substr(content, 1, 2400) AS content \
+                 FROM conversation_messages \
+                 WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(conversation)
+            .bind(ids_json)
+            .fetch_all(&mut *tx)
+            .await;
+            let hydrated_rows = match hydrated_rows {
+                Ok(rows) => rows,
+                Err(_) => {
+                    lexical.index_error = Some("semantic_index_unavailable".into());
+                    return Ok(lexical);
+                }
+            };
+            let mut by_id: HashMap<String, (String, String)> = hydrated_rows
+                .into_iter()
+                .map(|row| (row.message_id, (row.role, row.content)))
+                .collect();
+            for winner in ranked {
+                let Some((role, content)) = by_id.remove(&winner.message_id) else {
+                    continue;
+                };
+                semantic.push(RecallCandidate {
+                    message_id: winner.message_id,
+                    sequence: winner.sequence,
+                    role: role.parse()?,
+                    excerpt: content,
+                    score: winner.score,
+                    exact_identifier: false,
+                    similarity: Some(winner.score),
+                });
+            }
+        }
         tx.commit().await?;
-        let mut semantic: Vec<RecallCandidate> = best.into_iter().map(|entry| entry.0).collect();
-        keep_best(&mut semantic, limit);
         lexical.candidates = fuse(lexical.candidates, semantic, limit);
         Ok(lexical)
     }
@@ -148,32 +228,24 @@ impl ConversationRepository {
 /// Memory one page of stored vectors may occupy while it is scored.
 const SCAN_PAGE_BYTES: usize = 64 * 1024 * 1024;
 
-/// The best `limit` hits, best first, ties broken by sequence.
-fn keep_best(hits: &mut Vec<RecallCandidate>, limit: usize) {
-    hits.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then(a.sequence.cmp(&b.sequence))
-    });
-    hits.truncate(limit);
+/// Whether a vector points anywhere, so that an angle to it means something.
+fn has_direction(vector: &[f32]) -> bool {
+    vector.iter().all(|v| v.is_finite()) && vector.iter().any(|&v| v != 0.0)
 }
 
-/// Cosine similarity assuming `query` was already validated as non-empty,
-/// finite, and non-zero.
-pub(super) fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
-    if query.len() != stored.len() || stored.is_empty() || stored.iter().any(|x| !x.is_finite()) {
+/// The cosine of the angle between two vectors, or `None` when they have none:
+/// different lengths, or one of them zero or not finite.
+pub(super) fn cosine(query: &[f32], stored: &[f32]) -> Option<f32> {
+    if query.len() != stored.len() {
         return None;
     }
-    let sim = cosine_similarity_simd(query, stored);
-    // `cosine_similarity_simd` returns 0.0 for zero-norm vectors; distinguish
-    // an actual orthogonal pair from a zero-norm stored vector only when needed.
-    if !sim.is_finite() {
+    let similarity = cosine_similarity_simd(query, stored);
+    // The kernel answers 0.0 both at a right angle and where there is no angle.
+    // Telling them apart takes another pass, so only a 0.0 pays for it.
+    if similarity == 0.0 && !(has_direction(query) && has_direction(stored)) {
         return None;
     }
-    if sim == 0.0 && stored.iter().all(|&x| x == 0.0) {
-        return None;
-    }
-    Some(sim)
+    similarity.is_finite().then_some(similarity)
 }
 
 /// Lexical and semantic recall fused by the app's one reciprocal rank fusion,
@@ -226,11 +298,15 @@ mod tests {
     use super::*;
     #[test]
     fn incompatible_or_corrupt_vectors_are_not_evidence() {
-        assert_eq!(cosine_finite_query(&[1.0], &[1.0, 0.0]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[0.0]), None);
-        assert_eq!(cosine_finite_query(&[1.0], &[f32::NAN]), None);
-        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
-        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
+        assert_eq!(cosine(&[1.0], &[1.0, 0.0]), None);
+        assert_eq!(cosine(&[1.0], &[0.0]), None);
+        assert_eq!(cosine(&[1.0], &[f32::NAN]), None);
+        assert_eq!(cosine(&[1.0], &[f32::INFINITY]), None);
+        assert_eq!(cosine(&[1.0], &[f32::NEG_INFINITY]), None);
+        assert_eq!(cosine(&[0.0], &[1.0]), None);
+        assert_eq!(cosine(&[f32::NAN], &[1.0]), None);
+        assert_eq!(cosine(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
+        assert_eq!(cosine(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
     }
 
     fn hit(id: &str, sequence: i64, exact_identifier: bool) -> RecallCandidate {

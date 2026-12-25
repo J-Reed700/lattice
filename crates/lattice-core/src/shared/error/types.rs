@@ -200,12 +200,18 @@ pub enum AppError {
     /// Conflict error (e.g. revision mismatch)
     Conflict(String),
 
-    /// Domain layer error - business rule violations
-    /// BOXED to prevent stack overflow (DomainError is ~160 variants)
+    /// Domain layer error - business rule violations.
+    /// Boxed to keep `AppError` compact on the stack.
     Domain(Box<DomainError>),
 
     /// Application layer error - use case orchestration failures
     Application(Box<ApplicationError>),
+
+    /// Error wrapped with caller context while preserving the underlying error variant
+    Context {
+        context: String,
+        source: Box<AppError>,
+    },
 
     /// Generic error with custom message
     Other(String),
@@ -274,10 +280,12 @@ impl AppError {
         AppError::InternalError(message.to_string())
     }
 
-    /// Add context to an error (creates a new error with additional context)
+    /// Add context to an error (wraps the error while preserving its structured variant)
     pub fn with_context(self, context: &str) -> Self {
-        let base_message = self.to_string();
-        AppError::Other(format!("{}: {}", context, base_message))
+        AppError::Context {
+            context: context.to_string(),
+            source: Box::new(self),
+        }
     }
 
     /// Add a suggestion for recovery
@@ -289,6 +297,9 @@ impl AppError {
     /// Get a user-friendly error message
     pub fn to_user_friendly_message(&self) -> String {
         match self {
+            AppError::Context { context, source } => {
+                format!("{}: {}", context, source.to_user_friendly_message())
+            }
             AppError::FileTooLarge { .. } => {
                 "This file is too large to process. Try a smaller file.".to_string()
             }
@@ -305,10 +316,11 @@ impl AppError {
 
     /// Check if the error is fatal (requires restart or intervention)
     pub fn is_fatal(&self) -> bool {
-        matches!(
-            self,
-            AppError::Database(_) | AppError::Migration(_) | AppError::BackupCorrupted(_)
-        )
+        match self {
+            AppError::Context { source, .. } => source.is_fatal(),
+            AppError::Database(_) | AppError::Migration(_) | AppError::BackupCorrupted(_) => true,
+            _ => false,
+        }
     }
 }
 
@@ -350,10 +362,10 @@ impl fmt::Display for AppError {
             AppError::HttpStatus { message, .. } => write!(f, "{}", message),
             AppError::FileTooLarge { path, size_bytes, max_size_bytes } => write!(
                 f,
-                "File is too large to index: {} ({} MB). Maximum size is {} MB. Consider splitting the file or excluding it from indexing.",
+                "File is too large to index: {} ({}). Maximum size is {}. Consider splitting the file or excluding it from indexing.",
                 path,
-                size_bytes / 1024 / 1024,
-                max_size_bytes / 1024 / 1024
+                format_byte_size(*size_bytes),
+                format_byte_size(*max_size_bytes)
             ),
             AppError::FileStorage(e) => write!(
                 f,
@@ -451,12 +463,42 @@ impl fmt::Display for AppError {
             AppError::Conflict(e) => write!(f, "Conflict: {}", e),
             AppError::Domain(e) => write!(f, "Domain error: {}", e),
             AppError::Application(e) => write!(f, "Application error: {}", e),
+            AppError::Context { context, source } => write!(f, "{}: {}", context, source),
             AppError::Other(e) => write!(f, "{}", e),
         }
     }
 }
 
-impl std::error::Error for AppError {}
+fn format_byte_size(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * 1024;
+    if bytes >= MIB {
+        if bytes.is_multiple_of(MIB) {
+            format!("{} MB", bytes / MIB)
+        } else {
+            format!("{:.1} MB", bytes as f64 / MIB as f64)
+        }
+    } else if bytes >= KIB {
+        if bytes.is_multiple_of(KIB) {
+            format!("{} KB", bytes / KIB)
+        } else {
+            format!("{:.1} KB", bytes as f64 / KIB as f64)
+        }
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+impl std::error::Error for AppError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AppError::Context { source, .. } => Some(source.as_ref()),
+            AppError::Domain(err) => Some(err.as_ref()),
+            AppError::Application(err) => Some(err.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 /// Convert AppError to String for Tauri command return types.
 ///

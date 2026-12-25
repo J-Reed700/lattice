@@ -377,12 +377,10 @@ pub(super) fn decode_document(bytes: &[u8], declared: Option<&str>) -> String {
 fn sniff_meta_charset(head: &[u8]) -> Option<&'static Encoding> {
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
     text.match_indices("<meta").find_map(|(start, _)| {
-        let tag = &text[start..];
-        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
-        let value = tag[tag.find("charset")? + 7..]
-            .trim_start()
-            .strip_prefix('=')?
-            .trim_start();
+        let tag = text.get(start..)?;
+        let tag = tag.split_once('>').map_or(tag, |(before, _)| before);
+        let (_, after_charset) = tag.split_once("charset")?;
+        let value = after_charset.trim_start().strip_prefix('=')?.trim_start();
         let value = value.trim_start_matches(['"', '\'']);
         let end = value
             .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')))

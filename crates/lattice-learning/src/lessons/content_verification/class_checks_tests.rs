@@ -1012,7 +1012,10 @@ async fn one_pass(
         model,
         &policy,
         &mut ledger,
-        (lesson, &references),
+        passes::PassMaterial {
+            candidate: lesson,
+            references: &references,
+        },
         extraction,
         &checks,
     )
@@ -1024,8 +1027,14 @@ async fn one_pass(
         &readings::Readers::standard(),
         &ledger,
         &checks,
-        (lesson, &references),
-        (&pass, &due),
+        passes::PassMaterial {
+            candidate: lesson,
+            references: &references,
+        },
+        passes::DueStatements {
+            pass: &pass,
+            due: &due,
+        },
     )
     .await?;
     passes::record_readings(&policy, &mut ledger, &mut checks, readings).await?;
@@ -1372,7 +1381,10 @@ async fn a_resumed_pass_whose_readings_are_all_restored_counts_each_statement_re
             &model,
             &policy,
             &mut ledger,
-            (&lesson, &references),
+            passes::PassMaterial {
+                candidate: &lesson,
+                references: &references,
+            },
             extraction,
             &checks,
         )
@@ -1387,8 +1399,14 @@ async fn a_resumed_pass_whose_readings_are_all_restored_counts_each_statement_re
             &readers,
             &ledger,
             &checks,
-            (&lesson, &references),
-            (&pass, &due),
+            passes::PassMaterial {
+                candidate: &lesson,
+                references: &references,
+            },
+            passes::DueStatements {
+                pass: &pass,
+                due: &due,
+            },
         )
         .await?;
         let asked = (model.calls("knowledge"), model.calls("consistency"));
@@ -1401,8 +1419,14 @@ async fn a_resumed_pass_whose_readings_are_all_restored_counts_each_statement_re
                 &readers,
                 &ledger,
                 &checks,
-                (&lesson, &references),
-                (&pass, &due),
+                passes::PassMaterial {
+                    candidate: &lesson,
+                    references: &references,
+                },
+                passes::DueStatements {
+                    pass: &pass,
+                    due: &due,
+                },
             )
             .await?;
             passes::record_readings(&policy, &mut ledger, &mut checks, readings).await
@@ -1569,7 +1593,10 @@ async fn what_the_rules_make_internal_never_enters_the_ledger_and_asks_the_model
         &model,
         &StandardPolicy::new(),
         &mut ledger,
-        (&candidate, &references),
+        passes::PassMaterial {
+            candidate: &candidate,
+            references: &references,
+        },
         extracting(&[(0, RUBRIC), (1, OPTION)]),
         &ClaimChecks::default(),
     )
@@ -1604,7 +1631,10 @@ async fn the_ceiling_made_with_the_identified_pass_counts_a_statement_the_model_
             &model,
             &policy,
             &mut ledger,
-            (&candidate, &references),
+            passes::PassMaterial {
+                candidate: &candidate,
+                references: &references,
+            },
             extracting(&[(0, SCENARIO), (0, RUBRIC_LINE)]),
             &ClaimChecks::default(),
         ))

@@ -12,7 +12,7 @@ use crate::features::hub::scope::vault_ids_json;
 use chrono::Utc;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{ClientId, HubError, HubResult, VaultSelector};
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::WriteScope;
 use sha2::{Digest, Sha256};
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::HashSet;
@@ -128,7 +128,7 @@ pub async fn upsert_staged_blob(
 pub async fn find_doc_blob_in_write_vaults(
     db: &Database,
     sha256: &str,
-    scope: &EffectiveScope,
+    scope: &WriteScope,
 ) -> HubResult<Option<u64>> {
     let mut read = db
         .begin_read()

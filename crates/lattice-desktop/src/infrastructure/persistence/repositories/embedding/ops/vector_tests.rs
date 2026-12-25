@@ -1,3 +1,4 @@
+use super::embedding::ops;
 use crate::features::embedding::repository::EmbeddingRepository;
 use crate::tests::common::query_counts::count_reads;
 use lattice_core::application::ports::EmbeddingRepositoryPort;
@@ -42,10 +43,10 @@ async fn vector_batches_are_scoped_ordered_and_shared_by_the_pool_and_a_unit_of_
     assert_eq!(vectors["a"], [vec![1.0, 2.0], vec![2.0, 3.0]]);
     assert_eq!(vectors["b"], [vec![4.0, 5.0]]);
     let mut tx = db.begin_read().await.unwrap();
-    let (loaded, reads) = count_reads(super::vectors_by_document_ids(&mut tx, &ids)).await;
+    let (loaded, reads) = count_reads(ops::vectors_by_document_ids(&mut tx, &ids)).await;
     assert_eq!(loaded.unwrap(), vectors);
     assert_eq!(reads, 1);
-    let (empty, reads) = count_reads(super::vectors_by_document_ids(&mut tx, &[])).await;
+    let (empty, reads) = count_reads(ops::vectors_by_document_ids(&mut tx, &[])).await;
     assert!(empty.unwrap().is_empty());
     assert_eq!(reads, 0);
     tx.commit().await.unwrap();
@@ -84,7 +85,7 @@ async fn save_batch_validates_every_vector_before_writing() {
     ));
     let mut tx = db.begin_write().await.unwrap();
 
-    assert!(super::save_batch(&mut tx, entries).await.is_err());
+    assert!(ops::save_batch(&mut tx, entries).await.is_err());
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM text_embeddings")
         .fetch_one(&mut *tx)
         .await
@@ -93,7 +94,7 @@ async fn save_batch_validates_every_vector_before_writing() {
 
     let non_finite = Embedding::new(ChunkId::new(), "model".into(), 2);
     assert!(
-        super::save_batch(&mut tx, vec![(non_finite, vec![f32::NAN, 0.0])])
+        ops::save_batch(&mut tx, vec![(non_finite, vec![f32::NAN, 0.0])])
             .await
             .is_err()
     );
@@ -106,13 +107,13 @@ async fn save_batch_validates_every_vector_before_writing() {
             )
         })
         .collect();
-    super::save_batch(&mut tx, valid_entries).await.unwrap();
+    ops::save_batch(&mut tx, valid_entries).await.unwrap();
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM text_embeddings")
         .fetch_one(&mut *tx)
         .await
         .unwrap();
     assert_eq!(count, 301);
-    let (_, vector) = super::find_by_chunk_id(&mut tx, "saved-300")
+    let (_, vector) = ops::find_by_chunk_id(&mut tx, "saved-300")
         .await
         .unwrap()
         .unwrap();

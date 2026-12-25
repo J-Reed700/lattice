@@ -692,7 +692,10 @@ async fn a_job_that_starts_over_ended_statements_plans_their_teaching_rewrites()
             &Model::new(),
             &policy,
             &mut ledger,
-            (&lesson, &references),
+            passes::PassMaterial {
+                candidate: &lesson,
+                references: &references,
+            },
             extraction,
             &checks,
         ))

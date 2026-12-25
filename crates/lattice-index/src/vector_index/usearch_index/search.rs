@@ -93,13 +93,18 @@ impl USearchVectorIndex {
     }
 
     /// The `count` stored vectors nearest to `query`, nearest first, as
-    /// parallel key and distance lists.
+    /// parallel key and distance lists, plus whether the returned scores are
+    /// already exact full-precision cosines.
     ///
-    /// A small index is scanned exactly; see [`EXACT_SEARCH_MAX_VECTORS`]. The
-    /// scan has no predicate, so a scoped query ranks every vector and keeps the
-    /// in-scope ones. Past that size the graph answers, and the scope runs as a
-    /// direct `key_to_document` lookup inside the traversal (one integer lookup
-    /// plus a scope check per visited node, with no per-query allocation). The
+    /// For an unscoped query, an index up to `exact_search_max`
+    /// (`EXACT_SEARCH_MAX_VECTORS` outside tests) is scanned exactly via
+    /// USearch; past that size the HNSW graph answers. For a scoped query,
+    /// when the eligible in-scope vector count is at most `exact_search_max`,
+    /// [`Self::exact_filtered`] scores only the in-scope vectors directly
+    /// (against full-precision vectors when available); past that count the
+    /// HNSW graph answers via `filtered_search`, running the scope as a direct
+    /// `key_to_document` lookup inside the traversal (one integer lookup plus
+    /// a scope check per visited node, with no per-query allocation). The
     /// predicate must not panic because USearch calls it through an `extern "C"`
     /// trampoline.
     pub(super) fn nearest(

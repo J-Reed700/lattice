@@ -356,11 +356,13 @@ fn same_site(target: &Origin, origin: &Origin) -> bool {
 fn scholarly_identifier(url: &str) -> Option<String> {
     let lower = url.to_lowercase();
     if let Some(at) = lower.find("10.") {
-        let rest = &lower[at + 3..];
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        let after = &rest[digits..];
-        if digits >= 4 && after.starts_with('/') && after.len() > 1 {
-            return Some(format!("doi:{}", &lower[at..]));
+        if let Some(doi) = lower.get(at..) {
+            let rest = doi.strip_prefix("10.").unwrap_or_default();
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let after = rest.get(digits..).unwrap_or_default();
+            if digits >= 4 && after.starts_with('/') && after.len() > 1 {
+                return Some(format!("doi:{doi}"));
+            }
         }
     }
     if !lower.contains("arxiv") {
@@ -387,7 +389,7 @@ fn numbered_path(url: &str) -> bool {
     };
     url.path().split('/').any(|segment| {
         let digits = segment.chars().take_while(char::is_ascii_digit).count();
-        let mut rest = segment[digits..].chars();
+        let mut rest = segment.get(digits..).unwrap_or_default().chars();
         digits > 0
             && matches!(rest.next(), Some('-' | '_' | '.'))
             && rest.next().is_some_and(char::is_alphabetic)

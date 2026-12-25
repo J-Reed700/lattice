@@ -1,10 +1,9 @@
 //! Shared machine-learning infrastructure.
 //!
-//! The embedding engine lives in `features/embedding/llama_cpp/`.
+//! The embedding engine, the loaded-model pool and cache, and artifact
+//! identity hashing are in the `lattice-llm` crate.
 
-pub mod artifact_identity;
-pub mod compute_device;
+pub use lattice_audio::compute_device;
+pub use lattice_llm::ml::artifact_identity;
 pub mod embedding_generation;
-pub(crate) mod instance_pool;
-pub(crate) mod model_cache;
 pub mod tokenizer;

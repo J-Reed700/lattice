@@ -303,7 +303,7 @@ async fn archive_round_trip_restores_database() {
     assert_eq!(status.last_success.as_ref().map(|s| s.size), Some(run.size));
 
     // The scratch directory never survives a run.
-    assert!(!app_data.join("backup").join("scratch").join("x").exists());
+    assert_no_scratch_entries(&app_data);
 
     // --- fresh machine: no key, no config, empty database ---
     let target = tempfile::tempdir().unwrap();
@@ -434,8 +434,100 @@ async fn archive_round_trip_restores_database() {
         adopted.destination.is_none(),
         "the source machine's folder does not exist here"
     );
+    assert_no_scratch_entries(&target_app_data);
 
     pool.close().await;
+}
+
+fn assert_no_scratch_entries(app_data: &Path) {
+    let scratch_root = app_data.join("backup").join("scratch");
+    if !scratch_root.exists() {
+        return;
+    }
+    let remaining: Vec<_> = std::fs::read_dir(&scratch_root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(
+        remaining.is_empty(),
+        "expected backup scratch dir to be empty, found: {remaining:?}"
+    );
+}
+
+#[test]
+fn scratch_dir_guard_cleans_up_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = ArchiveConfig::scratch_dir(dir.path());
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("lattice.db"), b"plaintext db").unwrap();
+
+    let guard = super::super::ScratchDirGuard::new(scratch.clone());
+    assert!(scratch.exists());
+    drop(guard);
+
+    assert!(
+        !scratch.exists(),
+        "dropping ScratchDirGuard must remove plaintext scratch directory"
+    );
+}
+
+#[test]
+fn scratch_dir_guard_disarm_preserves_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = ArchiveConfig::scratch_dir(dir.path());
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("lattice.db"), b"plaintext db").unwrap();
+
+    let mut guard = super::super::ScratchDirGuard::new(scratch.clone());
+    guard.disarm();
+    drop(guard);
+
+    assert!(
+        scratch.exists(),
+        "disarming ScratchDirGuard must prevent Drop from deleting the directory"
+    );
+}
+
+#[tokio::test]
+async fn scratch_dir_guard_cleanup_async_removes_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = ArchiveConfig::scratch_dir(dir.path());
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("lattice.db"), b"plaintext db").unwrap();
+
+    let guard = super::super::ScratchDirGuard::new(scratch.clone());
+    guard.cleanup_async("test").await;
+
+    assert!(
+        !scratch.exists(),
+        "cleanup_async must remove the scratch directory"
+    );
+}
+
+#[tokio::test]
+async fn sweep_backup_scratch_removes_stale_crash_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        super::super::sweep_backup_scratch(dir.path())
+            .await
+            .unwrap(),
+        0
+    );
+
+    let stale_a = ArchiveConfig::scratch_dir(dir.path());
+    let stale_b = ArchiveConfig::scratch_dir(dir.path());
+    std::fs::create_dir_all(&stale_a).unwrap();
+    std::fs::create_dir_all(stale_b.join("payload")).unwrap();
+    std::fs::write(stale_a.join("lattice.db"), b"crashed backup db").unwrap();
+    std::fs::write(stale_b.join("payload").join("doc.bin"), b"crashed restore").unwrap();
+
+    let removed = super::super::sweep_backup_scratch(dir.path())
+        .await
+        .unwrap();
+    assert_eq!(removed, 2);
+    assert!(!stale_a.exists());
+    assert!(!stale_b.exists());
+    assert_no_scratch_entries(dir.path());
 }
 
 #[path = "restore_order_tests.rs"]

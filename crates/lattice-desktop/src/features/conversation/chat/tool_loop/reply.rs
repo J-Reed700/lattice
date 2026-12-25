@@ -114,7 +114,7 @@ fn cut_written_call(
                     conversation_id = conv_id,
                     "Model wrote tool calls as text in the last round; cutting them from the answer"
                 );
-                let kept = response_text[..start].trim_end();
+                let kept = response_text.get(..start).unwrap_or("").trim_end();
                 let note = last_round.note();
                 emitter.content(note)?;
                 if kept.is_empty() {

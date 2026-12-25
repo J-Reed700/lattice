@@ -24,7 +24,7 @@ pub const VOICE_TRANSCRIPTION_MODEL_ID: &str = "whisper-tiny-q8";
 /// `melfilters.bytes` is deliberately **not** downloaded: the 80-bin mel
 /// filterbank is a constant of the architecture, identical for every 80-mel
 /// model, and is bundled with the engine
-/// (`features/transcription/engine/melfilters.bytes`).
+/// (`crates/lattice-audio/src/transcription/engine/melfilters.bytes`).
 ///
 /// `model.gguf` is the primary file per `features/download/saga.rs::select_primary_model_file`,
 /// so the recorded `ModelLocation` is `LocalFile{…/model.gguf}` and

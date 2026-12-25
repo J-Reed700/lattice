@@ -3,7 +3,7 @@
 use crate::drills::runner::{CodeRunner, RunOutcome};
 use crate::lab_runtime::LearningLabFile;
 use crate::practice::coding::problem::{
-    CaseCompare, CaseStatus, CaseVisibility, Misreading, Problem, ProblemCase, ProblemDifficulty,
+    CaseCompare, CaseVisibility, Misreading, Problem, ProblemCase, ProblemDifficulty,
     ProblemSignature, ProblemSpec, SignatureParam,
 };
 use async_trait::async_trait;
@@ -38,7 +38,8 @@ impl ScriptedRunner {
     }
 }
 
-fn answer(code: &str, case: &Value) -> (CaseStatus, Option<String>, Option<String>) {
+/// What `checks.py` would report for `code`: the value its call returned, or the error it raised.
+fn answer(code: &str, case: &Value) -> Result<String, String> {
     let numbers: Vec<i64> = case["args"]
         .as_array()
         .map(|args| {
@@ -52,25 +53,16 @@ fn answer(code: &str, case: &Value) -> (CaseStatus, Option<String>, Option<Strin
         numbers.get(1).copied().unwrap_or(0),
     );
     if a == UNLUCKY {
-        return (
-            CaseStatus::Error,
-            None,
-            Some("ValueError: unlucky".to_owned()),
-        );
+        return Err("ValueError: unlucky".to_owned());
     }
-    let result = match code {
+    let returned = match code {
         REFERENCE => a + b,
         SUBTRACTS => a - b,
         FIRST_ONLY => a,
         ALWAYS_ZERO => 0,
         _ => i64::MIN,
     };
-    let status = match case["expected"].as_str() {
-        None => CaseStatus::Ran,
-        Some(expected) if expected.parse::<i64>().ok() == Some(result) => CaseStatus::Passed,
-        Some(_) => CaseStatus::Failed,
-    };
-    (status, Some(result.to_string()), None)
+    Ok(returned.to_string())
 }
 
 #[async_trait]
@@ -143,30 +135,20 @@ impl CodeRunner for ScriptedRunner {
         let nonce = spec["nonce"].as_str().unwrap_or_default().to_owned();
         let code = content_of("solution.py").unwrap_or_default();
         let mut stdout = String::new();
-        let mut failing = false;
         for case in spec["cases"].as_array().cloned().unwrap_or_default() {
-            let (status, actual, error) = answer(&code, &case);
-            failing |= matches!(status, CaseStatus::Failed | CaseStatus::Error);
+            let returned = answer(&code, &case);
             stdout.push_str(&format!(
                 "{nonce}{}\n",
                 json!({
                     "caseId": case["id"],
-                    "status": status,
-                    "actual": actual,
+                    "value": returned.as_ref().ok(),
                     "printed": "",
-                    "error": error,
+                    "error": returned.as_ref().err(),
                     "elapsedMs": 1,
                 })
             ));
         }
-        let outcome = if failing {
-            RunOutcome::Failed {
-                output: stdout.clone(),
-            }
-        } else {
-            RunOutcome::Passed
-        };
-        Ok((outcome, stdout))
+        Ok((RunOutcome::Passed, stdout))
     }
 }
 

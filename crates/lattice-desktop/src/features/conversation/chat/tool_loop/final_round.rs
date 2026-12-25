@@ -93,7 +93,7 @@ pub(super) fn ask_for_answer_without_tools(conversation: &mut Conversation, last
 pub(super) fn insist_on_answer(conversation: &mut Conversation, last_round: LastRound) {
     // With no tools offered, a default that turns thinking on for tool-free
     // rounds would bring back the reply this retry exists to replace.
-    conversation.thinking = ThinkingMode::Off;
+    conversation.set_thinking(ThinkingMode::Off);
     conversation.withdraw_tools();
     unsay_last(conversation.transcript_mut(), last_round.instruction());
     say_last(conversation.transcript_mut(), INSIST_INSTRUCTION);
@@ -177,7 +177,9 @@ pub(super) fn wrote_only_calls(response: &CompletionResponse) -> bool {
     if text.is_empty() {
         return !response.tool_calls.is_empty();
     }
-    written_call_start(text).is_some_and(|start| text[..start].trim().is_empty())
+    written_call_start(text)
+        .and_then(|start| text.get(..start))
+        .is_some_and(|prefix| prefix.trim().is_empty())
 }
 
 /// Whether a last-round reply attempted forbidden tool calls — either native
@@ -289,10 +291,11 @@ impl LeakedCallFilter {
             self.stopped = true;
             return self.held.drain(..start).collect();
         }
-        let keep_from = self.held.len() - partial_marker_suffix_len(&self.held);
-        let shown = self.held[..keep_from].to_string();
-        self.held.drain(..keep_from);
-        shown
+        let keep_from = self
+            .held
+            .len()
+            .saturating_sub(partial_marker_suffix_len(&self.held));
+        self.held.drain(..keep_from).collect()
     }
 
     /// Once the reply is complete: what is still held and is not a call, to
@@ -324,7 +327,11 @@ fn opens_like_json(text: &str) -> Option<bool> {
 fn partial_marker_suffix_len(text: &str) -> usize {
     LEAKED_CALL_MARKERS
         .iter()
-        .flat_map(|marker| (1..marker.len()).rev().map(move |len| &marker[..len]))
+        .flat_map(|marker| {
+            (1..marker.len())
+                .rev()
+                .filter_map(move |len| marker.get(..len))
+        })
         .filter(|prefix| text.ends_with(prefix))
         .map(str::len)
         .max()

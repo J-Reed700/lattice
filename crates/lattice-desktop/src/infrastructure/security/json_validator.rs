@@ -148,41 +148,38 @@ impl JsonValidator {
         // not part of a REAL file path (actual path structure with multiple components)
         let function_patterns = ["eval(", "settimeout(", "setinterval("];
         for pattern in &function_patterns {
-            if s_lower.contains(pattern) {
-                if let Some(idx) = s_lower.find(pattern) {
-                    // Word boundary check (part of larger word like "evaluation" or "llama-eval")
-                    if idx > 0 {
-                        let prev_char = s.chars().nth(idx - 1);
-                        if prev_char
-                            .map(|c| c.is_alphanumeric() || c == '-' || c == '_')
-                            .unwrap_or(false)
-                        {
-                            continue; // Part of legitimate word/identifier
-                        }
+            if let Some(idx) = s_lower.find(pattern) {
+                // Word boundary check (part of larger word like "evaluation" or "llama-eval")
+                if let Some(prev_char) = s_lower
+                    .get(..idx)
+                    .and_then(|prefix| prefix.chars().next_back())
+                {
+                    if prev_char.is_alphanumeric() || prev_char == '-' || prev_char == '_' {
+                        continue; // Part of legitimate word/identifier
                     }
+                }
 
-                    // Path check: Must be ACTUAL path structure (multiple components)
-                    if s.contains('/') || s.contains('\\') {
-                        let components: Vec<&str> = s
-                            .split(&['/', '\\'][..])
-                            .filter(|c| !c.is_empty())
-                            .collect();
+                // Path check: Must be ACTUAL path structure (multiple components)
+                if s.contains('/') || s.contains('\\') {
+                    let components: Vec<&str> =
+                        s.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
 
-                        // Require >= 3 components for legitimate paths
-                        // Real paths: "/home/user/eval()/documents" (4 components)
-                        // Malicious: "eval(hack)/etc/passwd" (3 components) or "eval(x)/" (1-2 components)
-                        if components.len() >= 3 {
-                            let has_legitimate_component = components.iter().any(|comp| {
-                                let comp_lower = comp.to_lowercase();
-                                if comp_lower.contains(pattern) {
-                                    // Check if parens are empty or contain only simple content
-                                    // Legitimate: "eval()" or "eval(1)" or "setTimeout"
-                                    // Malicious: "eval(alert(1))" or "setTimeout(hack)"
-                                    if let Some(paren_start) = comp.find('(') {
-                                        if let Some(paren_end) = comp.rfind(')') {
-                                            if paren_end > paren_start {
-                                                let inside_parens =
-                                                    &comp[paren_start + 1..paren_end];
+                    // Require >= 3 components for legitimate paths
+                    // Real paths: "/home/user/eval()/documents" (4 components)
+                    // Malicious: "eval(hack)/etc/passwd" (3 components) or "eval(x)/" (1-2 components)
+                    if components.len() >= 3 {
+                        let has_legitimate_component = components.iter().any(|comp| {
+                            let comp_lower = comp.to_lowercase();
+                            if comp_lower.contains(pattern) {
+                                // Check if parens are empty or contain only simple content
+                                // Legitimate: "eval()" or "eval(1)" or "setTimeout"
+                                // Malicious: "eval(alert(1))" or "setTimeout(hack)"
+                                if let Some(paren_start) = comp.find('(') {
+                                    if let Some(paren_end) = comp.rfind(')') {
+                                        if paren_end > paren_start {
+                                            if let Some(inside_parens) =
+                                                comp.get(paren_start + 1..paren_end)
+                                            {
                                                 // Empty parens or pure numeric content ONLY
                                                 // Don't allow alphabetic identifiers like "hack" or "mal"
                                                 let is_simple = inside_parens.is_empty()
@@ -193,21 +190,21 @@ impl JsonValidator {
                                             }
                                         }
                                     }
-                                    // Pattern exists but no complete parentheses pair
-                                    // Could be partial like "setTimeout" directory name
-                                    return !comp.contains('(') || !comp.contains(')');
                                 }
-                                false
-                            });
-
-                            if has_legitimate_component {
-                                continue; // Likely legitimate path
+                                // Pattern exists but no complete parentheses pair
+                                // Could be partial like "setTimeout" directory name
+                                return !comp.contains('(') || !comp.contains(')');
                             }
+                            false
+                        });
+
+                        if has_legitimate_component {
+                            continue; // Likely legitimate path
                         }
                     }
-
-                    return true; // Detected code injection
                 }
+
+                return true; // Detected code injection
             }
         }
 
@@ -424,5 +421,18 @@ mod tests {
         assert!(!JsonValidator::contains_code_pattern(
             "/var/setTimeout/file"
         ));
+    }
+
+    #[test]
+    fn test_leading_multibyte_utf8_before_eval() {
+        // Multi-byte UTF-8 before `eval(` must check the actual preceding char,
+        // not use the UTF-8 byte offset as a `.chars().nth()` char index.
+        assert!(JsonValidator::contains_code_pattern("🚀 eval(alert(1))"));
+        assert!(JsonValidator::contains_code_pattern("日本語 eval(1)"));
+        assert!(JsonValidator::contains_code_pattern("İ eval(1)"));
+
+        // Preceded by an identifier/word boundary char after multi-byte UTF-8: allowed.
+        assert!(!JsonValidator::contains_code_pattern("🚀 llama-eval(1)"));
+        assert!(!JsonValidator::contains_code_pattern("日本語_eval(1)"));
     }
 }

@@ -43,11 +43,31 @@ describe('native shutdown', () => {
       let closing!: Promise<void>;
       act(() => { closing = request({ payload: 7 }); });
       await waitFor(() => expect(result.current.isQuitting).toBe(true));
+      expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-acknowledged', { requestId: 7 });
       expect(mocks.emit).not.toHaveBeenCalledWith('lattice:shutdown-response', expect.anything());
       await act(async () => { finish(true); await closing; });
       expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-response', { requestId: 7, saved: true });
     } finally { unregister(); unmount(); }
     expect(mocks.stop).toHaveBeenCalledOnce();
+  });
+  it('acknowledges before anything that may block, and again when the request is repeated', async () => {
+    const order: string[] = [];
+    mocks.emit.mockImplementation(async (event: string) => { order.push(event); });
+    let finish!: (saved: boolean) => void;
+    const save = vi.fn(() => { order.push('save'); return new Promise<boolean>((resolve) => { finish = resolve; }); });
+    const unregister = registerPendingSave(save);
+    const { result, unmount } = renderHook(useNativeShutdown);
+    try {
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      order.length = 0;
+      let closing!: Promise<void>;
+      act(() => { closing = request({ payload: 3 }); });
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      await act(async () => { await request({ payload: 3 }); });
+      expect(order).toEqual(['lattice:shutdown-acknowledged', 'save', 'lattice:shutdown-acknowledged']);
+      await act(async () => { finish(true); await closing; });
+      expect(order.at(-1)).toBe('lattice:shutdown-response');
+    } finally { unregister(); unmount(); }
   });
   it('keeps editing available after save failure and supports another quit attempt', async () => {
     const save = vi.fn().mockRejectedValueOnce(new Error('Disk full')).mockResolvedValue(true);
@@ -143,7 +163,7 @@ describe('native shutdown', () => {
     const { result, unmount } = renderHook(useNativeShutdown);
     try {
       await waitFor(() => expect(result.current.ready).toBe(true));
-      mocks.emit.mockRejectedValueOnce(new Error('IPC unavailable'));
+      mocks.emit.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('IPC unavailable'));
       await act(async () => { await request({ payload: 8 }); });
       expect(result.current.error).toContain('Try again');
       await act(async () => { await request({ payload: 8 }); });

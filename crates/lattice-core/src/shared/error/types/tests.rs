@@ -104,3 +104,52 @@ fn test_is_fatal() {
     assert!(AppError::BackupCorrupted("error".to_string()).is_fatal());
     assert!(!AppError::Network("error".to_string()).is_fatal());
 }
+
+#[test]
+fn context_preserves_variant_classification_code_fatality_and_source_chain() {
+    use crate::shared::error::{ErrorClass, ResultExt};
+    use std::error::Error;
+
+    let wrapped = AppError::DatabaseBusy("locked".into()).with_context("saving note");
+    assert_eq!(wrapped.to_string(), "saving note: Database busy: locked");
+    assert_eq!(ErrorClass::of(&wrapped), ErrorClass::Outage);
+    assert_eq!(ErrorCode::from(&wrapped), ErrorCode::DatabaseBusy);
+    assert!(!wrapped.is_fatal());
+    assert!(wrapped.source().is_some());
+
+    let fatal = AppError::Database("corrupt".into()).with_context("loading workspace");
+    assert!(fatal.is_fatal());
+    assert_eq!(ErrorCode::from(&fatal), ErrorCode::DatabaseError);
+    assert!(fatal.source().is_some());
+
+    let via_ext: Result<()> = Err(AppError::DatabaseBusy("locked".into()));
+    let ext_result = via_ext.context("saving note");
+    assert!(ext_result.is_err());
+    if let Err(ext_wrapped) = ext_result {
+        assert_eq!(ErrorClass::of(&ext_wrapped), ErrorClass::Outage);
+        assert_eq!(ErrorCode::from(&ext_wrapped), ErrorCode::DatabaseBusy);
+        assert!(ext_wrapped.source().is_some());
+    }
+}
+
+#[test]
+fn file_too_large_formats_sub_mb_and_mb_sizes_without_zero_mb_truncation() {
+    let sub_mb = AppError::FileTooLarge {
+        path: "small.txt".into(),
+        size_bytes: 512 * 1024,
+        max_size_bytes: 256 * 1024,
+    };
+    let rendered = sub_mb.to_string();
+    assert!(rendered.contains("512 KB"), "{rendered}");
+    assert!(rendered.contains("256 KB"), "{rendered}");
+    assert!(!rendered.contains("0 MB"), "{rendered}");
+
+    let exact_mb = AppError::FileTooLarge {
+        path: "big.pdf".into(),
+        size_bytes: 12 * 1024 * 1024,
+        max_size_bytes: 10 * 1024 * 1024,
+    };
+    let rendered = exact_mb.to_string();
+    assert!(rendered.contains("12 MB"), "{rendered}");
+    assert!(rendered.contains("10 MB"), "{rendered}");
+}

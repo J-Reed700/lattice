@@ -20,18 +20,17 @@ test-support = ["dep:wiremock"]
 
 [dependencies]
 lattice-core = { path = "../lattice-core" }
+lattice-store = { path = "../lattice-store" }
 async-trait = { workspace = true }
 base64 = "0.23"
 chrono = { workspace = true }
-dirs = { workspace = true }
 encoding_rs = "0.8"
 futures = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 imagesize = "0.13"
-infer = "0.15"
+infer = "0.19"
 lazy-regex = "3"
 lol_html = "3"
-once_cell = { workspace = true }
 parking_lot = { workspace = true }
 rand = { workspace = true }
 readability-js = { path = "../vendor/readability-js" }

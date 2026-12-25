@@ -337,6 +337,10 @@ pub struct ListPage<T> {
     /// position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<Cursor>,
+    /// Damaged rows the page passed over. The cursor is already beyond them, so
+    /// a caller that needs everything must not take the pages for complete.
+    #[serde(default)]
+    pub omitted: u64,
 }
 
 impl<T> ListPage<T> {
@@ -346,12 +350,19 @@ impl<T> ListPage<T> {
             items,
             next,
             watermark: None,
+            omitted: 0,
         }
     }
 
     /// Attaches an optional high-water watermark cursor.
     pub fn with_watermark(mut self, watermark: Option<Cursor>) -> Self {
         self.watermark = watermark;
+        self
+    }
+
+    /// Records how many damaged rows the page passed over.
+    pub fn with_omitted(mut self, omitted: u64) -> Self {
+        self.omitted = omitted;
         self
     }
 }

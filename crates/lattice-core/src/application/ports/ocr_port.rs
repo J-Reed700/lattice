@@ -6,7 +6,7 @@
 //! be CCITTFax, JBIG2 or JPXDecode and a page may mix fragments, so only
 //! rendering the page is faithful, and rasterizing belongs to the adapter, not
 //! the extraction engine (as with `TranscriptionPort`). An image file is a
-//! one-page document. `features::ocr::VisionOcr` starts a dedicated
+//! one-page document. `lattice_indexing::ocr::VisionOcr` starts a dedicated
 //! `llama-server` with the OCR model only when a page needs it.
 //! Implementations must not load a model before the first `recognize_page`
 //! call, and must run inference off the async runtime.

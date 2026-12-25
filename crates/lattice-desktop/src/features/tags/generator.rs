@@ -54,10 +54,8 @@ impl TagGenerator {
 
         // Truncate content to first 10K chars to stay within token budget
         let content_preview = if content.len() > 10000 {
-            format!(
-                "{}... [truncated]",
-                &content[..lattice_core::shared::text::floor_char_boundary(content, 10000)]
-            )
+            let cut = lattice_core::shared::text::floor_char_boundary(content, 10000);
+            format!("{}... [truncated]", content.get(..cut).unwrap_or(content))
         } else {
             content.to_string()
         };

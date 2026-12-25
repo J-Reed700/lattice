@@ -1,9 +1,9 @@
 //! Hub-scoped SQLite FTS5 `TextSearchPort` and post-fusion passage hydration.
 
 use super::scope_sql::{
-    default_owner_provenance, load_document_provenance_on, load_document_spaces_on,
-    push_document_scope,
+    load_document_provenance_on, load_document_spaces_on, push_document_scope, PageProvenance,
 };
+use crate::features::hub::scope::sound_row;
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::SearchResultRecord;
 use lattice_core::application::ports::TextSearchPort;
@@ -11,7 +11,7 @@ use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::text::fts_query::{strict_tokenize, FtsIndex, HEADER_BM25_WEIGHT};
 use lattice_hub::domain::{
-    DocumentRef, HubError, HubResult, InstanceId, Locator, Passage, PassageId, Sensitivity,
+    DocumentRef, HubError, HubResult, InstanceId, Locator, Passage, PassageId, Sensitivity, VaultId,
 };
 use lattice_hub::policy::EffectiveScope;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -249,7 +249,7 @@ pub async fn hydrate_passages(
 
     let doc_ids: Vec<String> = doc_ids_set.into_iter().collect();
     let spaces_by_doc = load_document_spaces_on(&mut read, &doc_ids).await?;
-    let provenance_by_doc = load_document_provenance_on(&mut read, &doc_ids).await?;
+    let provenance = load_document_provenance_on(&mut read, &doc_ids).await?;
     read.commit()
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
@@ -264,35 +264,45 @@ pub async fn hydrate_passages(
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let vaults = scope.visible_vaults(doc_spaces);
-        let provenance = provenance_by_doc
-            .get(&row.document_id)
-            .cloned()
-            .unwrap_or_else(|| default_owner_provenance(instance_id, &row.created_at));
-        let path_or_url = row
-            .canonical_url
-            .filter(|url| !url.trim().is_empty())
-            .or_else(|| (!row.file_path.trim().is_empty()).then_some(row.file_path));
-
-        passages.push(Passage {
-            id: PassageId::new(row.chunk_id)
-                .map_err(|err| HubError::Internal(format!("invalid chunk id: {err}")))?,
-            document: DocumentRef {
-                id: row.document_id,
-                title: row.file_name,
-                path_or_url,
-            },
-            locator: Locator {
-                page: row.page_number.and_then(|p| u32::try_from(p).ok()),
-                section: row.section,
-                char_start: row.start_char.and_then(|c| u64::try_from(c).ok()),
-                char_end: row.end_char.and_then(|c| u64::try_from(c).ok()),
-            },
-            text: row.content,
-            score: hit.score,
-            vaults,
-            provenance,
-        });
+        passages.extend(sound_row(
+            "passage",
+            &hit.chunk_id,
+            row_to_passage(row, hit.score, vaults, &provenance, instance_id),
+        ));
     }
 
     Ok(passages)
+}
+
+fn row_to_passage(
+    row: HydratedRow,
+    score: f32,
+    vaults: Vec<VaultId>,
+    provenance: &PageProvenance,
+    instance_id: &InstanceId,
+) -> HubResult<Passage> {
+    let provenance = provenance.of(&row.document_id, instance_id, &row.created_at)?;
+    let path_or_url = row
+        .canonical_url
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| (!row.file_path.trim().is_empty()).then_some(row.file_path));
+    Ok(Passage {
+        id: PassageId::new(row.chunk_id)
+            .map_err(|err| HubError::Internal(format!("invalid chunk id: {err}")))?,
+        document: DocumentRef {
+            id: row.document_id,
+            title: row.file_name,
+            path_or_url,
+        },
+        locator: Locator {
+            page: row.page_number.and_then(|p| u32::try_from(p).ok()),
+            section: row.section,
+            char_start: row.start_char.and_then(|c| u64::try_from(c).ok()),
+            char_end: row.end_char.and_then(|c| u64::try_from(c).ok()),
+        },
+        text: row.content,
+        score,
+        vaults,
+        provenance,
+    })
 }

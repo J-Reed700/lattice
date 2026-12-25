@@ -125,9 +125,9 @@ pub(super) async fn research(
     let llm: &dyn LLMPort = &tagged(llm, &contract);
     let mut conversation = Conversation::new(opening(system, task))
         .with_tools(tools)
-        .with_output_limit(Some(u32::try_from(reserve).unwrap_or(u32::MAX)));
-    conversation.priority = InferencePriority::Verification;
-    conversation.no_time_limit = true;
+        .with_output_limit(Some(u32::try_from(reserve).unwrap_or(u32::MAX)))
+        .with_priority(InferencePriority::Verification)
+        .with_no_time_limit(true);
     let mut research = Research::default();
     loop {
         let room =

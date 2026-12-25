@@ -72,13 +72,12 @@ fn run_app() -> Result<(), Box<dyn std::error::Error>> {
             setup::renderer_watchdog::install(app.handle());
 
             // Register the sidecar registry before anything can spawn a
-            // sidecar. The LLM factory looks this up via
-            // `app.try_state::<SidecarRegistry>()` when starting a
+            // sidecar. `sidecar_runtime_from_app` looks this up via
+            // `app.try_state::<Arc<SidecarRegistry>>()` when starting a
             // llama-server child process. Registering first guarantees
             // every spawned sidecar is included in the shutdown sweep.
-            app.manage(lattice::features::llm::engine::sidecar_manager::SidecarRegistry::new());
-            app.manage(bootstrap::SidecarSweep(
-                lattice::features::llm::engine::sidecar_manager::kill_registered_sidecars,
+            app.manage(std::sync::Arc::new(
+                lattice::features::llm::engine::sidecar_manager::SidecarRegistry::new(),
             ));
 
             #[cfg(windows)]
@@ -138,6 +137,7 @@ fn run_app() -> Result<(), Box<dyn std::error::Error>> {
                         tracing::info!("Last window destroyed on macOS; triggering app shutdown");
                         setup::renderer_shutdown::mark_unready(app_handle);
                         bootstrap::graceful_shutdown(app_handle);
+                        setup::renderer_shutdown::finish_native_termination(app_handle);
                         app_handle.exit(0);
                     }
                 }

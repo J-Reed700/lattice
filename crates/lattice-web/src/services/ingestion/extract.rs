@@ -61,9 +61,10 @@ impl WebIngestionService {
             return Some(trimmed.to_string());
         }
 
-        let truncated = &trimmed[..lattice_core::shared::text::floor_char_boundary(trimmed, 200)];
-        if let Some(last_space) = truncated.rfind(' ') {
-            Some(format!("{}...", &trimmed[..last_space]))
+        let boundary = lattice_core::shared::text::floor_char_boundary(trimmed, 200);
+        let truncated = trimmed.get(..boundary).unwrap_or(trimmed);
+        if let Some((prefix, _)) = truncated.rsplit_once(' ') {
+            Some(format!("{}...", prefix))
         } else {
             Some(format!("{}...", truncated))
         }

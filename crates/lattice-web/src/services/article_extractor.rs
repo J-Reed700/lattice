@@ -347,9 +347,10 @@ impl ArticleExtractorService {
             text.to_string()
         } else {
             // Find last space before 200 chars
-            let truncated = &text[..lattice_core::shared::text::floor_char_boundary(text, 200)];
-            if let Some(last_space) = truncated.rfind(' ') {
-                format!("{}...", &text[..last_space])
+            let boundary = lattice_core::shared::text::floor_char_boundary(text, 200);
+            let truncated = text.get(..boundary).unwrap_or(text);
+            if let Some((prefix, _)) = truncated.rsplit_once(' ') {
+                format!("{}...", prefix)
             } else {
                 format!("{}...", truncated)
             }

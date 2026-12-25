@@ -17,13 +17,14 @@ doctest = false
 [dependencies]
 lattice-core = { path = "../lattice-core" }
 async-trait = { workspace = true }
+bytemuck = { workspace = true }
 parking_lot = { workspace = true }
 rayon = "1.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs", "macros"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 usearch = "2.23"

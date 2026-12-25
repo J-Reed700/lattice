@@ -38,7 +38,10 @@ impl FunctionExecutor {
             return String::new();
         }
 
-        content[start_byte..end_byte].to_string()
+        content
+            .get(start_byte..end_byte)
+            .unwrap_or_default()
+            .to_string()
     }
 
     /// Execute get_document function

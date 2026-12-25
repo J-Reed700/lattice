@@ -15,14 +15,18 @@ fn tokens_of(line: &str) -> Vec<(usize, &str)> {
         match (c.is_ascii_alphanumeric(), start) {
             (true, None) => start = Some(at),
             (false, Some(from)) => {
-                found.push((from, &line[from..at]));
+                if let Some(token) = line.get(from..at) {
+                    found.push((from, token));
+                }
                 start = None;
             }
             _ => {}
         }
     }
     if let Some(from) = start {
-        found.push((from, &line[from..]));
+        if let Some(token) = line.get(from..) {
+            found.push((from, token));
+        }
     }
     found
 }

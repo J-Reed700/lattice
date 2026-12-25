@@ -1,5 +1,6 @@
 //! RFC Editor index: resolves RFC numbers to canonical rfc-editor.org leads.
 
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -9,7 +10,6 @@ use lattice_core::domain::sourcing::{
     Identity, Lead, LeadKind, NeedKind, Origin, Privacy, RatePolicy, Reach, Role, SourceNeed,
     WaveSlot,
 };
-use once_cell::sync::Lazy;
 use regex::Regex;
 use url::Url;
 
@@ -23,13 +23,14 @@ const DEFAULT_API: &str = "https://www.rfc-editor.org";
 
 pub(crate) const ID: FinderId = FinderId::from_static("rfc_index");
 
-static RFC_RE: Lazy<Regex> = Lazy::new(|| match Regex::new(r"(?i)\brfc[\s-]*(\d{1,5})\b") {
-    Ok(re) => re,
-    Err(_) => match Regex::new("$^") {
-        Ok(empty) => empty,
-        Err(_) => unreachable!(),
-    },
-});
+static RFC_RE: LazyLock<Regex> =
+    LazyLock::new(|| match Regex::new(r"(?i)\brfc[\s-]*(\d{1,5})\b") {
+        Ok(re) => re,
+        Err(_) => match Regex::new("$^") {
+            Ok(empty) => empty,
+            Err(_) => unreachable!(),
+        },
+    });
 
 pub(crate) const DESCRIPTOR: FinderDescriptor = FinderDescriptor {
     id: ID,

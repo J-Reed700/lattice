@@ -6,8 +6,7 @@
 //! owner and the backup writer resolve them from this one place.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 use crate::shared::error::{AppError, Result};
 
@@ -17,24 +16,44 @@ use crate::shared::error::{AppError, Result};
 /// its own, so neither collects or writes into the other's files.
 pub const LATTICE_HOME_ENV: &str = "LATTICE_HOME";
 
+enum Home {
+    /// A folder of the process's own, under the system temp folder.
+    Scratch,
+    /// `~/.lattice`, unless `LATTICE_HOME` moves it.
+    Users,
+    /// This folder, whatever `LATTICE_HOME` says.
+    At(PathBuf),
+}
+
 // global-state: which home the process has, as `LATTICE_HOME` is; any process
-// the app's entry point does not mark keeps a scratch one.
-static USERS_HOME: AtomicBool = AtomicBool::new(false);
+// whose entry point chooses none keeps a scratch one.
+static HOME: RwLock<Home> = RwLock::new(Home::Scratch);
+
+fn choose_home(home: Home) {
+    *HOME.write().unwrap_or_else(PoisonError::into_inner) = home;
+}
 
 /// Let this process use `~/.lattice` when `LATTICE_HOME` is not set. Only the
-/// app's own entry point calls it: any other process (a test, an eval) gets a
+/// app's own entry points call it: any other process (a test, an eval) gets a
 /// scratch home of its own, so none can write into the user's library.
 pub fn use_the_users_home() {
-    USERS_HOME.store(true, Ordering::SeqCst);
+    choose_home(Home::Users);
+}
+
+/// Keep everything below under `dir`, as `LATTICE_HOME` would, for a process
+/// told on its command line where to keep its data. Its entry point calls this
+/// before anything resolves a root.
+pub fn use_home_at(dir: PathBuf) {
+    choose_home(Home::At(dir));
 }
 
 /// `$LATTICE_HOME`, else `~/.lattice` for the app and a scratch home for any
 /// other process: the parent of every root below.
 fn lattice_home() -> Result<PathBuf> {
-    if let Some(home) = lattice_home_override() {
+    if let Some(home) = moved_home() {
         return Ok(home);
     }
-    if !USERS_HOME.load(Ordering::SeqCst) {
+    if !uses_the_users_home() {
         return Ok(scratch_home().clone());
     }
     let home = dirs::home_dir()
@@ -42,8 +61,19 @@ fn lattice_home() -> Result<PathBuf> {
     Ok(home.join(".lattice"))
 }
 
-/// `$LATTICE_HOME`, when set and not empty.
-fn lattice_home_override() -> Option<PathBuf> {
+fn uses_the_users_home() -> bool {
+    matches!(
+        *HOME.read().unwrap_or_else(PoisonError::into_inner),
+        Home::Users
+    )
+}
+
+/// The folder the entry point chose, else `$LATTICE_HOME` when set and not
+/// empty.
+fn moved_home() -> Option<PathBuf> {
+    if let Home::At(dir) = &*HOME.read().unwrap_or_else(PoisonError::into_inner) {
+        return Some(dir.clone());
+    }
     std::env::var_os(LATTICE_HOME_ENV)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -51,7 +81,7 @@ fn lattice_home_override() -> Option<PathBuf> {
 
 /// One per process, under the system temp folder, laid out as a home is.
 fn scratch_home() -> &'static PathBuf {
-    // global-state: the process's scratch home, one per process like `USERS_HOME`.
+    // global-state: the process's scratch home, one per process like `HOME`.
     static SCRATCH: OnceLock<PathBuf> = OnceLock::new();
     SCRATCH.get_or_init(|| {
         std::env::temp_dir()
@@ -89,10 +119,10 @@ pub fn resolve_vault_root(configured: &str) -> Option<PathBuf> {
     if !trimmed.is_empty() {
         return Some(PathBuf::from(trimmed));
     }
-    if let Some(home) = lattice_home_override() {
+    if let Some(home) = moved_home() {
         return Some(home.join("Lattice"));
     }
-    if !USERS_HOME.load(Ordering::SeqCst) {
+    if !uses_the_users_home() {
         return scratch_home().parent().map(|home| home.join("Lattice"));
     }
     dirs::home_dir().map(|h| h.join("Lattice"))
@@ -107,7 +137,7 @@ pub fn chat_images_root() -> Result<PathBuf> {
 /// `<local data dir>/lattice/logs`. Logs are not library content: no backup
 /// carries them.
 pub fn log_root() -> PathBuf {
-    match lattice_home_override() {
+    match moved_home() {
         Some(home) => home.join("logs"),
         None => dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
@@ -122,7 +152,8 @@ mod tests {
     use std::path::Path;
 
     /// Set on a child copy of this test binary so that [`print_roots`] runs;
-    /// [`CLAIMED`] as its value makes the child claim the user's home first.
+    /// [`CLAIMED`] as its value makes the child claim the user's home first, and
+    /// an absolute path makes it choose that folder.
     const PROBE: &str = "LATTICE_ROOTS_PROBE";
     const CLAIMED: &str = "claimed";
     /// The vault setting the child passes to `resolve_vault_root`; unset means
@@ -173,6 +204,8 @@ mod tests {
         };
         if probe == CLAIMED {
             use_the_users_home();
+        } else if Path::new(&probe).is_absolute() {
+            use_home_at(PathBuf::from(&probe));
         }
         for (name, root) in [
             ("home", lattice_home()),
@@ -323,6 +356,22 @@ mod tests {
             all_under(&second),
             "LATTICE_HOME still moves the app's roots"
         );
+    }
+
+    /// `lattice-hub --data-dir` keeps its library beside its database.
+    #[test]
+    fn a_home_the_entry_point_chose_moves_every_root_and_outranks_lattice_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("chosen");
+        let probe = chosen.to_str().unwrap();
+        let second = dir.path().join("second");
+        for configured in [None, Some(second.to_str().unwrap())] {
+            assert_eq!(roots_of_child(configured, probe), all_under(&chosen));
+            assert_eq!(
+                vault_of_child(probe, configured, ""),
+                Some(chosen.join("Lattice"))
+            );
+        }
     }
 
     /// A test or an eval that sets no home of its own must not write into the

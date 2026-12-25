@@ -1,5 +1,6 @@
 //! ECMA Standards: matches ECMA standard numbers and keywords to canonical specifications.
 
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -8,7 +9,6 @@ use lattice_core::domain::sourcing::{
     Auth, Cost, Destination, FinderDescriptor, FinderId, FinderOutcome, Identity, Lead, LeadKind,
     NeedKind, Origin, Privacy, RatePolicy, Reach, Role, SourceNeed, WaveSlot,
 };
-use once_cell::sync::Lazy;
 use regex::Regex;
 use url::Url;
 
@@ -18,7 +18,7 @@ use crate::services::web::MIN_SITE_REQUEST_INTERVAL;
 pub(crate) const RESULTS_PER_PAGE: usize = 10;
 pub(crate) const ID: FinderId = FinderId::from_static("ecma_pattern");
 
-static ECMA_RE: Lazy<Regex> = Lazy::new(|| match Regex::new(r"(?i)\becma[\s-]*(\d+)\b") {
+static ECMA_RE: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r"(?i)\becma[\s-]*(\d+)\b") {
     Ok(re) => re,
     Err(_) => match Regex::new("$^") {
         Ok(empty) => empty,
