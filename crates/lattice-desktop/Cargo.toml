@@ -54,6 +54,7 @@ lattice-llm = { path = "../lattice-llm" }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-review = { path = "../lattice-review" }
 lattice-store = { path = "../lattice-store" }
+lattice-web = { path = "../lattice-web" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 tauri = { version = "=2.11.1", features = ["protocol-asset"] }
 tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
@@ -101,20 +102,12 @@ hex = { workspace = true }
 # Runs the browser reader's check script in a test, behind the `learning-labs`
 # feature. The learner guests are lattice-learning's.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
-encoding_rs = "0.8"
 unicode-segmentation = "1.10"
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
 dirs = { workspace = true }
 opener = "0.7"
 # Native persistent stores must be explicitly enabled; keyring otherwise uses a mock.
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-infer = "0.19"
-# Header-only width/height of a fetched chat picture (no decoding), for the
-# decode-bomb bound in features/web/images.
-imagesize = "0.13"
-# Decode, orient, fit and re-encode a chat picture a model will see
-# (features/web/images/prepare.rs); decoders for the stored formats only.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = "0.2"
@@ -133,12 +126,7 @@ rand = { workspace = true }
 
 # LLM and web ingestion dependencies
 sysinfo = "0.30"
-scraper = "0.18"
 url = { workspace = true }
-lol_html = "3"
-# Keep the reader and learner engine on one native QuickJS ABI. The vendored
-# upstream wrapper is unchanged except for its rquickjs dependency; see README.
-readability-js = { path = "../vendor/readability-js" }
 
 # HDBSCAN over per-document embeddings for `features/corpus_shape`.
 petal-clustering = "0.12"
@@ -181,6 +169,7 @@ lattice-indexing = { path = "../lattice-indexing", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }
 lattice-llm = { path = "../lattice-llm", features = ["test-support"] }
 lattice-review = { path = "../lattice-review", features = ["test-support"] }
+lattice-web = { path = "../lattice-web", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }
@@ -189,7 +178,7 @@ rand = { workspace = true }
 futures = { workspace = true }
 wiremock = "0.6"
 zip = "9"          # builds office-document fixtures in the extraction and ingest tests
-lopdf = { version = "0.44", default-features = false }   # builds synthetic PDF fixtures in web/page_tests
+lopdf = { version = "0.44", default-features = false }   # builds synthetic PDF fixtures
 md5 = "0.7"        # checksum fixtures in embedding/metadata integration tests
 tokio = { workspace = true, features = ["test-util"] }   # paused clocks for the stream-timeout tests
 
