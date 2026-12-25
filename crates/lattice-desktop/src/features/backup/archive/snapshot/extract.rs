@@ -12,26 +12,7 @@ use std::path::{Component, Path, PathBuf};
 /// The reader is consumed only as far as the zstd frame buffering requires,
 /// which is why callers reopen the file before extracting.
 pub fn read_manifest<R: Read>(input: R) -> Result<Manifest, ArchiveError> {
-    // Decompression-bomb guard: track compressed bytes read vs decompressed
-    // bytes emitted, rejecting extreme expansion ratios (>100:1) once output
-    // passes a 64 MiB floor (protects disk/memory against crafted zstd bombs).
-    const BOMB_FLOOR_BYTES: u64 = 64 * 1024 * 1024;
-    const MAX_EXPANSION_RATIO: u64 = 100;
-
-    let compressed_read = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let counting_input = CountingReader {
-        inner: input,
-        count: std::sync::Arc::clone(&compressed_read),
-    };
-    let decoder = zstd::Decoder::new(counting_input)?;
-    let guarded_decoder = RatioGuardReader {
-        inner: decoder,
-        compressed: compressed_read,
-        decompressed: 0,
-        floor_bytes: BOMB_FLOOR_BYTES,
-        max_ratio: MAX_EXPANSION_RATIO,
-    };
-    let mut archive = tar::Archive::new(guarded_decoder);
+    let mut archive = tar::Archive::new(guarded_decoder(input)?);
     let mut entries = archive.entries()?;
     let mut first = entries
         .next()
@@ -173,26 +154,7 @@ pub fn extract_payload<R: Read>(
     }
     std::fs::create_dir_all(dest_dir)?;
 
-    // Decompression-bomb guard: track compressed bytes read vs decompressed
-    // bytes emitted, rejecting extreme expansion ratios (>100:1) once output
-    // passes a 64 MiB floor (protects disk/memory against crafted zstd bombs).
-    const BOMB_FLOOR_BYTES: u64 = 64 * 1024 * 1024;
-    const MAX_EXPANSION_RATIO: u64 = 100;
-
-    let compressed_read = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let counting_input = CountingReader {
-        inner: input,
-        count: std::sync::Arc::clone(&compressed_read),
-    };
-    let decoder = zstd::Decoder::new(counting_input)?;
-    let guarded_decoder = RatioGuardReader {
-        inner: decoder,
-        compressed: compressed_read,
-        decompressed: 0,
-        floor_bytes: BOMB_FLOOR_BYTES,
-        max_ratio: MAX_EXPANSION_RATIO,
-    };
-    let mut archive = tar::Archive::new(guarded_decoder);
+    let mut archive = tar::Archive::new(guarded_decoder(input)?);
     archive.set_preserve_permissions(false);
     archive.set_unpack_xattrs(false);
     archive.set_overwrite(false);
@@ -211,6 +173,8 @@ pub fn extract_payload<R: Read>(
     }
     let manifest: Manifest = serde_json::from_reader(first.by_ref().take(MAX_MANIFEST_BYTES))?;
 
+    // Measured before packing, so a file that grew while the backup ran takes
+    // the payload past it. It is for progress only, never a reason to refuse.
     let bytes_total = manifest.total_plaintext_bytes;
     let mut bytes_done = 0u64;
     let mut saw_db = false;
@@ -242,14 +206,6 @@ pub fn extract_payload<R: Read>(
         }
 
         let size = entry.size();
-        if entry_type == tar::EntryType::Regular {
-            let next_bytes = bytes_done.saturating_add(size);
-            if next_bytes > bytes_total {
-                return Err(ArchiveError::Corrupt(format!(
-                    "backup payload exceeds declared manifest size ({next_bytes} > {bytes_total} bytes)"
-                )));
-            }
-        }
         if !entry.unpack_in(dest_dir)? {
             return Err(ArchiveError::Corrupt(format!(
                 "refused to unpack unsafe backup entry: {name}"
@@ -294,6 +250,30 @@ pub fn extract_payload<R: Read>(
         web_snapshots_dir: saw_web_snapshots.then(|| under(dest_dir, WEB_SNAPSHOTS_ENTRY_PREFIX)),
         chat_images_dir: saw_chat_images.then(|| under(dest_dir, CHAT_IMAGES_ENTRY_PREFIX)),
         settings_file: saw_settings.then(|| under(dest_dir, SETTINGS_ENTRY)),
+    })
+}
+
+/// Output below which the expansion ratio is not judged: a small payload can
+/// be very repetitive and still harm nothing.
+const BOMB_FLOOR_BYTES: u64 = 64 * 1024 * 1024;
+/// How many bytes one compressed byte may become. A crafted zstd frame expands
+/// tens of thousands of times and would fill the disk.
+const MAX_EXPANSION_RATIO: u64 = 100;
+
+/// A zstd decoder that fails once its output outgrows its input beyond
+/// [`MAX_EXPANSION_RATIO`].
+fn guarded_decoder<R: Read>(input: R) -> io::Result<impl Read> {
+    let compressed = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let decoder = zstd::Decoder::new(CountingReader {
+        inner: input,
+        count: std::sync::Arc::clone(&compressed),
+    })?;
+    Ok(RatioGuardReader {
+        inner: decoder,
+        compressed,
+        decompressed: 0,
+        floor_bytes: BOMB_FLOOR_BYTES,
+        max_ratio: MAX_EXPANSION_RATIO,
     })
 }
 

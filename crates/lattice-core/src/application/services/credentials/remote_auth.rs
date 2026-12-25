@@ -118,6 +118,7 @@ pub async fn header_for_test(
     header(credentials, server, name).await
 }
 
+/// Whether two addresses name the same server, and so may share a header value.
 pub fn same_server_url(left: &str, right: &str) -> bool {
     let normalize = |url: &str| url.trim().trim_end_matches('/').to_owned();
     normalize(left) == normalize(right)

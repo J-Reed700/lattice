@@ -16,7 +16,7 @@
 
 use async_trait::async_trait;
 use lattice_core::application::contracts::settings::{
-    LLMProvider, SettingsCategory, SettingsDto, DEFAULT_LLM_STALL_TIMEOUT_SECONDS,
+    LLMProvider, LLMSettingsDto, SettingsCategory, SettingsDto, DEFAULT_LLM_STALL_TIMEOUT_SECONDS,
     MIN_LLM_STALL_TIMEOUT_SECONDS,
 };
 use lattice_core::application::ports::credentials_port::CredentialsPort;
@@ -25,6 +25,7 @@ use lattice_core::application::ports::settings_port::{
     merge_settings_category_field, merge_settings_root_field, SettingsImportOutcome,
 };
 use lattice_core::application::ports::SettingsRepositoryPort;
+use lattice_core::application::services::credentials::remote_auth::same_server_url;
 use lattice_core::application::services::credentials::CredentialKey;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::ErrorCode;
@@ -109,6 +110,9 @@ pub struct SettingsRepository {
     /// Where auth header values are kept; the only place they live. Without
     /// one, the repository neither moves nor checks them.
     credentials: Option<Arc<dyn CredentialsPort>>,
+    /// Servers whose header value was entered since the model connections were
+    /// last saved. See [`Self::settle_header_values`].
+    entered_headers: std::sync::Mutex<Vec<RemoteServer>>,
 }
 
 impl SettingsRepository {
@@ -160,6 +164,7 @@ impl SettingsRepository {
             settings_path,
             write_lock: tokio::sync::Mutex::new(()),
             credentials,
+            entered_headers: std::sync::Mutex::default(),
         };
 
         // repository-barrier-allow: the settings repository owns existence of its file resource.
@@ -238,7 +243,7 @@ impl SettingsRepository {
     /// value does not stop unrelated settings from saving.
     async fn require_header_values(
         &self,
-        llm: &lattice_core::application::contracts::settings::LLMSettingsDto,
+        llm: &LLMSettingsDto,
         updates: &HashMap<String, serde_json::Value>,
     ) -> Result<()> {
         let Some(credentials) = &self.credentials else {
@@ -274,28 +279,42 @@ impl SettingsRepository {
         Ok(())
     }
 
-    /// Delete the stored auth header value for `server` when its URL origin changes.
-    async fn forget_header_if_url_changed(
-        &self,
-        server: RemoteServer,
-        previous_url: &str,
-        next_url: &str,
-    ) {
+    /// Settle the stored header values after the model connections were saved.
+    /// A value is for the server it was entered for: when the address moves to
+    /// another server it is deleted, unless it was saved since the last time
+    /// the connections were. The settings screen saves a new value first and
+    /// its address second, so that value belongs to the new server.
+    async fn settle_header_values(&self, previous: &LLMSettingsDto, next: &LLMSettingsDto) {
+        let entered = std::mem::take(&mut *self.lock_entered_headers());
         let Some(credentials) = &self.credentials else {
             return;
         };
-        if previous_url.trim().is_empty()
-            || lattice_core::application::services::credentials::remote_auth::same_server_url(
-                previous_url,
-                next_url,
-            )
-        {
-            return;
+        for (server, previous_url, next_url) in [
+            (RemoteServer::Ollama, &previous.ollama_url, &next.ollama_url),
+            (
+                RemoteServer::LlamaCpp,
+                &previous.llama_cpp.url,
+                &next.llama_cpp.url,
+            ),
+        ] {
+            // With no address before, the value was never for another server.
+            if previous_url.trim().is_empty()
+                || entered.contains(&server)
+                || same_server_url(previous_url, next_url)
+            {
+                continue;
+            }
+            let key = CredentialKey::for_server(server);
+            if let Err(error) = credentials.delete_api_key(key.as_str()).await {
+                tracing::warn!(credential = key.as_str(), %error, "Could not clear stored auth header after server URL change");
+            }
         }
-        let key = CredentialKey::for_server(server);
-        if let Err(error) = credentials.delete_api_key(key.as_str()).await {
-            tracing::warn!(credential = key.as_str(), %error, "Could not clear stored auth header after server URL change");
-        }
+    }
+
+    fn lock_entered_headers(&self) -> std::sync::MutexGuard<'_, Vec<RemoteServer>> {
+        self.entered_headers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Delete the stored auth header values.
@@ -349,8 +368,7 @@ impl SettingsRepository {
             )));
         }
 
-        let previous_ollama_url = existing.llm.ollama_url.clone();
-        let previous_llama_url = existing.llm.llama_cpp.url.clone();
+        let previous_llm = existing.llm.clone();
         let final_settings = if merge {
             let mut existing = existing;
 
@@ -369,18 +387,8 @@ impl SettingsRepository {
         };
 
         self.persist(&final_settings).await?;
-        self.forget_header_if_url_changed(
-            RemoteServer::Ollama,
-            &previous_ollama_url,
-            &final_settings.llm.ollama_url,
-        )
-        .await;
-        self.forget_header_if_url_changed(
-            RemoteServer::LlamaCpp,
-            &previous_llama_url,
-            &final_settings.llm.llama_cpp.url,
-        )
-        .await;
+        self.settle_header_values(&previous_llm, &final_settings.llm)
+            .await;
 
         Ok(SettingsImportOutcome {
             vault_just_enabled: !previous_vault_enabled && final_settings.vault.enabled,
@@ -438,19 +446,9 @@ impl SettingsRepositoryPort for SettingsRepository {
         let _guard = self.write_lock.lock().await;
         let previous = self.get_all().await.ok();
         self.persist(settings).await?;
-        if let Some(prev) = previous {
-            self.forget_header_if_url_changed(
-                RemoteServer::Ollama,
-                &prev.llm.ollama_url,
-                &settings.llm.ollama_url,
-            )
-            .await;
-            self.forget_header_if_url_changed(
-                RemoteServer::LlamaCpp,
-                &prev.llm.llama_cpp.url,
-                &settings.llm.llama_cpp.url,
-            )
-            .await;
+        if let Some(previous) = previous {
+            self.settle_header_values(&previous.llm, &settings.llm)
+                .await;
         }
         Ok(())
     }
@@ -465,8 +463,8 @@ impl SettingsRepositoryPort for SettingsRepository {
         let _guard = self.write_lock.lock().await;
 
         let mut settings = self.get_all().await?;
-        let previous_ollama_url = settings.llm.ollama_url.clone();
-        let previous_llama_url = settings.llm.llama_cpp.url.clone();
+        let previous_llm = settings.llm.clone();
+        let connections_saved = matches!(category, None | Some(SettingsCategory::Llm));
 
         match category {
             Some(cat) => {
@@ -547,21 +545,11 @@ impl SettingsRepositoryPort for SettingsRepository {
         }
 
         self.persist(&settings).await?;
-        // Clear stored remote auth header secrets only after validation & persist
-        // succeed so failed updates don't wipe credentials, and root-level updates
-        // cannot bypass URL-change invalidation.
-        self.forget_header_if_url_changed(
-            RemoteServer::Ollama,
-            &previous_ollama_url,
-            &settings.llm.ollama_url,
-        )
-        .await;
-        self.forget_header_if_url_changed(
-            RemoteServer::LlamaCpp,
-            &previous_llama_url,
-            &settings.llm.llama_cpp.url,
-        )
-        .await;
+        // Only once the save has succeeded: a refused one must not cost a key.
+        if connections_saved {
+            self.settle_header_values(&previous_llm, &settings.llm)
+                .await;
+        }
 
         Ok(settings)
     }
@@ -635,17 +623,21 @@ impl SettingsRepositoryPort for SettingsRepository {
         self.migrate_legacy_secrets_locked().await?;
         let key = CredentialKey::for_server(server);
         match value.map(str::trim).filter(|value| !value.is_empty()) {
-            Some(value) => credentials.set_api_key(key.as_str(), value).await,
+            Some(value) => {
+                credentials.set_api_key(key.as_str(), value).await?;
+                self.lock_entered_headers().push(server);
+                Ok(())
+            }
             None => credentials.delete_api_key(key.as_str()).await,
         }
     }
 }
 
 /// Keep an imported header name only when this machine holds a value for that
-/// very header, since an export never carries values. A header whose value is
-/// not here (another machine, or a different header) loses its name too: a
-/// name without a value is refused by a connection, and the user re-enters
-/// both.
+/// very header on that very server, since an export never carries values. A
+/// header whose value is not here (another machine, another server, or a
+/// different header) loses its name too: a name without a value is refused by
+/// a connection, and the user re-enters both.
 fn drop_unbacked_header_names(
     imported: &mut SettingsDto,
     existing: &SettingsDto,
@@ -661,12 +653,12 @@ fn drop_unbacked_header_names(
     keep(
         &mut llm.ollama_auth_header_name,
         &existing.llm.ollama_auth_header_name,
-        ollama_held,
+        ollama_held && same_server_url(&existing.llm.ollama_url, &llm.ollama_url),
     );
     keep(
         &mut llm.llama_cpp.auth_header_name,
         &existing.llm.llama_cpp.auth_header_name,
-        llama_held,
+        llama_held && same_server_url(&existing.llm.llama_cpp.url, &llm.llama_cpp.url),
     );
 }
 

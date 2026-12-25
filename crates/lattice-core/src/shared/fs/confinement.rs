@@ -113,9 +113,9 @@ pub fn resolve_against_existing_ancestor(path: &Path) -> Result<PathBuf, AppErro
     }
 }
 
-/// Resolves `path` to a canonical form, propagating `AppError::Security` from
-/// dangling symlinks or unresolvable parent traversals rather than falling back
-/// to the raw unnormalized path.
+/// Resolves `path` for comparison with the protected places, propagating
+/// `AppError::Security` from dangling symlinks or parent traversals rather than
+/// falling back to the raw unnormalized path.
 fn resolve_for_policy(path: &Path) -> Result<PathBuf, AppError> {
     if path
         .components()
@@ -126,14 +126,52 @@ fn resolve_for_policy(path: &Path) -> Result<PathBuf, AppError> {
             path.display()
         )));
     }
-    match path.canonicalize() {
-        Ok(resolved) => Ok(resolved),
-        Err(_) => match resolve_against_existing_ancestor(path) {
-            Ok(resolved) => Ok(resolved),
-            Err(err @ AppError::Security(_)) => Err(err),
-            Err(_) => Ok(path.to_path_buf()),
-        },
+    match resolve_against_existing_ancestor(path) {
+        Ok(resolved) => Ok(one_spelling(resolved)),
+        Err(err @ AppError::Security(_)) => Err(err),
+        Err(_) => Ok(one_spelling(path.to_path_buf())),
     }
+}
+
+/// macOS shows its writable volume twice: `/Users/me` is also
+/// `/System/Volumes/Data/Users/me`, and resolving a path keeps whichever was
+/// given. The short spelling is the one compared.
+fn one_spelling(path: PathBuf) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        if let Ok(inside) = path.strip_prefix("/System/Volumes/Data") {
+            return Path::new("/").join(inside);
+        }
+    }
+    path
+}
+
+/// A protected place as [`resolve_for_policy`] would spell it.
+fn protected(place: PathBuf) -> PathBuf {
+    one_spelling(resolve_against_existing_ancestor(&place).unwrap_or(place))
+}
+
+#[cfg(unix)]
+const SYSTEM_DIRS: &[&str] = &["/etc", "/private/etc", "/proc", "/sys", "/dev", "/System"];
+#[cfg(not(unix))]
+const SYSTEM_DIRS: &[&str] = &[];
+
+fn credential_dirs() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".docker",
+        ".azure",
+        ".config/gcloud",
+        "Library/Keychains",
+    ]
+    .iter()
+    .map(|relative| protected(home.join(relative)))
+    .collect()
 }
 
 /// Rejects files or directories inside sensitive OS system areas, credential
@@ -143,40 +181,18 @@ pub fn reject_sensitive_path(path: &Path, app_data_dir: Option<&Path>) -> Result
     let resolved = resolve_for_policy(path)?;
 
     if let Some(data_dir) = app_data_dir {
-        let canonical_data = data_dir
-            .canonicalize()
-            .unwrap_or_else(|_| data_dir.to_path_buf());
-        if resolved.starts_with(&canonical_data) {
+        if resolved.starts_with(protected(data_dir.to_path_buf())) {
             return Err(AppError::Security(
                 "Access to Lattice's internal application data directory is denied".to_string(),
             ));
         }
     }
 
-    #[cfg(unix)]
-    {
-        for blocked in ["/etc", "/private/etc", "/proc", "/sys", "/dev"] {
-            let blocked_path = Path::new(blocked);
-            if resolved == blocked_path || resolved.starts_with(blocked_path) {
-                return Err(AppError::Security(format!(
-                    "Access to sensitive system directory is denied: {}",
-                    resolved.display()
-                )));
-            }
-        }
-        // On macOS, APFS mounts the writable user data volume under
-        // `/System/Volumes/Data` (e.g. `/home` resolves there), so allow
-        // paths inside `/System/Volumes/Data` while blocking OS `/System`.
-        let system_root = Path::new("/System");
-        let macos_data_vol = Path::new("/System/Volumes/Data");
-        if (resolved == system_root || resolved.starts_with(system_root))
-            && !resolved.starts_with(macos_data_vol)
-        {
-            return Err(AppError::Security(format!(
-                "Access to sensitive system directory is denied: {}",
-                resolved.display()
-            )));
-        }
+    if SYSTEM_DIRS.iter().any(|dir| resolved.starts_with(dir)) {
+        return Err(AppError::Security(format!(
+            "Access to sensitive system directory is denied: {}",
+            resolved.display()
+        )));
     }
 
     #[cfg(windows)]
@@ -192,35 +208,23 @@ pub fn reject_sensitive_path(path: &Path, app_data_dir: Option<&Path>) -> Result
         }
     }
 
-    if let Some(home) = dirs::home_dir() {
-        let canonical_home = home.canonicalize().unwrap_or(home);
-        for rel in [
-            ".ssh",
-            ".gnupg",
-            ".aws",
-            ".kube",
-            ".docker",
-            ".azure",
-            ".config/gcloud",
-            "Library/Keychains",
-        ] {
-            let secret_dir = canonical_home.join(rel);
-            let canonical_secret = secret_dir.canonicalize().unwrap_or(secret_dir);
-            if resolved == canonical_secret || resolved.starts_with(&canonical_secret) {
-                return Err(AppError::Security(format!(
-                    "Access to sensitive credential directory is denied: {}",
-                    resolved.display()
-                )));
-            }
-        }
+    if credential_dirs()
+        .iter()
+        .any(|dir| resolved.starts_with(dir))
+    {
+        return Err(AppError::Security(format!(
+            "Access to sensitive credential directory is denied: {}",
+            resolved.display()
+        )));
     }
 
     Ok(())
 }
 
-/// Rejects overly broad or sensitive directory roots (filesystem roots like `/`
-/// or `C:\`, bare `$HOME`, OS system roots, credential directories, or
-/// `app_data_dir`) from being registered as watched, indexed, or Explorer roots.
+/// Rejects a folder that is itself sensitive, or that holds a sensitive place
+/// (the home folder, a credential or system directory, `app_data_dir`), from
+/// being registered as a watched, indexed, or Explorer root: opening a folder
+/// opens everything below it.
 pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result<(), AppError> {
     reject_sensitive_path(path, app_data_dir)?;
 
@@ -244,13 +248,18 @@ pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result
         }
     }
 
-    if let Some(home) = dirs::home_dir() {
-        let canonical_home = home.canonicalize().unwrap_or(home);
-        if resolved == canonical_home {
-            return Err(AppError::Security(
-                "Home directory root cannot be registered as a workspace or watch folder; pick a subfolder instead".to_string(),
-            ));
-        }
+    let holds_a_sensitive_place = SYSTEM_DIRS
+        .iter()
+        .map(PathBuf::from)
+        .chain(credential_dirs())
+        .chain(dirs::home_dir().map(protected))
+        .chain(app_data_dir.map(|dir| protected(dir.to_path_buf())))
+        .any(|place| place.starts_with(&resolved));
+    if holds_a_sensitive_place {
+        return Err(AppError::Security(format!(
+            "{} holds your home folder, credentials, system files or Lattice's own data and cannot be registered as a workspace or watch folder; pick a folder inside it instead",
+            resolved.display()
+        )));
     }
 
     Ok(())
@@ -399,5 +408,41 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn a_root_that_holds_a_sensitive_place_is_refused() {
+        let outer = tempdir().unwrap();
+        let app_data = outer.path().join("support").join("lattice");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let sibling = outer.path().join("notes");
+        std::fs::create_dir_all(&sibling).unwrap();
+
+        assert!(reject_sensitive_root(outer.path(), Some(&app_data)).is_err());
+        assert!(reject_sensitive_root(&outer.path().join("support"), Some(&app_data)).is_err());
+        assert!(reject_sensitive_root(&sibling, Some(&app_data)).is_ok());
+
+        if let Some(home) = dirs::home_dir() {
+            for ancestor in home.ancestors() {
+                assert!(
+                    reject_sensitive_root(ancestor, None).is_err(),
+                    "{} holds the home folder",
+                    ancestor.display()
+                );
+            }
+            assert!(reject_sensitive_root(&home.join("Library"), None).is_err());
+            assert!(reject_sensitive_root(&home.join("lattice-notes"), None).is_ok());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_long_spelling_of_the_data_volume_is_no_way_round() {
+        let Some(home) = dirs::home_dir() else { return };
+        let long = Path::new("/System/Volumes/Data").join(home.strip_prefix("/").unwrap());
+        assert!(reject_sensitive_root(&long, None).is_err());
+        assert!(reject_sensitive_path(&long.join(".ssh/id_ed25519"), None).is_err());
+        assert!(reject_sensitive_root(Path::new("/System/Volumes/Data"), None).is_err());
+        assert!(reject_sensitive_root(Path::new("/System/Library"), None).is_err());
     }
 }
