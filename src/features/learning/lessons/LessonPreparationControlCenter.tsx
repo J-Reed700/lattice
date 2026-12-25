@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import * as Dialog from '@radix-ui/react-dialog';
 import { CirclePause, LoaderCircle, Play, RotateCcw, Search, Trash2, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { OtherCourseJobsList } from '@/features/learning/lessons/OtherCourseJobsList';
 import {
   buildPreparationControlModel,
@@ -139,27 +145,42 @@ export function LessonPreparationControlCenter({
     : 0;
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
-        <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[46rem] flex-col border-l border-border-subtle bg-surface shadow-2xl outline-hidden">
-          <header className="shrink-0 border-b border-border-subtle bg-surface px-5 py-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <Dialog.Title className="font-sans text-base font-semibold tracking-[-0.02em] text-text-primary">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        unstyled
+        hideClose
+        overlayClassName="fixed inset-0 z-50 bg-overlay"
+        onEscapeKeyDown={(event) => {
+          if (actions.pendingReset) {
+            event.preventDefault();
+            if (!actions.isMutating) {
+              actions.setPendingReset(null);
+            }
+          }
+        }}
+        className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[46rem] flex-col border-l border-border-subtle bg-surface shadow-2xl outline-hidden"
+      >
+        <header className="shrink-0 border-b border-border-subtle bg-surface px-5 py-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <DialogTitle asChild>
+                <h2 className="font-sans text-base font-semibold tracking-[-0.02em] text-text-primary">
                   Lesson Preparation Control Center
-                </Dialog.Title>
-                <Dialog.Description className="mt-0.5 text-xs text-text-secondary">
+                </h2>
+              </DialogTitle>
+              <DialogDescription asChild>
+                <p className="mt-0.5 text-xs text-text-secondary">
                   Queue, pause, resume, prioritize, or reset lesson preparation across {program.summary.title}.
-                </Dialog.Description>
-              </div>
-              <Dialog.Close
-                aria-label="Close"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X size={16} aria-hidden="true" />
-              </Dialog.Close>
+                </p>
+              </DialogDescription>
             </div>
+            <DialogClose
+              aria-label="Close"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X size={16} aria-hidden="true" />
+            </DialogClose>
+          </div>
 
             <div className="mt-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -415,6 +436,15 @@ export function LessonPreparationControlCenter({
             <div
               role="alertdialog"
               aria-label="Confirm preparation reset"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (!actions.isMutating) {
+                    actions.setPendingReset(null);
+                  }
+                }
+              }}
               className="shrink-0 border-b border-danger/30 bg-danger-muted px-5 py-3 text-xs text-danger-fg"
             >
               <p className="font-semibold">
@@ -518,8 +548,7 @@ export function LessonPreparationControlCenter({
               </div>
             )}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </DialogContent>
+    </Dialog>
   );
 }

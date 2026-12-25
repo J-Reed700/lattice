@@ -85,4 +85,39 @@ describe('DatePicker', () => {
     expect(day(/October 28th, 2026/)).toBeDisabled();
     expect(day(/October 15th, 2026/)).toBeEnabled();
   });
+
+  it('portals the calendar dialog to document.body, supports custom aria-label, uses v9 styling, and restores focus on close', () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <div className="overflow-hidden">
+        <DatePicker onSelect={onSelect} aria-label="Valid until" />
+      </div>,
+    );
+    const customTrigger = screen.getByRole('button', { name: 'Valid until' });
+    fireEvent.click(customTrigger);
+
+    const dialog = calendar()!;
+    expect(dialog).toBeInTheDocument();
+    // Portaled outside the overflow-hidden container directly under document.body.
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+    // Uses react-day-picker v9 grid/caption/day_button classes (not ignored v8 keys).
+    expect(dialog.querySelector('table')).toHaveClass('border-collapse');
+
+    // Closing via Escape restores focus to the trigger button.
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(calendar()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(customTrigger);
+
+    // Closing via day selection also restores focus to the trigger button.
+    fireEvent.click(customTrigger);
+    const dayBtn = day(/October 20th, 2026/);
+    dayBtn.focus();
+    fireEvent.click(dayBtn);
+    expect(calendar()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(customTrigger);
+  });
 });

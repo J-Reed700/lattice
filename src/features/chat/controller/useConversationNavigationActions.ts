@@ -10,7 +10,7 @@ import type { ConversationsState, LoadConversationsOverrides, LoadMessageBookmar
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { Conversation } from '@/types/conversation';
 
-import { setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
+import { isScopedConversation, setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
 import { fetchBookmarks, fetchConversationDetail, fetchConversationList, fetchLinkedDocuments, fetchMessages, fetchWebSources } from '../api/conversationQueryData';
 
 /** Which space and chats the sidebar lists, and opening a conversation. */
@@ -88,6 +88,7 @@ export function useConversationNavigationActions({
   const loadMessageBookmarks = useCallback(async (overrides?: LoadMessageBookmarksOverrides) => {
     const id = overrides?.conversationId ?? conversationUiStore.getState().activeConversationId;
     if (!id) return;
+    const startedAsScoped = isScopedConversation(id);
     const query = overrides?.query?.trim() ?? '';
     try {
       await queryClient.fetchQuery({
@@ -96,7 +97,7 @@ export function useConversationNavigationActions({
         staleTime: 0,
       });
     } catch (error) {
-      setUiError(error);
+      setUiError(error, id, { scopedAtStart: startedAsScoped });
     }
   }, [api, queryClient]);
 

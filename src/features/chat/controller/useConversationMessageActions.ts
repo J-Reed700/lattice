@@ -6,7 +6,7 @@ import { saveBookmark, removeBookmark } from '@/features/references/api/queries'
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { ConversationMessage } from '@/types/conversation';
 
-import { restoreMissingItem, setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
+import { isScopedConversation, restoreMissingItem, setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
 import { toConversationMessage } from '../api/conversationQueryData';
 
 /** Changing a conversation's messages: references, truncation, deletion, failed sends, the draft and errors. */
@@ -25,21 +25,23 @@ export function useConversationMessageActions({
     title?: string | null,
     note?: string | null
   ) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     try {
       await saveBookmark(queryClient, { conversationId, messageId, title: title ?? null, note: note ?? null }, api);
       return true;
     } catch (error) {
-      setUiError(error);
+      setUiError(error, conversationId, { scopedAtStart: startedAsScoped });
       return false;
     }
   }, [api, queryClient]);
 
   const unbookmarkMessage = useCallback(async (conversationId: string, messageId: string) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     try {
       await removeBookmark(queryClient, { conversationId, messageId }, api);
       return true;
     } catch (error) {
-      setUiError(error);
+      setUiError(error, conversationId, { scopedAtStart: startedAsScoped });
       return false;
     }
   }, [api, queryClient]);
@@ -50,6 +52,7 @@ export function useConversationMessageActions({
     messageId: string,
     inclusive = false
   ): Promise<boolean> => {
+    const startedAsScoped = isScopedConversation(conversationId);
     let cancelled = false;
     const unregisterLifecycle = lifecycle.register(conversationId, () => { cancelled = true; });
     try {
@@ -58,7 +61,7 @@ export function useConversationMessageActions({
       // Never recreate its just-removed messages cache with a late response.
       if (cancelled) return false;
       if (!result.ok) {
-        setUiError(result.error);
+        setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
         return false;
       }
       queryClient.setQueryData(
@@ -73,10 +76,11 @@ export function useConversationMessageActions({
   }, [api, invalidateLists, lifecycle, queryClient]);
 
   const deleteMessage = useCallback(async (conversationId: string, messageId: string) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     const key = conversationKeys.messages(conversationId);
     const previous = queryClient.getQueryData<ConversationMessage[]>(key);
     if (!previous?.some(message => message.id === messageId)) {
-      setUiError('Message not found in the selected conversation.');
+      setUiError('Message not found in the selected conversation.', conversationId, { scopedAtStart: startedAsScoped });
       return;
     }
     let cancelled = false;
@@ -88,7 +92,7 @@ export function useConversationMessageActions({
       if (!result.ok) {
         queryClient.setQueryData<ConversationMessage[]>(key, current =>
           restoreMissingItem(current, previous, messageId));
-        setUiError(result.error);
+        setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
         return;
       }
       await Promise.all([

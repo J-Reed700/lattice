@@ -4,6 +4,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 /** Rename a document's display name; the file on disk keeps its own. */
@@ -16,6 +17,7 @@ export function useRenameDocument() {
       if (result.ok && queryClient) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
+          queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
           queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
           queryClient.invalidateQueries({ queryKey: ['neighborhood'] }),
           queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),

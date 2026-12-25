@@ -5,6 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 
 import { THEMES_QUERY_KEY } from './useClustersQuery';
 import { CUSTOM_COLLECTIONS_QUERY_KEY } from './useCustomCollectionsQuery';
@@ -33,6 +34,7 @@ const invalidated = (queryKey: readonly unknown[]) => client.getQueryState(query
 function seed() {
   for (const key of [
     LIBRARY_DOCUMENTS_QUERY_KEY, CUSTOM_COLLECTIONS_QUERY_KEY, THEMES_QUERY_KEY, INDEXING_STATUS_QUERY_KEY,
+    corpusKeys.all,
     conversationKeys.memberships('a'), conversationKeys.memberships('b'), conversationKeys.lists,
   ]) client.setQueryData(key, []);
 }
@@ -54,7 +56,7 @@ describe('library document actions', () => {
     });
     expect(outcome).toEqual({ deleted: 1, errors: ['in use'] });
     expect(progress.mock.calls).toEqual([[1], [2]]);
-    for (const key of [LIBRARY_DOCUMENTS_QUERY_KEY, CUSTOM_COLLECTIONS_QUERY_KEY, THEMES_QUERY_KEY, conversationKeys.memberships('a')]) {
+    for (const key of [LIBRARY_DOCUMENTS_QUERY_KEY, CUSTOM_COLLECTIONS_QUERY_KEY, THEMES_QUERY_KEY, corpusKeys.all, conversationKeys.memberships('a')]) {
       expect(invalidated(key)).toBe(true);
     }
   });

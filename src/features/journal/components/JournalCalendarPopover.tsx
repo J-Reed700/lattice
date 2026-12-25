@@ -1,7 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 
 import { CalendarDays } from 'lucide-react';
-import 'react-day-picker/dist/style.css';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { JournalEntrySummary } from '@/features/journal/hooks/useJournalEntries';
@@ -89,27 +88,33 @@ export function JournalCalendarPopover({ entries, onJumpToEntry }: JournalCalend
             hasEntry: 'journal-day-has-entry',
           }}
           classNames={{
-            months: 'flex flex-col space-y-4',
-            month: 'space-y-4',
-            caption: 'flex justify-center pt-1 relative items-center',
+            root: 'select-none',
+            months: 'relative flex flex-col space-y-4',
+            month: 'space-y-3',
+            month_caption: 'relative flex h-7 items-center justify-center',
             caption_label: 'text-sm font-medium text-text-primary',
-            nav: 'space-x-1 flex items-center',
-            nav_button:
-              'h-7 w-7 bg-transparent p-0 hover:bg-surface-raised rounded-md transition-colors duration-fast text-text-tertiary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-            nav_button_previous: 'absolute left-1',
-            nav_button_next: 'absolute right-1',
-            table: 'w-full border-collapse space-y-1',
-            head_row: 'flex',
-            head_cell:
-              'text-text-tertiary rounded-md w-9 font-normal text-xxs uppercase tracking-[0.08em]',
-            row: 'flex w-full mt-2',
-            cell: 'text-center text-sm p-0 relative focus-within:relative focus-within:z-20',
-            day: 'h-9 w-9 p-0 font-normal rounded-md text-text-primary hover:bg-surface-raised transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-            day_today:
-              'font-semibold text-accent bg-accent-muted hover:bg-accent-muted',
-            day_outside: 'text-text-muted opacity-60',
-            day_disabled: 'text-text-muted opacity-40 cursor-not-allowed',
-            day_hidden: 'invisible',
+            nav: 'pointer-events-none absolute inset-x-0 top-0 z-10 flex h-7 items-center justify-between',
+            button_previous:
+              'pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-md bg-transparent p-0 text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40',
+            button_next:
+              'pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-md bg-transparent p-0 text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40',
+            chevron: 'h-4 w-4 fill-current',
+            month_grid: 'w-full border-collapse',
+            weekdays: 'flex',
+            weekday:
+              'w-9 rounded-md text-center font-normal text-xxs uppercase tracking-[0.08em] text-text-tertiary',
+            weeks: 'mt-1 flex flex-col gap-1',
+            week: 'flex w-full',
+            day: 'relative h-9 w-9 p-0 text-center text-sm focus-within:relative focus-within:z-20',
+            day_button:
+              'inline-flex h-9 w-9 items-center justify-center rounded-md p-0 font-normal text-text-primary transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none',
+            today:
+              '[&>button]:bg-accent-muted [&>button]:font-semibold [&>button]:text-accent [&>button]:hover:bg-accent-muted',
+            selected:
+              '[&>button]:bg-accent [&>button]:text-accent-fg [&>button]:hover:bg-accent-hover',
+            outside: '[&>button]:text-text-muted [&>button]:opacity-60',
+            disabled: '[&>button]:text-text-muted [&>button]:opacity-40 [&>button]:cursor-not-allowed',
+            hidden: 'invisible',
           }}
         /></Suspense>}
         <style>{`

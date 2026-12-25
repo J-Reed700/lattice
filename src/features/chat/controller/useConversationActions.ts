@@ -19,6 +19,7 @@ import type { Conversation } from '@/types/conversation';
 
 import {
   forgetRequestedConversation,
+  isScopedConversation,
   restoreMissingItem,
   setUiError,
   type ConversationActionsDependencies,
@@ -125,9 +126,10 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     value: boolean,
     operation: typeof VaultAPI.setConversationSaved
   ) => {
+    const startedAsScoped = isScopedConversation(id);
     const result = await operation({ conversationId: id, value });
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, id, { scopedAtStart: startedAsScoped });
       return;
     }
     await invalidateLists();
@@ -153,14 +155,15 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
   }, [api.setConversationArchived, setConversationFlag]);
 
   const renameConversation = useCallback(async (id: string, title: string): Promise<boolean> => {
+    const startedAsScoped = isScopedConversation(id);
     const nextTitle = title.trim();
     if (!nextTitle) {
-      setUiError('Conversation title cannot be empty.');
+      setUiError('Conversation title cannot be empty.', id, { scopedAtStart: startedAsScoped });
       return false;
     }
     const result = await api.renameConversation(id, nextTitle);
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, id, { scopedAtStart: startedAsScoped });
       return false;
     }
     patchRenamedConversationCaches(queryClient, id, nextTitle);
@@ -172,9 +175,10 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
   }, [api, queryClient]);
 
   const moveConversationToSpace = useCallback(async (id: string, spaceId: string) => {
+    const startedAsScoped = isScopedConversation(id);
     const result = await api.moveConversationToSpace({ conversationId: id, spaceId });
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, id, { scopedAtStart: startedAsScoped });
       return;
     }
     queryClient.setQueryData<Conversation | null>(conversationKeys.detail(id), current =>
@@ -187,9 +191,10 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     conversationId: string,
     upToMessageId?: string
   ): Promise<string | null> => {
+    const startedAsScoped = isScopedConversation(conversationId);
     const result = await api.forkConversation(conversationId, upToMessageId);
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
       return null;
     }
     const newId = result.data.conversation.id;
@@ -256,6 +261,7 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     queryClient.setQueriesData<Conversation[]>({ queryKey: conversationKeys.lists }, current =>
       current?.filter(item => item.id !== id)
     );
+    const startedAsScoped = isScopedConversation(id);
     const wasActive = conversationUiStore.getState().activeConversationId === id;
     if (wasActive) conversationUiStore.setState({ activeConversationId: null });
     const result = await api.deleteConversation(id);
@@ -267,7 +273,7 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
       if (wasActive && conversationUiStore.getState().activeConversationId === null) {
         conversationUiStore.setState({ activeConversationId: id });
       }
-      setUiError(result.error);
+      setUiError(result.error, id, { scopedAtStart: startedAsScoped });
       return false;
     }
     const children = queryClient.getQueryData<ConversationTangentDto[]>(conversationKeys.tangents(id)) ?? [];

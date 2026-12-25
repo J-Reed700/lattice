@@ -472,6 +472,24 @@ describe('a checked sentence of the answer', () => {
     expect(useReaderStore.getState().session).toBeNull();
   });
 
+  it('activates claim actions and inline code refs from the keyboard via Enter and Space', () => {
+    verificationSummary = summaryWithVerdict;
+    explorerRoot = '/project';
+    const reveal = vi.fn();
+    setFolderThreadHost({ focusFor: () => null, reveal, openFile: vi.fn() });
+    try {
+      renderAnswer([source(1)]);
+
+      fireEvent.keyDown(document.querySelector('[data-claim="0"]')!, { key: 'Enter' });
+      expect(screen.getByRole('dialog', { name: 'Claim actions' })).toHaveTextContent('Canopy cools streets');
+
+      fireEvent.keyDown(screen.getByText('src/example.ts:12-14'), { key: ' ' });
+      expect(reveal).toHaveBeenCalledWith('src/example.ts', { startLine: 12, endLine: 14 });
+    } finally {
+      setFolderThreadHost(null);
+    }
+  });
+
   it('is not drawn when verification was off for the turn', () => {
     verificationSummary = { ...summaryWithVerdict, enabled: false };
     renderAnswer([source(1)]);

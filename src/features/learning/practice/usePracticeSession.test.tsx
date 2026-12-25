@@ -311,4 +311,69 @@ describe('usePracticeSession', () => {
       await submitting;
     });
   });
+
+  it('flushes pending debounced edits on session switch and ignores S1 completion when S2 is active', async () => {
+    const summary2: Wire.LearningPracticeSessionSummaryDto = {
+      ...summary,
+      id: 'attempt-2',
+      revision: 10,
+      updatedAt: 2,
+    };
+    const session2 = {
+      ...session,
+      summary: summary2,
+      artifact: { revision: 0, text: 'Session 2 text', sha256: 'digest-2', updatedAt: 2 },
+    } as unknown as Wire.LearningPracticeSessionDto;
+
+    mocks.getWorkspace.mockImplementation(async () => ok({ programId: 'program-1', sessions: [summary, summary2] }));
+    mocks.getSession.mockImplementation(async (id: string) => ok(id === 'attempt-2' ? session2 : session));
+
+    let resolveS1Save!: (value: unknown) => void;
+    mocks.save.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveS1Save = resolve;
+    }));
+
+    const { result, rerender } = renderHook(
+      ({ attemptId }: { attemptId: string }) => usePracticeSession({ program, lesson, attemptId }),
+      { initialProps: { attemptId: 'attempt-1' }, wrapper },
+    );
+    await ready(result);
+
+    // Make a pending debounced edit on S1 (debounce timer has not fired yet).
+    act(() => result.current.setText('Unsaved S1 edit'));
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    // Switch to S2 before the 650ms debounce elapses; S1's pending edit must be flushed!
+    rerender({ attemptId: 'attempt-2' });
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'attempt-1',
+      expectedRevision: 4,
+      text: 'Unsaved S1 edit',
+    }));
+
+    // Wait for S2 to hydrate while S1's save is still in flight.
+    await waitFor(() => expect(result.current.session?.summary.id).toBe('attempt-2'));
+    await waitFor(() => expect(result.current.text).toBe('Session 2 text'));
+
+    // Now resolve S1's in-flight save with revision 5; it must NOT overwrite S2's revision (10) or savedTextRef.
+    await act(async () => {
+      resolveS1Save(ok({ programId: 'program-1', sessions: [{ ...summary, revision: 5 }, summary2] }));
+    });
+
+    // Verify S2's actions still use S2's revision (10), not S1's (5), and saveNow recognizes S2 as clean.
+    await act(async () => {
+      await result.current.switchMode('practice');
+    });
+    expect(mocks.mode).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'attempt-2',
+      expectedRevision: 10,
+    }));
+    let s2Clean = false;
+    await act(async () => {
+      s2Clean = await result.current.saveNow();
+    });
+    expect(s2Clean).toBe(true);
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+  });
 });

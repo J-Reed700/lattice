@@ -1,6 +1,6 @@
 import { Editor } from '@tiptap/core';
 import { Markdown } from 'tiptap-markdown';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { reply } from '@/tests/replyFixtures';
 import { drawReply, markFor, type ReplyPiece } from '@/utils/replyPieces';
@@ -79,5 +79,45 @@ describe('ClaimMarks', () => {
     ]);
 
     expect(marked.size).toBe(0);
+  });
+
+  it('adds button role, tabindex=0, and activates via Enter and Space keys', () => {
+    const claims: ClaimMark[] = [
+      { sentence: 'Canopy cover lowers air temperature across the pooled studies.', verdict: 'supported' },
+    ];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: [
+        ...createExtensions(),
+        ClaimMarks.configure({ getClaims: () => claims }),
+        Markdown.configure({ html: false }),
+      ],
+      content: 'Canopy cover lowers air temperature across the pooled studies.',
+      editable: false,
+    });
+    try {
+      const claimEl = editor.view.dom.querySelector<HTMLElement>('[data-claim="0"]');
+      expect(claimEl).not.toBeNull();
+      expect(claimEl).toHaveAttribute('role', 'button');
+      expect(claimEl).toHaveAttribute('tabindex', '0');
+
+      const onClick = vi.fn();
+      claimEl!.addEventListener('click', onClick);
+
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      claimEl!.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(true);
+      expect(onClick).toHaveBeenCalledTimes(1);
+
+      const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      claimEl!.dispatchEvent(space);
+      expect(space.defaultPrevented).toBe(true);
+      expect(onClick).toHaveBeenCalledTimes(2);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });

@@ -93,6 +93,22 @@ export const ClaimMarks = Extension.create<ClaimMarksOptions>({
       new Plugin({
         key: claimMarksKey,
         props: {
+          handleDOMEvents: {
+            keydown(_view, event) {
+              if (
+                event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+                (event.key !== 'Enter' && event.key !== ' ')
+              ) return false;
+              const target = event.target as Element | null;
+              // Let inner citation or code-ref chips handle their own activation.
+              if (target?.closest?.('[data-cite][data-cite-at], [data-code-ref]')) return false;
+              const claim = target?.closest?.<HTMLElement>('[data-claim]');
+              if (!claim) return false;
+              event.preventDefault();
+              if (!event.repeat) claim.click();
+              return true;
+            },
+          },
           decorations(state) {
             const claims = getClaims();
             if (claims.length === 0) return DecorationSet.empty;
@@ -115,6 +131,8 @@ export const ClaimMarks = Extension.create<ClaimMarksOptions>({
                 Decoration.inline(from, last + 1, {
                   class: VERDICT_CLASS[claim.verdict],
                   'data-claim': String(index),
+                  role: 'button',
+                  tabindex: '0',
                 }),
               );
             });

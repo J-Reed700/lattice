@@ -13,8 +13,52 @@ export interface ConversationActionsDependencies {
 }
 
 
-export const setUiError = (error: unknown): void => {
-  conversationUiStore.setState({ error: error instanceof Error ? error.message : String(error) });
+const scopedConversationCounts = new Map<string, number>();
+
+export function registerScopedConversation(conversationId: string): () => void {
+  scopedConversationCounts.set(conversationId, (scopedConversationCounts.get(conversationId) ?? 0) + 1);
+  return () => {
+    const next = (scopedConversationCounts.get(conversationId) ?? 1) - 1;
+    if (next <= 0) {
+      scopedConversationCounts.delete(conversationId);
+      clearScopedError(conversationId);
+    } else {
+      scopedConversationCounts.set(conversationId, next);
+    }
+  };
+}
+
+export function isScopedConversation(conversationId?: string | null): boolean {
+  return Boolean(conversationId && scopedConversationCounts.has(conversationId));
+}
+
+export function clearScopedError(conversationId: string): void {
+  conversationUiStore.setState((state) => {
+    if (!state.scopedErrors?.has(conversationId)) return state;
+    const scopedErrors = new Map(state.scopedErrors);
+    scopedErrors.delete(conversationId);
+    return { scopedErrors };
+  });
+}
+
+export const setUiError = (
+  error: unknown,
+  conversationId?: string | null,
+  options?: { scopedAtStart?: boolean },
+): void => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (conversationId && isScopedConversation(conversationId)) {
+    conversationUiStore.setState((state) => {
+      const scopedErrors = new Map(state.scopedErrors);
+      scopedErrors.set(conversationId, message);
+      return { scopedErrors };
+    });
+    return;
+  }
+  if (options?.scopedAtStart) {
+    return;
+  }
+  conversationUiStore.setState({ error: message });
 };
 
 export function restoreMissingItem<T extends { id: string }>(current: T[] | undefined, previous: T[], id: string): T[] | undefined {
@@ -58,10 +102,12 @@ export const forgetRequestedConversation = (id: string): void => {
     const liveRetrieval = new Map(state.liveRetrieval);
     const liveSteps = new Map(state.liveSteps);
     const liveModel = new Map(state.liveModel);
+    const scopedErrors = new Map(state.scopedErrors);
     inFlightGenerations.delete(id);
     liveRetrieval.delete(id);
     liveSteps.delete(id);
     liveModel.delete(id);
-    return { requestedLinkedConversationIds: linked, requestedWebSourceConversationIds: web, optimisticMessages, inFlightGenerations, liveRetrieval, liveSteps, liveModel };
+    scopedErrors.delete(id);
+    return { requestedLinkedConversationIds: linked, requestedWebSourceConversationIds: web, optimisticMessages, inFlightGenerations, liveRetrieval, liveSteps, liveModel, scopedErrors };
   });
 };

@@ -14,6 +14,7 @@ import { ChatStreamStatus } from '@/types/events';
 import { createDefaultConversationTitle } from '@/utils/conversationTitles';
 import { textPiece, type ReplyPiece } from '@/utils/replyPieces';
 
+import { isScopedConversation } from './conversationActionHelpers';
 import {
   applyCapturedSources, applyVerificationPatch, type CapturedSourcesPatch, isCapturePending,
   isVerificationPending, mergeImages, mergeStep, parseImages, type VerificationPatch,
@@ -44,10 +45,11 @@ export function beginOptimisticTurn(params: {
   userMessage: OptimisticMessage;
   assistantTempId: string;
   assistantMessage: OptimisticMessage;
+  scoped?: boolean;
 }): void {
   const {
     preparedMessages, requestConversationId, requestId, showUserBubble,
-    userTempId, userMessage, assistantTempId, assistantMessage,
+    userTempId, userMessage, assistantTempId, assistantMessage, scoped = false,
   } = params;
   conversationUiStore.setState(current => {
     const optimisticMessages = new Map(preparedMessages);
@@ -61,6 +63,11 @@ export function beginOptimisticTurn(params: {
     liveSteps.delete(requestConversationId);
     const liveModel = new Map(current.liveModel);
     liveModel.delete(requestConversationId);
+    if (scoped || isScopedConversation(requestConversationId)) {
+      const scopedErrors = new Map(current.scopedErrors);
+      scopedErrors.delete(requestConversationId);
+      return { optimisticMessages, inFlightGenerations, liveRetrieval, liveSteps, liveModel, scopedErrors };
+    }
     return { optimisticMessages, inFlightGenerations, liveRetrieval, liveSteps, liveModel, error: null };
   });
 }
@@ -255,10 +262,11 @@ export async function reconcileCancelledTurn(params: {
   ownsTurn: () => boolean;
   ownsComposer: () => boolean;
   settleOptimisticMessages: (error?: string, refreshed?: ConversationMessage[]) => void;
+  scoped?: boolean;
 }): Promise<void> {
   const {
     requestConversationId, content, showUserBubble, api,
-    queryClient, ownsTurn, ownsComposer, settleOptimisticMessages,
+    queryClient, ownsTurn, ownsComposer, settleOptimisticMessages, scoped = false,
   } = params;
   const refreshed = await fetchMessages(requestConversationId, api);
   if (!ownsTurn()) return;
@@ -273,24 +281,33 @@ export async function reconcileCancelledTurn(params: {
   // A stop during retrieval ends the turn before the backend has
   // persisted the question, so the bubble we just dropped was its only
   // copy. Hand it back to the composer rather than lose it.
+  const isScoped = scoped || isScopedConversation(requestConversationId);
+  const clearScopedOrGlobalError = (current: { scopedErrors?: Map<string, string> }) => {
+    if (isScoped) {
+      const scopedErrors = new Map(current.scopedErrors);
+      scopedErrors.delete(requestConversationId);
+      return { scopedErrors };
+    }
+    return { error: null };
+  };
   const lastUser = findLastMessageByRole(refreshed, 'user');
   const questionLost = showUserBubble && lastUser?.content !== content;
   if (questionLost) {
     if (ownsComposer()) {
       conversationUiStore.setState(current => (
         current.composerDraft
-          ? { error: null }
-          : { error: null, composerDraft: content }
+          ? clearScopedOrGlobalError(current)
+          : { ...clearScopedOrGlobalError(current), composerDraft: content }
       ));
     } else {
       const draftKey = conversationDraftKey(requestConversationId);
       if (!readDraft(draftKey)) {
         setDraft(draftKey, content);
       }
-      conversationUiStore.setState({ error: null });
+      conversationUiStore.setState(current => clearScopedOrGlobalError(current));
     }
   } else {
-    conversationUiStore.setState({ error: null });
+    conversationUiStore.setState(current => clearScopedOrGlobalError(current));
   }
 }
 

@@ -156,6 +156,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
               selected={parseLocalDate(from)}
               onSelect={(selected) => setFrom(formatLocalDate(selected))}
               placeholder="Start date"
+              aria-label="Valid from"
               className="w-full"
             />
           </div>
@@ -165,6 +166,7 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
               selected={parseLocalDate(until)}
               onSelect={(selected) => setUntil(formatLocalDate(selected))}
               placeholder="End date"
+              aria-label="Valid until"
               className="w-full"
             />
           </div>

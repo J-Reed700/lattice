@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setUiError } from '@/features/chat/controller/conversationActionHelpers';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { speechPlayer } from '@/features/speech/model/speechPlayer';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -65,13 +66,15 @@ describe('TangentConversation', () => {
     h.base = {
       inFlightGenerations: new Map(),
       optimisticMessages: new Map(),
+      sendMessage: vi.fn().mockResolvedValue('answered'),
+      cancelGeneration: vi.fn().mockResolvedValue(undefined),
       regenerateResponse: vi.fn().mockResolvedValue('answered'),
       onTurnEnd: vi.fn(),
     };
     h.fetchMessages.mockResolvedValue([...inherited, ...own]);
     h.fetchConversationDetail.mockResolvedValue({ id: 't1', title: 'Hansa', spaceId: 'space-1' });
     h.fetchBookmarks.mockResolvedValue([]);
-    conversationUiStore.setState({ optimisticMessages: new Map(), error: null } as never);
+    conversationUiStore.setState({ optimisticMessages: new Map(), error: null, scopedErrors: new Map() } as never);
   });
 
   afterEach(() => {
@@ -321,5 +324,37 @@ describe('TangentConversation', () => {
     h.fetchBookmarks.mockResolvedValue([]);
     await act(async () => { await queryClient.invalidateQueries({ queryKey: conversationKeys.bookmarks('t1') }); });
     await waitFor(() => expect(h.scope?.error).toBeNull());
+  });
+
+  it('surfaces scoped action errors inside the pane without leaking to global /chat', async () => {
+    conversationUiStore.setState({ error: 'Main chat error' } as never);
+    const { unmount } = renderTangent();
+    await ready();
+
+    act(() => setUiError('Tangent IPC failed', 't1'));
+    expect(h.scope?.error).toBe('Tangent IPC failed');
+    expect(conversationUiStore.getState().error).toBe('Main chat error');
+
+    act(() => h.scope?.clearError());
+    expect(h.scope?.error).toBeNull();
+    expect(conversationUiStore.getState().error).toBe('Main chat error');
+
+    // Late in-flight failure after unmount must not leak into global /chat either.
+    unmount();
+    act(() => setUiError('Late tangent failure', 't1', { scopedAtStart: true }));
+    expect(conversationUiStore.getState().error).toBe('Main chat error');
+    expect(conversationUiStore.getState().scopedErrors.has('t1')).toBe(false);
+  });
+
+  it('defaults omitted conversationId to the scoped id on sendMessage and cancelGeneration', async () => {
+    renderTangent();
+    await ready();
+
+    await act(async () => {
+      await h.scope?.sendMessage('Follow up');
+      await h.scope?.cancelGeneration();
+    });
+    expect(h.base.sendMessage).toHaveBeenCalledWith('Follow up', 't1', undefined, undefined, undefined, undefined);
+    expect(h.base.cancelGeneration).toHaveBeenCalledWith('t1');
   });
 });
