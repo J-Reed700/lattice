@@ -16,7 +16,7 @@ vi.mock('../RailSpacesSection', () => ({ RailSpacesSection: () => null }));
 
 // The rail renders `null` under the mock above (and on a real idle vault), so
 // this list is still the complete set of buttons Layout puts in the nav.
-const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Review', 'Memory', 'Import', 'Settings', 'Collapse sidebar'];
+const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Review', 'Memory', 'Import', 'Keyboard shortcuts', 'Settings', 'Collapse sidebar'];
 
 describe('Layout', () => {
   let user: ReturnType<typeof userEvent.setup>;
@@ -114,5 +114,18 @@ describe('Layout', () => {
     expect(activePill?.className).toContain('bg-surface');
     expect(activePill?.className).toContain('shadow-sm');
     expect(activePill?.className).toContain('ring-1');
+  });
+
+  it('opens Keyboard shortcuts from the rail button and from pressing ?', async () => {
+    renderLayout('/home');
+
+    await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    expect(await screen.findByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('heading', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument();
+
+    await user.keyboard('?');
+    expect(await screen.findByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
   });
 });

@@ -108,6 +108,23 @@ pub fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
     None
 }
 
+/// [`parse_timestamp`] for a value the row cannot do without.
+pub fn required_timestamp(column: &str, raw: &str) -> HubResult<DateTime<Utc>> {
+    parse_timestamp(raw)
+        .ok_or_else(|| HubError::Internal(format!("corrupt {column} timestamp: {raw}")))
+}
+
+/// What was read from one row of a page, or `None` for a damaged row, which is
+/// logged and left out. Failing the page instead would hide every sound row
+/// behind the damaged one, and a spoke would ask for that page again for good:
+/// to it, an error inside the hub is an outage.
+pub fn sound_row<T>(kind: &'static str, id: &str, read: HubResult<T>) -> Option<T> {
+    read.inspect_err(|error| {
+        tracing::error!(kind, id, %error, "Left a damaged row out of a hub page");
+    })
+    .ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ReadCursorPayload {
     doc_id: String,

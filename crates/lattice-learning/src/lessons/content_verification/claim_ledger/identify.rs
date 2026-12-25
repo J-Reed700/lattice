@@ -32,6 +32,14 @@ pub(in super::super) struct Extracted {
     pub(in super::super) example: Option<String>,
 }
 
+/// A previously seen claim being carried forward into the current pass.
+struct ContinuingClaim<'a> {
+    id: &'a ClaimId,
+    claim: ExtractedClaim,
+    class: Option<Classed>,
+    example: Option<String>,
+}
+
 /// Which claim each statement of a pass continues, computed and not yet
 /// recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,7 +393,12 @@ impl ClaimLedger {
                     self.carry_on(
                         policy,
                         candidate,
-                        (&id, claim, class, example.clone()),
+                        ContinuingClaim {
+                            id: &id,
+                            claim,
+                            class,
+                            example: example.clone(),
+                        },
                         records.get(&id),
                     )
                     .await?;
@@ -572,9 +585,15 @@ impl ClaimLedger {
         &mut self,
         policy: &dyn AcceptancePolicy,
         candidate: &Value,
-        (id, claim, class, example): (&ClaimId, ExtractedClaim, Option<Classed>, Option<String>),
+        continuing: ContinuingClaim<'_>,
         repair: Option<&RepairRecord>,
     ) -> Result<()> {
+        let ContinuingClaim {
+            id,
+            claim,
+            class,
+            example,
+        } = continuing;
         let Some(before) = self.entry(id).cloned() else {
             return self.start(id, claim, class, example).await;
         };

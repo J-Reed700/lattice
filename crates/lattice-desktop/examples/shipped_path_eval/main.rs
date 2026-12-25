@@ -370,7 +370,7 @@ async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
         "crates/lattice-desktop/examples/shipped_path_eval/proxy.rs",
         "crates/lattice-desktop/examples/shipped_path_eval/recipe.rs",
         "crates/lattice-desktop/examples/shipped_path_eval/record.rs",
-        "crates/lattice-desktop/src/features/conversation/chat/headless.rs",
+        "crates/lattice-chat/src/conversation/chat/headless.rs",
     ];
     let mut harness = serde_json::Map::new();
     for file in harness_files {

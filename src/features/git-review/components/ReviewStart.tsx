@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 
-import { ArrowRight, FileText, FolderOpen, GitCompareArrows, Table2 } from 'lucide-react';
+import { ArrowRight, FileText, FolderOpen, GitCompareArrows, Map, MessageSquarePlus, Pencil, Table2 } from 'lucide-react';
 
 import { PageHeader, SectionHeading } from '@/components/ui/PageHeader';
+import { isMacOS } from '@/config/shortcuts';
 import { useExplorerFolders } from '@/features/explorer';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
@@ -60,6 +61,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
   const looking = reviews.isPending || probes.some((probe) => probe.isPending);
   const unopened = root !== null ? probes[candidates.indexOf(root)] : undefined;
   const recent = reviews.data ?? [];
+  const editShortcut = isMacOS() ? '⌘E' : 'Ctrl+E';
 
   return (
     <div
@@ -166,6 +168,32 @@ export function ReviewStart({ root }: ReviewStartProps) {
             <RecentReviews reviews={recent} onOpen={(reviewId) => navigate(reviewPath(reviewId))} />
           </section>
         )}
+
+        <div
+          aria-label="Review workflow tips"
+          className="mt-8 grid grid-cols-1 gap-4 border-t border-border-subtle pt-5 sm:grid-cols-3"
+        >
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <Map className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              <kbd className="kbd">Z</kbd>{' '}
+              Zoom out to a change map of every file, then jump straight into any column.
+            </p>
+          </div>
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <Pencil className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              <kbd className="kbd">{editShortcut}</kbd>{' '}
+              Switch to inline Edit mode to fix files directly on disk while reviewing.
+            </p>
+          </div>
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              Highlight lines, then press <kbd className="kbd">C</kbd> to comment or <kbd className="kbd">T</kbd> for a tangent.
+            </p>
+          </div>
+        </div>
       </div>
 
       {dialog === 'document' && <DocumentReviewDialog onClose={() => setDialog(null)} />}

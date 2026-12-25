@@ -1,17 +1,10 @@
 //! Use cases for LLM model management and system capabilities.
 
-pub mod check_model_downloaded;
-pub mod delete_model;
+pub use lattice_llm::llm::use_cases::{
+    check_model_downloaded, delete_model, get_available_models, get_model_path,
+    get_system_capabilities, list_models, CheckModelDownloadedUseCase, DeleteModelUseCase,
+    GetAvailableModelsUseCase, GetModelPathUseCase, GetSystemCapabilitiesUseCase,
+    ListDownloadedModelsUseCase,
+};
 pub mod download_model;
-pub mod get_available_models;
-pub mod get_model_path;
-pub mod get_system_capabilities;
-pub mod list_models;
-
-pub use check_model_downloaded::CheckModelDownloadedUseCase;
-pub use delete_model::DeleteModelUseCase;
 pub use download_model::DownloadModelUseCase;
-pub use get_available_models::GetAvailableModelsUseCase;
-pub use get_model_path::GetModelPathUseCase;
-pub use get_system_capabilities::GetSystemCapabilitiesUseCase;
-pub use list_models::ListDownloadedModelsUseCase;

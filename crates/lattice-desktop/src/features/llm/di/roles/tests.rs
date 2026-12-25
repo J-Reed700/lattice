@@ -603,3 +603,88 @@ async fn active_models_name_a_remote_utility_row_under_auto_with_llama_cpp() {
     assert_eq!(active.ollama, Some(ollama_model("chat-model")));
     assert_eq!(active.ollama_utility_tag.as_deref(), Some("utility-model"));
 }
+
+#[tokio::test]
+async fn unprompted_work_never_loads_a_local_model() {
+    let server = ollama().await;
+    let settings = LLMSettingsDto {
+        utility_model: Some(ModelRef::Local {
+            model_id: "gemma-4-12b".into(),
+        }),
+        ..on_ollama(&server, "default-model")
+    };
+    let models = role_models(settings, None).await;
+
+    let llm = models.unprompted_llm().await.unwrap();
+
+    assert!(
+        llm.is_none(),
+        "the utility model is not loaded, and the chat model was not picked for this work"
+    );
+    assert!(models.instances.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn unprompted_work_runs_on_a_default_that_loads_nothing_here() {
+    let server = ollama().await;
+    let models = role_models(on_ollama(&server, "default-model"), None).await;
+
+    let llm = models
+        .unprompted_llm()
+        .await
+        .unwrap()
+        .expect("the default chat model");
+
+    assert_eq!(llm.model_name(), "default-model");
+}
+
+/// Under Auto a local model comes first, so an unloaded local candidate stops
+/// unprompted work rather than silently moving to a remote server behind it.
+#[tokio::test]
+async fn unloaded_local_candidate_under_auto_stops_before_remote_fallback() {
+    let server = ollama().await;
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Auto,
+        ollama_url: server.uri(),
+        model: "fallback-model".into(),
+        ..LLMSettingsDto::default()
+    };
+    let models = role_models(settings.clone(), None).await;
+    let candidates = Candidates {
+        models: vec![
+            ModelRef::Local {
+                model_id: "gemma-4-12b".into(),
+            },
+            ollama_model("fallback-model"),
+        ],
+        auto: true,
+    };
+
+    let picked = models
+        .unprompted_candidate(
+            &candidates,
+            &settings,
+            models.instances.epoch(),
+            ModelRole::Maintenance,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(picked.is_none());
+    assert!(models.instances.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn unprompted_work_returns_none_quietly_when_no_model_is_configured() {
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Auto,
+        ..LLMSettingsDto::default()
+    };
+    let models = role_models(settings, None).await;
+
+    let llm = models.unprompted_llm().await.unwrap();
+
+    assert!(llm.is_none());
+    assert!(models.instances.snapshot().is_empty());
+}

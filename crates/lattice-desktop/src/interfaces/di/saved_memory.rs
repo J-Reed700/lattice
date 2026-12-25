@@ -2,7 +2,7 @@
 //! one saved in a chat.
 use super::Container;
 use crate::features::conversation::chat::index_memory_note;
-use crate::infrastructure::persistence::repositories::memory_ledger;
+use crate::infrastructure::persistence::repositories::memory_page;
 use std::sync::Arc;
 use tracing::warn;
 
@@ -10,7 +10,7 @@ impl Container {
     /// Embeds the words `item_id` rests on, in the background. The memory is
     /// saved either way: until this is done, chats find it by its words alone.
     pub async fn index_saved_memory(&self, item_id: &str) {
-        let item = match memory_ledger::get_detail(self.database(), item_id).await {
+        let item = match memory_page::get_detail(self.database(), item_id).await {
             Ok(detail) => detail.item,
             Err(error) => {
                 warn!(%error, item_id, "Could not read the saved memory to index it");

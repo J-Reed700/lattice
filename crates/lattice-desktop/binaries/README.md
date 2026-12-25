@@ -37,6 +37,8 @@ bash crates/lattice-desktop/scripts/fetch-llama-binaries.sh --check  # verify on
 
 Files that already match the lock are not downloaded again.
 
+`npm run dev`, `npm run build`, `npm run tauri:dev` and `npm run tauri:build` run `scripts/ensure-sidecar.mjs` first. When this machine's sidecar is missing or doesn't match the lock, for example after a pull that moves the pin, it runs the fetch script. That replaces a hand-built sidecar too: set `LATTICE_ALLOW_UNPINNED_SIDECAR=1` to keep yours. `npm run tauri -- …` and `npx tauri …` skip this step.
+
 The fetcher's install/check modes use the six binaries in the pinned release
 set, including Intel macOS. See [platform support](../../../docs/development/platform-support.md)
 for native qualification and local source builds. Release guards reject any

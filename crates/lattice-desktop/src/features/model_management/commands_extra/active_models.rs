@@ -234,8 +234,7 @@ pub async fn set_active_embedding_model_impl(
     let model = container
         .open_embedding_for_activation(&candidate, load_identity)
         .await?;
-    crate::infrastructure::ml::embedding_generation::prepare(container.database(), model.as_ref())
-        .await?;
+    lattice_store::embedding::prepare::prepare(container.database(), model.as_ref()).await?;
 
     match use_case
         .activate(&validated_model_id, Some(&identity))

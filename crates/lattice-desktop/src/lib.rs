@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::expect_used))]
 #![cfg_attr(test, allow(clippy::unwrap_in_result))]
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
+#![cfg_attr(test, allow(clippy::string_slice))]
 #![cfg_attr(test, allow(clippy::panic))]
 
 //! Lattice's desktop backend.
@@ -21,8 +22,9 @@
 //! composition root: the startup sequence and shutdown, which only the entry
 //! points call.
 //!
-//! Features still reference each other directly in places; the checker counts
-//! those edges against a baseline that may only shrink.
+//! Cross-feature dependencies go through core ports and contracts;
+//! `feature-edge` and `feature-cycle` are held at zero, with only 6 explicit
+//! reasoned edges allowed in `scripts/rust-architecture-check/feature-graph.txt`.
 //!
 //! Keep database access behind repositories and dependency direction enforced
 //! by `scripts/check-rust-layer-boundaries.sh`. See `CONTRIBUTING.md` for the

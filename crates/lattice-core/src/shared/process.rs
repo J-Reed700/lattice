@@ -4,8 +4,8 @@
 //! crash, kill), because the kernel or a watcher outside this process does it.
 //! Windows puts every child in one process-wide Job Object that kills its
 //! members when the process dies. Linux sets a parent-death signal from a
-//! spawner thread that lives as long as the process. macOS forks a watcher
-//! that kills the child when this process exits. Dropping the `Child` kills it.
+//! spawner thread that lives as long as the process. macOS forks one watcher
+//! that kills every child when this process exits. Dropping the `Child` kills it.
 
 use std::ffi::OsStr;
 use std::io;

@@ -1,6 +1,6 @@
 # Retrieval design: the four "not in your documents" misses (9B, desktop-path-v1, 2026-10-23)
 
-Worktree `/Users/josh/Code/lattice-retrieval-pr` (eval/retrieval-rework-local = 0026ce4e). Read-only; no code, cargo or evals run.
+Branch `eval/retrieval-rework-local` (`0026ce4e`).
 Paths are relative to `crates/lattice-desktop/src/features/conversation/chat/retrieval/` unless stated.
 
 ## 0. What actually happened (verified)
@@ -19,7 +19,7 @@ flag as an **evidence filter**:
 | Rerank off, pool not widened | `kb_retrieval.rs:243-247, 276, 361` | nothing reorders the openings |
 | Sufficient "by construction" | `sufficiency.rs:133-141` (`ORDERED_READING`) | no corrective pass, although `plan_correction` forces the flag false (`planner.rs:126-130`, `corpus_plan.rs:35`) and would have recovered all four |
 
-**This is a regression of the rework, not a pre-existing weakness.** At f6ff104a (the 2026-10-22 run in `../lattice-course-eval`)
+**This is a regression of the rework, not a pre-existing weakness.** At `f6ff104a` (the 2026-10-22 run)
 `planner.rs:233-236` zeroed `start_at_beginning` unless `whole_document_intent` matched an English phrase. Design item #7 dropped that
 guard ("trust the planner flag; no replacement guard"), so the 9B's flags went live. Same questions, same model, same corpus:
 
@@ -32,7 +32,7 @@ guard ("trust the planner flag; no replacement guard"), so the 9B's flags went l
 
 The 10-22 agreement prompt is the direct answer to "is the BM25 hit fused away?": no. With the focused path allowed to run, the
 corpus-wide searches, the scoped search, RRF and the cross-encoder put section 24 first. The 10-23 planner queries both contained
-"meeting"; BM25 was never consulted for the pool. (There is no 2026-10-21 desktop-path run anywhere under `/Users/josh/Code`; the
+"meeting"; BM25 was never consulted for the pool. (There is no 2026-10-21 desktop-path run; the
 pre-rework baseline is 10-22.)
 
 Term facts (from `synthetic-library-v3.json`): "meeting" and "proceedings" occur once in agreement-long-0 and in 3/379 documents;
@@ -41,7 +41,7 @@ offset 42,861 of 87,023 (49%, section 24 of 49), not appended at the end. "ticke
 "rollback" once in the transcript. Within-document rarity already singles each needle out for plain BM25; redundancy (676/951
 repeated sentences) only flattens the vector branch, and paraphrase was handled by the planner's rewrite on 10-20 and 10-22.
 
-Tool-call premise (coordinator's addition 1): confirmed — 55 answer rounds per run, tools offered in all 55, **0** tool calls on both
+Tool-call premise: confirmed — 55 answer rounds per run, tools offered in all 55, **0** tool calls on both
 10-20 and 10-23. Any fallback must be app-driven.
 
 Six passing turns also had the flag true (conflict-ring-threshold, mt-ring-thresholds t1, mt-shift-and-return ×3, mt-topic-shift ×2,
@@ -164,16 +164,16 @@ A5: one planner call only when a reading plan is uncovered.
 7. E (if built): a 12-chunk document where the term "Fristverlängerung" occurs in chunk 9 only and "Vertrag" in all 12 → chunk 9 selected first, no second chunk selected once "Fristverlängerung" is covered; a biology document ("telomerasa" once, "célula" everywhere) likewise.
 8. `PLANNER_SYSTEM`: the new sentence present; JSON schema (`planner.rs:195-196`) unchanged.
 
-## 5. Build split (≤ 3 Opus builders, disjoint files, `cargo check` only)
+## 5. Build split
 
-- **Builder 1 — `corpus_plan/library_search.rs`**: A1, A2, A3; tests 1–3. `fuse_passes`, `expand_evidence`, `place_after_anchor` untouched.
-- **Builder 2 — `kb_retrieval.rs`, `sufficiency.rs`**: A4, A5; tests 5, 6. If E is in scope: the trigger + greedy selection as a new
+- **Track 1 — `corpus_plan/library_search.rs`**: A1, A2, A3; tests 1–3. `fuse_passes`, `expand_evidence`, `place_after_anchor` untouched.
+- **Track 2 — `kb_retrieval.rs`, `sufficiency.rs`**: A4, A5; tests 5, 6. If E is in scope: the trigger + greedy selection as a new
   `corpus_plan/document_local.rs` called from `kb_retrieval.rs` after rerank, and the `retrieval_document_chunks` port method in
-  `chat/ports.rs` + `conversation/repository/chat_port.rs` (Builder 2 owns those two files too); test 7.
-- **Builder 3 — `corpus_plan.rs`, `rerank.rs` (test 4 only), `docs/design/`**: B + test 8; a design note recording §0–§3 and the three-run comparison (Josh wants run history in repo docs).
+  `chat/ports.rs` + `conversation/repository/chat_port.rs`; test 7.
+- **Track 3 — `corpus_plan.rs`, `rerank.rs` (test 4 only), `docs/design/`**: B + test 8; design note recording §0–§3 and the three-run comparison.
 
-Coordinator: gates once after all three, then the 9B chat eval; report against 32/38 and the 10-22 baseline. v3 recall needs no rerun.
-Recommendation: ship A+B first (E optional in the same PR only if Builder 2 has room); C1 and the cap replacement as a measured follow-up.
+Integration: full gates once, then the 9B chat eval; report against 32/38 and the 10-22 baseline. v3 recall needs no rerun.
+Recommendation: ship A+B first (E optional in the same PR); C1 and the cap replacement as a measured follow-up.
 Other follow-ups, not this PR: the pre-existing `WHOLE_DOCUMENT_PHRASES`/`ORDERED_LEARNING_PHRASES` English lists
 (`corpus_plan.rs`); `expand_evidence(kb_search_limit + 8)` at `kb_retrieval.rs:421`; the planner's full 379-row catalog (57k chars,
 ~40 s per planner call on the 9B — the largest latency item in the turn and what makes a corrective pass expensive).

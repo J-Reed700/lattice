@@ -523,9 +523,20 @@ fn parse_args(
 
 /// Rules for the app crate: its integration tests, plugin entry points and
 /// the workflow files that must stay free of drivers.
-fn check_app(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::error::Error>> {
+fn check_app(
+    root: &Path,
+    libraries: &[PathBuf],
+    failures: &mut usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     check_integration_tests(root, failures)?;
     check_feature_entrypoints(&root.join("features"), failures)?;
+    // Conversation workflows live in `lattice-chat` once extracted, falling
+    // back to `features/conversation` for fixtures and older layouts.
+    let conversation_root = libraries
+        .iter()
+        .map(|lib| lib.join("conversation"))
+        .find(|dir| dir.join("chat/turn").is_dir())
+        .unwrap_or_else(|| root.join("features/conversation"));
     let mut chat_workflows: Vec<PathBuf> = [
         "chat/turn_record.rs",
         "chat/tool_loop.rs",
@@ -533,10 +544,10 @@ fn check_app(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::error
         "chat/tools.rs",
     ]
     .iter()
-    .map(|workflow| root.join("features/conversation").join(workflow))
+    .map(|workflow| conversation_root.join(workflow))
     .collect();
     // The turn is split into stage modules; every stage is a workflow file.
-    let mut turn_stages: Vec<PathBuf> = fs::read_dir(root.join("features/conversation/chat/turn"))
+    let mut turn_stages: Vec<PathBuf> = fs::read_dir(conversation_root.join("chat/turn"))
         .map_err(|error| format!("chat/turn stages: {error}"))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
@@ -549,7 +560,7 @@ fn check_app(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::error
     }
     for workflow in ["branching.rs", "synthesis.rs"] {
         scan_with_drivers(
-            &root.join("features/conversation").join(workflow),
+            &conversation_root.join(workflow),
             &[],
             &["sqlx"],
             &mut HashSet::new(),
@@ -557,7 +568,7 @@ fn check_app(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::error
         )?;
     }
     scan_with_drivers(
-        &root.join("features/conversation/repository/workspace"),
+        &conversation_root.join("repository/workspace"),
         &["interfaces"],
         &["tauri", "axum"],
         &mut HashSet::new(),
@@ -630,7 +641,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     data_roots.extend(options.api.as_deref());
     data_roots.extend(&libraries);
     data_access::check(&data_roots, &mut failures)?;
-    check_app(&options.app, &mut failures)?;
+    check_app(&options.app, &options.libraries, &mut failures)?;
     check_core(&options.core, &mut failures)?;
     crate_boundaries::check(&options.libraries, &mut failures)?;
     if let Some(api) = &options.api {

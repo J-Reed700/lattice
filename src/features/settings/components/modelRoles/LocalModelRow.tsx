@@ -83,7 +83,7 @@ export function LocalModelRow({ model, showId = false }: Props) {
   }, [claimRole, model.id, chatActive, utilityActive, learningActive]);
 
   // The backend's own reason this model didn't load for a role it holds
-  // (boot prewarm or the warm-up button). Chat first: it blocks more.
+  // (after a download, or from the warm-up button). Chat first: it blocks more.
   const failedFor = (role: RoleWarmupState) =>
     role.phase === 'failed' && (role.modelId === null || role.modelId === model.id)
       ? role.error

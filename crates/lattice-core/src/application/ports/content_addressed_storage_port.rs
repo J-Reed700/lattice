@@ -18,6 +18,10 @@ use std::sync::Arc;
 /// Number of hex characters in a library blob hash (SHA-256).
 pub const BLOB_HASH_LEN: usize = 64;
 
+/// Minimum age before an orphaned `.tmp-*` CAS staging file is considered stale
+/// and safe to sweep at startup.
+pub const STALE_CAS_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// True when `value` is exactly a SHA-256 hex digest in lowercase.
 ///
 /// Every path the library builds is `{root}/{hash}/{filename}`, so validating
@@ -299,6 +303,14 @@ pub trait ContentAddressedStoragePort: Send + Sync {
         hash: &str,
         refs: &dyn BlobReferenceCheck,
     ) -> Result<BlobRemoval>;
+
+    /// Remove orphaned `.tmp-*` staging files older than `max_age`, and return
+    /// how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// - `AppError::FileStorage` if the library cannot be read or cleaned
+    async fn sweep_stale_tmp_files(&self, max_age: std::time::Duration) -> Result<usize>;
 }
 
 #[cfg(test)]

@@ -7,7 +7,9 @@ use crate::practice::coding::problem::{CaseResult, ProblemCase, ProblemSpec, SOL
 use lattice_core::shared::error::Result;
 use tokio_util::sync::CancellationToken;
 
+mod judge;
 pub mod python;
+pub use judge::run_passed;
 pub use python::{lattice_check_file, PythonHarness};
 
 #[cfg(test)]
@@ -89,5 +91,11 @@ pub async fn run_cases(
         .run_capturing(&files, &read_only_paths, cancel)
         .await?;
     let results = harness.results(cases, &stdout, &nonce, RunEnd::of(&outcome));
+    // The process ends well whenever it could report, right or wrong, and the learner's code can end it too, so
+    // only the cases can pass a run.
+    let outcome = match outcome {
+        RunOutcome::Passed if !run_passed(&results) => RunOutcome::Failed { output: stdout },
+        outcome => outcome,
+    };
     Ok((outcome, results))
 }

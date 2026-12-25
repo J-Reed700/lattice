@@ -198,7 +198,7 @@
       "video": false,
       "vision": false
     },
-    "model_path": "/Users/josh/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
+    "model_path": "~/.cache/lattice-evals/models/Qwen3.5-9B-Q4_K_M.gguf",
     "n_ctx": 8192,
     "total_slots": 1
   },

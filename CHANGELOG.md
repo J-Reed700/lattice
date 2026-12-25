@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Memory** (`/memory`, ⌘9): one page for everything Lattice remembers. Add, search, check, correct, forget and restore memories, see the words each came from and its earlier versions, and change which chats use it. Restoring a memory never shares it more widely than before, and memories suggested by connected apps wait in **Proposals** for you to accept
-  - Migrations `20261221180000_memory_control_plane.sql`, `20261221190000_memory_forget_requested_here.sql`
+  - Migrations `20261223180000_memory_control_plane.sql`, `20261223190000_memory_forget_requested_here.sql`
 - **Memory Hub settings** (**Settings → Storage & Backups → Memory Hub**): run the Hub inside the app, connect to a Hub on another machine, set each space's sensitivity, create and revoke tokens for AI apps with a preview of what each can read, and read the access log. A saved Hub token is only ever sent to the Hub it was saved for
 - **Where a document came from**: the Library's **Related** panel names the app or device that added a document through the Memory Hub, and warns about untrusted sources
 - **Review for documents, folders, and Lenses**: Review now works on standalone documents and local folder baselines in addition to Git diffs, GitHub PRs, and GitLab MRs, with domain Lenses (Code, Prose/Redline, General, and custom rubrics)
@@ -55,20 +55,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Performance & hot-path hardening**: NEON/AVX SIMD cosine similarity on unaligned slices, O(N) SSE stream buffering, compiled static regexes, split-GGUF memory estimation, persistent Whisper thread pool, and removal of arbitrary internal truncation caps in favor of pagination/streaming
-- **Rust safety & lifecycle hardening**: workspace-wide `#![deny(unsafe_code)]` and clippy panic/indexing denials, safe UTF-8 char-boundary chunking, durable shutdown flushing, and cleaner process/Wasmtime lifecycle boundaries
+- **Rust safety & lifecycle hardening**: workspace-wide `unsafe_code = "deny"` and clippy panic, indexing, and `string_slice` denials, safe UTF-8 char-boundary chunking, durable shutdown flushing, and cleaner process/Wasmtime lifecycle boundaries
+- **Opening Lattice no longer loads the chat and utility models**: each loads when something first needs it, so a large local model takes no memory until then. The first answer after opening waits for the load, and suggested questions in an empty chat wait for a model that is already loaded
 - The navigation rail can be collapsed to icons on a wide window (**Collapse** at its bottom); the choice is remembered
-- **Study left the rail**: flashcard decks moved into Learning Studio; the `study` backend stays and powers Recall
+- **Study left the rail**: flashcard decks moved into Learning Studio's Recall (`lattice-learning::recall`), with study commands served by the `learning` plugin (no separate `study` plugin)
   - Explorer took Study's ⌘6 slot
 - Startup JavaScript is back under the 1,050,000-byte budget checked by `scripts/check-initial-js-budget.mjs`: icon, date and command-menu code now loads with the page that uses it
 - Learning Studio's library text read moved behind a repository so the repository-barrier and layer-boundary checks pass
 - **Developer scripts**: `npm run dev` and `npm run build` now run `tauri dev` and `tauri build`. The old launchers under `scripts/dev/` and `scripts/build/` are gone, with their `build:*`, `checksums` and `bundle:python` shortcuts: they built a Python backend and sidecar the app no longer has, asked Cargo for features that don't exist, and their `kill`, `restart` and `clean-all` commands killed every Node and Cargo process on the machine. The eval-integrity workflow now runs every test in `scripts/` and `scripts/catalog/`, whatever it is named, which picks up five that no workflow ran
 - **Studio's Sources list pages instead of running on forever**: the Library column of an active program shows 10 sources at a time, with first/previous/next/last controls and a 10/25/50/100 per-page choice above the list. The choice is remembered, a new filter or search starts again at page 1, and opening a search match turns to the page that holds it
 - **Search and download failures say what went wrong**: the four search commands return a real error instead of a failure inside a successful reply, so the command palette and search show the backend's reason; download, Hugging Face and search messages add the detail after a generic message ("Network error: connection reset")
-- **Backend structure**: the dependency cycle between 16 features is down to 4 (conversation, daily notes, explorer, vault), and a `feature-cycle` rule in `scripts/rust-architecture-check` fails CI when a new one forms. Shared types moved into `domain/` and `application/`, the twelve largest backend files were split by responsibility, and `Result<_, String>` errors were replaced with `AppError` and `ApiError`
+- **Backend structure**: cross-feature dependency cycles (`feature-cycle`) and unallowlisted cross-feature edges (`feature-edge`) are both down to `0` (with only 6 explicit reasoned edges in `scripts/rust-architecture-check/feature-graph.txt`), enforced in CI by `scripts/rust-architecture-check`. Shared types moved into `lattice-core`, the largest backend files were split by responsibility, and `Result<_, String>` errors were replaced with `AppError` and `ApiError`
 - **Smaller files**: 38 more large backend files (search, indexing, downloads, models, tags, Learning repositories, DTOs, lesson generation and curriculum planning, settings contracts, IPC, the explorer index, the web archive, Whisper transcription, document storage) and 9 of the largest React components and hooks (chat panel, composer, message, library browser, practical workbench, search and tuning settings) were split by responsibility; behaviour and import paths are unchanged
 - **BREAKING**: FTS5 schema changed from chunk-level to document-level; existing databases are automatically migrated on startup and the FTS5 index is rebuilt from existing chunks with no manual steps required
 
 ### Fixed
+- **A practice solution could pass without solving the problem**: it could print a passing result, read the expected answers or return an object that equals everything. Results are now compared outside the sandbox, which never sees the answers. Large right answers no longer hide the results of later cases, and values Python calls equal, such as `dict.keys()`, `Decimal` and `Fraction`, still pass
+- **Clicking a file reference shrank an expanded tangent**: the code opens beside the chat, where the tangent never covered it, so the tangent now keeps its size
 - **Deleting or regenerating a message erased the summary of the rest of a long chat**: the summary ends on the latest answer, so a regenerate, a delete inside it, or a memory correct/forget dropped it, and the next compaction summarised only what came after; the earlier conversation then reached the model only through memory items and recall. Compaction now folds those earlier messages back into the summary without re-extracting memory items: after each answer, page by page until it has caught up or its time runs out, and one page per `/compact`
 - **Forgotten memory could come back through the summary**: text a user told memory to forget is cut out of everything the summariser reads (normal compaction, the refold above, full rebuilds, and the note "Continue in new chat" writes) and replaced with `[forgotten]`. The summariser is also told which facts were forgotten, so a later message that repeats or corrects one is left out too (in that note as well), and a memory item a rebuild extracts again from forgotten text is dropped before it is reviewed or stored
 - **Background jobs queued in the same millisecond could run out of order**: job listings and the next-job pick broke ties on `created_at` by random job id; they now use insertion order (`rowid`), so jobs queued in a loop run first in, first out
@@ -97,176 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Before this repository (to 2026-04-27)
 
-Lattice was in development for well over a year before it moved to this repository on 2026-04-27. Its earlier history lives in a previous repository; this section lists what it already did when it moved.
-
-### Added
-
-#### Core Features
-- **Note Management**
-  - Create, edit, and organize markdown notes
-  - Full markdown support with live preview
-  - Syntax highlighting for code blocks
-  - Support for tables, lists, and formatting
-  - Auto-save functionality
-
-- **Search & Discovery**
-  - Fast full-text search (FTS5)
-  - Semantic search using AI embeddings
-  - Hybrid search combining both approaches
-  - Fuzzy matching for typo tolerance
-  - Search-as-you-type with live results
-  - Contextual search with BM25 ranking
-
-- **AI-Powered Features**
-  - Automatic tag generation based on content
-  - Semantic similarity detection
-  - Smart content connections
-  - Embedding-based search (~400MB model)
-  - Local inference (all processing on-device)
-
-- **Linking & Connections**
-  - Bidirectional wikilinks ([[note-name]])
-  - Automatic backlink detection
-  - Mentions and references (@-mentions)
-  - Link autocomplete
-  - Visual backlink panel
-
-- **Organization**
-  - Hierarchical tag system
-  - Tag autocomplete
-  - Tag-based filtering
-  - Color-coded tags
-  - Tag management interface
-
-- **Daily Notes**
-  - Quick daily note creation
-  - Template support
-  - Date navigation
-  - Quick capture functionality
-  - Calendar view
-
-#### User Interface
-- **Modern Design**
-  - Clean, minimalist interface
-  - Dark mode and light mode
-  - Responsive layout
-  - Smooth animations
-  - Accessible design (WCAG compliant)
-
-- **Command Palette**
-  - Quick actions (Cmd/Ctrl+K)
-  - Fuzzy search for commands
-  - Keyboard-first navigation
-  - Recently used commands
-
-- **Keyboard Shortcuts**
-  - Complete keyboard navigation
-  - Vim-style keybindings (optional)
-  - Customizable shortcuts
-  - Context-aware shortcuts
-  - Quick reference guide (Cmd/Ctrl+?)
-
-- **Components**
-  - Note editor with toolbar
-  - File tree browser
-  - Search results panel
-  - Tag manager
-  - Settings panel
-  - Model download progress
-
-#### Technical Features
-- **Performance**
-  - Handles 10,000+ notes efficiently
-  - Search results in <100ms
-  - Lazy loading for large vaults
-  - Optimized rendering
-  - Efficient memory usage
-
-- **File System**
-  - File watcher for external changes
-  - Auto-sync with file system
-  - Support for external editors
-  - Conflict detection
-  - Safe concurrent editing
-
-- **Data & Storage**
-  - SQLite database with FTS5
-  - Vector index for embeddings
-  - Automatic backups
-  - Export to multiple formats (MD, HTML, JSON)
-  - Import from various sources
-
-- **Privacy & Security**
-  - All data stored locally
-  - No cloud sync required
-  - No telemetry or tracking
-  - Offline-first design
-  - Encrypted exports (optional)
-
-#### Platform Support
-- **Windows**
-  - Windows 10 1809+ (64-bit)
-  - MSI installer
-  - Start Menu integration
-  - File associations
-
-- **macOS**
-  - macOS 10.15+ (Catalina or newer)
-  - Intel and Apple Silicon support
-  - DMG installer
-  - Dock integration
-  - Spotlight integration
-
-- **Linux**
-  - Ubuntu 20.04+, Debian 11+, Fedora 34+
-  - .deb packages
-  - AppImage (universal)
-  - Desktop file integration
-  - System tray support
-
-### Technical Stack
-- **Frontend**: React 18, TypeScript, Vite
-- **Backend**: Rust, Tauri 2.0
-- **Database**: SQLite with FTS5
-- **AI Models**: Sentence Transformers (ONNX)
-- **Search**: Hybrid (BM25 + Vector)
-- **UI Components**: Radix UI, TailwindCSS
-
-### System Requirements
-- **RAM**: 4GB minimum, 8GB recommended
-- **Storage**: 2GB free (includes models)
-- **Internet**: Required only for initial model download
-
-### Known Limitations
-- Initial model download (~400MB) required on first run
-- Large documents (>50MB) may be slow to process
-- Vector search limited to 10,000 chunks per query
-- No cloud sync (by design - local-first)
-
-### Migration Notes
-- First release - no migration needed
-- Creates lattice at `~/Documents/Lattice` by default
-- Models stored in app data directory
-
-### Security
-- No external network calls after initial setup
-- All processing done locally
-- No user data collection
-- No analytics or telemetry
-
-### Documentation
-- Installation guide (INSTALLATION.md)
-- Build guide (BUILD_GUIDE.md)
-- User manual (README.md)
-- API documentation
-- Architecture documentation
-
-### Credits
-Special thanks to:
-- Tauri team for the excellent framework
-- ONNX Runtime for efficient inference
-- Sentence Transformers for embedding models
-- All beta testers and early adopters
+Lattice was developed in a private repository for over a year before moving here on 2026-04-27. That initial import established the Tauri v2 + React/TypeScript desktop shell, local SQLite + FTS5 + vector hybrid search, markdown notes with wikilinks/backlinks/tags/daily notes, cited chat over local files, and local-first storage with no telemetry. See [README.md](README.md) and [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md) for current architecture, platform support, and setup.
 
 ---
 

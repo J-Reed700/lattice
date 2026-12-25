@@ -816,6 +816,124 @@ async fn resumed_disconnect_repulls_documents_and_memories_added_after_failure()
     audit.shutdown().await;
 }
 
+/// One damaged row must cost only itself: the rest of the page still arrives,
+/// and the machine does not disconnect from the only place that holds the row.
+#[tokio::test]
+async fn a_damaged_hub_row_is_left_behind_without_failing_the_pull_or_disconnecting() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub_files = temp.path().join("hub_files");
+    std::fs::create_dir_all(&hub_files).unwrap();
+    let (hub_db, hub_pool) = db().await;
+    insert_space(&hub_pool, "sp_work", "Work", "personal").await;
+    let day = "2026-12-01T00:00:00Z";
+    for (id, name) in [
+        ("doc_1", "bad.txt"),
+        ("doc_2", "good.txt"),
+        ("doc_3", "forged.txt"),
+    ] {
+        insert_doc_with_file(
+            &hub_pool,
+            &hub_files,
+            id,
+            name,
+            name.as_bytes(),
+            "sp_work",
+            None,
+            day,
+        )
+        .await;
+    }
+    for (id, label) in [("mem_1", "Bad fact"), ("mem_2", "Good fact")] {
+        insert_memory(
+            &hub_pool,
+            "hub_conv",
+            "sp_work",
+            id,
+            "user_fact",
+            label,
+            "personal",
+            None,
+            day,
+        )
+        .await;
+    }
+    for damage in [
+        "UPDATE documents SET created_at = 'not a date' WHERE id = 'doc_1'",
+        "UPDATE document_provenance SET observed_at = 'not a date' WHERE document_id = 'doc_3'",
+        "UPDATE conversation_memory_items SET created_at = 'not a date' WHERE id = 'mem_1'",
+    ] {
+        sqlx::query(damage).execute(&hub_pool).await.unwrap();
+    }
+
+    let grant = Grant::spoke_sync(
+        VaultSelector::all(),
+        GrantableSensitivity::PERSONAL,
+        VaultSelector::all(),
+    );
+    let (_cid, token) = register_client(&hub_db, "damaged-rows", &grant).await;
+    let (hub, audit) = build_pull_hub(hub_db.clone(), InstanceId::new("hub-damaged").unwrap());
+    let auth: Arc<dyn Authenticator> = Arc::new(BearerTokens::new(Arc::new(
+        grant_store::SqlGrantStore::new(hub_db),
+    )));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            lattice_mcp::router(hub, auth, OriginHostPolicy::loopback()),
+        )
+        .await;
+    });
+    let hub_url = Url::parse(&format!("http://{addr}")).unwrap();
+
+    let (spoke_db, spoke_pool) = db().await;
+    spoke_store::save_spoke_settings(
+        &spoke_db,
+        &spoke_store::SpokeSettings {
+            role: spoke_store::SpokeRole::Spoke,
+            hub_url: Some(format!("http://{addr}")),
+            credential_ref: None,
+            memory_forwarding: spoke_store::MemoryForwarding::ProposeToHub,
+            allow_insecure_http: false,
+        },
+    )
+    .await
+    .unwrap();
+    let cas = Arc::new(ContentAddressedStorage::with_root(temp.path().join("cas")))
+        as Arc<dyn ContentAddressedStoragePort>;
+    let service = HubPullSyncService::new(spoke_db.clone(), cas, temp.path());
+
+    let refused = service
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(token.clone()), true)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("3 damaged item(s)"), "{refused}");
+
+    let documents: Vec<String> = sqlx::query_scalar("SELECT file_name FROM documents")
+        .fetch_all(&spoke_pool)
+        .await
+        .unwrap();
+    assert_eq!(documents, ["good.txt"]);
+    let memories: Vec<String> = sqlx::query_scalar("SELECT label FROM conversation_memory_items")
+        .fetch_all(&spoke_pool)
+        .await
+        .unwrap();
+    assert_eq!(memories, ["Good fact"]);
+    let settings = spoke_store::load_spoke_settings(&spoke_db).await.unwrap();
+    assert_eq!(settings.role, spoke_store::SpokeRole::Spoke);
+
+    // Staying connected, the same hub is an ordinary successful sync.
+    let state = service
+        .run_pull_sync(hub_url, Zeroizing::new(token), false)
+        .await
+        .unwrap();
+    assert_eq!(state.state, "completed");
+
+    server.abort();
+    audit.shutdown().await;
+}
+
 #[tokio::test]
 async fn sync_capability_is_distinct_from_read_grant() {
     let temp = tempfile::tempdir().unwrap();

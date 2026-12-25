@@ -2,7 +2,8 @@
 //! the claim review shows of a claim and what the checker confines a repair
 //! to.
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
+
 use regex::Regex;
 
 use super::normalize_whitespace;
@@ -10,12 +11,12 @@ use super::segmentation::sentences;
 
 // The patterns are constants and compile; `None` would only leave the
 // syntax in the text, which is the safe direction.
-static LINE_MARKER: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)").ok());
-static LINK: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r#"!?\[([^\]\n]*)\]\([^)\s]*(?:\s+"[^"]*")?\)"#).ok());
-static CITATION_MARKER: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"[ \t]*\[\d+(?:[ \t]*[,–-][ \t]*\d+)*\]").ok());
+static LINE_MARKER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)").ok());
+static LINK: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"!?\[([^\]\n]*)\]\([^)\s]*(?:\s+"[^"]*")?\)"#).ok());
+static CITATION_MARKER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"[ \t]*\[\d+(?:[ \t]*[,–-][ \t]*\d+)*\]").ok());
 
 /// `markdown` as plain text on one line: headings, list and quote markers,
 /// emphasis, inline code ticks, link syntax (its text is kept) and `[n]`
@@ -134,7 +135,7 @@ fn clean_inline(text: &str) -> String {
 fn split_at_quote(plain: &str, quote: &str) -> Option<(String, String, String)> {
     let pieces: Vec<String> = sentences(plain)
         .into_iter()
-        .map(|(start, end)| normalize_whitespace(&plain[start..end]))
+        .filter_map(|(start, end)| plain.get(start..end).map(normalize_whitespace))
         .collect();
     let mut flat = String::new();
     let mut offsets = Vec::with_capacity(pieces.len());
@@ -205,7 +206,7 @@ fn plain_lines(markdown: &str) -> String {
         .join("\n")
 }
 
-fn replace(pattern: &Lazy<Option<Regex>>, text: &str, with: &str) -> String {
+fn replace(pattern: &LazyLock<Option<Regex>>, text: &str, with: &str) -> String {
     match pattern.as_ref() {
         Some(pattern) => pattern.replace_all(text, with).into_owned(),
         None => text.to_owned(),

@@ -12,7 +12,8 @@ This guide covers installing Lattice on Windows, macOS, or Ubuntu, setting up AI
 6. [Where Lattice Keeps Your Data](#where-lattice-keeps-your-data)
 7. [Uninstalling](#uninstalling)
 8. [If Something Goes Wrong](#if-something-goes-wrong)
-9. [Next Steps](#next-steps)
+9. [Power Workflows Worth Trying First](#power-workflows-worth-trying-first)
+10. [Next Steps](#next-steps)
 
 ---
 
@@ -44,6 +45,17 @@ Open the [Releases](https://github.com/J-Reed700/lattice/releases) page and look
 
 #### macOS (Apple Silicon)
 
+**With Homebrew:**
+
+```bash
+brew tap j-reed700/tap
+brew install --cask j-reed700/tap/lattice
+```
+
+*(If Homebrew asks to trust the third-party tap, run `brew trust j-reed700/tap` first. Pre-release builds are not notarized yet, so if macOS blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.)*
+
+**Or with the `.dmg` installer:**
+
 1. Download and open `Lattice_<version>_aarch64.dmg` and drag **Lattice** to **Applications**.
 2. Open Lattice from Applications.
 3. Pre-release builds are not notarized yet. If macOS says it can't verify the app, open **System Settings → Privacy & Security** and click **Open Anyway**.
@@ -73,7 +85,7 @@ If no app installer release is published yet (or you cloned / downloaded this re
 
 ### Set up AI
 
-When you open Lattice for the first time, a **Set up AI** window opens. You have two choices:
+When you open Lattice for the first time, a **Set up AI** window opens. You have three choices:
 
 #### Option 1: Use an API key (Claude, OpenAI, or Google) — fastest
 
@@ -187,6 +199,18 @@ The database file is `lattice.db`. If you turn on **Mirror notes to disk** in **
 - **The app won't start because the database won't open.** Quit Lattice, move `lattice.db` out of the data folder (keep it in case you need it), and start again with a fresh database. Don't delete the models folder; it has nothing to do with database problems.
 
 For more, see the [Troubleshooting](troubleshooting.md) guide and the [FAQ](faq.md). **Settings → System → Logs** shows recent log messages.
+
+---
+
+## Power Workflows Worth Trying First
+
+Once you have imported a few files or opened a project folder, five workflows show where Lattice goes beyond a standard chat window:
+
+- **Reply Tangents.** Highlight any passage in a chat answer and choose **Ask in a tangent** to explore a follow-up in a side thread without derailing the main conversation. Copy any tangent into its own conversation in the sidebar with **Copy to new conversation**.
+- **Code Tangents.** Select lines in **Explorer** or **Review**, then press **T** (or right-click and choose **Ask a tangent**) to start a side thread anchored to those exact lines.
+- **Explorer ↔ Review switch.** Use the **Explorer | Reviewer** switch to jump directly from a file and line in Explorer to its Git diff in Review, and back again.
+- **Review zoom, map & inline Edit mode.** In **Review**, press **Z** to toggle the all-files change map, press **Ctrl+E** (**⌘E** on macOS) to edit uncommitted files inline without leaving the diff, and apply domain **Lenses** for focused reviews.
+- **Split panes, wide chat & voice.** Step Chat through its three-stage width expansion, toggle split panes with **Ctrl+Shift+\\** (**⌘⇧\\** on macOS), and use the microphone button for local Whisper dictation alongside on-device Kokoro read-aloud.
 
 ---
 

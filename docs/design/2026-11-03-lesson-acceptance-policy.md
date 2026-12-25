@@ -454,13 +454,13 @@ pub(super) async fn run(review: &mut dyn Review, policy: &dyn AcceptancePolicy, 
 
 ## 5. Build plan
 
-Each step is a builder's (`model: sonnet`), on branch `lesson/acceptance-policy`, tests first and seen failing where the step changes behaviour; each step's diff is read in full and its tests run in the build pool before the next starts.
+Each step lands on branch `lesson/acceptance-policy`, tests first and seen failing where the step changes behaviour; each step's diff is reviewed in full and its tests pass before the next starts.
 
 | Step | What | Where | Tests that come first |
 |---|---|---|---|
 | 1 | The policy: graph types, `StandardPolicy`, `walk`, `most_calls`, `violations` | core `domain/learning/acceptance*` | every invariant of §2.5 on `StandardPolicy`, and each one failing on a graph built to break it; the walk of every path of §2.3; the ceilings of §2.4 |
 | 2 | The readers' interpretation | core `claim_verification/{bridge,classes}.rs`, the strict judge | one table per reading: every part mix, every sample mix, every verdict |
-| 3 | The seams' tests at `5cb727a3`, through the loop's own harness: §1 #1, #5, #4, #6, #7, #8, #16 | desktop tests, worktree `acceptance-reds` | each fails on `5cb727a3` for the reason in §1 |
+| 3 | The seams' tests at `5cb727a3`, through the loop's own harness: §1 #1, #5, #4, #6, #7, #8, #16 | desktop tests | each fails on `5cb727a3` for the reason in §1 |
 | 4 | The record of decisions: `Stepped`, `CitationDropped`, the goal on `RepairAttempted`, `ClassifiedBy::Evidence`; the state of a machine-owned claim read from its latest `then`; the walk's check of the record | core `claim_review/{claim_review,ledger,replay}.rs` | a claim's state follows each `then`; a record that does not walk to its `then`, or names another policy, is a fault; a successor continues at its parent's post-rewrite node |
 | 5 | The ceiling from the graphs | `call_plan.rs`, `lesson_progress.rs` | the ceiling is the sum of `most_calls` from each recorded position plus the reserves; it never rises over any scripted run |
 | 6a | The readers: one adapter per reading, unit-tested on scripted models, not yet called by the pass | new `content_verification/readings*`; visibility in `class_checks.rs`, `evidence_checks*` | each reading's outcomes and findings, from the judges' fixtures |

@@ -61,32 +61,34 @@ unsafe fn cosine_similarity_avx2_impl(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::x86_64::*;
 
     let len = a.len();
-    let mut dot_sum = _mm256_setzero_ps();
-    let mut a_norm_sum = _mm256_setzero_ps();
-    let mut b_norm_sum = _mm256_setzero_ps();
-
     let chunks = len / 8;
     let remainder = len % 8;
 
-    for i in 0..chunks {
-        let offset = i * 8;
-        // SAFETY: Pointer arithmetic and SIMD loads are safe here because:
-        // 1. offset = i * 8 where i < chunks, and chunks = len / 8
-        // 2. Therefore offset + 8 <= len, so all accesses are in bounds
-        // 3. _mm256_loadu_ps accepts unaligned pointers, no alignment requirement
-        // 4. The slices are valid for the duration of this call (borrowed from caller)
-        // 5. f32 data is always valid for SIMD operations (NaN/infinity are ok)
-        let va = _mm256_loadu_ps(a.as_ptr().add(offset));
-        let vb = _mm256_loadu_ps(b.as_ptr().add(offset));
+    // SAFETY:
+    // 1. Caller verified AVX2+FMA support and `a.len() == b.len() == len`.
+    // 2. For every `i in 0..chunks`, `offset = i * 8` satisfies `offset + 8 <= len`.
+    // 3. `_mm256_loadu_ps` accepts unaligned pointers, and slices are valid for this call.
+    let (mut dot, mut a_norm, mut b_norm) = unsafe {
+        let mut dot_sum = _mm256_setzero_ps();
+        let mut a_norm_sum = _mm256_setzero_ps();
+        let mut b_norm_sum = _mm256_setzero_ps();
 
-        dot_sum = _mm256_fmadd_ps(va, vb, dot_sum);
-        a_norm_sum = _mm256_fmadd_ps(va, va, a_norm_sum);
-        b_norm_sum = _mm256_fmadd_ps(vb, vb, b_norm_sum);
-    }
+        for i in 0..chunks {
+            let offset = i * 8;
+            let va = _mm256_loadu_ps(a.as_ptr().add(offset));
+            let vb = _mm256_loadu_ps(b.as_ptr().add(offset));
 
-    let mut dot = hsum_ps_avx(dot_sum);
-    let mut a_norm = hsum_ps_avx(a_norm_sum);
-    let mut b_norm = hsum_ps_avx(b_norm_sum);
+            dot_sum = _mm256_fmadd_ps(va, vb, dot_sum);
+            a_norm_sum = _mm256_fmadd_ps(va, va, a_norm_sum);
+            b_norm_sum = _mm256_fmadd_ps(vb, vb, b_norm_sum);
+        }
+
+        (
+            hsum_ps_avx(dot_sum),
+            hsum_ps_avx(a_norm_sum),
+            hsum_ps_avx(b_norm_sum),
+        )
+    };
 
     if remainder > 0 {
         let offset = chunks * 8;
@@ -119,16 +121,23 @@ unsafe fn cosine_similarity_avx2_impl(a: &[f32], b: &[f32]) -> f32 {
 unsafe fn hsum_ps_avx(v: std::arch::x86_64::__m256) -> f32 {
     use std::arch::x86_64::*;
 
-    let hi = _mm256_extractf128_ps(v, 1);
-    let lo = _mm256_castps256_ps128(v);
-    let sum128 = _mm_add_ps(hi, lo);
+    // SAFETY: Caller guaranteed AVX2 support; all operations are register-only.
+    // `allow(unused_unsafe)` keeps this warning-free on Rust >= 1.87 where
+    // value-only target-feature intrinsics are safe while remaining Rust 2024
+    // (`unsafe_op_in_unsafe_fn`) compliant on older toolchains.
+    #[allow(unused_unsafe)]
+    unsafe {
+        let hi = _mm256_extractf128_ps(v, 1);
+        let lo = _mm256_castps256_ps128(v);
+        let sum128 = _mm_add_ps(hi, lo);
 
-    let shuf = _mm_movehdup_ps(sum128);
-    let sums = _mm_add_ps(sum128, shuf);
-    let shuf = _mm_movehl_ps(shuf, sums);
-    let sums = _mm_add_ss(sums, shuf);
+        let shuf = _mm_movehdup_ps(sum128);
+        let sums = _mm_add_ps(sum128, shuf);
+        let shuf = _mm_movehl_ps(shuf, sums);
+        let sums = _mm_add_ss(sums, shuf);
 
-    _mm_cvtss_f32(sums)
+        _mm_cvtss_f32(sums)
+    }
 }
 
 /// SIMD-accelerated cosine similarity using runtime AVX2+FMA feature detection
@@ -184,35 +193,40 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
 #[target_feature(enable = "neon")]
 #[allow(unsafe_code)]
 #[inline]
-// SAFETY: Caller verified `a.len() == b.len()` and NEON support. AArch64
-// `vld1q_f32` (`LD1`) requires only 4-byte (`f32`) element alignment, which
-// `&[f32]` always guarantees — no 16-byte alignment check is needed.
+// SAFETY: Caller verified `a.len() == b.len()`. NEON is mandatory on AArch64,
+// and `vld1q_f32` (`LD1`) requires only 4-byte (`f32`) element alignment,
+// which `&[f32]` always guarantees — no 16-byte alignment check is needed.
 unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
 
     let len = a.len();
-    let mut dot_sum = vdupq_n_f32(0.0);
-    let mut a_norm_sum = vdupq_n_f32(0.0);
-    let mut b_norm_sum = vdupq_n_f32(0.0);
-
     let chunks = len / 4;
     let remainder = len % 4;
 
-    for i in 0..chunks {
-        let offset = i * 4;
-        // SAFETY: `offset + 4 <= len == a.len() == b.len()`, and `&[f32]`
-        // guarantees 4-byte alignment required by AArch64 `vld1q_f32`.
-        let va = vld1q_f32(a.as_ptr().add(offset));
-        let vb = vld1q_f32(b.as_ptr().add(offset));
+    // SAFETY: `offset + 4 <= len == a.len() == b.len()` for every
+    // `i in 0..chunks`, and `&[f32]` guarantees the 4-byte alignment required
+    // by AArch64 `vld1q_f32`.
+    let (mut dot, mut a_norm, mut b_norm) = unsafe {
+        let mut dot_sum = vdupq_n_f32(0.0);
+        let mut a_norm_sum = vdupq_n_f32(0.0);
+        let mut b_norm_sum = vdupq_n_f32(0.0);
 
-        dot_sum = vfmaq_f32(dot_sum, va, vb);
-        a_norm_sum = vfmaq_f32(a_norm_sum, va, va);
-        b_norm_sum = vfmaq_f32(b_norm_sum, vb, vb);
-    }
+        for i in 0..chunks {
+            let offset = i * 4;
+            let va = vld1q_f32(a.as_ptr().add(offset));
+            let vb = vld1q_f32(b.as_ptr().add(offset));
 
-    let mut dot = vaddvq_f32(dot_sum);
-    let mut a_norm = vaddvq_f32(a_norm_sum);
-    let mut b_norm = vaddvq_f32(b_norm_sum);
+            dot_sum = vfmaq_f32(dot_sum, va, vb);
+            a_norm_sum = vfmaq_f32(a_norm_sum, va, va);
+            b_norm_sum = vfmaq_f32(b_norm_sum, vb, vb);
+        }
+
+        (
+            vaddvq_f32(dot_sum),
+            vaddvq_f32(a_norm_sum),
+            vaddvq_f32(b_norm_sum),
+        )
+    };
 
     if remainder > 0 {
         let offset = chunks * 4;
@@ -235,47 +249,34 @@ unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
     dot / denominator
 }
 
-/// SIMD-accelerated cosine similarity using AArch64 NEON intrinsics with
-/// scalar fallback.
+/// SIMD-accelerated cosine similarity using AArch64 NEON intrinsics.
+///
+/// NEON (AdvSIMD) is mandatory in the AArch64 ABI, so no per-call runtime
+/// feature detection is needed.
 #[cfg(target_arch = "aarch64")]
 pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
-    // Hard gate before any SIMD path: the unsafe implementations below index
+    // Hard gate before any SIMD path: the unsafe implementation below indexes
     // `b` using offsets derived from `a.len()`.
     if !dimensions_match(a, b) {
         return 0.0;
     }
 
-    if std::arch::is_aarch64_feature_detected!("neon") {
-        // Log once on first use (in debug builds)
-        #[cfg(debug_assertions)]
-        {
-            // global-state: says this once per process, as the log is process-wide.
-            static LOGGED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                tracing::debug!("Using ARM NEON SIMD acceleration for cosine similarity");
-            }
+    // Log once on first use (in debug builds)
+    #[cfg(debug_assertions)]
+    {
+        // global-state: says this once per process, as the log is process-wide.
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::debug!("Using ARM NEON SIMD acceleration for cosine similarity");
         }
+    }
 
-        // SAFETY: NEON support and `a.len() == b.len()` were checked above, and
-        // Rust `&[f32]` slices satisfy AArch64 `vld1q_f32`'s 4-byte alignment.
-        #[allow(unsafe_code)]
-        unsafe {
-            cosine_similarity_neon_impl(a, b)
-        }
-    } else {
-        #[cfg(debug_assertions)]
-        {
-            // global-state: says this once per process, as the log is process-wide.
-            static LOGGED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                tracing::warn!(
-                    "NEON not detected on aarch64, falling back to naive implementation"
-                );
-            }
-        }
-        cosine_similarity_naive(a, b)
+    // SAFETY: NEON is mandatory on AArch64, `dimensions_match` confirmed
+    // `a.len() == b.len()`, and Rust `&[f32]` slices satisfy AArch64
+    // `vld1q_f32`'s 4-byte alignment.
+    #[allow(unsafe_code)]
+    unsafe {
+        cosine_similarity_neon_impl(a, b)
     }
 }
 
@@ -298,8 +299,15 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
 pub fn normalize_vector(vec: &mut [f32]) {
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
-        for x in vec.iter_mut() {
-            *x /= norm;
+        let inv_norm = 1.0 / norm;
+        if inv_norm.is_finite() {
+            for x in vec.iter_mut() {
+                *x *= inv_norm;
+            }
+        } else {
+            for x in vec.iter_mut() {
+                *x /= norm;
+            }
         }
     }
 }

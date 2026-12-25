@@ -1,6 +1,6 @@
 //! Specta-exported DTOs for the global Memory Workspace (`plugin:memory`).
 
-use crate::infrastructure::persistence::repositories::memory_ledger::{
+use crate::infrastructure::persistence::repositories::memory_page::{
     MemoryCatalogItemRecord, MemoryCatalogPage, MemoryDetailRecord, MemoryEvidenceRecord,
     MemoryRevisionRecord, MemorySpaceCountRecord, MemorySummaryCountsRecord,
 };

@@ -26,14 +26,14 @@ SCHEMA_ID = "lattice-voice-eval/1"
 DEFAULT_DATASET = Path(__file__).resolve().parents[1] / "evals" / "voice" / "cases-v1.json"
 
 # Kokoro-82M's ALBERT encoder has a hard 512-position window (MAX_PHONEMES = 510
-# in `crates/lattice-desktop/src/features/speech/engine/kokoro/mod.rs`);
+# in `crates/lattice-audio/src/speech/engine/kokoro/mod.rs`);
 # Lattice's `speechChunks` bounds each IPC utterance to 300 chars (`target = 220`)
 # so G2P expansion stays within one forward pass.
 DEFAULT_TTS_MAX_CHARS = 300
 DEFAULT_TTS_TARGET_CHARS = 220
 
 # Whisper repetition-loop compression-ratio threshold (mirrors
-# `crates/lattice-desktop/src/features/transcription/engine/whisper/decode.rs`).
+# `crates/lattice-audio/src/transcription/engine/whisper/decode.rs`).
 WHISPER_COMPRESSION_RATIO_THRESHOLD = 2.4
 
 VALID_STT_CATEGORIES = frozenset(

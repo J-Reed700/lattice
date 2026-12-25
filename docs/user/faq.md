@@ -26,6 +26,7 @@ Around that core are:
 - References for sources you collect
 - Explorer, for chatting about a folder on disk such as a code project
 - Studio, for learning programs and flashcards
+- Review, for reviewing Git diffs, GitHub PRs, GitLab MRs, documents and folders side by side with domain Lenses and inline Edit mode
 
 ### What file types can I import?
 
@@ -53,7 +54,7 @@ Yes, once your models are downloaded. Importing, indexing, search, local chat, n
 
 ### Which systems does it run on?
 
-Windows 11 (x64), macOS 13.3 or later on Apple Silicon, and Ubuntu 24.04 LTS (x64). An Intel Mac build is being qualified and runs models on the CPU. See [platform support](../development/platform-support.md).
+Windows 10/11 (x64), macOS 13.3 or later on Apple Silicon, and Ubuntu 24.04 LTS (x64). An Intel Mac build is being qualified and runs models on the CPU. See [platform support](../development/platform-support.md).
 
 ### How much disk space and memory does it need?
 
@@ -81,7 +82,7 @@ Only these things, and only when you use them:
 - **Code hosts.** Only if you add a GitHub or GitLab host and a token in **Review**. Lattice then asks that host for the pull or merge requests you open, and sends what you choose to publish: comments, replies and reviews. The token stays in your keychain. Avatars are fetched by Lattice, and pictures in a description only when you press **Load images**. With a cloud model, a review chat sends that turn's prompt and what the chat reads to the provider, like any chat.
 - **Update checks**, only when you click **Check for updates**.
 
-**Settings → System → Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data. OpenTelemetry trace export is a developer tool. It runs only if `OTEL_ENABLED=true` or `OTEL_TRACES_EXPORTER=otlp` is set when Lattice starts, and releases after 1.0.0-r18 don't include it at all.
+**Settings → System → Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data. OpenTelemetry trace export is a developer-only build option and is not included in release builds.
 
 ### Where is my data stored?
 
@@ -180,10 +181,7 @@ Yes. Turn on **Mirror notes to disk** in **Settings → Storage & Backups → Va
 
 ### Does it support languages other than English?
 
-Lattice stores and displays any Unicode text. How well searching by meaning works depends on the embedding model:
-
-- **Qwen3 Embedding 0.6B**, the default on machines with a supported GPU, is multilingual.
-- **all-MiniLM-L6-v2**, the default otherwise, is mainly English.
+Lattice stores and displays any Unicode text. Searching by meaning uses **Qwen3 Embedding 0.6B** by default on every machine, which is multilingual.
 
 Keyword search handles English word forms (for example "running" matches "run"). Other languages are matched on the words as written.
 
@@ -266,8 +264,8 @@ Tauri 2, with a Rust backend and a React and TypeScript interface. Data is store
 
 ### Which AI components does it use?
 
-- **Chat:** GGUF models run by a llama.cpp `llama-server` engine that ships inside Lattice. The engine runs on your computer and is reachable only from it. It can also use a llama.cpp or Ollama server, OpenAI or Anthropic.
-- **Embeddings:** Qwen3 Embedding 0.6B or all-MiniLM-L6-v2, running inside Lattice.
+- **Chat:** GGUF models run by a llama.cpp `llama-server` engine that ships inside Lattice. The engine runs on your computer and is reachable only from it. It can also use a llama.cpp or Ollama server, OpenAI, Anthropic or Google Gemini.
+- **Embeddings:** Qwen3 Embedding 0.6B (GGUF), run locally by the same bundled llama.cpp engine.
 - **Optional:** a reranker model that rescores search results, and Whisper models for transcribing audio.
 
 ### Do I need to install Python, Ollama or anything else?

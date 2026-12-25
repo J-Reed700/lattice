@@ -5,7 +5,7 @@ use crate::features::memory::dto::{
     MemoryCatalogRequestDto, MemoryCommandRequestDto, MemoryCreateRequestDto, MemoryDetailDto,
     MemoryMutationResultDto, MemorySummaryCountsDto,
 };
-use crate::infrastructure::persistence::repositories::memory_ledger;
+use crate::infrastructure::persistence::repositories::memory_page;
 use lattice_core::application::ports::{HubSpokeTriggerPort, MemoryRevisionForwardKind};
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, KnowledgeScope};
 use lattice_core::domain::memory_catalog::{
@@ -72,12 +72,12 @@ pub async fn memory_list_catalog_impl(
         cursor,
         page_size,
     };
-    let page = memory_ledger::list_catalog(db, &query).await?;
+    let page = memory_page::list_catalog(db, &query).await?;
     Ok(page.into())
 }
 
 pub async fn memory_get_summary_counts_impl(db: &Database) -> Result<MemorySummaryCountsDto> {
-    let counts = memory_ledger::get_summary_counts(db).await?;
+    let counts = memory_page::get_summary_counts(db).await?;
     Ok(counts.into())
 }
 
@@ -86,7 +86,7 @@ pub async fn memory_get_detail_impl(db: &Database, memory_id: String) -> Result<
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput("Memory ID is required".into()));
     }
-    let detail = memory_ledger::get_detail(db, trimmed).await?;
+    let detail = memory_page::get_detail(db, trimmed).await?;
     Ok(detail.into())
 }
 
@@ -98,7 +98,7 @@ pub async fn memory_create_impl(
     let kind = KnowledgeKind::from_str(&request.kind)
         .map_err(|e| AppError::InvalidInput(e.to_string()))?;
     let scope = parse_target_scope(&request.scope, request.space_id.as_deref(), false)?;
-    let item_id = memory_ledger::create_standalone_memory(
+    let item_id = memory_page::create_standalone_memory(
         db,
         &request.text,
         kind,
@@ -153,7 +153,7 @@ pub async fn memory_apply_command_impl(
         }
     };
 
-    let item_id = memory_ledger::apply_global_command(db, &cmd).await?;
+    let item_id = memory_page::apply_global_command(db, &cmd).await?;
     match &cmd {
         KnowledgeCommand::Correct {
             memory_id, text, ..
@@ -223,7 +223,7 @@ pub async fn memory_bulk_command_impl(
     let mut updated_count: u32 = 0;
     let mut skipped_ids = Vec::new();
     for batch in ids.chunks(MEMORY_BULK_TX_BATCH_SIZE) {
-        let outcome = memory_ledger::apply_bulk_batch(db, batch, &action).await?;
+        let outcome = memory_page::apply_bulk_batch(db, batch, &action).await?;
         // The Hub hears about each batch once it is committed, so a later batch
         // that fails cannot leave these changes unsent.
         if let Some(kind) = forward {

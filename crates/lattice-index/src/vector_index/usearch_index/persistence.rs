@@ -1,11 +1,12 @@
 //! Opening, saving and reloading the index file and its key map.
-use super::{temp_path_for, DirtyState, KeyState, USearchVectorIndex, VectorMeta};
+use super::{temp_path_for, KeyState, USearchVectorIndex, VectorMeta};
 use crate::vector_index::compression::VectorIndexCompression;
 use lattice_core::shared::error::{AppError, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Borrowed view of the key map for zero-clone streaming serialization.
 #[derive(serde::Serialize)]
@@ -106,10 +107,8 @@ impl USearchVectorIndex {
     /// Return the count under the snapshot lock, before any later mutation.
     pub fn save_snapshot(&self) -> Result<usize> {
         let _snapshot = self.persistence.lock();
-        // Hold the same read lock used by searches while saving the vectors
-        // and metadata, so additions cannot split the two snapshots.
-        let state = self.state.read();
-        if let Some(ref path) = self.index_path {
+
+        let staged_index = if let Some(ref path) = self.index_path {
             // The graph and keymap are separate files. Invalidate the old
             // manifest before replacing either, so an interrupted save cannot
             // leave it certifying a mixture of snapshots with equal counts.
@@ -124,12 +123,50 @@ impl USearchVectorIndex {
                 }
             }
             super::ensure_parent_dir(path)?;
+            Some((path, temp_path_for(path)))
+        } else {
+            None
+        };
 
-            let temp = temp_path_for(path);
-            let temp_str = temp.to_string_lossy().to_string();
-            self.index.save(&temp_str).map_err(|e| {
-                AppError::FileStorage(format!("Failed to save USearch index: {}", e))
-            })?;
+        // Writers wait while the graph is written, because USearch writes it
+        // from the live index, and while the key map is captured to match it.
+        // They do not wait for `fsync`, the rename or the directory syncs, and
+        // searches do not wait at all (`state_for_search`).
+        let (keymap_bytes, saved_count, dirty_before_commit, snapshot_at) = {
+            let state = self.state.read();
+            if let Some((_, ref temp)) = staged_index {
+                let temp_str = temp.to_string_lossy().to_string();
+                self.index.save(&temp_str).map_err(|e| {
+                    let _ = std::fs::remove_file(temp);
+                    AppError::FileStorage(format!("Failed to save USearch index: {}", e))
+                })?;
+            }
+            let keymap_bytes = if self.keymap_path.is_some() {
+                let data = KeyMapBorrow {
+                    id_to_key: &state.id_to_key,
+                    next_key: self.next_key.load(Ordering::SeqCst),
+                    metadata: &state.metadata,
+                };
+                Some(serde_json::to_vec(&data).map_err(|e| {
+                    if let Some((_, ref temp)) = staged_index {
+                        let _ = std::fs::remove_file(temp);
+                    }
+                    AppError::Serialization(format!("Failed to serialize key map: {e}"))
+                })?)
+            } else {
+                None
+            };
+            let saved_count = self.index.size();
+            let dirty_before_commit = self.dirty.lock().last_mutation;
+            (
+                keymap_bytes,
+                saved_count,
+                dirty_before_commit,
+                Instant::now(),
+            )
+        };
+
+        if let Some((path, temp)) = staged_index {
             // Sync the temporary graph file before atomic rename so a sudden
             // power loss cannot leave a zero-length or half-flushed index.
             // Open with write access because Windows `FlushFileBuffers`
@@ -146,14 +183,16 @@ impl USearchVectorIndex {
             tracing::debug!(path = %path.display(), "USearch index saved to disk");
         }
 
-        if let Some(ref path) = self.keymap_path {
-            self.save_keymap(path, &state)?;
+        if let (Some(ref path), Some(bytes)) = (&self.keymap_path, keymap_bytes) {
+            super::write_file_atomically(path, &bytes)?;
             tracing::debug!(path = %path.display(), "Key map saved to disk");
         }
 
-        *self.dirty.lock() = DirtyState::default();
+        self.dirty
+            .lock()
+            .saved_up_to(dirty_before_commit, snapshot_at);
 
-        Ok(self.index.size())
+        Ok(saved_count)
     }
 
     /// Remove temporaries a crashed save left behind.
@@ -180,38 +219,6 @@ impl USearchVectorIndex {
         }
     }
 
-    /// Save the key map to a JSON file (streamed through a buffered temp file + fsync + rename).
-    fn save_keymap(&self, path: &Path, state: &KeyState) -> Result<()> {
-        super::ensure_parent_dir(path)?;
-        let data = KeyMapBorrow {
-            id_to_key: &state.id_to_key,
-            next_key: self.next_key.load(Ordering::SeqCst),
-            metadata: &state.metadata,
-        };
-        let temp = temp_path_for(path);
-        let file = std::fs::File::create(&temp).map_err(|e| {
-            AppError::FileStorage(format!("Failed to write {}: {e}", temp.display()))
-        })?;
-        let mut writer = std::io::BufWriter::new(file);
-        if let Err(e) = serde_json::to_writer(&mut writer, &data) {
-            drop(writer);
-            let _ = std::fs::remove_file(&temp);
-            return Err(AppError::Serialization(format!(
-                "Failed to serialize key map: {e}"
-            )));
-        }
-        let file = match writer.into_inner() {
-            Ok(file) => file,
-            Err(e) => {
-                let msg = format!("Failed to flush {}: {}", temp.display(), e.error());
-                drop(e);
-                let _ = std::fs::remove_file(&temp);
-                return Err(AppError::FileStorage(msg));
-            }
-        };
-        super::sync_and_commit_temp(file, &temp, path)
-    }
-
     /// Check membership for a bounded page of authoritative chunk IDs. The
     /// contents are deliberately not copied into the index.
     pub fn hydrate_content<I>(&self, rows: I) -> usize
@@ -236,12 +243,12 @@ impl USearchVectorIndex {
         // Rebuild maps under a single lock
         let mut state = self.state.write();
 
-        state.id_to_key = data.id_to_key.clone();
         state.key_to_id = data
             .id_to_key
-            .into_iter()
-            .map(|(id, key)| (key, id))
+            .iter()
+            .map(|(id, &key)| (key, id.clone()))
             .collect();
+        state.id_to_key = data.id_to_key;
         state.key_to_document.clear();
         state.metadata.clear();
         state.document_to_keys.clear();
@@ -285,5 +292,33 @@ impl USearchVectorIndex {
         self.next_key.store(data.next_key, Ordering::SeqCst);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::DirtyState;
+    use std::time::{Duration, Instant};
+
+    /// An age kept from before the save would stay past the checkpoint
+    /// interval, and a long indexing run would be saved again on every tick.
+    #[test]
+    fn a_write_during_a_save_is_owed_from_the_snapshot_not_the_first_write() {
+        let start = Instant::now();
+        let seen = start + Duration::from_secs(1);
+        let snapshot = start + Duration::from_secs(2);
+        let during = start + Duration::from_secs(3);
+        let mut dirty = DirtyState {
+            dirty_since: Some(start),
+            last_mutation: Some(during),
+        };
+
+        dirty.saved_up_to(Some(seen), snapshot);
+        assert_eq!(dirty.dirty_since, Some(snapshot));
+        assert_eq!(dirty.last_mutation, Some(during));
+
+        dirty.saved_up_to(Some(during), during);
+        assert_eq!(dirty.dirty_since, None);
+        assert_eq!(dirty.last_mutation, None);
     }
 }

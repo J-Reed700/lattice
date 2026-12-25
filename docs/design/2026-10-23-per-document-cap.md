@@ -2,8 +2,8 @@
 
 Read-only review, 2026-10-23. No cargo, tests or evals were run; every number below comes
 from the code, git history, the fixtures, and two result files already on disk.
-Line numbers are main (`/Users/josh/Code/lattice-temp`, HEAD c694fc79) unless marked
-"branch" (`/Users/josh/Code/lattice-retrieval-pr`, eval/retrieval-rework-local at 0026ce4e).
+Line numbers are `main` (`c694fc79`) unless marked
+"branch" (`eval/retrieval-rework-local` at `0026ce4e`).
 
 > **Status, 2026-10-23 (build).** The retrieval rework merged as #159 (1018799e), so the
 > "branch" line numbers below are now main's, and section 4's sequencing is settled: the cap
@@ -289,15 +289,14 @@ derived ones: `BRANCH_DEPTH = 3` (`hybrid_search.rs:76`), `POOL_MULTIPLIER = 3` 
   now; its expected score (29-30/38 against 26 and 31) is the baseline the cap change
   must be measured against. Folding the cap in would mix two measurements and reopen a
   branch under test.
-- `lattice-temp` main's uncommitted `corpus_plan/*` edits are the **pre-rework** state
-  (the entity bridge, `wants_document_openings`, `per_doc = 2`, the `4/6/8` constants the
-  rework deletes). They must not be committed over the branch; the cap work starts from
-  the rework branch (or from main after it merges), in its own worktree.
+- Any pre-rework `corpus_plan/*` changes (the entity bridge, `wants_document_openings`,
+  `per_doc = 2`, the `4/6/8` constants the rework deletes) must not be layered over the
+  branch; the cap work starts from the rework branch (or from `main` after it merges).
 - Order inside the cap PR: 3.1 + 3.2 identity dedup + 3.4 shortlist + eval cases A/B/C in
   one PR (3.4 is required by 3.1: without it the shortlist loses reach). 3.3 neighbour
   budget as a second small PR on top, so its effect on multi-hop is attributable. Both
-  are deletions plus one mechanism each; builders run `cargo check` only; the coordinator
-  runs gates and the two evals once at the end.
+  are deletions plus one mechanism each, verified with the full gates and both evals once
+  integrated.
 - The rework's own follow-up list (`WHOLE_DOCUMENT_PHRASES`) stays separate.
 
 ## 5. Risks, and the numbers that prove it

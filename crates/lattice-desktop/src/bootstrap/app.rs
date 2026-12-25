@@ -52,24 +52,13 @@ async fn initialize_database_layer(
     }
 }
 
-/// Initializes the security context layer.
-fn initialize_security_layer() -> Arc<crate::security::SecurityContext> {
-    tracing::info!("Initializing security context...");
-    let context = Arc::new(crate::security::SecurityContext::new());
-    tracing::info!("Security context initialized successfully");
-    context
-}
-
 /// Creates the unified DI Container.
 ///
 /// This container supports optional AI models - when models aren't installed,
 /// AI-dependent features return helpful error messages guiding users to download models.
 async fn create_container(
     database: Database,
-    _security_context: Arc<crate::security::SecurityContext>,
     data_dir: PathBuf,
-    ollama_endpoint: String,
-    ollama_model: String,
     app_handle: tauri::AppHandle,
     background: Arc<lattice_core::shared::runtime::background::BackgroundTasks>,
 ) -> Result<crate::interfaces::di::Container, AppError> {
@@ -77,20 +66,12 @@ async fn create_container(
 
     tracing::info!("Creating DI container");
 
-    // Create container (always succeeds, AI optional). Builder-style
-    // `with_app_handle` attaches the Tauri AppHandle so the sidecar
-    // dispatch path can reach the sidecar registry it manages.
-    Container::new(
-        database,
-        Some(app_handle.clone()),
-        &ollama_endpoint,
-        &ollama_model,
-        data_dir,
-        background,
-    )
-    .await
-    .map(|c| c.with_app_handle(app_handle))
-    .map_err(|e| e.with_context("Failed to create container"))
+    // Create container (always succeeds, AI optional). Passing `Some(app_handle)`
+    // wires the sidecar registry, vault watcher/writer, browser reader, jobs
+    // observer, and passage indexes in a single pass.
+    Container::new(database, Some(app_handle), data_dir, background)
+        .await
+        .map_err(|e| e.with_context("Failed to create container"))
 }
 
 /// Orchestrates the sequential initialization of all application layers.
@@ -164,7 +145,6 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     app_handle.manage(instance_lock);
 
     crate::infrastructure::crash::set_crashes_directory(app_dir.clone());
-    let settings_dir_for_summaries = app_dir.clone();
 
     let model_dir = setup_model_directory(&app_handle).map_err(StartupFailure::setup)?;
 
@@ -176,34 +156,12 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     let container = async move {
         // Sequential initialization with clear error propagation
         let conn = initialize_database_layer(db_path).await?;
-        let security_context = initialize_security_layer();
 
         tracing::info!("Initializing DI container");
 
-        // Read Ollama endpoint + model from the unified Settings store. This
-        // also runs the one-shot migration of any leftover legacy config.json
-        // (see SettingsRepository::new) so by the time we read here the
-        // user's prior choices have been ported into settings.json.
-        // This bootstrap repo is an idempotent reader of the same JSON file
-        // the DI container's SettingsRepository instance will own — both
-        // resolve to the same on-disk state, no split-brain.
-        let bootstrap_settings_repo =
-            crate::features::settings::repository::SettingsRepository::new(app_dir.clone())
-                .await
-                .map_err(|e| e.with_context("Failed to read settings during startup"))?;
-        let bootstrap_settings = bootstrap_settings_repo
-            .get_all()
-            .await
-            .map_err(|e| e.with_context("Failed to load settings during startup"))?;
-        let ollama_endpoint = bootstrap_settings.llm.ollama_url.clone();
-        let ollama_model = bootstrap_settings.llm.model.clone();
-
         let container = create_container(
             conn.database().clone(),
-            security_context,
             app_dir.clone(),
-            ollama_endpoint,
-            ollama_model,
             app_handle_for_container,
             background_for_container,
         )
@@ -222,6 +180,21 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     }
     .await
     .map_err(StartupFailure::initialization)?;
+
+    // Reclaim any plaintext backup/restore scratch directories left behind by
+    // a previous hard crash or power loss before the backup scheduler starts.
+    match crate::features::backup::archive::sweep_backup_scratch(container.core.data_dir()).await {
+        Ok(0) => {}
+        Ok(removed) => {
+            tracing::info!(
+                removed,
+                "Cleaned up stale backup scratch directory(ies) on startup"
+            );
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to sweep stale backup scratch directories on startup");
+        }
+    }
 
     if let Err(e) = container
         .system
@@ -292,11 +265,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
         }
     }
 
-    let model_repo_for_cleanup = Arc::new(
-        crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository::new(
-            container.database().clone(),
-        ),
-    );
+    let model_repo_for_cleanup = Arc::clone(container.core.downloaded_models());
 
     let model_dir_for_cleanup = model_dir.clone();
     let sweep_gate_for_cleanup = Arc::clone(&sweep_gate);
@@ -426,11 +395,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     >::new());
     tracing::info!("EventBus created");
 
-    let downloaded_model_repository = Arc::new(
-        crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository::new(
-            container.database().clone(),
-        ),
-    );
+    let downloaded_model_repository = Arc::clone(container.core.downloaded_models());
 
     let download_saga = Arc::new(
         DownloadSaga::new(
@@ -513,6 +478,8 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
         }
     }
 
+    let summaries_enabled = read_summary_tier_flag(container.settings_repository().as_ref()).await;
+
     let embedding_state = crate::features::embedding::commands::EmbeddingState::new(
         container.embedding_runtime.clone(),
     );
@@ -524,7 +491,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     app_handle.manage(download_state);
 
     if let Some(container) = app_handle.try_state::<crate::interfaces::di::Container>() {
-        container.prewarm_active_models(app_handle.clone());
+        container.prewarm_embedding_model(app_handle.clone());
         if let Some(controller) =
             app_handle.try_state::<crate::features::hub::runtime_host::HubHostController>()
         {
@@ -547,7 +514,6 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
         tracing::warn!("prewarm: Container missing from Tauri state immediately after manage()");
     }
 
-    let summaries_enabled = read_summary_tier_flag(&settings_dir_for_summaries).await;
     if let Err(error) =
         crate::features::summaries::di::register(app_handle.clone(), summaries_enabled).await
     {
@@ -559,20 +525,11 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
 
 /// Read the stored `summary_index_enabled` search setting, defaulting to off
 /// when settings cannot be read so startup never depends on it.
-async fn read_summary_tier_flag(data_dir: &std::path::Path) -> bool {
-    use crate::features::settings::repository::SettingsRepository;
-    use lattice_core::application::ports::SettingsRepositoryPort;
-
-    match SettingsRepository::new(data_dir.to_path_buf()).await {
-        Ok(repository) => match repository.get_all().await {
-            Ok(settings) => settings.search.summary_index_enabled,
-            Err(e) => {
-                tracing::warn!(error = %e, "Could not read search settings; summary tier stays off");
-                false
-            }
-        },
+async fn read_summary_tier_flag(settings_repo: &dyn SettingsRepositoryPort) -> bool {
+    match settings_repo.get_all().await {
+        Ok(settings) => settings.search.summary_index_enabled,
         Err(e) => {
-            tracing::warn!(error = %e, "Could not open the settings repository; summary tier stays off");
+            tracing::warn!(error = %e, "Could not read search settings; summary tier stays off");
             false
         }
     }
@@ -591,13 +548,5 @@ mod tests {
 
         // Database initialization should succeed
         assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_initialize_security_layer() {
-        let context = initialize_security_layer();
-
-        // Security context should always initialize successfully
-        assert!(Arc::strong_count(&context) >= 1);
     }
 }

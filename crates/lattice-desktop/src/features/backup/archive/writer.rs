@@ -211,6 +211,7 @@ impl ArchiveWriter {
         };
 
         let scratch = ArchiveConfig::scratch_dir(&self.app_data_dir);
+        let scratch_guard = super::ScratchDirGuard::new(scratch.clone());
         tokio::fs::create_dir_all(&scratch).await?;
 
         let outcome = self
@@ -219,9 +220,7 @@ impl ArchiveWriter {
 
         // The scratch copy of the database is a full plaintext copy of the
         // user's corpus. It does not get to outlive this call, success or not.
-        if let Err(e) = tokio::fs::remove_dir_all(&scratch).await {
-            warn!(error = %e, scratch = %scratch.display(), "could not remove archive scratch directory");
-        }
+        scratch_guard.cleanup_async("backup").await;
 
         outcome
     }

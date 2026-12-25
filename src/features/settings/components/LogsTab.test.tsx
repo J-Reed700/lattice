@@ -13,7 +13,7 @@ const mockSaveTextFile = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', () => ({ __esModule: true, default: { getBackendLogs: mockGetBackendLogs, saveTextFile: mockSaveTextFile } }));
 
 const backendLines: BackendLogEntry[] = [
-  { timestamp: '2026-10-14T09:15:02.123456Z', level: 'error', target: 'lattice::search', message: 'Index missing at /Users/josh/vault/index.db' },
+  { timestamp: '2026-10-14T09:15:02.123456Z', level: 'error', target: 'lattice::search', message: 'Index missing at /Users/alice/vault/index.db' },
   { timestamp: null, level: 'unknown', target: null, message: 'retry with token=abc123' },
 ];
 
@@ -56,7 +56,7 @@ it('shows redacted backend lines beside app entries and filters by source', asyn
   expect(screen.getByText('Started')).toBeInTheDocument();
   expect(screen.getByText(/^Backend · lattice::search/)).toBeInTheDocument();
   expect(screen.getByText(/^App · Application/)).toBeInTheDocument();
-  expect(document.body).not.toHaveTextContent(/josh|abc123/);
+  expect(document.body).not.toHaveTextContent(/alice|abc123/);
 
   await chooseRadixOption(screen.getByLabelText('Log source'), 'Backend');
   expect(screen.queryByText('Started')).not.toBeInTheDocument();
@@ -97,7 +97,7 @@ it('exports app and backend entries in one file, each with its source', async ()
     ['backend', 'error', 'Index missing at /[USER]/vault/index.db'],
     ['backend', 'unknown', 'retry with token=[REDACTED]'],
   ]));
-  expect(written).not.toMatch(/josh|abc123/);
+  expect(written).not.toMatch(/alice|abc123/);
 });
 it('exports diagnostics through the backend save dialog and reports failures', async () => {
   diagnostics.capture('Cannot save', 'API');

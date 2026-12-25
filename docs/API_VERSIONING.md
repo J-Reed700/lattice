@@ -1,15 +1,18 @@
 # API and IPC versioning
 
-**Last updated:** 2026-10-07
+**Last updated:** 2026-12-24
 
-Lattice currently has two programmatic surfaces with different compatibility
+Lattice currently has three programmatic surfaces with different compatibility
 boundaries:
 
 1. the desktop application's Tauri IPC contract, which ships with its renderer;
-2. the optional Rust sync-service scaffold in `crates/lattice-sync/`, which exposes HTTP
+2. the headless Memory Hub Streamable HTTP MCP surface in `crates/lattice-mcp/`
+   (hosted by `crates/lattice-desktop/src/bin/lattice-hub.rs`, with the
+   standalone stdio bridge in `crates/lattice-mcp-stdio/`);
+3. the optional Rust sync-service scaffold in `crates/lattice-sync/`, which exposes HTTP
    routes under `/v1/sync` but is not connected to the desktop application.
 
-Neither surface is a supported third-party plugin API.
+None of these surfaces is a supported third-party desktop plugin API.
 
 ## Desktop IPC
 
@@ -40,6 +43,35 @@ in the same change. The detailed checklist is in
 Because Lattice is pre-release, old desktop builds are not promised
 compatibility with a newer backend or renderer. A released application always
 uses the IPC implementation bundled with that release.
+
+## Memory Hub Streamable HTTP MCP
+
+`crates/lattice-mcp/` exposes the stateless Streamable HTTP MCP router for the
+memory hub (`crates/lattice-hub/`), hosted by the `lattice-hub` binary
+(`crates/lattice-desktop/src/bin/lattice-hub.rs`) and reachable from stdio-only
+MCP clients through `crates/lattice-mcp-stdio/`.
+
+Its current routes (source of truth:
+[`crates/lattice-mcp/src/protocol.rs`](../crates/lattice-mcp/src/protocol.rs)) are:
+
+- `POST /mcp` — authenticated JSON-RPC 2.0 endpoint supporting MCP protocol
+  revisions `2025-06-18`, `2025-03-26`, and `2024-11-05` with no
+  `Mcp-Session-Id` requirement (1 MiB request body limit)
+- `GET|HEAD|PUT /v1/blobs/{sha256}` — authenticated streaming content-addressed
+  blob transfer
+- `GET /v1/sync/documents` — authenticated paginated document manifest for
+  hub-to-local pull sync (requires `Capability::Sync`)
+- `GET /v1/sync/memories` — authenticated paginated memory sync feed with
+  explicit status tombstones (requires `Capability::Sync`)
+- `DELETE /v1/proposals/{id}` — authenticated proposal withdrawal
+- `GET /health` — minimal unauthenticated liveness check (`{"status":"ok"}`)
+
+Every route runs `OriginHostPolicy` (DNS-rebinding and browser CSRF/CORS guard)
+before bearer-token authentication (`Authorization: Bearer …`), and all
+authenticated routes reject unauthorized requests before buffering body bytes.
+Protocol version negotiation on `/mcp` follows the MCP specification via
+`initialize` and the `MCP-Protocol-Version` header; `/v1/*` routes remain
+pre-release and update in lockstep with `lattice-hub` and `lattice-mcp-stdio`.
 
 ## Sync HTTP scaffold
 
@@ -83,6 +115,12 @@ Desktop contract checks run from the repository root:
 npm run bindings:check
 npm run contracts:check
 npm run contracts:commands
+```
+
+Memory Hub MCP checks run from the repository root:
+
+```bash
+cargo test -p lattice-hub -p lattice-mcp -p lattice-mcp-stdio --lib
 ```
 
 Sync service checks run from its crate:

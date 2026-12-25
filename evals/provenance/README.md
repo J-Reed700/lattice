@@ -47,7 +47,7 @@ The pairs are built to be separable: the sweep finds a range of thresholds at F1
 
 ## How to run
 
-The tests run with `cargo test -p lattice-core --lib provenance`. Run cargo through the shared lock, as every Lattice build does: `CARGO_INCREMENTAL=0 lockf -k /Users/josh/Code/.lattice-cargo.lock cargo …`.
+The tests run with `cargo test -p lattice-core --lib provenance`.
 
 After changing the pairs, the corpus or the shingling:
 

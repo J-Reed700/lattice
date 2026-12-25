@@ -17,7 +17,8 @@ use crate::dto::{
 };
 use lattice_core::application::ports::SourceTrustStore;
 use lattice_core::application::services::source_trust::{
-    claim_profile_key, standing_key, CLAIM_PROFILE_POLICY, OWNERSHIP_POLICY, STANDING_POLICY,
+    claim_profile_key, standing_key, CLAIM_PROFILE_POLICY, OWNERSHIP_POLICY,
+    PREVIOUS_OWNERSHIP_POLICY, STANDING_POLICY,
 };
 use lattice_core::domain::provenance::{
     containment, known_classes, shingles, trust_level, AuthorityAssessment, ClaimProfile,
@@ -104,20 +105,24 @@ pub(crate) async fn latest_standing(
     repository::source_view::latest_standing(database, &key.input_sha256, STANDING_POLICY).await
 }
 
+/// The latest ownership judgement by any model: under the current policy, or
+/// else under the previous one, as the view asks no model for a new one.
 async fn latest_authority(
     database: &Database,
     program_id: &str,
     origin: &OriginKey,
     subject: &SubjectKey,
 ) -> Result<Option<AuthorityAssessment>> {
-    repository::source_view::latest_authority(
-        database,
-        program_id,
-        &origin.0,
-        &subject.0,
-        OWNERSHIP_POLICY,
-    )
-    .await
+    for policy in [OWNERSHIP_POLICY, PREVIOUS_OWNERSHIP_POLICY] {
+        let saved = repository::source_view::latest_authority(
+            database, program_id, &origin.0, &subject.0, policy,
+        )
+        .await?;
+        if saved.is_some() {
+            return Ok(saved);
+        }
+    }
+    Ok(None)
 }
 
 fn reason(code: &str, text: &str) -> LearningTrustReasonDto {

@@ -166,13 +166,12 @@ pub async fn respond(
                 url,
             };
             if let Ok(value) = serde_json::to_value(&payload) {
-                service.shared().events.emit(LINK_EVENT, value);
+                service.events().emit(LINK_EVENT, value);
             }
             locked(StatusCode::NO_CONTENT, Vec::new())
         }
         Route::Snapshot { id, clean } => {
-            let shared = service.shared();
-            let row = match shared.repository.get(&id).await {
+            let row = match service.repository().get(&id).await {
                 Ok(Some(row)) => row,
                 Ok(None) => return page(StatusCode::NOT_FOUND, UNKNOWN_PAGE),
                 Err(error) => {
@@ -188,7 +187,7 @@ pub async fn respond(
             let Some(expected) = row.sha256.as_deref() else {
                 return page(StatusCode::CONFLICT, INTEGRITY_PAGE);
             };
-            match shared.store.read_verified(&id, expected).await {
+            match service.store().read_verified(&id, expected).await {
                 Verified::Intact(bytes) => {
                     let body = if clean {
                         with_clean_layer(&bytes)

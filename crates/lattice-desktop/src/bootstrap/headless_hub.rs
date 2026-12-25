@@ -21,6 +21,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+/// Default application data directory name under `dirs::data_local_dir()`.
+pub const APP_DATA_DIR_NAME: &str = "tech.lattice.app";
+
+/// Returns whether `data_dir` matches the platform default desktop app data
+/// directory (`dirs::data_local_dir()/tech.lattice.app`).
+pub fn is_default_data_dir(data_dir: &Path) -> bool {
+    let Some(default_dir) = dirs::data_local_dir().map(|base| base.join(APP_DATA_DIR_NAME)) else {
+        return false;
+    };
+    if data_dir == default_dir {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(data_dir),
+        std::fs::canonicalize(&default_dir),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Registers the durable `hub.uplink`, `hub.memory_forward`, and `hub.pull_sync`
 /// job handlers on `container.jobs()` and installs [`JobRuntimeSpokeTrigger`].
 pub async fn register_hub_uplink_job(
@@ -74,21 +95,12 @@ pub async fn register_hub_uplink_job(
 /// and registers the spoke job handlers bound to `HubHandle::shutdown_token`.
 pub async fn mount_headless_hub(
     database: Database,
-    ollama_url: &str,
-    ollama_model: &str,
     data_dir: PathBuf,
     config: HubConfig,
 ) -> Result<HubHandle, String> {
-    let container = Container::new(
-        database,
-        None,
-        ollama_url,
-        ollama_model,
-        data_dir,
-        Arc::default(),
-    )
-    .await
-    .map_err(|err| format!("failed to build headless container: {err}"))?;
+    let container = Container::new(database, None, data_dir, Arc::default())
+        .await
+        .map_err(|err| format!("failed to build headless container: {err}"))?;
 
     if let Err(err) =
         crate::features::hub::repository::manifest_repo::sync_default_vault_sensitivity(

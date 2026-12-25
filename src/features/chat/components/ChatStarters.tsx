@@ -4,7 +4,7 @@ import { useChatStartersQuery } from '@/features/chat/hooks/useChatStartersQuery
 /**
  * Suggested prompts for the empty chat state.
  *
- * When the backend has no model to generate them, it returns an empty list and
+ * When the backend has no model loaded to generate them, it returns an empty list and
  * this renders one plain line. It never fabricates a question — a made-up
  * "What do my 42 PDFs say about X?" is a promise about documents nobody read.
  *

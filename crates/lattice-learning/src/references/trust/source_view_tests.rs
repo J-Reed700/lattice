@@ -12,7 +12,8 @@ use crate::dto::{
 use lattice_core::application::ports::source_trust::{SourceTrustStore, StoredJudgement};
 use lattice_core::application::services::source_trust::{claim_profile_key, standing_key};
 use lattice_core::domain::provenance::{
-    ClaimProfile, SiteStanding, StandingAssessment, TrustLevel, TrustOverride,
+    AuthorityAssessment, ClaimProfile, JudgementKey, SiteStanding, StandingAssessment, TrustLevel,
+    TrustOverride,
 };
 use lattice_core::shared::error::Result;
 use serde_json::json;
@@ -242,5 +243,98 @@ async fn a_claim_reads_its_profile_its_supports_and_the_bar_for_its_kind() -> Re
     let bar = profiled.bar.expect("a profiled claim has a bar");
     assert_eq!(bar.claim_kind, "specification");
     assert_eq!(bar.static_lowest, LearningTrustLevel::Authoritative);
+    Ok(())
+}
+
+/// Saves what `policy` judged of the version's origin and "Example API".
+async fn judge_ownership_under(
+    course: &Course,
+    saved: &Saved,
+    policy: &str,
+    relation: &str,
+    assessed_at: i64,
+) -> Result<()> {
+    let record = course
+        .store
+        .provenance(&saved.version_id)
+        .await?
+        .expect("capture records provenance");
+    let value: AuthorityAssessment = serde_json::from_value(json!({
+        "origin_key": record.origin.key,
+        "subject_key": "example api",
+        "relation": relation,
+        "basis": [{ "code": "origin_identity", "text": "example.org" }],
+        "policy": policy,
+        "model": MODEL,
+    }))
+    .expect("ownership assessment");
+    course
+        .store
+        .save_authority(
+            &course.program_id,
+            &StoredJudgement {
+                key: JudgementKey {
+                    policy: policy.into(),
+                    model: MODEL.into(),
+                    input_sha256: policy.into(),
+                },
+                value,
+                input_tokens: 1,
+                output_tokens: 1,
+                assessed_at,
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_claim_reads_the_previous_ownership_judgement_until_a_current_one_is_saved() -> Result<()>
+{
+    let course = course().await?;
+    let saved = page(&course, "https://docs.example.org/a").await?;
+    judge_institutional(&course, &saved).await?;
+    let statement = "With strict mode on, the response matches the schema.";
+    let profile: ClaimProfile = serde_json::from_value(json!({
+        "kind": "specification",
+        "subject": { "name": "Example API", "kind": "product", "aliases": [], "classes": [], "key": "example api" },
+        "temporal": { "scope": "current" },
+        "policy": "claim-profile-v1",
+        "model": MODEL,
+    }))
+    .expect("claim profile");
+    course
+        .store
+        .save_claim_profiles(&[StoredJudgement {
+            key: claim_profile_key(statement, &[], MODEL),
+            value: profile,
+            input_tokens: 1,
+            output_tokens: 1,
+            assessed_at: 1,
+        }])
+        .await?;
+    let claim = request(
+        &course,
+        Some(LearningTrustClaimRequestDto {
+            statement: statement.into(),
+            source_version_ids: vec![saved.version_id.clone()],
+        }),
+    );
+
+    judge_ownership_under(&course, &saved, "subject-ownership-v1", "owner", 2).await?;
+    let previous = view(&course.database, &course.store, &claim).await?;
+    let previous = previous.claim.expect("claim asked for");
+    assert_eq!(
+        previous.supports[0].trust.level,
+        LearningTrustLevel::Primary
+    );
+
+    // The current policy wins, whenever each was assessed.
+    judge_ownership_under(&course, &saved, "subject-ownership-v2", "independent", 1).await?;
+    let current = view(&course.database, &course.store, &claim).await?;
+    let current = current.claim.expect("claim asked for");
+    assert_eq!(
+        current.supports[0].trust.level,
+        LearningTrustLevel::Authoritative
+    );
     Ok(())
 }

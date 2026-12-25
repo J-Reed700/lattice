@@ -72,11 +72,8 @@ impl IndexingModule {
             web_archive,
         )?;
         let ocr = crate::features::ocr::di::build(
-            Arc::new(
-                crate::infrastructure::persistence::repositories::downloaded_models::DownloadedModelRepository::new(
-                    database.clone(),
-                ),
-            ),
+            Arc::clone(core.downloaded_models())
+                as Arc<dyn lattice_core::application::ports::ModelStoragePort>,
             crate::features::llm::engine::sidecar_manager::SidecarBinary::installed_paths(),
             Arc::clone(core.background()),
         );

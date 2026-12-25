@@ -5,7 +5,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::features::llm::dto::DownloadModelResponseDto;
-use crate::features::llm::engine::compatibility::check_download;
+use crate::features::llm::engine::compatibility::check_download_for_file;
 use crate::infrastructure::adapters::fs::model_paths::ModelPaths;
 use crate::infrastructure::persistence::repositories::models_table_type::models_table_type;
 use lattice_core::application::services::credentials::CredentialKey;
@@ -78,7 +78,7 @@ impl DownloadModelUseCase {
                 .iter()
                 .filter(|file| file.filename.to_ascii_lowercase().ends_with(".gguf"))
             {
-                check_download(&file.url, auth_token.as_deref()).await?;
+                check_download_for_file(&file.url, &file.filename, auth_token.as_deref()).await?;
             }
         }
 

@@ -260,7 +260,12 @@ impl Round<'_> {
                 (passage.id, passage.document, embedding)
             })
             .collect();
-        self.vectors.add(entries)?;
+        let vectors = self.vectors.clone();
+        tokio::task::spawn_blocking(move || vectors.add(entries))
+            .await
+            .map_err(|error| {
+                AppError::InternalError(format!("Publishing passage vectors failed: {error}"))
+            })??;
         for key in done {
             self.waiting.remove(&key);
             self.finished.push(key);

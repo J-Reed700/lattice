@@ -6,6 +6,7 @@ use crate::features::function_calling::{FunctionExecutorTrait, FunctionRegistryT
 use crate::features::git_review::turn::ReviewTurn;
 use crate::features::learning::repository::LearningRepository;
 use crate::features::learning::tutor::CourseTurn;
+use crate::features::web::services::web::WebService;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
 use lattice_core::application::contracts::settings::SettingsDto;
@@ -43,6 +44,9 @@ impl ChatModels for Container {
     }
     async fn get_or_load_utility_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
         Container::get_or_load_utility_llm(self).await
+    }
+    async fn unprompted_llm(&self) -> Result<Option<Arc<dyn LLMPort>>> {
+        Container::unprompted_llm(self).await
     }
     fn utility_llm_loader(&self) -> OptionalLlmLoader {
         Container::utility_llm_loader(self)
@@ -200,12 +204,13 @@ impl ChatTools for RegisteredTools {
     }
 }
 
+/// The web service as the reader of pages a chat asks for.
+struct WebPages(Arc<WebService>);
+
 #[async_trait]
-impl PageReader for crate::features::web::services::web::WebService {
+impl PageReader for WebPages {
     async fn read_page(&self, url: &str) -> Result<FetchUrlContentOutput> {
-        crate::features::web::services::web::WebService::read_page(self, url)
-            .await
-            .map(|read| read.output)
+        self.0.read_page(url).await.map(|read| read.output)
     }
 }
 
@@ -223,7 +228,7 @@ impl ChatRetrieval for Container {
         Container::hybrid_search_use_case(self)
     }
     fn page_reader(&self) -> Arc<dyn PageReader> {
-        Container::web_service(self)
+        Arc::new(WebPages(Container::web_service(self)))
     }
     async fn summary_search(
         &self,

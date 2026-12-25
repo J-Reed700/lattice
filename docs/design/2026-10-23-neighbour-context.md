@@ -229,22 +229,22 @@ answer spans sit in the chunk *after* a clause that points at it ("siehe nächst
 documented in `docs/evals/` beside the v3 notes with the run recipe. It measures the only
 thing v3 cannot: whether carried context holds answers that hits alone miss.
 
-## 9. Build split (two Opus builders, disjoint files, `cargo check` only)
+## 9. Build split
 
-**Builder 1 — app** (`crates/lattice-desktop/src/features/conversation/chat/retrieval/`):
+**Track 1 — app** (`crates/lattice-desktop/src/features/conversation/chat/retrieval/`):
 - `corpus_plan/library_search.rs`: `expand_evidence` → `append_context` as in §4; delete
   `place_after_anchor`; tests 1–6; `mitose` kept, `crónica` added.
 - `corpus_plan/mod.rs` (re-export rename) and `kb_retrieval.rs:400-412` (call + comment).
   No signature change on `ChatRecords::retrieval_neighbors`; no change in `turn/assemble.rs`.
 
-**Builder 2 — eval** (`crates/lattice-desktop/examples/retrieval_eval/`, `evals/`, `docs/evals/`):
+**Track 2 — eval** (`crates/lattice-desktop/examples/retrieval_eval/`, `evals/`, `docs/evals/`):
 - `production.rs`: `mean_chunk_chars()` on the index; `expand` → `carry_context(ranked,
   budget_chars) -> usize` (carried count); subsection clause in `neighbors`; tests 7–9.
 - `main.rs`: delete `NEIGHBOR_HEADROOM`; `budget_chars = top_k × mean`; row fields per §4.1;
   doc comment lines 20–33.
 - `evals/retrieval/section-context-v1.json` and its `docs/evals/` note.
 
-Coordinator after both: full gates once; v3 twice (§4.1); `section-context-v1`; the
+Integration: full gates once; v3 twice (§4.1); `section-context-v1`; the
 shipped-path set; `scripts/rag_eval.py` needs no change.
 
 ## 10. LATER (recorded, not built)

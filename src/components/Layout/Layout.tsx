@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Bookmark,
   BookOpenCheck,
   Brain,
+  CircleHelp,
   Command,
   FileCheck2,
   FilePlus2,
@@ -30,9 +31,12 @@ import { cn } from '@/lib/utils';
 import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
-
 import { RailSpacesSection } from './RailSpacesSection';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+
+const KeyboardShortcutsModal = lazy(async () => ({
+  default: (await import('@/features/palette/components/KeyboardShortcutsModal')).KeyboardShortcutsModal,
+}));
 
 /**
  * Layout — labeled navigation on wide windows, compact rail on smaller ones,
@@ -164,7 +168,25 @@ export function Layout() {
 
   const go = (view: View) => navigate(`/${view}`);
   const [compact, setCompact] = useState(readCompact);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useEffect(() => writeCompact(compact), [compact]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== '?') return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="alertdialog"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setShortcutsOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   /** Classes for the labeled rail, dropped while it is collapsed. */
   const wide = (classes: string) => (compact ? null : classes);
 
@@ -220,6 +242,41 @@ export function Layout() {
             <Iris compact={compact} />
             <IndexingStatusRail compact={compact} />
             <HeaderDownloadsIndicator compact={compact} />
+            <Tooltip delayDuration={500}>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(true)}
+                  aria-label="Keyboard shortcuts"
+                  className={cn(
+                    'group relative flex h-8 w-full shrink-0 items-center justify-center gap-2.5 rounded-lg px-2.5 text-text-tertiary transition-colors duration-fast hover:text-text-primary',
+                    wide('xl:justify-start'),
+                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  )}
+                >
+                  <span aria-hidden="true" className="row-hover absolute inset-0 rounded-lg" />
+                  <span className="relative flex">
+                    <CircleHelp className={ICON_CLASS} strokeWidth={STROKE} />
+                  </span>
+                  <span className={cn('relative hidden text-ui', wide('xl:block'))}>Shortcuts</span>
+                  <kbd
+                    aria-hidden="true"
+                    className={cn(
+                      'relative ml-auto hidden font-sans text-xxs tabular-nums text-text-muted opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100',
+                      wide('xl:block'),
+                    )}
+                  >
+                    ?
+                  </kbd>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={10} className={compact ? undefined : 'xl:hidden'}>
+                <span className="flex items-center gap-2">
+                  <span>Keyboard shortcuts</span>
+                  <kbd className="kbd">?</kbd>
+                </span>
+              </TooltipContent>
+            </Tooltip>
             <NavButton item={SETTINGS_NAV} isActive={activeView === SETTINGS_NAV.view} onClick={handleAsyncEvent(() => go(SETTINGS_NAV.view))} compact={compact} />
             {/* Only a wide window has a labeled rail to collapse. */}
             <Tooltip delayDuration={500}>
@@ -260,6 +317,11 @@ export function Layout() {
 
       {/* Downloads UI. The single IPC listener lives in App.tsx; this only reads the store. */}
       <DownloadsDrawerOnDemand />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal isOpen={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

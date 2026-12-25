@@ -14,22 +14,21 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Removes the temporary preview copy on drop so task cancellation during
-/// structured extraction never leaks a plaintext copy of a user file in temp.
-struct TempFileGuard(PathBuf);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_file(&self.0) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::debug!(
-                    path = %self.0.display(),
-                    error = %error,
-                    "Failed to remove secure preview copy"
-                );
-            }
-        }
-    }
+/// Writes a private temporary preview copy using `tempfile::Builder` so the
+/// file is created atomically (`O_EXCL`), restricted to `0o600` on Unix,
+/// closed before returning (for Windows readers), and automatically removed
+/// on drop even if extraction is cancelled.
+fn create_secure_preview_temp_file(
+    extension: &str,
+    bytes: &[u8],
+) -> std::io::Result<tempfile::TempPath> {
+    let mut temp_file = tempfile::Builder::new()
+        .prefix("lattice-secure-preview-")
+        .suffix(extension)
+        .tempfile()?;
+    temp_file.as_file_mut().write_all(bytes)?;
+    temp_file.as_file().sync_all()?;
+    Ok(temp_file.into_temp_path())
 }
 
 struct PreparedPreview {
@@ -196,7 +195,7 @@ impl ReadFileContentUseCase {
             return None;
         }
 
-        let temp_guard = tokio::task::spawn_blocking(move || -> Option<TempFileGuard> {
+        let temp_path = tokio::task::spawn_blocking(move || -> Option<tempfile::TempPath> {
             if file.handle_mut().seek(SeekFrom::Start(0)).is_err() {
                 return None;
             }
@@ -212,31 +211,19 @@ impl ReadFileContentUseCase {
                 .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
                 .map(|value| format!(".{value}"))
                 .unwrap_or_default();
-            let temp_path = std::env::temp_dir().join(format!(
-                "lattice-secure-preview-{}{}",
-                uuid::Uuid::new_v4(),
-                extension
-            ));
-            let write_result = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)
-                .and_then(|mut temp_file| {
-                    temp_file.write_all(&bytes)?;
-                    temp_file.sync_all()
-                });
-            if let Err(error) = write_result {
-                let _ = std::fs::remove_file(&temp_path);
-                tracing::debug!(error = %error, "Failed to create secure preview copy");
-                return None;
+            match create_secure_preview_temp_file(&extension, &bytes) {
+                Ok(temp_path) => Some(temp_path),
+                Err(error) => {
+                    tracing::debug!(error = %error, "Failed to create secure preview copy");
+                    None
+                }
             }
-            Some(TempFileGuard(temp_path))
         })
         .await
         .ok()??;
 
-        let result = extractor.extract_content(&temp_guard.0).await;
-        drop(temp_guard);
+        let result = extractor.extract_content(&temp_path).await;
+        drop(temp_path);
 
         match result {
             Ok(extracted) => Some(extracted.text),
@@ -525,5 +512,28 @@ mod tests {
         assert!(result.is_ok());
         let content_dto = result.unwrap();
         assert!(content_dto.content.contains("Fallback extraction works."));
+    }
+
+    #[test]
+    fn test_secure_preview_temp_file_is_private_and_removed_on_drop() {
+        let temp_path = create_secure_preview_temp_file(".pdf", b"secret preview bytes").unwrap();
+        let path_buf = temp_path.to_path_buf();
+        let name = path_buf.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("lattice-secure-preview-"));
+        assert!(name.ends_with(".pdf"));
+        assert_eq!(std::fs::read(&path_buf).unwrap(), b"secret preview bytes");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path_buf).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "preview temp copy must be owner-only (0o600)");
+        }
+
+        drop(temp_path);
+        assert!(
+            !path_buf.exists(),
+            "preview temp copy must be deleted when TempPath drops"
+        );
     }
 }

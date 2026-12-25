@@ -46,4 +46,22 @@ describe('useChatStartersQuery', () => {
     await waitFor(() => expect(result.current.data).toEqual({ fingerprint: '', generatedAt: '', starters: [], documentCount: 0 }));
     expect(h.api.generateChatStarters).toHaveBeenCalledWith(null);
   });
+
+  it('asks again for the next empty chat until there are questions to keep', async () => {
+    const none = { fingerprint: 'f', generatedAt: 'now', starters: [], documentCount: 4 };
+    const some = { ...none, starters: [{ question: 'What did the Romans eat?' }] };
+    h.api.generateChatStarters.mockResolvedValueOnce({ ok: true, data: none }).mockResolvedValueOnce({ ok: true, data: some });
+
+    const first = renderHook(() => useChatStartersQuery('s-hist'), { wrapper });
+    await waitFor(() => expect(first.result.current.data).toEqual(none));
+    first.unmount();
+    const second = renderHook(() => useChatStartersQuery('s-hist'), { wrapper });
+    await waitFor(() => expect(second.result.current.data).toEqual(some));
+    second.unmount();
+    const third = renderHook(() => useChatStartersQuery('s-hist'), { wrapper });
+
+    expect(third.result.current.data).toEqual(some);
+    expect(third.result.current.isFetching).toBe(false);
+    expect(h.api.generateChatStarters).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1073,7 +1073,10 @@ async fn verified(
         llm,
         &policy,
         &mut ledger,
-        (candidate, references),
+        passes::PassMaterial {
+            candidate,
+            references,
+        },
         extraction,
         checks,
     )
@@ -1085,8 +1088,14 @@ async fn verified(
         &readings::Readers::standard(),
         &ledger,
         checks,
-        (candidate, references),
-        (&pass, &due),
+        passes::PassMaterial {
+            candidate,
+            references,
+        },
+        passes::DueStatements {
+            pass: &pass,
+            due: &due,
+        },
     )
     .await?;
     passes::record_readings(&policy, &mut ledger, checks, readings).await?;

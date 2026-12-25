@@ -1,15 +1,13 @@
-//! Transcription slice — voice into the corpus, on-device.
-//!
-//! An audio file dropped into the vault becomes a normal, searchable document
-//! whose text is its transcript and whose chunks carry `section = "m:ss–m:ss"`,
-//! so a citation points at a moment in a recording and the viewer plays from
-//! there. Whisper runs on-device via candle, delivered through the existing
-//! catalog + download pipeline.
+//! Transcription slice (desktop shell) — re-exports the Candle Whisper engine,
+//! audio decoder, DTOs, and use cases from [`lattice_audio::transcription`],
+//! keeping only thin Tauri commands, plugin registration, DI wiring, and
+//! desktop-coupled integration tests here.
 
-pub mod di;
-pub mod dto;
-pub mod engine;
-pub mod plugin;
-pub mod use_cases;
+pub use lattice_audio::transcription::{dto, engine, use_cases};
 
 pub mod commands;
+pub mod di;
+pub mod plugin;
+
+#[cfg(test)]
+mod integration_tests;

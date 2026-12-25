@@ -1,6 +1,6 @@
 # Source-finding toolbelt
 
-Research and architecture, decision-complete. No code changed. Audited against `lattice-temp` main (`6424308e`, clean tree) and the logs of 2026-10-16/17/18 on 2026-10-18. Companion to `docs/design/2026-10-18-source-provenance-and-trust.md` (cited as PT §n) and `docs/design/2026-10-16-lesson-claim-review.md` (CR §n). The provenance design decides *whether a source counts*; this one decides *how research reaches the sources that count*.
+Research and architecture, decision-complete. Audited against `main` (`6424308e`) and the logs of 2026-10-16/17/18 on 2026-10-18. Companion to `docs/design/2026-10-18-source-provenance-and-trust.md` (cited as PT §n) and `docs/design/2026-10-16-lesson-claim-review.md` (CR §n). The provenance design decides *whether a source counts*; this one decides *how research reaches the sources that count*.
 
 Paths are written relative to the crate so they survive the move `src-tauri/` → `crates/lattice-desktop/`: `<desktop>/src/…` is today's `src-tauri/src/…`; `<core>/src/…` is today's `src-tauri/crates/lattice-core/src/…`.
 
@@ -76,7 +76,7 @@ Full tables in Appendix A. The headline numbers:
 5. **No keyed or user-supplied breadth.** When DDG+Bing are thin, there is nothing else; Bing's HTML endpoint is the only second engine and Microsoft has retired its API (§2.1), so its HTML is the next thing to break.
 6. **Retries and backoff are fixed numbers** (3, 250 ms, Retry-After capped at 5 s, 2 s default) rather than derived from the turn deadline or the host's own `Retry-After`.
 7. **Wrong identity for APIs.** Browser-impersonating headers on Wikipedia's API violate its User-Agent policy and invite a block; the same would be true of crates.io, Crossref, arXiv.
-8. **The empty plan kills the lesson** instead of recording exhaustion (the `lattice-evidence` fix PR introduces `Expansion::Exhausted`; the toolbelt must feed it, PT §1 last row).
+8. **The empty plan kills the lesson** instead of recording exhaustion (the `fix/lesson-evidence-reach` PR introduces `Expansion::Exhausted`; the toolbelt must feed it, PT §1 last row).
 
 ## 2. Research: ways an LLM agent can find sources (as of 2026-10-18)
 
@@ -213,7 +213,7 @@ Pure functions beside the types: `fusion::rrf(outcomes, policy.rrf_k) -> Vec<Lea
 | Parameter | Default | Why this value |
 |---|---|---|
 | `rrf_k` | 60 | Cormack et al. 2009's constant; insensitive in their sweep |
-| `wave_concurrency` | number of distinct hosts in the wave, at most `finder_concurrency` (default 4) | hosts are paced serially by `SitePacer` anyway; the ceiling protects the user's machine and the shared LLM budget, same reasoning as the memory cap on agents |
+| `wave_concurrency` | number of distinct hosts in the wave, at most `finder_concurrency` (default 4) | hosts are paced serially by `SitePacer` anyway; the ceiling protects the user's machine and the shared LLM budget by bounding concurrent network and memory load |
 | `thin_wave` | a wave is thin when fused new leads < `need.want / 2` | half of what the caller asked for is the point where paying for another wave beats returning |
 | `breaker_trip` | 2 consecutive `Status(403|429)`/`Challenge` or 3 consecutive transport failures | one 429 may be the pacer's fault; two in a row with pacing means the host means it |
 | `breaker_open_for` | `retry_after` if given, else the finder's `rate.min_interval × 2^trips`, never past the caller's deadline | derive from the host's instruction first, the finder's own policy second |
@@ -396,7 +396,7 @@ Compactness: the four descriptions above total ≈ 330 tokens; the current `web_
 - `plan_queries` (`references/web_research.rs:21-57`) becomes `plan_needs`: the model returns `needs: [{kind, query, subject?, identifier?, site?}]` and the prompt gains the kind vocabulary and PT §18.5's `subject`, `kind`, `owner_origin_hints`, `newest_primary_date` per gap. The schema and parse stay as strict as today.
 - `search()` (`:107-140`) calls `SourceFinding::find(need, budget)` once; paging is inside the service. Its `providers: ["duckduckgo","bing"]` literal and `PAGE_RESULTS` go away; `want` derives from how many candidates the selector's window can hold (the same arithmetic that sizes `select_references`' input today).
 - `select_references` (`research.rs:29-93`) receives `owner`, `kind`, `found_by` and `terms` per candidate, so "a mirror of learn.microsoft.com" is visible as `owner: none, domain ≠ subject owner`; PT §18.4 adds the trust facts on top.
-- **Exhaustion**: an empty plan for claim gaps is `Expansion::Exhausted { claims, searched }` (the `lattice-evidence` fix PR), never an error; `Findings.exhausted = true` with every finder answered or skipped is the second exhaustion signal and is recorded in the ledger as `ClaimEvent::Researched { needs, outcomes }` so the user can see *what was tried* (CR §5).
+- **Exhaustion**: an empty plan for claim gaps is `Expansion::Exhausted { claims, searched }` (introduced in `fix/lesson-evidence-reach`), never an error; `Findings.exhausted = true` with every finder answered or skipped is the second exhaustion signal and is recorded in the ledger as `ClaimEvent::Researched { needs, outcomes }` so the user can see *what was tried* (CR §5).
 - Budget: `Budget.requests` is the ledger's research allowance per (claim, fingerprint) (CR §4, PT §8); `Budget.deadline` is the job's; the lesson's `Stop` cancels.
 - `outline_references.rs` plans needs the same way (its subtopic queries already name "primary documentation, official specifications, standards").
 - Ratchet: learning imports only `lattice_core::…::{SourceFinding, SourceNeed, …}` and holds `Arc<dyn SourceFinding>` the way it holds `Arc<dyn WebServiceTrait>` (`generation_jobs.rs:42`); the `features::learning → features::web` count stays ≤ 13.
@@ -475,16 +475,16 @@ Never: proxies, FlareSolverr, Save Page Now, archive.today, Google/Serper/SerpAp
 - Migrations: one new dated file `migrations/<date>_sourcing_caches.sql` (owner cache, archive lookups), never the init file.
 - Ratchets: `features::learning → features::web` ≤ 13; no `infrastructure → feature` edge (nothing in `infrastructure/` changes); every file ≤ 800 lines, adapters ≤ 300.
 
-## 4. Implementation plan (Opus build agents)
+## 4. Implementation plan
 
-Rules: ≤ 3 agents at once; `cargo check -p lattice-core -p lattice` only while building (through the shared `lockf` lock); `rustfmt <file>`, never `cargo fmt`; grep before read; each worktree gets `src-tauri/binaries/`, `dist/`, a private target dir; tests, clippy, bindings `--check`, `bash scripts/check-rust-layer-boundaries.sh` and `npm run test:unit` run **once** at the end of each wave by the integration track. Base: `main`. Paths below are crate-relative and hold after `src-tauri/` → `crates/lattice-desktop/`.
+Base: `main`. Paths below are crate-relative and hold after `src-tauri/` → `crates/lattice-desktop/`. Full tests, clippy, bindings `--check`, `bash scripts/check-rust-layer-boundaries.sh`, and `npm run test:unit` run at the end of each wave during integration.
 
 ```
-Wave 0 (now, 3 agents): C0 core types+ports ─┬─► R1 resilience (after C0's first commit) ──┐
-                                              └─► R2 archive fallback (independent) ─────────┼─► I0 integrate + run gates once
-Wave 1 (finders, 3 agents): F1 owner+site ── F2 software ── F3 scholarly+standards ─────────► I1
-Wave 2 (2-3 agents): T1 chat tools ── T2 learning loop (after lattice-evidence fix PR + PT P4 land) ── F4 community+law+keyed ► I2
-Wave 3 (2 agents): S1 settings+keys+health panel ── E1 eval set+runner+first results ──────► I3 (final gates, as-built notes)
+Wave 0: C0 core types+ports ─┬─► R1 resilience (after C0's first commit) ──┐
+                             └─► R2 archive fallback (independent) ─────────┼─► I0 integrate + run gates
+Wave 1 (finders): F1 owner+site ── F2 software ── F3 scholarly+standards ───► I1
+Wave 2: T1 chat tools ── T2 learning loop (after fix/lesson-evidence-reach + PT P4 land) ── F4 community+law+keyed ► I2
+Wave 3: S1 settings+keys+health panel ── E1 eval set+runner+first results ─► I3 (final gates, as-built notes)
 ```
 
 | Track | Owned files (exclusive) | Depends on | Done when |
@@ -492,15 +492,15 @@ Wave 3 (2 agents): S1 settings+keys+health panel ── E1 eval set+runner+first
 | **C0 core** | `<core>/src/domain/sourcing/**`, `application/ports/{source_finder,source_finding}.rs` (+ `ports/mod.rs`), `application/services/sourcing/**` (+ `services/mod.rs`), `contracts/settings/sourcing.rs`, `contracts/web.rs` (new fields), `evals/sourcing/LABEL-RULES.md` (vocabulary only) | nothing; **first commit** = types + port signatures within the first hour so R1 can branch | `cargo test -p lattice-core` green: RRF matches a hand-computed fusion, canonical keys fold the archive/utm/canonical cases, the breaker's transitions and `open_for` derivation are table-tested, routing emits the §3.4 waves for each kind |
 | **R1 resilience** | `features/web/services/sourcing/{mod,service,runner,health,cache}.rs`, `services/finders/{duckduckgo,bing_html,wikipedia}.rs` (moved from `providers.rs`), `services/web.rs` (delegation), `services/web/{providers,pacing,results}.rs` (shrink/delete), `services/identity.rs` (from `stealth.rs`, proxy/FlareSolverr removed), `features/web/di.rs`, `interfaces/di` accessor, `mocks/web.rs`, `function_calling/executor/web_tools.rs` (outcomes in the result), `conversation/chat/web_steps.rs` (outcome line) | C0 first commit | `web_search` returns `outcomes`; a forced DDG challenge in a test opens its breaker and the same call still returns Bing's leads with DDG `Skipped`; page 2 of a 12-result search makes **no** provider request when the pool holds it; `Retry-After: 60` is honoured up to the deadline; `grep -rn "FLARESOLVERR\|RECALL_PROXY" <desktop>/src` empty |
 | **R2 archive fallback** | `services/wayback.rs` (+ tests over fixtures), `services/web/page.rs` (chain), `services/page_cache.rs` (archive key, refusal rule), `contracts/web.rs::FetchUrlContentOutput.read_via` (coordinated with C0: C0 adds the field, R2 fills it) | C0 first commit | a 404 fixture with an availability hit returns `read_via: archive`; `as_of` reads the CDX-nearest copy; a CDX 429 opens the archive breaker and the chain reports it; the refusal cache does not remember a rescued URL |
-| **I0** | integration branch; run gates once; as-built notes appended here | R1, R2 | ratchets unchanged; all suites green; Josh runs it live; health log lines visible |
+| **I0** | integration branch; run gates once; as-built notes appended here | R1, R2 | ratchets unchanged; all suites green; live smoke run; health log lines visible |
 | **F1 owner + site** | `finders/{wikidata,site_discovery}.rs`, `services/sourcing/owner.rs` (+ SQLite cache via a new dated migration), `finders/wikipedia.rs` (external links) | I0 | `resolve_owner(".NET")` → learn.microsoft.com / github.com/dotnet from fixtures; `find(OfficialDocs, subject)` returns owner-site leads first; mirrors rank below owner leads; robots `Disallow` on a sitemap path is respected in a test |
 | **F2 software** | `finders/{crates_io,pypi,npm,nuget,rubygems,maven_pom,go_module,github}.rs` | I0 | each registry fixture yields homepage/docs/repo leads with `owner`; GitHub without a token stays under 60/h by the breaker's per-day budget; crates.io honours 1 rps through the pacer |
 | **F3 scholarly + standards** | `finders/{openalex,crossref,semantic_scholar,arxiv,unpaywall,europe_pmc,rfc_index,ietf_datatracker,w3c,whatwg_index,ecma_pattern}.rs` | I0 | a DOI need returns the publisher landing page, an OA copy and references as `Leads`; arXiv's 3 s interval is enforced; `find(Standard, "RFC 9110")` returns rfc-editor.org first |
 | **I1** | integration; eval smoke on 20 items | F1-F3 | gates once; primary recall numbers recorded in `evals/sourcing/results/` |
 | **T1 chat tools** | `function_calling/registry.rs` (four schemas), `executor/web_tools.rs`, `executor.rs` names, `conversation/chat/tools.rs` (fixed list, masking), `chat/web_steps.rs`, `tool_loop/{tool_sources,call_labels}.rs`, `src/features/chat/components/turn/**` (outcome line, read_via badge), `src/lib/bindings.ts` regen | I1; coordinate with the KV-cache "fixed tool list" change if it lands first (same file `chat/turn/assemble.rs`) | the tool list is identical across turns of one conversation; `find_sources(kind: package, identifier: "crates:tokio")` round-trips; `follow_links` returns offsets that match the snapshot bytes |
-| **T2 learning loop** | `references/web_research.rs` (`plan_needs`, `search` → `find`), `content_verification/research.rs` (selector facts, exhaustion), `planning/outline_references.rs` | I1, **lattice-evidence fix PR merged**, **PT P4 merged** (both own these files; T2 goes last) | an empty claim plan yields `Exhausted`, never the "malformed" error; a Specification gap with a known owner issues an `OfficialDocs` need first; `features::learning → features::web` ≤ 13 |
+| **T2 learning loop** | `references/web_research.rs` (`plan_needs`, `search` → `find`), `content_verification/research.rs` (selector facts, exhaustion), `planning/outline_references.rs` | I1, **`fix/lesson-evidence-reach` merged**, **PT P4 merged** (both own these files; T2 goes last) | an empty claim plan yields `Exhausted`, never the "malformed" error; a Specification gap with a known owner issues an `OfficialDocs` need first; `features::learning → features::web` ≤ 13 |
 | **F4 community + law + keyed** | `finders/{stack_exchange,hn_algolia,discourse_json,federal_register,legislation_uk,eurlex_celex,govinfo,brave,tavily,exa,searxng,marginalia}.rs` | I1 | Stack Exchange `backoff` is obeyed and attribution rides the lead; keyed finders are `Skipped(NoKey)` without a key and answer with one (recorded fixtures); SearXNG with JSON disabled reports the 403 honestly |
-| **I2** | integration; gates once | T1, T2, F4 | Josh runs a lesson and a deep-research chat live; outcome lines and badges visible |
+| **I2** | integration; gates once | T1, T2, F4 | live smoke run of a lesson and a deep-research chat; outcome lines and badges visible |
 | **S1 settings** | `features/settings/**` (sourcing settings + validation), `src/features/settings/components/SourcesTab.tsx` (new; finders, keys via the credentials commands, SearXNG URL, contact, archive toggle, health panel), `MetricsPort` snapshot field | I2 | every finder in the registry renders with its disclosure line, state and last cause; a key saved in the keyring enables its finder on the next search |
 | **E1 eval** | `evals/sourcing/{README.md, primary-sources-v1.jsonl, results/}`, `<desktop>/src/bin/sourcing_eval/main.rs`, `scripts/sourcing_eval_report.py` | I2 | 120 labelled items with notes; a committed first run on the default finder set and on default+Brave; the README states the labelling rule and the blind re-label protocol as `evals/grounding/README.md` does |
 | **I3** | final gates; as-built section appended here; baseline unchanged or smaller | S1, E1 | PR open; results committed |

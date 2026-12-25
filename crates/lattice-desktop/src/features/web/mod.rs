@@ -1,26 +1,26 @@
-//! # Web feature
+//! # Web feature (desktop shell facade)
 //!
-//! Web URL ingestion and preview (fetch a URL, extract its main content,
-//! produce a document), web archive capture, and chat pictures (`images`,
-//! which implements `ChatImagesPort`). Web operations flow through the service
-//! traits; `WebServiceTrait` lives in `lattice_core::application::ports`.
+//! Thin Tauri shell over [`lattice_web`]: commands, plugin registration, DI
+//! wiring, the hidden-webview [`services::browser_reader::BrowserReader`], and
+//! the private `lattice-snapshot` / `lattice-image` URL-scheme protocol
+//! handlers.
 
 pub mod commands;
 pub mod di;
-pub mod domain;
-pub mod dto;
+pub use lattice_web::domain;
+pub use lattice_web::dto;
 pub mod images;
 pub mod plugin;
 pub mod services;
 pub mod snapshots;
-pub mod sources;
-pub mod traits;
-pub mod use_cases;
+pub use lattice_web::sources;
+pub use lattice_web::traits;
+pub use lattice_web::use_cases;
 
 #[cfg(test)]
-pub mod mocks;
+pub use lattice_web::mocks;
 
-pub use traits::{
+pub use lattice_web::{
     ArticleExtractorServiceTrait, WebArchiveServiceTrait, WebCaptureServiceTrait,
     WebIngestionResult, WebIngestionServiceTrait,
 };

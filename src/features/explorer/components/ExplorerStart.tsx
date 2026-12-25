@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { Folder, FolderOpen, FolderTree } from 'lucide-react';
+import { Folder, FolderOpen, FolderTree, GitBranch, GitCompareArrows, Search } from 'lucide-react';
 
 import { Skeleton } from '@/components/Skeleton/Skeleton';
 import { Button, PageHeader } from '@/components/ui';
@@ -266,6 +266,33 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
             Indexes live in Lattice&apos;s app data, not inside your folders.
           </p>
         )}
+
+        <div
+          aria-label="Explorer workflow tips"
+          className="mt-8 grid grid-cols-1 gap-4 border-t border-border-subtle pt-5 sm:grid-cols-3"
+        >
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <GitBranch className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              <span className="font-medium text-text-secondary">Code Tangents.</span>{' '}
+              Highlight code or click line numbers, then press <kbd className="kbd">T</kbd> or right-click.
+            </p>
+          </div>
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <GitCompareArrows className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              <span className="font-medium text-text-secondary">Jump to Review.</span>{' '}
+              Switch to Reviewer anytime to inspect local Git diffs and annotate changes.
+            </p>
+          </div>
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-text-muted">
+            <Search className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.6} aria-hidden="true" />
+            <p className="min-w-0">
+              <span className="font-medium text-text-secondary">Local semantic search.</span>{' '}
+              Search by meaning and chat across any folder without leaving your machine.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

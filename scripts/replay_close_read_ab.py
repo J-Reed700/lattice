@@ -842,7 +842,7 @@ def decide(args):
     else:
         pick = "C0R0"
     d = {"stage1_arms": arms, "readings": len(common), "missed_fact_readings": len(missed), "qualifying": qual,
-         "stage1_pick": pick, "josh_call": bool(new) and not qual,
+         "stage1_pick": pick, "human_call": bool(new) and not qual,
          "c1r0_needed": "C1R1" in arms and "C1R1" not in qual and "C1R0" not in arms,
          "room_change_cost_recall": "C1R0" in arms and "C1R1" not in qual and "C1R0" in qual}
     s2 = read_out(os.path.join(args.out, "stage2.jsonl"))
@@ -927,7 +927,7 @@ def summary(args):
     d = decide(args)
     print("\nDECISION (§3.4, lexicographic)")
     print(f"  stage 1: qualifying {d['qualifying']} -> pick {d['stage1_pick']}"
-          + ("  [no arm kept C0R0's facts: recall lost vs precision gained is Josh's call]" if d["josh_call"] else "")
+          + ("  [no arm kept C0R0's facts: recall lost vs precision gained is a human judgment call]" if d["human_call"] else "")
           + ("  [C1R1 lost recall; run C1R0]" if d["c1r0_needed"] else "")
           + ("  [C1R0 qualifies where C1R1 does not: the room change cost recall and ships separately]"
              if d["room_change_cost_recall"] else ""))

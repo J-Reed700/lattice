@@ -8,7 +8,7 @@
 /// is released when it returns.
 #[cfg(target_os = "macos")]
 pub fn with_autorelease_pool<T>(f: impl FnOnce() -> T) -> T {
-    objc::rc::autoreleasepool(f)
+    objc2::rc::autoreleasepool(|_| f())
 }
 
 /// Autorelease pools are a macOS runtime concept; elsewhere this is `f()`.
