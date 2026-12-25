@@ -10,7 +10,7 @@ use lattice_core::application::services::model_contract::shape::{
 use lattice_core::application::services::model_contract::shown::{
     Drawn, Internal, Kind, Picked, Showing, Told,
 };
-use lattice_core::application::services::model_contract::{Contract, ContractId, CORRECTION_LEAD};
+use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::shared::error::Result;
 use serde::{Deserialize, Serialize};
 
@@ -374,6 +374,9 @@ impl Answered for AuthorProblem {
         drafted(input, answer).map(|_| ())
     }
 }
+
+/// What the correction turn says before the reason a draft was refused.
+const CORRECTION_LEAD: &str = "That answer could not be used:";
 
 /// The task, with each draft the proof refused answered in the conversation: the history holds the task, then
 /// each refused draft and the correction that followed all but the last, which is the task asked again.

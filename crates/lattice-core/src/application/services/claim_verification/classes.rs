@@ -192,18 +192,6 @@ pub enum ConsistencyVerdict {
     UnfoundedSpecific,
 }
 
-#[cfg(test)]
-impl ConsistencyVerdict {
-    fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "consistent" => Some(Self::Consistent),
-            "contradicted" => Some(Self::Contradicted),
-            "unfounded_specific" => Some(Self::UnfoundedSpecific),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsistencyOutcome {
     pub verdict: ConsistencyVerdict,
@@ -232,18 +220,6 @@ pub enum KnowledgeVerdict {
     /// It may be true, but states a specific a textbook would cite, or
     /// cannot be trusted without a source.
     NeedsSource,
-}
-
-#[cfg(test)]
-impl KnowledgeVerdict {
-    fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "true_common" => Some(Self::TrueCommon),
-            "false" => Some(Self::False),
-            "needs_source" => Some(Self::NeedsSource),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,12 +416,22 @@ fn read_reply(text: &str) -> Option<(String, String)> {
     (!reason.is_empty()).then(|| (reply.verdict.trim().to_ascii_lowercase(), reason))
 }
 
+/// The verdict a reply's word names, from the table the schema and the typed
+/// reader use.
+#[cfg(any(test, feature = "test-support"))]
+fn verdict_of<V: Vocabulary>(word: &str) -> Option<V> {
+    V::WORDS
+        .iter()
+        .find(|(candidate, _)| *candidate == word)
+        .map(|(_, verdict)| *verdict)
+}
+
 /// The consistency verdict a reply holds.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
     let (word, reason) = read_reply(text)?;
     Some(ConsistencyOutcome {
-        verdict: ConsistencyVerdict::from_word(&word)?,
+        verdict: verdict_of(&word)?,
         reason,
     })
 }
@@ -455,7 +441,7 @@ pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
 pub(super) fn read_sample(text: &str) -> Option<KnowledgeSample> {
     let (word, reason) = read_reply(text)?;
     Some(KnowledgeSample {
-        verdict: KnowledgeVerdict::from_word(&word)?,
+        verdict: verdict_of(&word)?,
         reason,
     })
 }

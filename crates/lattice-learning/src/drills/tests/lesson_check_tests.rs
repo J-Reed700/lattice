@@ -196,7 +196,7 @@ async fn an_answer_with_the_old_field_names_is_refused_and_asked_again() -> Resu
     assert_eq!(model.requests().len(), 2);
     let reask = last(&model.requests()[1]);
     assert!(
-        reask.contains("could not be read") || reask.contains("Answer again"),
+        reask.starts_with("Your answer could not be read. Answer again in the form asked for."),
         "{reask}"
     );
     assert!(checked.links[0].is_some());

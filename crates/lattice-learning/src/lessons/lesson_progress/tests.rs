@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 use super::*;
 use crate::lessons::call_plan::{Joining, PlannedAt};
-use lattice_core::application::services::model_contract::{
-    Contract, ContractCall, ContractId, PromptInput,
-};
+use lattice_core::application::services::model_contract::ask::{self, Alone, Answered, Says};
+use lattice_core::application::services::model_contract::shape::Prose;
+use lattice_core::application::services::model_contract::shown::{Scope, Showing};
+use lattice_core::application::services::model_contract::{Contract, ContractId, PromptInput};
 use lattice_core::domain::learning::acceptance::StandardPolicy;
 use lattice_core::shared::runtime::jobs::{current_observer, QueueExit};
 
@@ -12,6 +13,15 @@ struct Probe;
 impl Contract for Probe {
     const ID: ContractId = ContractId::new("progress-probe");
     type Input = PromptInput;
+}
+
+impl Answered for Probe {
+    type Answer = Prose;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(input.system.clone(), input.prompt.clone()).with_output_tokens(4000))
+    }
 }
 
 #[tokio::test]
@@ -134,8 +144,9 @@ async fn lesson_model_can_run_past_old_deadlines_and_reports_stream_activity() -
     let progress = Progress::default();
     CURRENT.scope(progress.clone(), async {
         stage("Writing lesson");
-        let call = ContractCall::of::<Probe>(&PromptInput { system: "Teach".into(), prompt: "Lesson".into() })?;
-        crate::generation::complete_json(&SlowModel, &call, "Teach", "Lesson".into(), serde_json::json!({"type":"object"}), 4000).await?;
+        let input = PromptInput { system: "Teach".into(), prompt: "Lesson".into() };
+        let transport = crate::lessons::structured_call::Asking { progress: None, reasoning: None };
+        ask::ask::<Probe>(&SlowModel, &transport, &mut Scope::for_question(), &input, &crate::model_call::answer_options()).await?;
         assert!(progress.snapshot().2.response_characters > 0);
         assert!(!progress.snapshot().2.model_running);
         use lattice_core::application::services::claim_verification::{CheckPolicy, ClaimChecker, ClaimEvidence, ClaimJudgment, ClaimVerdict};
