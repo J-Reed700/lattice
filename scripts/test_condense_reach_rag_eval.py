@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import condense_reach as reach
 
 ROOT = Path(__file__).resolve().parent.parent
-CHAT = ROOT / "crates/lattice-desktop/src/features/conversation/chat"
+CHAT = ROOT / "crates/lattice-chat/src/conversation/chat"
 NOTES_RS = CHAT / "tool_loop/research_notes.rs"
 ROOM_RS = CHAT / "tool_loop/room.rs"
 TOOL_LOOP_RS = CHAT / "tool_loop.rs"
