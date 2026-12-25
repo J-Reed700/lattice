@@ -222,8 +222,16 @@ pub async fn memory_bulk_command_impl(
     };
     let mut updated_count: u32 = 0;
     let mut skipped_ids = Vec::new();
-    for batch in ids.chunks(MEMORY_BULK_TX_BATCH_SIZE) {
-        let outcome = memory_page::apply_bulk_batch(db, batch, &action).await?;
+    let mut failure = None;
+    for (index, batch) in ids.chunks(MEMORY_BULK_TX_BATCH_SIZE).enumerate() {
+        let outcome = match memory_page::apply_bulk_batch(db, batch, &action).await {
+            Ok(outcome) => outcome,
+            Err(error) if index == 0 => return Err(error),
+            Err(error) => {
+                failure = Some(error.to_string());
+                break;
+            }
+        };
         // The Hub hears about each batch once it is committed, so a later batch
         // that fails cannot leave these changes unsent.
         if let Some(kind) = forward {
@@ -238,6 +246,7 @@ pub async fn memory_bulk_command_impl(
     Ok(MemoryBulkCommandResultDto {
         updated_count,
         skipped_ids,
+        failure,
     })
 }
 

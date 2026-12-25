@@ -1,6 +1,7 @@
 //! What Explorer keeps in `lattice.db`: `conversations.explorer_root`, and
 //! the folders list in `explorer_folders`.
 
+use crate::infrastructure::persistence::repositories::memory_page::corrections_follow_chats_tx;
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::{AppError, Result};
 use sqlx::{Row, SqliteConnection};
@@ -278,19 +279,20 @@ pub async fn set_folder_settings_in(
         return Err(folder_not_found(root));
     }
     let target = space_id.unwrap_or(GENERAL_SPACE_ID);
-    let moved = sqlx::query(
+    let moved: Vec<String> = sqlx::query_scalar(
         "UPDATE conversations SET space_id = ?, updated_at = ?
-         WHERE explorer_root = ? AND space_id != ?",
+         WHERE explorer_root = ? AND space_id != ?
+         RETURNING id",
     )
     .bind(target)
     .bind(now)
     .bind(root)
     .bind(target)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .map_err(folder_error("move the folder's threads to its space"))?
-    .rows_affected();
-    Ok(moved)
+    .map_err(folder_error("move the folder's threads to its space"))?;
+    corrections_follow_chats_tx(tx, &moved, target, now).await?;
+    Ok(moved.len() as u64)
 }
 
 /// The space a folder's threads belong to: its own, or General when it has
@@ -326,7 +328,7 @@ pub async fn move_thread_to_space_in(
     space_id: &str,
     now: &str,
 ) -> Result<()> {
-    sqlx::query(
+    let moved = sqlx::query(
         "UPDATE conversations SET space_id = ?, updated_at = ? WHERE id = ? AND space_id != ?",
     )
     .bind(space_id)
@@ -335,8 +337,11 @@ pub async fn move_thread_to_space_in(
     .bind(space_id)
     .execute(&mut **tx)
     .await
-    .map(|_| ())
-    .map_err(folder_error("move the thread to its folder's space"))
+    .map_err(folder_error("move the thread to its folder's space"))?;
+    if moved.rows_affected() == 0 {
+        return Ok(());
+    }
+    corrections_follow_chats_tx(tx, &[conversation_id.to_owned()], space_id, now).await
 }
 
 /// Drops the folder's row. Its threads and index are the caller's business.

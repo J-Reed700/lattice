@@ -11701,7 +11701,12 @@ export type MemoryBulkCommandResultDto = { updatedCount: number;
 /**
  * Memories the action no longer applied to.
  */
-skippedIds: string[] }
+skippedIds: string[];
+/**
+ * Why the action stopped before it reached the rest. What is counted above
+ * was saved.
+ */
+failure: string | null }
 export type MemoryCatalogEvidenceDto = { messageId: string; sequence: number; role: string; purpose: string; startByte: number; endByte: number; text: string | null }
 export type MemoryCatalogItemDto = { id: string; conversationId: string; conversationTitle: string; isSystemLedger: boolean; label: string; kind: string; state: string; scope: string; spaceId: string | null; spaceName: string | null; spaceSensitivity: string; origin: string; learnedAt: string; validFrom: string | null; validUntil: string | null; verifiedAt: string | null; forgotten: boolean; supersededBy: string | null; evidence: MemoryCatalogEvidenceDto[] }
 export type MemoryCatalogPageDto = { items: MemoryCatalogItemDto[]; nextCursor: string | null }

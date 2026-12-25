@@ -4,7 +4,9 @@
 //! so `bin/lattice-hub` satisfies the `container-import` architecture rule.
 
 use crate::features::hub::di::ContainerReindexAdapter;
-use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
+use crate::features::hub::memory_forwarding::{
+    HubMemoryForwardJobHandler, HubMemoryForwardingService,
+};
 use crate::features::hub::pull_sync::HubPullSyncJobHandler;
 use crate::features::hub::spoke_trigger::JobRuntimeSpokeTrigger;
 use crate::features::hub::uplink::{
@@ -85,6 +87,11 @@ pub async fn register_hub_uplink_job(
             "Failed to register Memory Hub job handler"
         );
     }
+    let forwarding =
+        HubMemoryForwardingService::new(container.database().clone(), Arc::clone(container.jobs()));
+    if let Err(error) = forwarding.send_again().await {
+        tracing::warn!(%error, "Could not queue unsent memory changes for the Hub again");
+    }
     container.set_hub_spoke_trigger(Arc::new(JobRuntimeSpokeTrigger::new(
         container.database().clone(),
         Arc::clone(container.jobs()),
@@ -102,15 +109,14 @@ pub async fn mount_headless_hub(
         .await
         .map_err(|err| format!("failed to build headless container: {err}"))?;
 
-    if let Err(err) =
-        crate::features::hub::repository::manifest_repo::sync_default_vault_sensitivity(
-            container.database(),
-            config.default_vault_sensitivity,
-        )
-        .await
-    {
-        tracing::warn!(error = %err, "Failed to sync default_vault_sensitivity state");
-    }
+    // Spokes that already synced learn that unfiled documents gained or lost
+    // visibility only from this, so a server that cannot record it must not run.
+    crate::features::hub::repository::manifest_repo::sync_default_vault_sensitivity(
+        container.database(),
+        config.default_vault_sensitivity,
+    )
+    .await
+    .map_err(|err| format!("failed to record the level of unfiled documents: {err}"))?;
     let instance_id = config.instance_id.clone();
     let handle = mount_hub(&container, config);
     register_hub_uplink_job(&container, instance_id, handle.shutdown_token.clone()).await;

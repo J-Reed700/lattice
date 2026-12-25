@@ -13,7 +13,7 @@ use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::stored_references::text_without_references;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Stream batch size when scanning for non-ASCII Unicode text matches.
 const UNICODE_SCAN_BATCH_SIZE: usize = 250;
@@ -363,11 +363,12 @@ async fn load_revision_chain_on(
     }
 
     // Walk backwards from newest head via predecessor links (`superseded_by = current`).
+    // Memories that were merged share one successor, so a version can have several.
     visited.clear();
-    let mut current = Some(head_id);
-    while let Some(id) = current {
+    let mut to_visit = VecDeque::from([head_id]);
+    while let Some(id) = to_visit.pop_front() {
         if !visited.insert(id.clone()) {
-            break;
+            continue;
         }
         let row = sqlx::query(
             "SELECT id, label, state, created_at, superseded_by \
@@ -376,7 +377,7 @@ async fn load_revision_chain_on(
         .bind(&id)
         .fetch_optional(&mut *conn)
         .await?;
-        let Some(row) = row else { break };
+        let Some(row) = row else { continue };
         chain.push(MemoryRevisionRecord {
             id: row.get("id"),
             label: row.get("label"),
@@ -384,13 +385,14 @@ async fn load_revision_chain_on(
             learned_at: row.get("created_at"),
             superseded_by: row.get("superseded_by"),
         });
-        current = sqlx::query_scalar(
+        let earlier: Vec<String> = sqlx::query_scalar(
             "SELECT id FROM conversation_memory_items WHERE superseded_by = ? \
-             ORDER BY created_at DESC, id DESC LIMIT 1",
+             ORDER BY created_at DESC, id DESC",
         )
         .bind(&id)
-        .fetch_optional(&mut *conn)
+        .fetch_all(&mut *conn)
         .await?;
+        to_visit.extend(earlier);
     }
 
     Ok(chain)

@@ -1,5 +1,7 @@
 //! Where a correction made on the Memory page is kept, and who can read it.
 use super::*;
+use crate::features::conversation::repository::ConversationRepository;
+use lattice_chat::conversation::space_dto::MoveConversationToSpaceRequestDto;
 
 /// A memory learned from `text`, a message of its own in `chat`.
 async fn learn(pool: &SqlitePool, id: &str, chat: &str, kind: &str, text: &str) {
@@ -186,4 +188,123 @@ async fn correcting_a_memory_spares_the_words_another_one_rests_on() {
 
     correct(&db, "home", "Lives in Bergen").await;
     assert_eq!(count(&pool, SUPPRESSED, "said_tea").await, 1);
+}
+
+async fn move_chat(db: &Database, chat: &str, space_id: &str) {
+    ConversationRepository::new(db.clone())
+        .move_conversation_to_space(MoveConversationToSpaceRequestDto {
+            conversation_id: chat.into(),
+            space_id: space_id.into(),
+        })
+        .await
+        .unwrap();
+}
+
+/// The space a memory is kept in, which is how sensitive it is.
+async fn kept_in(pool: &SqlitePool, id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT c.space_id FROM conversation_memory_items i \
+         JOIN conversations c ON c.id = i.conversation_id WHERE i.id = ?",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_correction_moves_with_the_chat_its_memory_was_learned_in() {
+    let (db, pool) = setup().await;
+    insert_space(&pool, "sp_work", "Work", "personal").await;
+    insert_space(&pool, "sp_health", "Health", "sensitive").await;
+    insert_space(&pool, "sp_team", "Team", "personal").await;
+    insert_chat(&pool, "chat", "sp_work").await;
+    insert_chat(&pool, "staying", "sp_work").await;
+    for (id, chat) in [
+        ("tea", "chat"),
+        ("everywhere", "chat"),
+        ("with_team", "chat"),
+        ("forgotten", "chat"),
+        ("elsewhere", "staying"),
+    ] {
+        learn(&pool, id, chat, "preference", "I like tea").await;
+    }
+    set_scope(&db, "everywhere", "personal", None).await;
+
+    let first = correct(&db, "tea", "Prefers coffee").await;
+    let latest = correct(&db, &first, "Prefers espresso").await;
+    let everywhere = correct(&db, "everywhere", "Prefers coffee").await;
+    let with_team = correct(&db, "with_team", "Prefers coffee").await;
+    set_scope(&db, &with_team, "space", Some("sp_team")).await;
+    let forgotten = correct(&db, "forgotten", "Prefers coffee").await;
+    apply(&db, "forget", &forgotten).await.unwrap();
+    let elsewhere = correct(&db, "elsewhere", "Prefers coffee").await;
+
+    move_chat(&db, "chat", "sp_health").await;
+
+    for (id, audience_now) in [
+        (&first, shared_with("space", Some("sp_health"))),
+        (&latest, shared_with("space", Some("sp_health"))),
+        (&everywhere, shared_with("personal", None)),
+        (&with_team, shared_with("space", Some("sp_team"))),
+    ] {
+        assert_eq!(kept_in(&pool, id).await, "sp_health");
+        let moved = item(&db, id).await;
+        assert_eq!((moved.scope, moved.space_id), audience_now);
+        assert_eq!(moved.evidence.len(), 1);
+    }
+    apply(&db, "restore", &forgotten).await.unwrap();
+    assert_eq!(
+        audience(&db, &forgotten).await,
+        shared_with("space", Some("sp_health"))
+    );
+    assert_eq!(kept_in(&pool, &elsewhere).await, "sp_work");
+    assert_eq!(
+        audience(&db, &elsewhere).await,
+        shared_with("space", Some("sp_work"))
+    );
+
+    // A client that could read them where they were is told they are gone.
+    const TOLD: &str = "SELECT COUNT(*) FROM hub_memory_tombstones WHERE item_id = ?";
+    for (id, told) in [(&latest, 1), (&everywhere, 1), (&elsewhere, 0)] {
+        assert_eq!(count(&pool, TOLD, id).await, told);
+    }
+}
+
+#[tokio::test]
+async fn a_correction_of_merged_memories_stays_until_all_their_chats_have_moved() {
+    let (db, pool) = setup().await;
+    insert_space(&pool, "sp_work", "Work", "personal").await;
+    insert_space(&pool, "sp_home", "Home", "personal").await;
+    for (id, chat) in [("tea", "one"), ("chai", "two")] {
+        insert_chat(&pool, chat, "sp_work").await;
+        learn(&pool, id, chat, "preference", "I like tea").await;
+    }
+    let corrected = correct(&db, "tea", "Prefers coffee").await;
+    sqlx::query(
+        "UPDATE conversation_memory_items SET state = 'superseded', superseded_by = ? \
+         WHERE id = 'chai'",
+    )
+    .bind(&corrected)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    move_chat(&db, "one", "sp_home").await;
+    assert_eq!(kept_in(&pool, &corrected).await, "sp_work");
+    move_chat(&db, "two", "sp_home").await;
+    assert_eq!(kept_in(&pool, &corrected).await, "sp_home");
+
+    let versions: HashSet<String> = commands::memory_get_detail_impl(&db, corrected.clone())
+        .await
+        .unwrap()
+        .revisions
+        .into_iter()
+        .map(|version| version.id)
+        .collect();
+    assert_eq!(
+        versions,
+        HashSet::from([corrected, "tea".into(), "chai".into()]),
+        "the page shows every memory that was merged"
+    );
 }

@@ -9,12 +9,14 @@
 //! still active.
 
 pub mod catalog;
+mod moved_chats;
 
 pub use catalog::{
     get_detail, get_summary_counts, list_catalog, MemoryCatalogItemRecord, MemoryCatalogPage,
     MemoryDetailRecord, MemoryEvidenceRecord, MemoryRevisionRecord, MemorySpaceCountRecord,
     MemorySummaryCountsRecord,
 };
+pub use moved_chats::corrections_follow_chats_tx;
 
 use crate::memory_ledger::{
     correct_memory_tx, forget_memory_tx, remember_memory_tx, restore_memory_tx, set_dates_tx,

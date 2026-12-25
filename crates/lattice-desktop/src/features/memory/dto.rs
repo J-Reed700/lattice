@@ -246,4 +246,7 @@ pub struct MemoryBulkCommandResultDto {
     pub updated_count: u32,
     /// Memories the action no longer applied to.
     pub skipped_ids: Vec<String>,
+    /// Why the action stopped before it reached the rest. What is counted above
+    /// was saved.
+    pub failure: Option<String>,
 }

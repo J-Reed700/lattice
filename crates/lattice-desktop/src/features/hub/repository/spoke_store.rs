@@ -2,13 +2,18 @@
 //! auto-push space toggles.
 
 use super::scope_sql::{sensitivity_rank_sql, SensitivityAlias};
+use crate::features::hub::memory_forwarding::{
+    HUB_MEMORY_FORWARD_JOB_KIND, NOTHING_LEFT_TO_FORWARD,
+};
 use crate::features::hub::scope::sensitivity_rank;
-use crate::features::hub::spoke_client::SpokeHttpClient;
+use crate::features::hub::spoke_client::{is_same_hub, SpokeHttpClient};
 use chrono::Utc;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::ipc::ErrorCode;
 use lattice_core::shared::persistence::{Database, Reading, WriteTx};
+use lattice_core::shared::runtime::jobs::JobStatus;
 use lattice_hub::domain::{HubError, HubResult, Sensitivity};
-use sqlx::Row;
+use sqlx::{Row, SqliteConnection};
 use std::collections::{HashSet, VecDeque};
 use url::Url;
 
@@ -108,7 +113,7 @@ pub struct MemoryForwardRow {
 /// transaction, returning the cancelled job IDs so callers can notify
 /// `JobRuntime::cancelled` once the transaction commits.
 pub async fn cancel_live_spoke_jobs_in(tx: &mut WriteTx, kinds: &[&str]) -> Result<Vec<String>> {
-    use lattice_core::shared::runtime::jobs::{JobStatus, JobStore};
+    use lattice_core::shared::runtime::jobs::JobStore;
 
     let mut cancelled = Vec::new();
     for kind in kinds {
@@ -128,6 +133,67 @@ pub async fn cancel_live_spoke_jobs_in(tx: &mut WriteTx, kinds: &[&str]) -> Resu
         }
     }
     Ok(cancelled)
+}
+
+/// A change to a memory here that the Hub has not heard of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndeliveredForward {
+    pub job_id: String,
+    /// Still to be sent. If not, sending it gave up.
+    pub is_queued: bool,
+}
+
+/// What `hub` has yet to hear of the memories here, oldest first.
+pub async fn undelivered_forwards(db: &Database, hub: &Url) -> Result<Vec<UndeliveredForward>> {
+    let mut read = db.begin_read().await?;
+    let undelivered = undelivered_forwards_in(&mut read, hub).await?;
+    read.commit().await?;
+    Ok(undelivered)
+}
+
+/// [`undelivered_forwards`] inside a transaction the caller already holds.
+pub async fn undelivered_forwards_in(
+    conn: &mut SqliteConnection,
+    hub: &Url,
+) -> Result<Vec<UndeliveredForward>> {
+    let settled = serde_json::to_string(&NOTHING_LEFT_TO_FORWARD)
+        .map_err(|err| AppError::Serialization(err.to_string()))?;
+    // A request that could not be built, or that the Hub calls invalid, meets the
+    // same end every time. One the user cancelled is not to be sent.
+    let rows = sqlx::query(
+        "SELECT id, status IN (?, ?) AS is_queued, json_extract(requested_json, '$.hub_url') AS hub_url \
+         FROM jobs \
+         WHERE kind = ? \
+           AND (status IN (?, ?) \
+                OR (status IN (?, ?) \
+                    AND coalesce(error_code, '') NOT IN (SELECT value FROM json_each(?)) \
+                    AND coalesce(cause_code, '') <> ?)) \
+           AND NOT EXISTS (SELECT 1 FROM jobs later WHERE later.retry_of_job_id = jobs.id) \
+         ORDER BY created_at, rowid",
+    )
+    .bind(JobStatus::Pending.as_str())
+    .bind(JobStatus::Running.as_str())
+    .bind(HUB_MEMORY_FORWARD_JOB_KIND)
+    .bind(JobStatus::Pending.as_str())
+    .bind(JobStatus::Running.as_str())
+    .bind(JobStatus::Failed.as_str())
+    .bind(JobStatus::Interrupted.as_str())
+    .bind(settled)
+    .bind(ErrorCode::InvalidInput.to_string())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|err| AppError::Database(format!("Failed to list undelivered forwards: {err}")))?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let queued_for: Option<String> = row.get("hub_url");
+            queued_for.is_none_or(|queued_for| is_same_hub(&queued_for, hub))
+        })
+        .map(|row| UndeliveredForward {
+            job_id: row.get("id"),
+            is_queued: row.get("is_queued"),
+        })
+        .collect())
 }
 
 /// Reads the singleton spoke configuration row.

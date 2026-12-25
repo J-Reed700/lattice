@@ -27,6 +27,10 @@ use memory_ledger_tombstones::{delete_tombstone_tx, insert_tombstone_tx, load_sc
 mod memory_ledger_restore;
 pub use memory_ledger_restore::restore_memory_tx;
 
+#[path = "memory_ledger_move.rs"]
+mod memory_ledger_move;
+pub use memory_ledger_move::{move_memory_tx, MoveParams};
+
 /// SQL `IN (...)` list matching [`lattice_core::domain::conversation::memory::SHARED_POOL_MEMORY_KINDS`].
 ///
 /// Lives in the SQL persistence layer so `lattice-core::domain` stays pure.
@@ -380,7 +384,8 @@ async fn upsert_attrs_tx(
             scope_kind = excluded.scope_kind, scope_key = excluded.scope_key, \
             valid_from = excluded.valid_from, valid_until = excluded.valid_until, \
             verified_at = excluded.verified_at, forgotten = 0, \
-            forgotten_scope_kind = NULL, forgotten_scope_key = NULL",
+            forgotten_scope_kind = NULL, forgotten_scope_key = NULL, \
+            forgotten_space_level = NULL",
     )
     .bind(item_id)
     .bind(scope_kind)

@@ -18,6 +18,7 @@ use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
 use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
 use crate::features::hub::repository::grant_store::SqlGrantStore;
 use crate::features::hub::repository::manifest_repo;
+use crate::features::hub::repository::spoke_store::{self, SpokeRole};
 use crate::features::hub::review_queue::SqlReviewQueue;
 use crate::features::hub::runtime_host::{HubHostController, HubHostRuntimeState};
 use crate::features::hub::search_adapter::HubPassageSearch;
@@ -418,6 +419,14 @@ async fn start_with_saved_settings(
     container: &Container,
     controller: &HubHostController,
 ) -> Result<StartedHost> {
+    let connection = spoke_store::load_spoke_settings(container.database()).await?;
+    if connection.role == SpokeRole::Spoke {
+        return Err(AppError::InvalidInput(
+            "This Lattice is connected to a Hub as a Spoke. Switch it to Hub mode to run its \
+             own server."
+                .into(),
+        ));
+    }
     let mut settings = control_store::load_host_settings(container.database())
         .await
         .map_err(map_hub_err)?;

@@ -5,7 +5,7 @@
 pub use super::pull_sync_memory::{
     reconcile_memory_page, reconcile_memory_page_tx, reconcile_scope_revocations,
 };
-use super::spoke_store;
+use super::spoke_store::{self, MemoryForwarding};
 use crate::features::hub::scope::{now_utc_millis, sensitivity_rank};
 use crate::features::hub::spoke_client::is_same_hub;
 use lattice_core::shared::persistence::{Database, WriteTx};
@@ -722,15 +722,33 @@ pub(super) async fn resolve_unique_space_name_tx(
     }
 }
 
+/// How a pull sync that has copied everything ended.
+#[derive(Debug)]
+pub enum SyncCompletion {
+    Completed(Box<PullSyncState>),
+    /// Nothing was saved and the connection stays: the Hub has yet to hear of
+    /// changes made here.
+    ChangesNotSent(ChangesNotSent),
+}
+
+/// Memory changes that disconnecting now would keep from the Hub for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangesNotSent {
+    pub changes: usize,
+    /// All of them are still queued, so waiting may be all it takes.
+    pub all_queued: bool,
+}
+
 /// Atomically marks pull sync completed (only when BOTH `docs_complete` and
 /// `memories_complete` are true) and, when `disconnect_on_complete` is set,
 /// transitions `hub_spoke_settings` back to `role = 'hub', memory_forwarding = 'off'`
 /// with no credential, inside **one** SQLite write transaction. A connection the
-/// user has since pointed at another Hub is left alone.
+/// user has since pointed at another Hub is left alone, and so is one through
+/// which memory changes are still to be sent.
 pub async fn complete_sync_and_maybe_disconnect(
     db: &Database,
     disconnect_on_complete: bool,
-) -> HubResult<PullSyncState> {
+) -> HubResult<SyncCompletion> {
     let now = now_utc_millis();
     let mut tx = db
         .begin_write()
@@ -756,6 +774,30 @@ pub async fn complete_sync_and_maybe_disconnect(
         ));
     }
 
+    let synced_hub: Option<String> = row.get("hub_url");
+    let connection = spoke_store::load_spoke_settings_in(tx.reading())
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to load the saved hub: {err}")))?;
+    let still_connected = match (synced_hub.as_deref().map(Url::parse), &connection.hub_url) {
+        (Some(Ok(synced)), Some(connected)) => is_same_hub(connected, &synced),
+        _ => true,
+    };
+    let disconnecting = disconnect_on_complete && still_connected;
+    // With forwarding off, the user has chosen that the Hub does not hear.
+    if disconnecting && connection.memory_forwarding == MemoryForwarding::ProposeToHub {
+        if let Some(Ok(hub)) = connection.hub_url.as_deref().map(Url::parse) {
+            let undelivered = spoke_store::undelivered_forwards_in(&mut tx, &hub)
+                .await
+                .map_err(|err| HubError::Internal(err.to_string()))?;
+            if !undelivered.is_empty() {
+                return Ok(SyncCompletion::ChangesNotSent(ChangesNotSent {
+                    changes: undelivered.len(),
+                    all_queued: undelivered.iter().all(|forward| forward.is_queued),
+                }));
+            }
+        }
+    }
+
     sqlx::query(
         "UPDATE hub_pull_sync_state \
          SET state = 'completed', disconnect_on_complete = ?, last_error = NULL, \
@@ -769,18 +811,7 @@ pub async fn complete_sync_and_maybe_disconnect(
     .await
     .map_err(|err| HubError::Internal(format!("failed to mark pull sync completed: {err}")))?;
 
-    let synced_hub: Option<String> = row.get("hub_url");
-    let connected_hub: Option<String> =
-        sqlx::query_scalar("SELECT hub_url FROM hub_spoke_settings WHERE id = 1")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|err| HubError::Internal(format!("failed to load the saved hub: {err}")))?
-            .flatten();
-    let still_connected = match (synced_hub.as_deref().map(Url::parse), connected_hub) {
-        (Some(Ok(synced)), Some(connected)) => is_same_hub(&connected, &synced),
-        _ => true,
-    };
-    if disconnect_on_complete && still_connected {
+    if disconnecting {
         sqlx::query(
             "UPDATE hub_spoke_settings \
              SET role = 'hub', memory_forwarding = 'off', credential_ref = NULL, \
@@ -797,8 +828,8 @@ pub async fn complete_sync_and_maybe_disconnect(
         .await
         .map_err(|err| HubError::Internal(format!("failed to commit sync completion tx: {err}")))?;
 
-    Ok(PullSyncState {
-        hub_url: row.get("hub_url"),
+    Ok(SyncCompletion::Completed(Box::new(PullSyncState {
+        hub_url: synced_hub,
         hub_instance_id: row.get("hub_instance_id"),
         state: "completed".to_owned(),
         doc_cursor: row.get("doc_cursor"),
@@ -813,7 +844,7 @@ pub async fn complete_sync_and_maybe_disconnect(
         last_error: None,
         last_scope_fingerprint: row.get("last_scope_fingerprint"),
         completed_at: Some(now),
-    })
+    })))
 }
 
 /// Marks the active pull sync as `'failed'` while preserving cursors and

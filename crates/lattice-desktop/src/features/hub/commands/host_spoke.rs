@@ -6,7 +6,9 @@ use crate::features::hub::dto::{
     HubConnectionTestResultDto, HubHostStatusDto, HubPullSyncStatusDto,
     HubSaveHostConfigRequestDto, HubSaveSpokeConfigRequestDto, HubSpokeStatusDto,
 };
-use crate::features::hub::memory_forwarding::HUB_MEMORY_FORWARD_JOB_KIND;
+use crate::features::hub::memory_forwarding::{
+    HubMemoryForwardingService, HUB_MEMORY_FORWARD_JOB_KIND,
+};
 use crate::features::hub::pull_sync::{PullSyncJobPayload, HUB_PULL_SYNC_JOB_KIND};
 use crate::features::hub::repository::control_store::{self, HubHostConfig, HubHostSettingsRow};
 use crate::features::hub::repository::pull_sync_store;
@@ -291,13 +293,18 @@ pub async fn hub_save_spoke_config_impl(
     db: &Database,
     data_dir: &Path,
     tokens: &dyn SpokeTokenProvider,
-    jobs: Option<&JobRuntime>,
+    jobs: Option<&Arc<JobRuntime>>,
     request: HubSaveSpokeConfigRequestDto,
 ) -> Result<HubSpokeStatusDto> {
     let cancelled_jobs = save_connection(db, data_dir, tokens, request).await?;
     if let Some(jobs) = jobs {
         for job_id in &cancelled_jobs {
             jobs.cancelled(job_id).await;
+        }
+        // A new token, or forwarding switched on again, may be all they needed.
+        let forwarding = HubMemoryForwardingService::new(db.clone(), Arc::clone(jobs));
+        if let Err(error) = forwarding.send_again().await {
+            tracing::warn!(%error, "Could not queue unsent memory changes for the Hub again");
         }
     }
     if let Err(error) = spoke_token::clean_up(db, data_dir).await {
@@ -505,6 +512,10 @@ pub async fn hub_start_pull_sync_impl(
         .ok_or_else(|| {
             AppError::InvalidInput("Configure a remote Hub URL before syncing".into())
         })?;
+    // A sync that disconnects ends only once the Hub has heard of everything.
+    HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs))
+        .send_again()
+        .await?;
     let payload = PullSyncJobPayload {
         hub_url: Some(hub_url.to_owned()),
         disconnect,

@@ -599,7 +599,7 @@ async fn a_sync_shows_as_running_only_while_something_is_running_it() {
         &db,
         tmp.path(),
         &SavedTokens,
-        Some(jobs.as_ref()),
+        Some(&jobs),
         spoke_config(Some("https://hub.example.com"), Some("token")),
     )
     .await
@@ -636,7 +636,7 @@ async fn a_sync_shows_as_running_only_while_something_is_running_it() {
         &db,
         tmp.path(),
         &SavedTokens,
-        Some(jobs.as_ref()),
+        Some(&jobs),
         spoke_config(Some("https://other.example.com"), Some("other-token")),
     )
     .await

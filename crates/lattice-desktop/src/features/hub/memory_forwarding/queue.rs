@@ -8,6 +8,7 @@ use lattice_core::shared::runtime::jobs::{JobRuntime, NewJob};
 use lattice_hub::domain::RevisionAction;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use url::Url;
 use uuid::Uuid;
 
 /// Helper for enqueueing `hub.memory_forward` jobs onto `JobRuntime`.
@@ -158,6 +159,39 @@ impl HubMemoryForwardingService {
             format!("hub.memory_revise:{memory_item_id}:{action_tag}:{nonce}:{short_hash}");
         self.submit_payload(memory_item_id, &operation_id, payload)
             .await
+    }
+
+    /// Queues again whatever the Hub never heard of, because a forward gave up on
+    /// a broken Hub, a refused token or forwarding that was switched off. What a
+    /// memory has become since is read when the job runs, so an old one does no
+    /// harm. Returns how many were queued.
+    pub async fn send_again(&self) -> Result<usize> {
+        let settings = spoke_store::load_spoke_settings(&self.database).await?;
+        let (SpokeRole::Spoke, MemoryForwarding::ProposeToHub, Some(hub_url)) = (
+            settings.role,
+            settings.memory_forwarding,
+            settings.hub_url.as_deref(),
+        ) else {
+            return Ok(0);
+        };
+        let hub_url = Url::parse(hub_url)
+            .map_err(|err| AppError::InvalidInput(format!("Invalid configured hub URL: {err}")))?;
+        let mut queued = 0;
+        for forward in spoke_store::undelivered_forwards(&self.database, &hub_url).await? {
+            if forward.is_queued {
+                continue;
+            }
+            let operation_id = Uuid::new_v4().to_string();
+            match self.jobs.retry(&forward.job_id, &operation_id).await {
+                Ok(_) => queued += 1,
+                Err(error) => tracing::warn!(
+                    job_id = %forward.job_id,
+                    %error,
+                    "Could not queue a memory forward again"
+                ),
+            }
+        }
+        Ok(queued)
     }
 
     async fn is_configured(&self) -> Result<bool> {

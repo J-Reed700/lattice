@@ -1,6 +1,7 @@
 //! What can go wrong between this device and the Hub, and which of it to wait out.
 
 use lattice_core::shared::error::AppError;
+use lattice_hub::domain::ErrorCode;
 use thiserror::Error;
 
 /// Errors returned by [`SpokeHttpClient`](super::SpokeHttpClient).
@@ -36,11 +37,16 @@ pub enum SpokeError {
 }
 
 impl SpokeError {
-    /// Returns `true` when retrying later may succeed (network outage, 5xx, 429).
+    /// Returns `true` when retrying later may succeed (network outage, 5xx, 429, or
+    /// a tool that ran out of time or broke down inside the Hub, which the Hub
+    /// answers with HTTP 200).
     pub fn is_transient(&self) -> bool {
         match self {
             Self::Transport(_) | Self::UploadInterrupted(_) => true,
             Self::HttpStatus { status, .. } => *status == 429 || *status >= 500,
+            Self::Tool { code, .. } => {
+                *code == ErrorCode::TimedOut.as_str() || *code == ErrorCode::InternalError.as_str()
+            }
             _ => false,
         }
     }
@@ -60,6 +66,10 @@ impl From<SpokeError> for AppError {
             } => Self::Network(message),
             SpokeError::HttpStatus { status: 429, .. } => Self::RateLimitExceeded(message),
             err if err.is_transient() => Self::ServiceNotAvailable(message),
+            // The Hub read the request and will refuse the same one every time.
+            SpokeError::Tool { ref code, .. } if *code == ErrorCode::InvalidQuery.as_str() => {
+                Self::InvalidInput(message)
+            }
             _ => Self::Other(message),
         }
     }

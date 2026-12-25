@@ -33,6 +33,15 @@ pub use queue::HubMemoryForwardingService;
 /// Durable job kind identifier registered on `JobRuntime`.
 pub const HUB_MEMORY_FORWARD_JOB_KIND: &str = "hub.memory_forward";
 
+const MEMORY_INACTIVE: &str = "memory_inactive";
+const MEMORY_NOT_FOUND: &str = "memory_not_found";
+const HUB_MEMORY_NOT_FOUND: &str = "hub_memory_not_found";
+
+/// The failures that leave the Hub nothing to hear about. After any other, what
+/// happened here is still news to it.
+pub const NOTHING_LEFT_TO_FORWARD: [&str; 3] =
+    [MEMORY_INACTIVE, MEMORY_NOT_FOUND, HUB_MEMORY_NOT_FOUND];
+
 /// Action carried by a `hub.memory_forward` job payload.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -119,7 +128,7 @@ impl HubMemoryForwardJobHandler {
             return match spoke_store::lookup_forwarded_target(&self.database, &item.id).await? {
                 Some(target) => self.take_back(context, client, &item.id, target).await,
                 None => Ok(JobOutcome::Failed {
-                    code: "memory_inactive".to_owned(),
+                    code: MEMORY_INACTIVE.to_owned(),
                     message: "Inactive or forgotten memories are not forwarded to the hub"
                         .to_owned(),
                 }),
@@ -350,7 +359,7 @@ impl HubMemoryForwardJobHandler {
                         forwarded("memory revision", memory_item_id, &outcome)
                     }
                     Revised::NotOnHub => JobOutcome::Failed {
-                        code: "hub_memory_not_found".to_owned(),
+                        code: HUB_MEMORY_NOT_FOUND.to_owned(),
                         message: "The Hub no longer has this memory".to_owned(),
                     },
                     Revised::Stopped => JobOutcome::Stopped,
@@ -741,10 +750,19 @@ impl JobHandler for HubMemoryForwardJobHandler {
                 message: "The Hub address changed after this memory forward was queued.".to_owned(),
             });
         }
-        let token = self
+        let token = match self
             .tokens
             .resolve(settings.credential_ref.as_deref())
-            .await?;
+            .await
+        {
+            Ok(token) => token,
+            Err(err) => {
+                return Ok(JobOutcome::Failed {
+                    code: "token_unavailable".to_owned(),
+                    message: err.to_string(),
+                })
+            }
+        };
         let client =
             SpokeHttpClient::new_with_options(hub_url, token, settings.allow_insecure_http)
                 .map_err(|err| AppError::InvalidInput(err.to_string()))?;
@@ -815,7 +833,7 @@ fn no_longer_used(memory_item_id: String) -> JobOutcome {
 
 fn memory_not_found(memory_item_id: &str) -> JobOutcome {
     JobOutcome::Failed {
-        code: "memory_not_found".to_owned(),
+        code: MEMORY_NOT_FOUND.to_owned(),
         message: format!("Memory item {memory_item_id} no longer exists"),
     }
 }

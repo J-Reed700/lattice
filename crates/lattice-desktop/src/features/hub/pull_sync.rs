@@ -16,7 +16,8 @@
 
 use crate::features::hub::ingestor::AdoptedDocumentIndexer;
 use crate::features::hub::repository::pull_sync_store::{
-    self, CommitPulledDocumentParams, PullSyncState, RemoteManifestDoc,
+    self, ChangesNotSent, CommitPulledDocumentParams, PullSyncState, RemoteManifestDoc,
+    SyncCompletion,
 };
 use crate::features::hub::repository::spoke_store::{self, SpokeRole};
 use crate::features::hub::spoke_client::{
@@ -351,9 +352,15 @@ impl HubPullSyncService {
         }
 
         // Phase 3: atomic completion + optional safe disconnect.
-        pull_sync_store::complete_sync_and_maybe_disconnect(&self.database, disconnect_on_complete)
-            .await
-            .map_err(PullSyncError::from)
+        match pull_sync_store::complete_sync_and_maybe_disconnect(
+            &self.database,
+            disconnect_on_complete,
+        )
+        .await?
+        {
+            SyncCompletion::Completed(state) => Ok(*state),
+            SyncCompletion::ChangesNotSent(changes) => Err(PullSyncError::ChangesNotSent(changes)),
+        }
     }
 
     /// Reconciles one manifest document. Returns `true` when newly downloaded
@@ -564,6 +571,9 @@ enum PullSyncError {
     Incomplete {
         omitted: u64,
     },
+    /// The hub has not heard of memory changes made here, and would never hear
+    /// of them once this machine has disconnected.
+    ChangesNotSent(ChangesNotSent),
 }
 
 impl From<HubError> for PullSyncError {
@@ -581,6 +591,12 @@ impl std::fmt::Display for PullSyncError {
                 f,
                 "Still connected to the hub: it holds {omitted} damaged item(s) that could not be \
                  copied here. Everything else was copied. The hub's log names the damaged items."
+            ),
+            Self::ChangesNotSent(ChangesNotSent { changes, .. }) => write!(
+                f,
+                "Still connected to the Hub: it has not received {changes} memory change(s) made \
+                 here. Everything on it was copied. Try again once the Hub has them, or choose Hub \
+                 mode to disconnect without sending them."
             ),
         }
     }
@@ -601,7 +617,9 @@ impl PullSyncError {
             }
             Self::Spoke(other) => HubError::Internal(other.to_string()),
             Self::Hub(err) => err,
-            incomplete @ Self::Incomplete { .. } => HubError::Internal(incomplete.to_string()),
+            unfinished @ (Self::Incomplete { .. } | Self::ChangesNotSent(_)) => {
+                HubError::Internal(unfinished.to_string())
+            }
         }
     }
 
@@ -616,9 +634,7 @@ impl PullSyncError {
             Self::Spoke(SpokeError::Forbidden(msg)) => {
                 AppError::PermissionDenied(format!("hub denied pull sync (403): {msg}"))
             }
-            Self::Spoke(err) if err.is_transient() => {
-                AppError::ServiceNotAvailable(err.to_string())
-            }
+            Self::Spoke(err) if err.is_transient() => err.into(),
             Self::Spoke(err) => AppError::InvalidData(err.to_string()),
             Self::Hub(HubError::Denied(denied)) => AppError::PermissionDenied(denied.to_string()),
             Self::Hub(
@@ -629,7 +645,13 @@ impl PullSyncError {
                 | HubError::FeatureDisabled),
             ) => AppError::InvalidData(err.to_string()),
             Self::Hub(err) => AppError::ServiceNotAvailable(err.to_string()),
-            incomplete @ Self::Incomplete { .. } => AppError::InvalidData(incomplete.to_string()),
+            // They may arrive in a moment, and then the job can finish.
+            Self::ChangesNotSent(ref unsent) if unsent.all_queued => {
+                AppError::ServiceNotAvailable(self.to_string())
+            }
+            unfinished @ (Self::Incomplete { .. } | Self::ChangesNotSent(_)) => {
+                AppError::InvalidData(unfinished.to_string())
+            }
         }
     }
 }

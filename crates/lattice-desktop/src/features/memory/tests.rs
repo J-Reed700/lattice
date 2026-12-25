@@ -18,6 +18,7 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+mod bulk;
 mod corrections;
 
 /// Records what the ledger changes would send to a Hub.
@@ -554,6 +555,42 @@ async fn restore_never_widens_who_can_read_a_memory() {
         assert_eq!(
             audience(&db, id).await,
             shared_with(restored_to, None),
+            "{id}"
+        );
+    }
+
+    // The space was opened to more clients, which asks about the memories in use
+    // there and not about a forgotten one.
+    for (id, scope) in [
+        ("was_personal", Some(("personal", None))),
+        ("was_shared", Some(("space", Some("sp_lowered")))),
+        ("was_inherited", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversation_spaces (id, name, sensitivity) \
+             VALUES ('sp_lowered', 'Lowered', 'sensitive') \
+             ON CONFLICT(id) DO UPDATE SET sensitivity = 'sensitive'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let chat = format!("chat_{id}");
+        insert_chat(&pool, &chat, "sp_lowered").await;
+        insert_chat_memory(&pool, id, &chat, "preference").await;
+        if let Some((kind, key)) = scope {
+            set_scope(&db, id, kind, key).await;
+        }
+        apply(&db, "forget", id).await.unwrap();
+        sqlx::query(
+            "UPDATE conversation_spaces SET sensitivity = 'personal' WHERE id = 'sp_lowered'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply(&db, "restore", id).await.unwrap();
+        assert_eq!(
+            audience(&db, id).await,
+            shared_with("conversation", None),
             "{id}"
         );
     }

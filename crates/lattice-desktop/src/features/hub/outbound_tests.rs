@@ -5,6 +5,7 @@ use crate::features::hub::commands::vaults::hub_set_uplink_space_impl;
 use crate::features::hub::memory_forwarding::{
     HubMemoryForwardJobHandler, HubMemoryForwardingService,
 };
+use crate::features::hub::repository::pull_sync_store::SyncCompletion;
 use crate::features::hub::repository::{pull_sync_store, spoke_store};
 use crate::features::hub::spoke_client::SpokeError;
 use crate::features::hub::uplink::{HubUplinkJobHandler, HubUplinkService, SpokeTokenProvider};
@@ -331,7 +332,15 @@ fn only_a_hub_that_does_not_answer_is_waited_for_without_end() {
         status,
         body: String::new(),
     };
+    let tool = |code: &str| SpokeError::Tool {
+        tool: "remember".into(),
+        code: code.into(),
+        message: String::new(),
+    };
     for (error, class) in [
+        (tool("timed_out"), ErrorClass::Unavailable),
+        (tool("internal_error"), ErrorClass::Unavailable),
+        (tool("invalid_query"), ErrorClass::Fault),
         (SpokeError::Transport("refused".into()), ErrorClass::Outage),
         (http(429), ErrorClass::Outage),
         (http(502), ErrorClass::Outage),
@@ -568,4 +577,96 @@ async fn the_hub_is_asked_to_forget_only_what_is_still_forgotten() {
     assert!(!asked("r_undone").await.unwrap());
     jobs.close();
     jobs.drain().await;
+}
+
+async fn undelivered(db: &Database) -> Vec<spoke_store::UndeliveredForward> {
+    let settings = spoke_store::load_spoke_settings(db).await.unwrap();
+    let hub = settings.hub_url.unwrap().parse().unwrap();
+    spoke_store::undelivered_forwards(db, &hub).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_memory_the_hub_never_received_is_sent_again() {
+    let (db, pool, jobs) = connected_device().await;
+    insert_space(&pool, "open", "personal").await;
+    insert_memory(&pool, "fact", "open", ("personal", None)).await;
+    let service = HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs));
+    let job = service.enqueue("fact").await.unwrap();
+    assert_eq!(
+        service.send_again().await.unwrap(),
+        0,
+        "one that is still queued is not doubled"
+    );
+    let handler = Arc::new(HubMemoryForwardJobHandler::new(
+        db.clone(),
+        InstanceId::new("device").unwrap(),
+        Arc::new(NoToken),
+    ));
+    let registration = handler.registration();
+    jobs.register(
+        &registration.kind,
+        registration.handler,
+        registration.config,
+    )
+    .await
+    .unwrap();
+    let (status, report) = ended(&jobs, &job).await;
+    assert_eq!(status, JobStatus::Failed, "{report}");
+
+    // A sync, a saved connection and a start of the app each ask for this.
+    assert_eq!(service.send_again().await.unwrap(), 1);
+    let [again] = undelivered(&db).await.try_into().unwrap();
+    assert_ne!(again.job_id, job, "only the newest attempt counts");
+    ended(&jobs, &again.job_id).await;
+
+    // Of one the Hub has nothing to hear about, or that belongs to another Hub,
+    // there is nothing to send.
+    let elsewhere = "https://second.example.com".parse().unwrap();
+    assert!(spoke_store::undelivered_forwards(&db, &elsewhere)
+        .await
+        .unwrap()
+        .is_empty());
+    sqlx::query("UPDATE jobs SET error_code = 'memory_not_found' WHERE id = ?")
+        .bind(&again.job_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(service.send_again().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_device_stays_connected_until_the_hub_has_its_memory_changes() {
+    let (db, pool, jobs) = connected_device().await;
+    let job = HubMemoryForwardingService::new(db.clone(), Arc::clone(&jobs))
+        .enqueue("fact")
+        .await
+        .unwrap();
+    let hub_url = spoke_store::load_spoke_settings(&db)
+        .await
+        .unwrap()
+        .hub_url
+        .unwrap();
+    pull_sync_store::begin_or_resume_sync(&db, &hub_url, true)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE hub_pull_sync_state SET docs_complete = 1, memories_complete = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let finish = || pull_sync_store::complete_sync_and_maybe_disconnect(&db, true);
+    let role = || async { spoke_store::load_spoke_settings(&db).await.unwrap().role };
+
+    let SyncCompletion::ChangesNotSent(waiting) = finish().await.unwrap() else {
+        panic!("a change was still to be sent");
+    };
+    assert_eq!((waiting.changes, waiting.all_queued), (1, true));
+    assert_eq!(role().await, spoke_store::SpokeRole::Spoke);
+
+    // The user gave up on that one.
+    jobs.cancel(&job).await.unwrap();
+    assert!(matches!(
+        finish().await.unwrap(),
+        SyncCompletion::Completed(_)
+    ));
+    assert_eq!(role().await, spoke_store::SpokeRole::Hub);
 }

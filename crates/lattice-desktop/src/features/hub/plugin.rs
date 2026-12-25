@@ -13,6 +13,7 @@ use crate::features::hub::dto::{
     HubSaveSpokeConfigRequestDto, HubSensitivityImpactDto, HubSpokeStatusDto, HubStagingStatusDto,
     HubVaultsOverviewDto,
 };
+use crate::features::hub::repository::spoke_store::SpokeRole;
 use crate::features::hub::runtime_host::HubHostController;
 use crate::features::hub::uplink::EnvOrFileTokenProvider;
 use crate::interfaces::di::Container;
@@ -304,16 +305,24 @@ pub async fn hub_get_spoke_status(
 pub async fn hub_save_spoke_config(
     request: HubSaveSpokeConfigRequestDto,
     container: State<'_, Container>,
+    controller: State<'_, HubHostController>,
 ) -> Result<HubSpokeStatusDto, ApiError> {
-    commands::host_spoke::hub_save_spoke_config_impl(
+    let saved = commands::host_spoke::hub_save_spoke_config_impl(
         container.database(),
         container.core.data_dir(),
         &EnvOrFileTokenProvider,
-        Some(container.jobs().as_ref()),
+        Some(container.jobs()),
         request,
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?;
+    // A Spoke has no page to see or stop a server of its own from.
+    if saved.role == SpokeRole::Spoke.as_str() {
+        commands::host_spoke::hub_stop_host_impl(container.database(), controller.inner())
+            .await
+            .map_err(ApiError::from)?;
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
