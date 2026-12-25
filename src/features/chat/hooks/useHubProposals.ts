@@ -5,6 +5,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { HubProposalDecisionDto, HubProposalPageDto } from '@/lib/bindings';
 import { invalidateAllMemoryQueries } from '@/shared/memory/invalidation';
+import { HUB_PROPOSALS_REFETCH_MS } from '@/shared/memory/proposalPolling';
 
 export type HubProposalAction = 'accept' | 'reject';
 
@@ -72,7 +73,7 @@ export function useHubProposalsQuery(isOpen: boolean) {
     queryKey: hubProposalKeys.list('pending'),
     enabled: isOpen,
     initialPageParam: null as string | null,
-    refetchInterval: isOpen ? 5000 : false,
+    refetchInterval: isOpen ? HUB_PROPOSALS_REFETCH_MS : false,
     retry: false,
     queryFn: ({ pageParam }) =>
       fetchHubProposalsPage(api, 'pending', DEFAULT_HUB_PROPOSALS_PAGE_SIZE, pageParam),

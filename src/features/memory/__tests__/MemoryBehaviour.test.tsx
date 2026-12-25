@@ -132,8 +132,9 @@ describe('closing the composer', () => {
     fireEvent.pointerDown(document.body);
   };
   const emptyWorkspace = async (overrides?: Parameters<typeof renderWorkspace>[0]) => {
-    renderWorkspace(overrides);
+    const utils = renderWorkspace(overrides);
     await screen.findByText('No memories here yet');
+    return utils;
   };
 
   it('closes an untouched editor on Escape or a click outside', async () => {
@@ -187,6 +188,36 @@ describe('closing the composer', () => {
     pressEscape();
     expect(question()).toBeInTheDocument();
     expect(statement()).toHaveValue('Parking permit');
+  });
+
+  it('asks before leaving the page throws typed text away', async () => {
+    const { router } = await emptyWorkspace();
+    await openComposer('Parking permit');
+
+    await act(() => router.navigate('/elsewhere'));
+    expect(question()).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/memory');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(question()).not.toBeInTheDocument();
+    expect(statement()).toHaveValue('Parking permit');
+
+    await act(() => router.navigate('/elsewhere'));
+    fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
+    expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
+  });
+
+  it('lets the page go without asking when nothing typed would be lost', async () => {
+    const { router } = await emptyWorkspace();
+    await openComposer('Parking permit');
+    // The Memory shortcut pressed on the Memory page goes nowhere.
+    await act(() => router.navigate('/memory'));
+    expect(question()).not.toBeInTheDocument();
+
+    submitComposer();
+    await waitFor(() => expect(statement()).not.toBeInTheDocument());
+    await act(() => router.navigate('/elsewhere'));
+    expect(screen.getByText('Elsewhere')).toBeInTheDocument();
+    expect(question()).not.toBeInTheDocument();
   });
 });
 

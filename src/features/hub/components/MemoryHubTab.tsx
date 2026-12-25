@@ -15,8 +15,9 @@ import { ClientsGrantsSection } from './ClientsGrantsSection';
 import { ConnectionModeSection } from './ConnectionModeSection';
 import { VaultSensitivitySection } from './VaultSensitivitySection';
 
-export function MemoryHubTab() {
-  const [tab, setTab] = useState('connection');
+export function MemoryHubTab({ innerTab = 'connection' }: { innerTab?: string }) {
+  // Only the opening tab: a settings search result mounts this pane afresh.
+  const [tab, setTab] = useState(innerTab);
 
   return (
     <div className="space-y-5">

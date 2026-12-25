@@ -520,12 +520,14 @@ export function ClientsGrantsSection() {
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border border-border-subtle p-2.5">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-medium text-text-secondary">Read vaults</span>
+                  <span id="hub-read-vaults-label" className="text-xs font-medium text-text-secondary">
+                    Read vaults
+                  </span>
                   <Select
                     value={grant.readVaultsMode}
                     onValueChange={(m) => setGrant((prev) => ({ ...prev, readVaultsMode: m }))}
                   >
-                    <SelectTrigger className="h-7 w-28 text-xs">
+                    <SelectTrigger aria-labelledby="hub-read-vaults-label" className="h-7 w-28 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -553,12 +555,14 @@ export function ClientsGrantsSection() {
 
               <div className="rounded-lg border border-border-subtle p-2.5">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-medium text-text-secondary">Write vaults</span>
+                  <span id="hub-write-vaults-label" className="text-xs font-medium text-text-secondary">
+                    Write vaults
+                  </span>
                   <Select
                     value={grant.writeVaultsMode}
                     onValueChange={(m) => setGrant((prev) => ({ ...prev, writeVaultsMode: m }))}
                   >
-                    <SelectTrigger className="h-7 w-28 text-xs">
+                    <SelectTrigger aria-labelledby="hub-write-vaults-label" className="h-7 w-28 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

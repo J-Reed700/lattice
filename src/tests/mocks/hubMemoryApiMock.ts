@@ -167,7 +167,7 @@ export function createHubMemoryAPIMock() {
     }),
     memoryBulkCommand: vi.fn().mockResolvedValue({
       ok: true,
-      data: { updatedCount: 0, skippedIds: [] },
+      data: { updatedCount: 0, skippedIds: [], failure: null },
     }),
   };
 }

@@ -249,6 +249,41 @@ describe('MemoryHubTab', () => {
     ));
   });
 
+  it('asks before switching to Spoke stops the running server, and then shows it off', async () => {
+    const running = (await createVaultAPIMock().hubStartHost()).data;
+    const asHub = (await createVaultAPIMock().hubGetSpokeStatus()).data;
+    let host = running;
+    let connection = asHub;
+    const { api } = renderHubTab({
+      hubGetHostStatus: vi.fn().mockImplementation(async () => ({ ok: true, data: host })),
+      hubGetSpokeStatus: vi.fn().mockImplementation(async () => ({ ok: true, data: connection })),
+      // As the backend does it: taking the Spoke role turns the in-app server off.
+      hubSaveSpokeConfig: vi.fn().mockImplementation(async ({ role }: { role: string }) => {
+        connection = { ...asHub, role };
+        if (role === 'spoke') host = { ...running, state: 'stopped', boundAddr: null, enabled: false };
+        return { ok: true, data: connection };
+      }),
+    });
+    const server = () => screen.findByRole('switch', { name: /Run Memory Hub/ });
+    expect(await server()).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Spoke/ }));
+    expect(await screen.findByRole('dialog', { name: 'Stop the Hub server?' }))
+      .toHaveTextContent('Apps connected to it lose access.');
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel/ }));
+    await waitFor(() => expect(screen.queryByText('Stop the Hub server?')).not.toBeInTheDocument());
+    expect(api.hubSaveSpokeConfig).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Spoke/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Stop and switch/ }));
+    expect(await screen.findByLabelText('Hub URL')).toBeInTheDocument();
+
+    const hubRole = screen.getByRole('button', { name: /Hub \/ Standalone/ });
+    await waitFor(() => expect(hubRole).toBeEnabled());
+    fireEvent.click(hubRole);
+    expect(await server()).toHaveAttribute('aria-checked', 'false');
+  });
+
   it('asks before disconnecting, then copies everything first', async () => {
     const { api } = renderHubTab({
       hubGetSpokeStatus: vi.fn().mockResolvedValue({
@@ -453,10 +488,11 @@ describe('MemoryHubTab', () => {
   const discardQuestion = () => screen.queryByRole('dialog', { name: 'Discard what you typed?' });
   const pressEscape = () => fireEvent.keyDown(grantEditor() as HTMLElement, { key: 'Escape' });
   const openGrantEditor = async (button: string | RegExp) => {
-    renderHubTab({ hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }) });
+    const utils = renderHubTab({ hubListClients: vi.fn().mockResolvedValue({ ok: true, data: [builderClient] }) });
     openTab(/Clients & Grants/);
     fireEvent.click(await screen.findByRole('button', { name: button }));
     await waitFor(() => expect(grantEditor()).toBeInTheDocument());
+    return utils;
   };
 
   it.each([/Add client/, 'Grant'])('closes an unchanged grant editor on Escape (%s)', async (button) => {
@@ -493,6 +529,34 @@ describe('MemoryHubTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
     await waitFor(() => expect(grantEditor()).not.toBeInTheDocument());
+  });
+
+  it('asks before leaving the page throws a changed grant away', async () => {
+    const { router } = await openGrantEditor(/Add client/);
+    fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Laptop' } });
+
+    await act(() => router.navigate('/elsewhere'));
+    expect(discardQuestion()).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(discardQuestion()).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Client name')).toHaveValue('Laptop');
+
+    await act(() => router.navigate('/elsewhere'));
+    fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
+    expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
+  });
+
+  it('hands the page over to the new token once the client is created', async () => {
+    const { router } = await openGrantEditor(/Add client/);
+    fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create & mint token/ }));
+    await screen.findByTestId('hub-one-time-token');
+
+    await act(() => router.navigate('/elsewhere'));
+    expect(router.state.location.pathname).toBe('/');
+    expect(discardQuestion()).not.toBeInTheDocument();
+    expect(screen.getByTestId('hub-one-time-token')).toBeInTheDocument();
   });
 
   it('closes a changed grant editor at once on Cancel', async () => {
@@ -565,6 +629,8 @@ describe('MemoryHubTab', () => {
     const { api } = renderHubTab();
     openTab(/Clients & Grants/);
     fireEvent.click(await screen.findByRole('button', { name: /Add client/ }));
+    expect(await screen.findByRole('combobox', { name: 'Read vaults' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Write vaults' })).toBeInTheDocument();
     expect((await screen.findByText('Unfiled documents')).closest('li')).toHaveTextContent('Read');
     const sync = screen.getByRole('button', { name: /^Sync/ });
     expect(sync).toHaveAttribute('aria-pressed', 'false');

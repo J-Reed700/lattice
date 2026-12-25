@@ -29,12 +29,14 @@ export function useSettingsNavigation(onNavigate?: () => void) {
   });
 
   const [pendingHighlightId, setPendingHighlightId] = useState<string | null>(null);
+  const [innerTab, setInnerTab] = useState<string | undefined>(undefined);
   const mainScrollRef = useRef<HTMLElement | null>(null);
 
   const selectTab = useCallback(
-    (nextTab: SettingsTab, highlightElementId?: string) => {
+    (nextTab: SettingsTab, highlightElementId?: string, nextInnerTab?: string) => {
       const domain = getDomainForTab(nextTab);
       setActiveTab(nextTab);
+      setInnerTab(nextInnerTab);
       setLastTabByDomain((previous) => ({ ...previous, [domain.id]: nextTab }));
       onNavigate?.();
       setPendingHighlightId(highlightElementId ?? null);
@@ -121,6 +123,7 @@ export function useSettingsNavigation(onNavigate?: () => void) {
 
   return {
     activeTab,
+    innerTab,
     activeMeta,
     activeDomain,
     ActiveTabComponent: activeMeta.component,

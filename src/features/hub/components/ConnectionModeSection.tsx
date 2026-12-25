@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button, SettingsSection } from '@/components/ui';
 import {
   useHubControlMutations,
@@ -28,11 +29,14 @@ const ROLES = [
 
 type Role = (typeof ROLES)[number]['id'];
 
+/** A role the user picked, waiting for a yes because of what switching to it stops. */
+type PendingSwitch = { role: Role; stops: 'server' | 'sync' };
+
 export function ConnectionModeSection() {
   const hostQuery = useHubHostStatusQuery();
   const spokeQuery = useHubSpokeStatusQuery();
   const { saveSpokeConfig } = useHubControlMutations();
-  const [roleAfterSync, setRoleAfterSync] = useState<Role | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
 
   const host = hostQuery.data;
   const spoke = spokeQuery.data;
@@ -40,7 +44,7 @@ export function ConnectionModeSection() {
   const error = hostQuery.error ?? spokeQuery.error;
 
   const switchRole = async (nextRole: Role) => {
-    setRoleAfterSync(null);
+    setPendingSwitch(null);
     if (!spoke) return;
     try {
       await saveSpokeConfig.mutateAsync({
@@ -60,8 +64,14 @@ export function ConnectionModeSection() {
 
   const chooseRole = (nextRole: Role) => {
     if (!spoke || nextRole === role) return;
-    if (spoke.pullSync.state === 'running') setRoleAfterSync(nextRole);
+    // Saving the Spoke role turns the in-app server off.
+    if (nextRole === 'spoke' && host?.state === 'running') setPendingSwitch({ role: nextRole, stops: 'server' });
+    else if (spoke.pullSync.state === 'running') setPendingSwitch({ role: nextRole, stops: 'sync' });
     else void switchRole(nextRole);
+  };
+
+  const confirmSwitch = () => {
+    if (pendingSwitch) void switchRole(pendingSwitch.role);
   };
 
   return (
@@ -78,7 +88,8 @@ export function ConnectionModeSection() {
                 key={opt.id}
                 type="button"
                 aria-pressed={selected}
-                disabled={!spoke || saveSpokeConfig.isPending}
+                // Until the server's state is known, nothing can say whether Spoke would stop it.
+                disabled={!spoke || saveSpokeConfig.isPending || (opt.id === 'spoke' && hostQuery.isPending)}
                 onClick={() => chooseRole(opt.id)}
                 className={cn(
                   'rounded-xl border p-3.5 text-left transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
@@ -114,12 +125,19 @@ export function ConnectionModeSection() {
         : spoke && <SpokeConnectionSettings spoke={spoke} />}
 
       <StopSyncDialog
-        isOpen={roleAfterSync !== null}
+        isOpen={pendingSwitch?.stops === 'sync'}
         confirmLabel="Stop and switch"
-        onCancel={() => setRoleAfterSync(null)}
-        onConfirm={() => {
-          if (roleAfterSync) void switchRole(roleAfterSync);
-        }}
+        onCancel={() => setPendingSwitch(null)}
+        onConfirm={confirmSwitch}
+      />
+      <ConfirmDialog
+        isOpen={pendingSwitch?.stops === 'server'}
+        variant="warning"
+        title="Stop the Hub server?"
+        message="Switching to Spoke stops the Hub server on this device. Apps connected to it lose access."
+        confirmLabel="Stop and switch"
+        onCancel={() => setPendingSwitch(null)}
+        onConfirm={confirmSwitch}
       />
     </div>
   );

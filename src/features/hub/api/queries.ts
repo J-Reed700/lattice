@@ -19,6 +19,7 @@ import type {
   HubSaveSpokeConfigRequestDto,
   HubSpokeStatusDto,
 } from '@/lib/bindings';
+import { HUB_PROPOSALS_REFETCH_MS } from '@/shared/memory/proposalPolling';
 
 export const hubKeys = {
   all: ['hub'] as const,
@@ -70,6 +71,8 @@ export function useHubPendingProposalCountQuery(enabled = true) {
     queryKey: hubKeys.pendingCount(),
     enabled,
     staleTime: 15_000,
+    // As live as the list it counts. It stops with the last view that shows it.
+    refetchInterval: HUB_PROPOSALS_REFETCH_MS,
     queryFn: async () => {
       const fn = api.hubPendingProposalCount;
       if (typeof fn !== 'function') return 0;
@@ -421,7 +424,11 @@ export function useHubControlMutations() {
         if (!res.ok) throw new Error(res.error);
         return res.data;
       } finally {
-        await queryClient.invalidateQueries({ queryKey: hubKeys.spoke() });
+        // The host too: saving the Spoke role turns the in-app server off.
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: hubKeys.spoke() }),
+          queryClient.invalidateQueries({ queryKey: hubKeys.host() }),
+        ]);
         setIsSavingSpoke(false);
       }
     },

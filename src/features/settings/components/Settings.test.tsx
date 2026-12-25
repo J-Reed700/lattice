@@ -226,6 +226,20 @@ describe('Settings', () => {
       expect(screen.getByRole('heading', { level: 1, name: 'Privacy' })).toBeInTheDocument();
     });
 
+    it.each([
+      ['auto-push', /Space vault sensitivity/, 'Vaults & Sensitivity'],
+      ['cursor', /MCP clients, bearer tokens/, 'Clients & Grants'],
+      ['jsonl', /Memory Hub audit log/, 'Activity & Storage'],
+    ])('opens the Memory Hub tab that a "%s" result belongs to', async (query, result, tab) => {
+      const user = userEvent.setup();
+      renderSettings();
+
+      await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), query);
+      await user.click(screen.getByRole('button', { name: result }));
+
+      expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+    });
+
     it('shows a calm empty state when nothing matches', async () => {
       const user = userEvent.setup();
       renderSettings();

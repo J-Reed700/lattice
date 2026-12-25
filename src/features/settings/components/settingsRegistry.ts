@@ -62,7 +62,7 @@ export interface SettingsSubTab {
   id: SettingsTab;
   label: string;
   description: string;
-  component: ComponentType;
+  component: ComponentType<{ innerTab?: string }>;
   wide?: boolean;
 }
 
@@ -83,6 +83,8 @@ export interface SearchableSetting {
   keywords: string[];
   /** Optional DOM element id to scroll to and highlight after jumping. */
   elementId?: string;
+  /** The tab to open inside the pane, for a pane with tabs of its own. */
+  innerTab?: string;
 }
 
 export const SETTINGS_DOMAINS: SettingsDomain[] = [
@@ -634,6 +636,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     id: 'hub.connection',
     tabId: 'memory-hub',
     section: 'Connection & Mode',
+    innerTab: 'connection',
     label: 'Memory Hub server & Spoke mode',
     description: 'Toggle the in-app MCP server, configure remote Hub URL, memory forwarding, and Pull Sync.',
     keywords: ['memory hub', 'mcp', 'headless', 'spoke', 'pull sync', 'disconnect', 'bearer token'],
@@ -642,6 +645,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     id: 'hub.vaults',
     tabId: 'memory-hub',
     section: 'Vaults & Sensitivity',
+    innerTab: 'vaults',
     label: 'Space vault sensitivity & auto-push',
     description: 'Classify spaces as Public, Personal, Sensitive, or Restricted and manage spoke auto-push.',
     keywords: ['sensitivity', 'restricted', 'vault', 'space', 'privacy', 'auto-push', 'uplink'],
@@ -650,6 +654,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     id: 'hub.clients',
     tabId: 'memory-hub',
     section: 'Clients & Grants',
+    innerTab: 'clients',
     label: 'MCP clients, bearer tokens & grants',
     description: 'Mint, rotate, edit, or revoke scoped tokens for Claude Code, Builder, Cursor, and spokes.',
     keywords: ['client', 'token', 'grant', 'claude code', 'builder', 'cursor', 'mcp', 'permissions'],
@@ -658,6 +663,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     id: 'hub.audit',
     tabId: 'memory-hub',
     section: 'Activity & Storage',
+    innerTab: 'activity',
     label: 'Memory Hub audit log & staged uploads',
     description: 'Inspect metadata-only external access logs, export JSONL, and clean expired staged blobs.',
     keywords: ['audit', 'log', 'jsonl', 'staged', 'blobs', 'activity', 'access history'],

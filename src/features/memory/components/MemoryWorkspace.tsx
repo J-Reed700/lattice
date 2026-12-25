@@ -176,9 +176,19 @@ export function MemoryWorkspace() {
         scope: null,
         spaceId: null,
       });
+      const { done, skippedBecause } = BULK_WORDING[action];
+      if (res.failure) {
+        // The selection stays for another try; the list drops what it no longer shows.
+        toast.error(
+          res.updatedCount === 0
+            ? 'No memories were changed'
+            : `${done} ${plural(res.updatedCount)}; the rest were not changed`,
+          { message: res.failure },
+        );
+        return;
+      }
       setCheckedIds(new Set());
       const skipped = res.skippedIds.length;
-      const { done, skippedBecause } = BULK_WORDING[action];
       const skippedNote = `${plural(skipped)} could not be changed. ${skippedBecause}`;
       if (res.updatedCount === 0) {
         toast.error('No memories were changed', { message: skippedNote });

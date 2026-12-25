@@ -202,7 +202,7 @@ export async function installMemoryFixture(page: Page): Promise<MemoryBackend> {
     memory_bulk_command: (args) => {
       const request = args.request as { action: string; memoryIds: string[]; scope: string | null; spaceId: string | null };
       request.memoryIds.forEach((id) => apply({ ...request, text: null }, find(id)));
-      return { updatedCount: request.memoryIds.length, skippedIds: [] };
+      return { updatedCount: request.memoryIds.length, skippedIds: [], failure: null };
     },
     hub_preview_memory_access: () => [
       { clientId: 'client_code', clientName: 'Claude Code', canRead: true, canSync: false, blockReason: null },

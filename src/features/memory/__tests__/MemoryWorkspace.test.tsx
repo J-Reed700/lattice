@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MemoryCatalogRequestDto } from '@/lib/bindings';
+import { HUB_PROPOSALS_REFETCH_MS } from '@/shared/memory/proposalPolling';
 
 import { catalogOf, memory, ok, refuse, renderWorkspace, rowLabels } from './support';
 
@@ -293,6 +294,44 @@ describe('MemoryWorkspace', () => {
     await run(['First']);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Bulk action failed', { message: 'disk full' }));
     expect(memoryListCatalog.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('says how far a bulk action got before it failed, and keeps the rest ticked', async () => {
+    const items = [memory({ id: 'a', label: 'First' }), memory({ id: 'b', label: 'Second' })];
+    const memoryBulkCommand = vi.fn().mockImplementation(async () => {
+      items.splice(0, 1);
+      return { ok: true, data: { updatedCount: 1, skippedIds: [], failure: 'database is locked' } };
+    });
+    renderWorkspace({ memoryListCatalog: catalogOf(items), memoryBulkCommand });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select memory First' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select memory Second' }));
+    const bar = screen.getByText('2 selected').parentElement as HTMLElement;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Forget' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'Forgot 1 memory; the rest were not changed', { message: 'database is locked' },
+    ));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select memory Second' })).toBeChecked();
+  });
+
+  it('notices proposals that arrive while the page is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const hubPendingProposalCount = ok(0);
+      renderWorkspace({ hubPendingProposalCount });
+      await screen.findByText('No memories here yet');
+      expect(screen.queryByRole('button', { name: 'Review inbox' })).not.toBeInTheDocument();
+
+      hubPendingProposalCount.mockResolvedValue({ ok: true, data: 2 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(HUB_PROPOSALS_REFETCH_MS);
+      });
+      expect(await screen.findByRole('button', { name: 'Review inbox' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps what is being typed when the counts refresh behind the editor', async () => {

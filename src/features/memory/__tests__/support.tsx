@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
@@ -53,14 +53,20 @@ export function renderWorkspace(overrides?: Partial<ReturnType<typeof createVaul
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  // The composer blocks navigation while it holds typed text, which takes a data router.
+  const router = createMemoryRouter(
+    [
+      { path: '/memory', element: <MemoryWorkspace /> },
+      { path: '*', element: <p>Elsewhere</p> },
+    ],
+    { initialEntries: ['/memory'] },
+  );
   const utils = render(
     <QueryClientProvider client={queryClient}>
       <ApiProvider client={api as never}>
-        <MemoryRouter initialEntries={['/memory']}>
-          <MemoryWorkspace />
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </ApiProvider>
     </QueryClientProvider>,
   );
-  return { ...utils, api, queryClient };
+  return { ...utils, api, queryClient, router };
 }
