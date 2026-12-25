@@ -28,6 +28,7 @@ futures = { workspace = true }
 hex = { workspace = true }
 jsonschema = { workspace = true }
 mockall = { workspace = true, optional = true }
+notify-debouncer-full = "0.3"
 parking_lot = { workspace = true }
 psl = { workspace = true }
 rand = { workspace = true }
@@ -39,6 +40,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
+sysinfo = "0.30"
 thiserror = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time", "process", "fs", "io-util", "net", "macros"] }

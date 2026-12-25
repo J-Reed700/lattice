@@ -13,7 +13,6 @@ use crate::features::learning::{
     outline_progress::OutlineRunRegistry,
     plan_dto::StartLearningGenerationJobRequestDto,
 };
-use crate::features::web::services::web::WebService;
 
 pub(super) fn review_status(program: &LearningProgramDto) -> Option<LearningOutlineReviewStatus> {
     program
@@ -83,7 +82,7 @@ async fn live_topic_course_passes_review_and_prepares_its_first_lesson() -> Resu
     let model = Arc::new(ObservedModel::new(&config, directory.clone(), 0).await?);
     let web_directory = directory.join("web");
     std::fs::create_dir_all(&web_directory)?;
-    let web = WebService::new(&web_directory)?;
+    let web = crate::features::web::di::build_web_service(&web_directory)?;
     let repo = LearningRepository::new(db.clone());
     let drafts = DraftRunRegistry::new();
     let registry = OutlineRunRegistry::new();

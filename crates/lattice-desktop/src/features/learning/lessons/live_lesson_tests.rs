@@ -1086,9 +1086,9 @@ async fn live_retry_saved_lesson_through_publication() -> Result<()> {
     let worker = LessonGenerationWorker {
         course_setups: Default::default(),
         runtimes: crate::features::learning::tests::runtimes(),
-        research_web: Some(Arc::new(
-            crate::features::web::services::web::WebService::new(web_dir.path())?,
-        )),
+        research_web: Some(Arc::new(crate::features::web::di::build_web_service(
+            web_dir.path(),
+        )?)),
         verifier: None,
         database: db.clone(),
         load_llm: Arc::new(move || {

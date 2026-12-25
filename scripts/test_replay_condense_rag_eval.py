@@ -11,12 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import replay_condense_ab as replay
 
 ROOT = Path(__file__).resolve().parent.parent
-NOTES_RS = ROOT / "crates/lattice-desktop/src/features/conversation/chat/tool_loop/research_notes.rs"
-NOTES_TESTS_RS = ROOT / "crates/lattice-desktop/src/features/conversation/chat/tool_loop/research_notes/tests.rs"
+NOTES_RS = ROOT / "crates/lattice-chat/src/conversation/chat/tool_loop/research_notes.rs"
+NOTES_TESTS_RS = ROOT / "crates/lattice-chat/src/conversation/chat/tool_loop/research_notes/tests.rs"
 ASK_DIAGNOSTICS_RS = ROOT / "crates/lattice-core/src/application/services/model_contract/ask/diagnostics.rs"
 SCRIPTED_RS = ROOT / "crates/lattice-core/src/application/services/model_contract/test_support/scripted.rs"
 LLM_PORT_RS = ROOT / "crates/lattice-core/src/application/ports/llm_port.rs"
-SNAPSHOT = ROOT / "crates/lattice-desktop/tests/prompt-snapshots/research-notes.txt"
+SNAPSHOT = ROOT / "crates/lattice-chat/tests/prompt-snapshots/research-notes.txt"
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
 

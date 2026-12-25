@@ -14,7 +14,7 @@ use serde_json::json;
 #[tokio::test]
 #[ignore = "requires LATTICE_LLAMACPP_SETTINGS and LATTICE_OUTLINE_REQUEST"]
 async fn live_outline_generation_and_save() -> Result<()> {
-    use crate::features::{llm::llama_cpp::LlamaCppLlm, web::services::web::WebService};
+    use crate::features::llm::llama_cpp::LlamaCppLlm;
     use lattice_core::application::ports::WebServiceTrait;
     let request_path = std::env::var("LATTICE_OUTLINE_REQUEST").unwrap();
     let config = crate::tests::live_llama_cpp::settings()?;
@@ -27,7 +27,7 @@ async fn live_outline_generation_and_save() -> Result<()> {
     );
     service::validate_request(&request)?;
     let temp = tempfile::tempdir()?;
-    let web = WebService::new(temp.path())?;
+    let web = crate::features::web::di::build_web_service(temp.path())?;
     struct ObservedModel {
         inner: std::sync::Arc<dyn LLMPort>,
         call: std::sync::atomic::AtomicUsize,

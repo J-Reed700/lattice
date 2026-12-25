@@ -1,11 +1,14 @@
 //! Web feature dependency injection.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::features::web::services::archive::WebArchiveService;
 use crate::features::web::services::article_extractor::ArticleExtractorService;
 use crate::features::web::services::capture::WebCaptureService;
 use crate::features::web::services::ingestion::WebIngestionService;
+use crate::features::web::services::library_pdf::LibraryPdf;
+use crate::features::web::services::web::WebService;
 use crate::features::web::traits::ArticleExtractorServiceTrait;
 use crate::features::web::use_cases::{GetUrlPreviewUseCase, IngestWebUrlUseCase};
 use crate::features::web::{
@@ -64,6 +67,14 @@ pub fn build(
         article_extractor_service,
         web_archive,
     })
+}
+
+/// The web service with the library's PDF reader attached. Built here and not
+/// with [`WebService::new`], which has no PDF reader and refuses every PDF.
+pub fn build_web_service(data_dir: &Path) -> Result<WebService> {
+    let service = WebService::new(data_dir)?;
+    service.attach_pdf_extractor(Arc::new(LibraryPdf));
+    Ok(service)
 }
 
 /// The frozen-copy feature: the capture engine behind its trait, the

@@ -1,0 +1,266 @@
+//! The one place a compaction job is built, plus the automatic trigger
+//! (design: `docs/design/2026-09-19-conversation-memory.md` §7.1, §7.3, §12).
+//! Both `/compact` and the trigger build the job here, so there is one summary
+//! budget and one `CompactionSlots` map, which stops a conversation compacting
+//! twice at once.
+
+use std::sync::Arc;
+
+use tracing::info;
+
+use crate::conversation::chat::ports::ChatRuntime;
+use crate::conversation::memory::{
+    CompactionConfig, CompactionJob, CompactionRequest, CompactionTrigger, TokenCounter,
+};
+use lattice_core::application::ports::llm_port::ModelRequirements;
+use lattice_core::application::ports::LLMPort;
+use lattice_core::shared::error::{AppError, Result};
+
+/// Messages kept raw when a request names no number.
+pub const KEEP_RECENT_DEFAULT: i64 = 4;
+
+/// Floor for the keep-recent count: always leave at least this many raw.
+pub const KEEP_RECENT_MIN: i64 = 2;
+
+/// Build the compaction job for this container, or `None` when no utility model
+/// is available.
+///
+/// `continuation_llm` is the model the conversation's next turn runs on: the
+/// chat's own model, which need not be the Settings default.
+///
+/// The caller decides whether missing compaction is blocking: a turn may
+/// continue without it only if all unprocessed source still fits in its prompt.
+pub async fn build_job(
+    runtime: &dyn ChatRuntime,
+    continuation_llm: Arc<dyn LLMPort>,
+    keep_recent_messages: Option<i64>,
+) -> Result<Option<CompactionJob>> {
+    let utility = match runtime.get_or_load_utility_llm().await {
+        Ok(utility) => utility,
+        Err(AppError::ModelLoadFailed(error)) => {
+            tracing::warn!(%error, "Utility model failed to load; using the chat model for compaction");
+            None
+        }
+        Err(error) => return Err(error),
+    };
+
+    // The candidate summary has to fit its pool in the **continuation** model's
+    // prompt, so both the counter and the budget come from that model rather than
+    // the utility one. Recomputed per call because switching model changes both,
+    // and a stale budget accepts a summary the next turn cannot carry.
+    let utility_llm = utility.unwrap_or_else(|| Arc::clone(&continuation_llm));
+    let count_tokens: TokenCounter = {
+        let llm = Arc::clone(&continuation_llm);
+        Arc::new(move |text: &str| llm.count_tokens(text))
+    };
+
+    Ok(Some(
+        CompactionJob::with_slots(
+            runtime.conversation_memory(),
+            utility_llm,
+            count_tokens,
+            CompactionConfig {
+                summary_token_budget: summary_pool_for(&continuation_llm),
+                keep_recent_messages: keep_recent_messages
+                    .unwrap_or(KEEP_RECENT_DEFAULT)
+                    .max(KEEP_RECENT_MIN) as usize,
+                ..Default::default()
+            },
+            runtime.compaction_slots(),
+        )
+        .with_spoke_trigger(runtime.hub_spoke_trigger()),
+    ))
+}
+
+/// The summary pool for a model, from the same allocation the context
+/// assembler charges, taken after a typical turn's fixed costs, so an accepted
+/// summary is one the next turn can carry. A model too small to plan for gets
+/// a small floor; the job rejects an oversized summary anyway.
+pub fn summary_pool_for(llm: &Arc<dyn LLMPort>) -> usize {
+    let fixed = llm
+        .count_tokens(
+            lattice_core::application::services::context_assembler::render::MEMORY_USE_POLICY,
+        )
+        .saturating_add(TYPICAL_TURN_FIXED_TOKENS);
+    summary_pool(llm.model_name(), llm.max_context_tokens(), fixed)
+}
+
+/// What a typical turn spends before any history: its system prompt, the tool
+/// schemas it is offered, and the question. A representative figure, not a
+/// bound — the turn's own plan still drops a summary that does not fit.
+const TYPICAL_TURN_FIXED_TOKENS: usize = 1_200;
+
+fn summary_pool(model: &str, context_tokens: usize, fixed: usize) -> usize {
+    use lattice_core::application::services::context_assembler::{
+        BudgetAllocation, BudgetRequest, ModelCapacity,
+    };
+    let capacity = ModelCapacity::new(model, context_tokens);
+    let plan = |fixed| BudgetAllocation::plan(&capacity, &BudgetRequest::new(fixed, 0, 0));
+    // A window too small for the typical turn is planned with what it can
+    // hold; the smaller pool is the safe side of the error.
+    plan(fixed)
+        .or_else(|_| plan(fixed / 2))
+        .or_else(|_| plan(0))
+        .map(|allocation| allocation.summary)
+        .unwrap_or(256)
+}
+
+/// Compact because assembly would otherwise drop unprocessed source (§7.1).
+///
+/// Runs at most one pass. A successful job (including a partial commit or no-op)
+/// is not permission to generate: the caller must reassemble and verify that no
+/// unprocessed source is missing. Errors leave the transcript intact and prevent
+/// generation from using the incomplete pre-compaction plan. `llm` is the
+/// model the turn is pinned to; `cancel` is the turn's stop button.
+pub async fn compact_for_turn(
+    runtime: &dyn ChatRuntime,
+    conversation_id: &str,
+    llm: Arc<dyn LLMPort>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<()> {
+    let job = build_job(runtime, llm, None).await?.ok_or_else(|| {
+        AppError::ServiceNotAvailable(
+            "No utility model is available to compact this conversation.".into(),
+        )
+    })?;
+
+    let outcome = job
+        .run(
+            conversation_id,
+            CompactionRequest {
+                trigger: CompactionTrigger::Automatic,
+                cancellation: Some(cancel),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    info!(
+        conversation_id,
+        status = ?outcome.status,
+        memory_revision = outcome.memory_revision,
+        processed_through_sequence = outcome.processed_through_sequence,
+        active_mandatory = outcome.active_mandatory_count,
+        active_optional = outcome.active_optional_count,
+        summary_tokens = outcome.summary_tokens,
+        conflicts_recorded = outcome.conflicts_recorded,
+        segments_rejected = outcome.segments_rejected.len(),
+        rejection_code = ?outcome.rejection_code,
+        review_degraded = outcome.review_degraded,
+        resume_after_sequence = ?outcome.resume_after_sequence,
+        "Automatic compaction ran before this turn"
+    );
+
+    Ok(())
+}
+
+/// Consolidation follows a committed answer and cannot change its success.
+/// Its calls go out at maintenance priority, behind the user's next turn, and
+/// the compaction slot coalesces queued requests. `summary_refold` asks for
+/// the working summary to move; without it the summary is left alone. The
+/// chat's model is resolved again, since the summary is sized for the next
+/// turn.
+pub fn consolidate_after_turn(
+    runtime: Arc<dyn ChatRuntime>,
+    conversation_id: String,
+    summary_refold: Option<lattice_core::domain::conversation::memory::SummaryRefold>,
+) {
+    let background = runtime.background();
+    let cancel = background.token();
+    background.spawn(async move {
+        let result: Result<()> = async {
+            if !runtime.settings().await?.llm.bounded_conversation_memory {
+                return Ok(());
+            }
+            // Held until the job is done, like a turn's pin.
+            let (_continuation, built) = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Ok(()),
+                result = async {
+                    let continuation = runtime
+                        .chat_llm_for(&conversation_id, None, ModelRequirements::default())
+                        .await?;
+                    let built = build_job(&*runtime, Arc::clone(&continuation.llm), None).await?;
+                    Ok::<_, AppError>((continuation, built))
+                } => result?,
+            };
+            let job = built.ok_or_else(|| {
+                AppError::ServiceNotAvailable(
+                    "No utility model available for memory consolidation".into(),
+                )
+            })?;
+            job.run(
+                &conversation_id,
+                CompactionRequest {
+                    trigger: CompactionTrigger::Maintenance,
+                    cancellation: Some(cancel.clone()),
+                    summary_refold,
+                    ..Default::default()
+                },
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            tracing::warn!(conversation_id, %error, "Memory consolidation deferred; answer remains saved");
+            let _ = runtime
+                .conversation_memory()
+                .record_memory_error(&conversation_id, "maintenance_deferred")
+                .await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_core::application::services::context_assembler::{
+        BudgetAllocation, BudgetRequest, ModelCapacity,
+    };
+
+    /// On a 4k window the turn's fixed costs are most of the prompt; a pool
+    /// sized against an empty prompt accepted summaries the turn then dropped.
+    #[test]
+    fn a_summary_pool_on_a_small_window_fits_the_turn_that_carries_it() {
+        let capacity = ModelCapacity::new("small", 4_096);
+        let fixed = 1_500;
+        let turn_pool = BudgetAllocation::plan(&capacity, &BudgetRequest::new(fixed, 0, 0))
+            .unwrap()
+            .summary;
+        let empty_prompt_pool = BudgetAllocation::plan(&capacity, &BudgetRequest::new(0, 0, 0))
+            .unwrap()
+            .summary;
+
+        let pool = summary_pool("small", 4_096, fixed);
+
+        assert_eq!(pool, turn_pool);
+        assert!(pool < empty_prompt_pool, "{pool} vs {empty_prompt_pool}");
+    }
+
+    /// Consolidation queues as upkeep, while compaction the user is waiting on
+    /// does not.
+    #[test]
+    fn consolidation_queues_as_upkeep_and_a_waited_on_compaction_does_not() {
+        use lattice_core::application::ports::llm_port::InferencePriority;
+        assert_eq!(
+            CompactionTrigger::Maintenance.priority(),
+            InferencePriority::Maintenance
+        );
+        assert_eq!(
+            CompactionTrigger::Automatic.priority(),
+            InferencePriority::Interactive
+        );
+        assert_eq!(
+            CompactionTrigger::Manual.priority(),
+            InferencePriority::Interactive
+        );
+    }
+
+    #[test]
+    fn a_window_too_small_for_the_typical_turn_still_gets_a_pool() {
+        let pool = summary_pool("tiny", 2_048, 5_000);
+        assert!(pool > 0);
+        assert!(pool <= summary_pool("tiny", 2_048, 0));
+    }
+}

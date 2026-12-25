@@ -43,7 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from replay_model import served_model  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SUMMARIZE = ROOT / "crates/lattice-desktop/src/features/conversation/memory/summarize.rs"
+SUMMARIZE = ROOT / "crates/lattice-chat/src/conversation/memory/summarize.rs"
 
 CONTEXT_TOKENS = 196_608
 OUTPUT_RESERVED = 32_768

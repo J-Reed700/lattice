@@ -5,7 +5,9 @@
 # GitLab over HTTPS), named only by the desktop crate's composition root.
 # `crates/lattice-learning` is Learning Studio's engine, on
 # `crates/lattice-index` (the passage and vector indexes) and
-# `crates/lattice-store` (workspace notes). `crates/lattice-audio` holds the
+# `crates/lattice-store` (shared SQLite repositories). `crates/lattice-indexing`
+# is document indexing, extraction and OCR, on core and store; the desktop
+# crate keeps its commands and wiring. `crates/lattice-audio` holds the
 # on-device speech engines. `crates/lattice-hub` (domain,
 # policy, use cases, ports), `crates/lattice-mcp` (stateless Streamable HTTP
 # MCP transport), and `crates/lattice-mcp-stdio` (standalone stdio bridge)
@@ -13,7 +15,7 @@
 # separate workspace with its own lockfile.
 [workspace]
 resolver = "2"
-members = ["crates/lattice-audio", "crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-learning", "crates/lattice-llm", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-store"]
+members = ["crates/lattice-audio", "crates/lattice-chat", "crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-indexing", "crates/lattice-learning", "crates/lattice-llm", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-review", "crates/lattice-store", "crates/lattice-web"]
 # Vendored third-party crates stay out of workspace lints, fmt and tests.
 exclude = ["crates/vendor"]
 

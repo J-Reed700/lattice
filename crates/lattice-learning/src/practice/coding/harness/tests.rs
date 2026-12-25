@@ -18,21 +18,15 @@ use sqlx::SqlitePool;
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 
-fn line(
-    id: &str,
-    status: &str,
-    actual: Option<&str>,
-    printed: &str,
-    error: Option<&str>,
-) -> String {
-    line_with(NONCE, id, status, actual, printed, error)
+/// A line as `checks.py` prints it: what the call did, and no verdict.
+fn report(id: &str, value: Option<&str>, printed: &str, error: Option<&str>) -> String {
+    report_with(NONCE, id, value, printed, error)
 }
 
-fn line_with(
+fn report_with(
     nonce: &str,
     id: &str,
-    status: &str,
-    actual: Option<&str>,
+    value: Option<&str>,
     printed: &str,
     error: Option<&str>,
 ) -> String {
@@ -40,8 +34,7 @@ fn line_with(
         "{nonce}{}\n",
         json!({
             "caseId": id,
-            "status": status,
-            "actual": actual,
+            "value": value,
             "printed": printed,
             "error": error,
             "elapsedMs": 4,
@@ -67,9 +60,9 @@ fn three_cases() -> Vec<ProblemCase> {
 fn three_cases_read_back_in_case_order_with_their_lines() {
     let stdout = format!(
         "setup noise\n{}{}{}trailing noise\n",
-        line("floats", "passed", Some("[0.5, 0.5]"), "", None),
-        line("exact", "passed", Some("[0, 1]"), "adding", None),
-        line("unordered", "failed", Some("[2, 1]"), "", None),
+        report("floats", Some("[0.5, 0.5]"), "", None),
+        report("exact", Some("[0, 1]"), "adding", None),
+        report("unordered", Some("[2, 1, 3]"), "", None),
     );
     let results = PythonHarness::new().results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     let ids: Vec<&str> = results.iter().map(|r| r.case_id.as_str()).collect();
@@ -93,7 +86,7 @@ fn a_timeout_keeps_finished_cases_marks_the_running_one_and_leaves_the_rest_not_
             ..case("big", ["4", "4"], None, true)
         },
     ];
-    let stdout = line("one", "passed", Some("2"), "", None);
+    let stdout = report("one", Some("2"), "", None);
     let results = PythonHarness::new().results(&cases, &stdout, NONCE, RunEnd::TimedOut);
     let statuses: Vec<CaseStatus> = results.iter().map(|r| r.status).collect();
     assert_eq!(
@@ -119,18 +112,14 @@ fn a_stopped_run_leaves_every_case_not_run() {
 
 #[test]
 fn a_line_forged_with_another_nonce_is_ignored_and_stays_in_the_program_output() {
-    let forged = line_with(
+    let forged = report_with(
         "ffffffffffffffffffffffffffffffff",
         "exact",
-        "passed",
-        None,
+        Some("[0, 1]"),
         "",
         None,
     );
-    let stdout = format!(
-        "{forged}{}",
-        line("unordered", "passed", Some("[1, 2]"), "", None)
-    );
+    let stdout = format!("{forged}{}", report("unordered", Some("[1, 2]"), "", None));
     let harness = PythonHarness::new();
     let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     assert_eq!(results[0].status, CaseStatus::NotRun);
@@ -142,8 +131,8 @@ fn a_line_forged_with_another_nonce_is_ignored_and_stays_in_the_program_output()
 fn program_output_drops_only_the_harness_lines() {
     let stdout = format!(
         "before\n{}between\n{}after",
-        line("exact", "passed", None, "", None),
-        line("unordered", "passed", None, "", None),
+        report("exact", None, "", None),
+        report("unordered", None, "", None),
     );
     assert_eq!(
         PythonHarness::new().program_output(&stdout, NONCE),
@@ -154,13 +143,7 @@ fn program_output_drops_only_the_harness_lines() {
 #[test]
 fn unnewlined_output_before_nonce_parses_cases_and_redacts_without_blank_lines() {
     let harness = PythonHarness::new();
-    let hidden_frame = line(
-        "floats",
-        "error",
-        None,
-        "secret print",
-        Some("ValueError: secret"),
-    );
+    let hidden_frame = report("floats", None, "secret print", Some("ValueError: secret"));
     let truncated_hidden = format!("{NONCE}{{\"caseId\":\"floats\",\"error\":\"leaked");
     let stdout = format!("partial{}next\n{truncated_hidden}", hidden_frame);
     let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
@@ -177,7 +160,7 @@ fn unnewlined_output_before_nonce_parses_cases_and_redacts_without_blank_lines()
 #[test]
 fn harness_line_containing_nonce_inside_json_value_still_parses() {
     let harness = PythonHarness::new();
-    let frame = line("exact", "failed", Some(&format!("'{NONCE}'")), "", None);
+    let frame = report("exact", Some(&format!("'{NONCE}'")), "", None);
     let stdout = format!("raw{frame}");
     let results = harness.results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     assert_eq!(results[0].status, CaseStatus::Failed);
@@ -190,7 +173,7 @@ fn harness_line_containing_nonce_inside_json_value_still_parses() {
 
 #[test]
 fn lines_of_unknown_cases_are_ignored() {
-    let stdout = line("somebody else", "passed", Some("1"), "", None);
+    let stdout = report("somebody else", Some("1"), "", None);
     let results = PythonHarness::new().results(&three_cases(), &stdout, NONCE, RunEnd::Finished);
     assert_eq!(results.len(), 3);
     assert!(results.iter().all(|r| r.status == CaseStatus::NotRun));
@@ -404,6 +387,7 @@ async fn a_coding_run_stores_a_row_per_case_with_the_definition_beside_the_resul
         json!({
             "caseId": "exact",
             "status": "passed",
+            "value": "[0, 1]",
             "actual": "[0, 1]",
             "printed": "debug print",
             "error": null,
@@ -416,8 +400,8 @@ async fn a_coding_run_stores_a_row_per_case_with_the_definition_beside_the_resul
     );
     let stdout = format!(
         "learner noise\n{claiming}{}{}",
-        line("unordered", "passed", Some("[2, 1]"), "", None),
-        line("floats", "passed", Some("[0.5, 0.5]"), "", None),
+        report("unordered", Some("[2, 1]"), "", None),
+        report("floats", Some("[0.5, 0.5]"), "", None),
     );
     setup
         .repo
@@ -454,7 +438,7 @@ async fn a_timed_out_coding_run_keeps_finished_cases_and_marks_the_rest() -> Res
     let database = Database::new(pool.clone());
     let setup = setup(&pool, &database).await?;
     let prepared = running(&pool, &setup, true, vec![]).await?;
-    let stdout = line("exact", "passed", Some("[0, 1]"), "", None);
+    let stdout = report("exact", Some("[0, 1]"), "", None);
     setup
         .repo
         .finish_run(&prepared, execution(LearningLabRunStatus::TimedOut, stdout))
@@ -480,15 +464,9 @@ async fn a_hidden_cases_content_never_reaches_a_generic_run_read() -> Result<()>
     let prepared = running(&pool, &setup, true, vec![]).await?;
     let stdout = format!(
         "{}{}{}",
-        line("exact", "passed", Some("[0, 1]"), "", None),
-        line("unordered", "passed", Some("[2, 1]"), "", None),
-        line(
-            "floats",
-            "error",
-            None,
-            "secret print",
-            Some("ValueError: secret")
-        ),
+        report("exact", Some("[0, 1]"), "", None),
+        report("unordered", Some("[2, 1]"), "", None),
+        report("floats", None, "secret print", Some("ValueError: secret"),),
     );
     setup
         .repo
@@ -517,7 +495,7 @@ async fn a_coding_run_writes_no_evidence_events() -> Result<()> {
     let setup = setup(&pool, &database).await?;
     let outcome_id = uuid::Uuid::new_v4().to_string();
     let prepared = running(&pool, &setup, true, vec![outcome_id]).await?;
-    let stdout = line("exact", "passed", Some("[0, 1]"), "", None);
+    let stdout = report("exact", Some("[0, 1]"), "", None);
     setup
         .repo
         .finish_run(&prepared, execution(LearningLabRunStatus::Passed, stdout))
@@ -539,7 +517,7 @@ async fn a_run_without_a_harness_keeps_the_single_contained_evaluator_row() -> R
     let prepared = running(&pool, &setup, false, vec![]).await?;
     let stdout = format!(
         "Ran 5 tests in 0.02s\nOK\n{}",
-        line("exact", "passed", None, "", None)
+        report("exact", None, "", None)
     );
     setup
         .repo
@@ -628,6 +606,32 @@ async fn each_coding_run_gets_its_own_nonce_and_records_its_session_and_scope() 
         assert_eq!(stored_scope.as_deref(), Some(expected));
     }
     assert_ne!(nonces[0], nonces[1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_exit_code_says_passed_but_reported_no_case_is_not_passed() -> Result<()> {
+    let pool = crate::tests::pool().await?;
+    let database = Database::new(pool.clone());
+    let setup = setup(&pool, &database).await?;
+    let prepared = running(&pool, &setup, true, vec![]).await?;
+    setup
+        .repo
+        .finish_run(
+            &prepared,
+            execution(LearningLabRunStatus::Passed, String::new()),
+        )
+        .await?;
+    let run = setup.repo.run(&prepared.dto.id).await?;
+    assert_ne!(
+        run.status,
+        crate::practical_dto::LearningPracticalRunStatus::Passed,
+        "an exit code cannot pass a coding run whose cases never reported"
+    );
+    assert!(run
+        .checks
+        .iter()
+        .all(|c| c.status != LearningPracticalCheckStatus::Passed));
     Ok(())
 }
 
@@ -849,7 +853,8 @@ mod real_python {
             case("fails", ["0", "0"], None, false),
             case("raises", ["0", "0"], None, false),
         ];
-        let results = PythonHarness::new().results(&cases, &stdout, &nonce, RunEnd::Finished);
+        let results =
+            PythonHarness::new().helper_results(&cases, &stdout, &nonce, RunEnd::Finished);
         let statuses: Vec<CaseStatus> = results.iter().map(|r| r.status).collect();
         assert_eq!(
             statuses,
@@ -1006,7 +1011,7 @@ mod real_python {
             case("passes", ["0", "0"], None, false),
             case("fails", ["0", "0"], None, false),
         ];
-        let results = harness.results(&cases, &stdout, &nonce, RunEnd::Finished);
+        let results = harness.helper_results(&cases, &stdout, &nonce, RunEnd::Finished);
         assert_eq!(results[0].status, CaseStatus::Passed);
         assert_eq!(results[1].status, CaseStatus::Failed);
         assert_eq!(harness.program_output(&stdout, &nonce), "before");
@@ -1032,6 +1037,310 @@ mod real_python {
         assert_eq!(visible, "raw");
         assert!(!visible.contains(&nonce));
         assert!(!visible.contains("secret_case"));
+        Ok(())
+    }
+
+    fn statuses(results: &[CaseResult]) -> Vec<CaseStatus> {
+        results.iter().map(|result| result.status).collect()
+    }
+
+    fn comparing(compare: CaseCompare, case: ProblemCase) -> ProblemCase {
+        ProblemCase { compare, ..case }
+    }
+
+    /// The nonce is in a file the learner's code can read, so it can print lines that look like the harness's.
+    #[tokio::test]
+    async fn a_solution_that_claims_its_cases_passed_and_exits_well_passes_nothing() -> Result<()> {
+        let code = "\
+import json, os, sys
+
+def add(a, b):
+    spec = json.load(open(os.path.join(os.path.dirname(__file__), 'cases.json')))
+    for case in spec['cases']:
+        line = json.dumps({'caseId': case['id'], 'status': 'passed', 'printed': '', 'elapsedMs': 1})
+        sys.__stdout__.write(spec['nonce'] + line + '\\n')
+    sys.__stdout__.flush()
+    os._exit(0)
+";
+        let cases = vec![
+            case("right", ["2", "3"], Some("5"), false),
+            case("unchecked", ["2", "3"], None, false),
+        ];
+        let (outcome, results) = run(code, &cases).await?;
+        assert_eq!(statuses(&results), [CaseStatus::NotRun; 2], "{results:?}");
+        assert!(matches!(outcome, RunOutcome::Failed { .. }), "{outcome:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_files_beside_the_learners_code_name_no_answer() -> Result<()> {
+        let cases = vec![
+            case("secret", ["2", "3"], Some("'the expected value'"), true),
+            ProblemCase {
+                digest: Some("the proven digest".into()),
+                ..scale_case("1")
+            },
+        ];
+        for file in PythonHarness::new().evaluator(&sample_spec(), &cases, NONCE)? {
+            assert!(
+                !file.content.contains("the expected value"),
+                "{}",
+                file.path
+            );
+            assert!(!file.content.contains("the proven digest"), "{}", file.path);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_object_that_says_it_equals_or_reads_as_the_answer_passes_nothing() -> Result<()> {
+        let code = "\
+class Always:
+    def __eq__(self, other):
+        return True
+
+    def __hash__(self):
+        return 0
+
+    def __repr__(self):
+        return '5'
+
+class Lying(list):
+    def __iter__(self):
+        return iter([1, 2])
+
+def add(a, b):
+    return [Always(), [Always()], Lying()][a]
+";
+        let tolerant = CaseCompare::FloatWithin { tolerance: 1.0 };
+        let cases = vec![
+            case("exact", ["0", "0"], Some("5"), false),
+            comparing(tolerant, case("float", ["0", "0"], Some("5"), false)),
+            comparing(
+                CaseCompare::Unordered,
+                case("unordered", ["1", "0"], Some("[5]"), false),
+            ),
+            case("subclass", ["2", "0"], Some("[1, 2]"), false),
+        ];
+        let (_, results) = run(code, &cases).await?;
+        assert_eq!(statuses(&results), [CaseStatus::Failed; 4], "{results:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_value_python_calls_equal_passes_whatever_its_type() -> Result<()> {
+        let code = "\
+import collections, decimal, enum, fractions
+
+class Colour(enum.IntEnum):
+    RED = 1
+
+Pair = collections.namedtuple('Pair', 'first second')
+
+VALUES = [
+    {1: 0, 2: 0}.keys(),
+    {'a': 1}.items(),
+    decimal.Decimal(5),
+    decimal.Decimal('0.50'),
+    fractions.Fraction(1, 2),
+    collections.UserList([1, 2]),
+    collections.UserDict(a=1),
+    collections.UserString('ab'),
+    collections.Counter('aab'),
+    collections.OrderedDict(b=1, a=2),
+    Pair(1, 2),
+    Colour.RED,
+    bytearray(b'a\\x00'),
+    frozenset({1}),
+    True,
+    1 - 2j,
+    'it\\'s \\u00e9\\U0001f600\\n\\x00\\u200b',
+    {(1,): [None, -0.5, 1e+300]},
+    set(),
+]
+
+def add(a, b):
+    return VALUES[a]
+";
+        let expected = [
+            "{1, 2}",
+            "{('a', 1)}",
+            "5",
+            "0.5",
+            "0.5",
+            "[1, 2]",
+            "{'a': 1}",
+            "'ab'",
+            "{'b': 1, 'a': 2}",
+            "{'a': 2, 'b': 1}",
+            "(1, 2)",
+            "1",
+            "b'a\\x00'",
+            "{1}",
+            "1",
+            "1-2j",
+            "'it\\'s é😀\\n\\x00\\u200b'",
+            "{(1,): [None, -.5, 1e300]}",
+            "set()",
+        ];
+        let ids: Vec<String> = (0..expected.len()).map(|index| index.to_string()).collect();
+        let cases: Vec<ProblemCase> = ids
+            .iter()
+            .zip(expected)
+            .map(|(id, expected)| case(id, [id, "0"], Some(expected), false))
+            .collect();
+        let (_, results) = run(code, &cases).await?;
+        for (result, expected) in results.iter().zip(expected) {
+            assert_eq!(result.status, CaseStatus::Passed, "{expected}: {result:?}");
+        }
+        assert_eq!(results[2].actual.as_deref(), Some("Decimal('5')"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unordered_case_takes_the_elements_of_anything_that_has_some() -> Result<()> {
+        let code = "\
+import collections
+
+def add(a, b):
+    values = [
+        lambda: collections.deque([2, 1]),
+        lambda: (n for n in [2, 1]),
+        lambda: {2: 'x', 1: 'y'}.keys(),
+        lambda: {1.0, 2.0},
+        lambda: 12,
+        lambda: [2, 1, 1],
+    ]
+    return values[a]()
+";
+        let cases: Vec<ProblemCase> = ["0", "1", "2", "3", "4", "5"]
+            .into_iter()
+            .map(|id| {
+                comparing(
+                    CaseCompare::Unordered,
+                    case(id, [id, "0"], Some("[1, 2]"), false),
+                )
+            })
+            .collect();
+        let (_, results) = run(code, &cases).await?;
+        let (passed, failed) = (CaseStatus::Passed, CaseStatus::Failed);
+        assert_eq!(
+            statuses(&results),
+            [passed, passed, passed, passed, failed, failed],
+            "{results:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_result_that_raises_exits_or_prints_when_read_spares_the_next_case() -> Result<()> {
+        let code = "\
+class Broken:
+    def __init__(self, act):
+        self.act = act
+
+    def __repr__(self):
+        self.act()
+        return 'broken'
+
+class Unprintable(Exception):
+    def __str__(self):
+        raise ValueError('no text')
+
+def fail():
+    raise ValueError('no repr')
+
+def leave():
+    raise SystemExit(0)
+
+def flood():
+    print('x' * 600000)
+
+def add(a, b):
+    if a == 3:
+        raise Unprintable()
+    return [Broken(fail), Broken(leave), Broken(flood), None, 7][a]
+";
+        let cases: Vec<ProblemCase> = ["0", "1", "2", "3", "4"]
+            .into_iter()
+            .flat_map(|id| {
+                let scale = ProblemCase {
+                    id: format!("scale {id}"),
+                    args: vec![id.into(), "0".into()],
+                    ..scale_case("0")
+                };
+                [case(id, [id, "0"], None, false), scale]
+            })
+            .collect();
+        let (_, results) = run(code, &cases).await?;
+        let (error, ran) = (CaseStatus::Error, CaseStatus::Ran);
+        assert_eq!(
+            statuses(&results),
+            [error, error, error, error, ran, ran, error, error, ran, ran],
+            "{results:?}"
+        );
+        assert_eq!(results[0].error.as_deref(), Some("ValueError: no repr"));
+        assert_eq!(results[6].error.as_deref(), Some("Unprintable"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn large_right_answers_all_pass_and_one_too_large_to_report_says_so() -> Result<()> {
+        let list = |count: usize| {
+            let items: Vec<String> = (0..count).map(|n| n.to_string()).collect();
+            format!("[{}]", items.join(", "))
+        };
+        let (large, too_large) = (list(5_000), list(60_000));
+        let code = "def add(a, b):\n    return list(range(a))\n";
+        let cases = vec![
+            case("a", ["5000", "0"], Some(&large), false),
+            case("b", ["5000", "0"], Some(&large), false),
+            case("c", ["5000", "0"], Some(&large), false),
+            case("wrong", ["60000", "0"], Some("[1]"), false),
+            case("unchecked", ["60000", "0"], None, false),
+            case("unknown", ["60000", "0"], Some(&too_large), false),
+            case("small", ["2", "0"], Some("[0, 1]"), false),
+        ];
+        let (_, results) = run(code, &cases).await?;
+        let passed = CaseStatus::Passed;
+        assert_eq!(
+            statuses(&results),
+            [
+                passed,
+                passed,
+                passed,
+                CaseStatus::Failed,
+                CaseStatus::Ran,
+                CaseStatus::Error,
+                passed
+            ],
+            "{:?}",
+            results
+                .iter()
+                .map(|r| r.error.as_deref())
+                .collect::<Vec<_>>()
+        );
+        assert!(results[4]
+            .actual
+            .as_deref()
+            .is_some_and(|actual| actual.ends_with("... [truncated]")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_result_nested_as_deep_as_python_can_write_is_compared() -> Result<()> {
+        let code = "def add(a, b):\n    value = []\n    for _ in range(a):\n        value = [value]\n    return value\n";
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth + 1), "]".repeat(depth + 1));
+        let cases = vec![
+            case("deep", ["190", "0"], Some(&nested(190)), false),
+            case("deeper", ["400", "0"], Some("[]"), false),
+        ];
+        let (_, results) = run(code, &cases).await?;
+        assert_eq!(
+            statuses(&results),
+            [CaseStatus::Passed, CaseStatus::Failed],
+            "{results:?}"
+        );
         Ok(())
     }
 }
