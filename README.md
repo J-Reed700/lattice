@@ -127,17 +127,17 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## Architecture & under the hood
 
-Lattice is built with a **12-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **13-crate Rust workspace** (Tauri v2, plus a standalone `lattice-sync` workspace) and a **React + TypeScript** renderer with generated TypeScript IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
                                                           │
      ┌───────────────────┬──────────────────┬─────────────┴───────┬────────────────────┐
      ▼                   ▼                  ▼                     ▼                    ▼
-lattice-index      lattice-learning    lattice-git /         lattice-hub /        lattice-llm (on core)
-SQLite FTS5 +      Curriculum, labs    lattice-forge         lattice-mcp          LLM clients, embeddings,
-USearch HNSW +     (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  model downloads and
-pread rescoring    FSRS flashcards     imara-diff;           Streamable HTTP MCP  sidecar management
+lattice-index /    lattice-learning    lattice-git /         lattice-hub /        lattice-llm (on core)
+lattice-indexing   Curriculum, labs    lattice-forge         lattice-mcp          LLM clients, embeddings,
+FTS5 + USearch;    (Wasmtime/QuickJS), Pure-Rust gix +       Memory hub domain &  model downloads and
+extraction, OCR    FSRS flashcards     imara-diff;           Streamable HTTP MCP  sidecar management
      │             (+ lattice-store)   GitHub/GitLab              ▲                    │ (spawns, HTTP)
      └───────────────────┴──────────────────┘                     │ (HTTP)             ▼
                          ▼                                 lattice-mcp-stdio        lattice-llama-server
@@ -197,12 +197,13 @@ To pre-fetch or verify the sidecar binaries manually, run `bash crates/lattice-d
 │   ├── lattice-git/        # Read-only pure-Rust git & diff adapter (gix, imara-diff)
 │   ├── lattice-hub/        # Headless memory hub domain, authorization policy, ports and use cases
 │   ├── lattice-index/      # Passage (FTS5) and vector (USearch HNSW) indexes
+│   ├── lattice-indexing/   # Document indexing, extraction, watched folders and OCR; commands stay in the app
 │   ├── lattice-learning/   # Learning Studio's engine; its plugin stays in the app
 │   ├── lattice-llm/        # LLM clients, llama-server sidecars, embeddings and model downloads;
 │   │                       # no Tauri runtime, its commands stay in the app
 │   ├── lattice-mcp/        # Stateless Streamable HTTP MCP transport and auth guard for the memory hub
 │   ├── lattice-mcp-stdio/  # Standalone stdio-to-Streamable-HTTP bridge for the memory hub
-│   ├── lattice-store/      # Shared workspace notes repository adapter
+│   ├── lattice-store/      # Shared SQLite repositories: documents, chunks, embeddings, notes
 │   ├── lattice-sync/       # Experimental PostgreSQL sync service (its own workspace)
 │   └── vendor/             # Vendored third-party crates, outside the workspace
 ├── src/                    # React and TypeScript frontend

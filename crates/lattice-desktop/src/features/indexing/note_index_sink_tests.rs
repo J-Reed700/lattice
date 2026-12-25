@@ -1,6 +1,8 @@
 use super::*;
 use crate::features::indexing::commands::require_embedding_ready;
+use crate::features::indexing::dto::IndexFileResponseDto;
 use crate::features::indexing::engine::progress::IndexStatus;
+use crate::features::indexing::use_cases::{DeleteDocumentUseCase, IndexFileUseCase};
 use lattice_core::application::ports::{
     DocumentRepositoryPort, RepositoryPort, UnavailableEmbedding,
 };

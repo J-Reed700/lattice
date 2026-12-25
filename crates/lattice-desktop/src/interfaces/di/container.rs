@@ -656,6 +656,7 @@ impl Container {
             // so a container handle inside the sink would be a reference cycle
             // that keeps the writer's lifetime guard from ever dropping.
             use crate::features::indexing::note_index_sink::NoteIndexSinkAdapter;
+            use port_bindings::ActiveModelReadiness;
             let note_index_sink = NoteIndexSinkAdapter::new(
                 container.index_file_use_case(),
                 container.delete_document_use_case(),
@@ -663,7 +664,7 @@ impl Container {
                 Arc::new(ContainerVaultNoteDocuments(
                     container.core.database().clone(),
                 )),
-                Arc::new(container.active_embedding()),
+                Arc::new(ActiveModelReadiness(container.active_embedding())),
                 container.get_settings_use_case(),
                 container.file_access_config(),
                 Arc::clone(container.indexing.indexing_state()),
@@ -675,7 +676,7 @@ impl Container {
             container.vault_watcher.trigger_reconfigure();
             container
                 .watched_folders
-                .start(Arc::new(container.active_embedding()));
+                .start(Arc::new(ActiveModelReadiness(container.active_embedding())));
         }
 
         Ok(container)

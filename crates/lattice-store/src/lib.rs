@@ -6,4 +6,11 @@
 #![cfg_attr(test, allow(clippy::panic))]
 #![deny(unsafe_code)]
 
+pub mod chunk;
+pub mod document;
+pub mod embedding;
+pub mod file_intents;
+pub mod mappers;
+pub mod mentions;
+pub mod watched_files;
 pub mod workspace_notes;

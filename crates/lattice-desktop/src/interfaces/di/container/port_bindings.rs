@@ -10,13 +10,17 @@ use lattice_core::shared::error::Result;
 /// that `get_or_load_embedding` gives every other caller, then the shared
 /// readiness check the `index_file` command applies. Cross-feature — the
 /// port is indexing's, the runtime is embedding's — so it is bound here,
-/// where both may be named.
+/// where both may be named. They come from two other crates, so the binding
+/// is a type of this one.
+pub(super) struct ActiveModelReadiness(
+    pub(super) crate::features::embedding::runtime::ActiveEmbedding,
+);
+
 #[async_trait::async_trait]
-impl crate::features::indexing::note_index_sink::EmbeddingReadiness
-    for crate::features::embedding::runtime::ActiveEmbedding
-{
+impl crate::features::indexing::note_index_sink::EmbeddingReadiness for ActiveModelReadiness {
     async fn ensure_ready(&self) -> Result<()> {
-        crate::features::indexing::commands::require_embedding_ready(self.get_or_load().await).await
+        crate::features::indexing::commands::require_embedding_ready(self.0.get_or_load().await)
+            .await
     }
 }
 

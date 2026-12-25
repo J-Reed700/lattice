@@ -5352,6 +5352,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "mockall",
+ "notify-debouncer-full",
  "objc2",
  "parking_lot 0.12.5",
  "proptest",
@@ -5365,6 +5366,7 @@ dependencies = [
  "sha2 0.10.9",
  "specta",
  "sqlx",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -5412,6 +5414,7 @@ dependencies = [
  "lattice-git",
  "lattice-hub",
  "lattice-index",
+ "lattice-indexing",
  "lattice-learning",
  "lattice-llm",
  "lattice-mcp",
@@ -5424,10 +5427,7 @@ dependencies = [
  "mockall",
  "ndarray 0.16.1",
  "notify",
- "notify-debouncer-full",
  "objc2",
- "objc2-core-foundation",
- "objc2-core-graphics",
  "opener",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -5435,7 +5435,6 @@ dependencies = [
  "parking_lot 0.12.5",
  "petal-clustering",
  "petal-neighbors",
- "png 0.18.1",
  "proptest",
  "rand 0.8.6",
  "readability-js",
@@ -5554,6 +5553,39 @@ dependencies = [
  "tokio-util",
  "tracing",
  "usearch",
+]
+
+[[package]]
+name = "lattice-indexing"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "lattice-core",
+ "lattice-store",
+ "lazy-regex",
+ "lopdf",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "parking_lot 0.12.5",
+ "png 0.18.1",
+ "proptest",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
 ]
 
 [[package]]
@@ -5676,9 +5708,18 @@ name = "lattice-store"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "futures",
  "lattice-core",
+ "lazy-regex",
+ "regex",
+ "serde",
+ "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

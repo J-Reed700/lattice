@@ -1,4 +1,5 @@
-use super::implementation::SqliteDocumentRepository as DocumentRepository;
+use super::document::implementation::SqliteDocumentRepository as DocumentRepository;
+use super::document::ops;
 use lattice_core::shared::error::AppError;
 
 use lattice_core::application::ports::DocumentRepositoryPort;
@@ -266,15 +267,15 @@ async fn assert_contract(
 
 #[tokio::test]
 async fn standalone_and_in_unit_writes_share_the_aggregate_contract() {
-    let (repository, _) = repository().await;
-    let document = aggregate(&repository.db, "standalone").await;
+    let (repository, pool) = repository().await;
+    let document = aggregate(&Database::new(pool.clone()), "standalone").await;
     assert_contract(&repository, &document).await;
-    link_tags(&repository.db, &document).await;
-    let mut tx = repository.db.begin_write().await.unwrap();
-    super::ops::save_batch(&mut tx, std::slice::from_ref(&document))
+    link_tags(&Database::new(pool.clone()), &document).await;
+    let mut tx = Database::new(pool.clone()).begin_write().await.unwrap();
+    ops::save_batch(&mut tx, std::slice::from_ref(&document))
         .await
         .unwrap();
-    let loaded = super::ops::find_by_id(&mut tx, document.id().as_str())
+    let loaded = ops::find_by_id(&mut tx, document.id().as_str())
         .await
         .unwrap()
         .unwrap();
@@ -288,9 +289,9 @@ async fn standalone_and_in_unit_writes_share_the_aggregate_contract() {
 #[tokio::test]
 async fn failed_aggregate_save_preserves_existing_children() {
     let (repository, pool) = repository().await;
-    let document = aggregate(&repository.db, "rollback").await;
+    let document = aggregate(&Database::new(pool.clone()), "rollback").await;
     repository.save(&document).await.unwrap();
-    link_tags(&repository.db, &document).await;
+    link_tags(&Database::new(pool.clone()), &document).await;
     sqlx::query("CREATE TRIGGER reject_chunk BEFORE INSERT ON text_chunks BEGIN SELECT RAISE(ABORT, 'injected child failure'); END").execute(&pool).await.unwrap();
     assert!(repository.save(&document).await.is_err());
     let saved = repository
@@ -305,7 +306,7 @@ async fn failed_aggregate_save_preserves_existing_children() {
 #[tokio::test]
 async fn aggregate_reads_fail_instead_of_silently_dropping_corrupt_chunks_or_tags() {
     let (repository, pool) = repository().await;
-    let good = aggregate(&repository.db, "good-for-batch").await;
+    let good = aggregate(&Database::new(pool.clone()), "good-for-batch").await;
     repository.save(&good).await.unwrap();
     insert(&pool, "corrupt", "/corrupt.txt", &"f".repeat(64)).await;
     sqlx::query(
@@ -337,8 +338,8 @@ async fn aggregate_reads_fail_instead_of_silently_dropping_corrupt_chunks_or_tag
 async fn failed_document_error_message_survives_aggregate_save_and_load() {
     use lattice_core::domain::entities::document::DocumentStatus;
 
-    let (repository, _) = repository().await;
-    let mut document = aggregate(&repository.db, "failed-with-diagnostic").await;
+    let (repository, pool) = repository().await;
+    let mut document = aggregate(&Database::new(pool.clone()), "failed-with-diagnostic").await;
     document.mark_failed();
     document.set_error_message(Some("unable to extract text".into()));
 
@@ -422,9 +423,9 @@ async fn aggregate_lists_batch_children_and_preserve_each_documents_parts() {
     let mut expected = std::collections::HashMap::new();
     // Cross the hydration batch boundary.
     for index in 0..501 {
-        let document = aggregate(&repo.db, &format!("batch-{index}")).await;
+        let document = aggregate(&Database::new(pool.clone()), &format!("batch-{index}")).await;
         repo.save(&document).await.unwrap();
-        link_tags(&repo.db, &document).await;
+        link_tags(&Database::new(pool.clone()), &document).await;
         expected.insert(document.id().as_str().to_owned(), document);
     }
     let (loaded, reads) = count_reads(repo.find_all()).await;
@@ -458,9 +459,9 @@ async fn aggregate_lists_batch_children_and_preserve_each_documents_parts() {
 async fn access_batches_preserve_embeddings_and_increment_each_document_once() {
     use crate::tests::common::query_counts::count_reads;
     let (repo, pool) = repository().await;
-    let document = aggregate(&repo.db, "search-hit").await;
+    let document = aggregate(&Database::new(pool.clone()), "search-hit").await;
     repo.save(&document).await.unwrap();
-    link_tags(&repo.db, &document).await;
+    link_tags(&Database::new(pool.clone()), &document).await;
     insert(&pool, "pending", "/pending.txt", &"b".repeat(64)).await;
     insert(&pool, "unrelated", "/unrelated.txt", &"c".repeat(64)).await;
     sqlx::query("INSERT INTO text_embeddings(id,chunk_id,embedding,model_name,dimension) VALUES ('kept',?,x'0000803f','test',1)")
@@ -509,16 +510,16 @@ async fn access_batches_preserve_embeddings_and_increment_each_document_once() {
         .await
         .unwrap();
     assert_eq!(count, i32::MAX as i64);
-    repo.db.close().await;
+    Database::new(pool.clone()).close().await;
     repo.record_accesses(&[]).await.unwrap();
 }
 
 #[tokio::test]
 async fn access_metadata_participates_in_the_callers_transaction() {
-    let (repo, pool) = repository().await;
+    let (_repo, pool) = repository().await;
     insert(&pool, "hit", "/hit.txt", &"d".repeat(64)).await;
-    let mut tx = repo.db.begin_write().await.unwrap();
-    super::ops::record_accesses(&mut tx, &["hit".into()])
+    let mut tx = Database::new(pool.clone()).begin_write().await.unwrap();
+    ops::record_accesses(&mut tx, &["hit".into()])
         .await
         .unwrap();
     tx.rollback().await.unwrap();

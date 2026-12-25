@@ -1,7 +1,7 @@
 //! The pool-backed chunk repository and the chunk operations inside a unit of
 //! work, over the real migrated schema.
-use super::ops::CHUNK_ROWS_PER_INSERT;
-use super::{ops, ChunkRepository};
+use super::chunk::ops::CHUNK_ROWS_PER_INSERT;
+use super::chunk::{ops, ChunkRepository};
 use lattice_core::application::ports::{ChunkRepositoryPort, RepositoryPort};
 use lattice_core::domain::entities::chunk::Chunk;
 use lattice_core::shared::error::AppError;

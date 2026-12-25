@@ -48,14 +48,7 @@ impl EmbeddingReadiness for ContainerEmbedding<'_> {
     }
 }
 
-/// Chunk size used when the user's indexing settings cannot be read.
-pub(crate) const DEFAULT_CHUNK_TOKENS: usize = 800;
-
-/// The chunk-size policy every index path applies to the user's setting: the
-/// setting as given, never below one.
-pub(crate) fn chunk_tokens_for(chunk_size: u32) -> usize {
-    (chunk_size as usize).max(1)
-}
+pub(crate) use lattice_indexing::ports::{chunk_tokens_for, DEFAULT_CHUNK_TOKENS};
 
 /// The chunk size and file-type filter the user's indexing settings ask for,
 /// or the defaults when the settings cannot be read.
