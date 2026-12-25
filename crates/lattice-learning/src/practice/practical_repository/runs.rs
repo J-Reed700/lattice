@@ -12,8 +12,8 @@ use crate::lab_runtime::{
 use crate::persistence::now;
 use crate::practical_dto::*;
 use crate::practical_runs::CodingRunStart;
-use crate::practice::coding::harness::{harness_for, new_nonce, RunEnd};
-use crate::practice::coding::problem::CaseStatus;
+use crate::practice::coding::harness::{harness_for, new_nonce, run_passed, RunEnd};
+use crate::practice::coding::problem::{CaseResult, CaseStatus};
 use lattice_core::shared::error::{AppError, Result};
 use sqlx::Row;
 use std::collections::HashSet;
@@ -72,14 +72,8 @@ fn case_message(status: CaseStatus) -> &'static str {
 /// One check row per case, in case order, with the merged result as its detail.
 fn case_checks(
     prepared: &PreparedHarness,
-    execution: &LearningLabExecutionResult,
+    results: Vec<CaseResult>,
 ) -> Vec<LearningPracticalCheckResultDto> {
-    let results = prepared.harness.results(
-        &prepared.cases,
-        &execution.stdout,
-        &prepared.nonce,
-        run_end(&execution.status),
-    );
     prepared
         .cases
         .iter()
@@ -294,9 +288,31 @@ impl LearningPracticalRepository {
         prepared: &PreparedRun,
         execution: LearningLabExecutionResult,
     ) -> Result<()> {
+        let judged = prepared
+            .harness
+            .as_ref()
+            .filter(|harness| !harness.cases.is_empty())
+            .map(|harness| {
+                let results = harness.harness.results(
+                    &harness.cases,
+                    &execution.stdout,
+                    &harness.nonce,
+                    run_end(&execution.status),
+                );
+                (harness, results)
+            });
+        // How the process exited says nothing about the cases it ran, and the learner's code can end it.
+        let passed = match &judged {
+            Some((_, results)) => run_passed(results),
+            None => execution.status == LearningLabRunStatus::Passed,
+        };
         let status = match execution.status {
-            LearningLabRunStatus::Passed => LearningPracticalRunStatus::Passed,
-            LearningLabRunStatus::Failed => LearningPracticalRunStatus::Failed,
+            LearningLabRunStatus::Passed | LearningLabRunStatus::Failed if passed => {
+                LearningPracticalRunStatus::Passed
+            }
+            LearningLabRunStatus::Passed | LearningLabRunStatus::Failed => {
+                LearningPracticalRunStatus::Failed
+            }
             LearningLabRunStatus::TimedOut => LearningPracticalRunStatus::TimedOut,
             LearningLabRunStatus::Cancelled => LearningPracticalRunStatus::Cancelled,
             LearningLabRunStatus::RuntimeUnavailable => {
@@ -327,13 +343,9 @@ impl LearningPracticalRepository {
             }
             _ => "The evaluator did not complete.",
         };
-        let cased = prepared
-            .harness
-            .as_ref()
-            .filter(|harness| !harness.cases.is_empty());
-        let (checks, stdout) = match cased {
-            Some(harness) => (
-                case_checks(harness, &execution),
+        let (checks, stdout) = match judged {
+            Some((harness, results)) => (
+                case_checks(harness, results),
                 harness
                     .harness
                     .program_output(&execution.stdout, &harness.nonce),

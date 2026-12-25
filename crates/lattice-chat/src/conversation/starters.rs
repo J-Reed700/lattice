@@ -91,7 +91,9 @@ pub fn parse_starters(raw: &str) -> Vec<ChatStarterDto> {
         _ => return Vec::new(),
     };
 
-    let slice = &raw[start..=end];
+    let Some(slice) = raw.get(start..=end) else {
+        return Vec::new();
+    };
     let parsed: Vec<ChatStarterDto> = match serde_json::from_str(slice) {
         Ok(value) => value,
         Err(_) => return Vec::new(),

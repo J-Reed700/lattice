@@ -11,9 +11,7 @@
 //! evidence, suppressions, revision bumps, and audit events commit atomically.
 
 use lattice_core::application::ports::llm_port::estimate_tokens;
-use lattice_core::domain::conversation::memory::{
-    compute_digest, effective_shareable_scope, ShareableMemoryScope, MEMORY_SCHEMA_VERSION,
-};
+use lattice_core::domain::conversation::memory::{compute_digest, MEMORY_SCHEMA_VERSION};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::Row;
@@ -70,12 +68,17 @@ async fn ensure_attrs_row_tx(tx: &mut WriteTx, item_id: &str) -> Result<()> {
 }
 
 async fn bump_item_updated_at_tx(tx: &mut WriteTx, item_id: &str, now: &str) -> Result<()> {
-    sqlx::query("UPDATE conversation_memory_items SET updated_at = ? WHERE id = ?")
+    let updated = sqlx::query("UPDATE conversation_memory_items SET updated_at = ? WHERE id = ?")
         .bind(now)
         .bind(item_id)
         .execute(&mut **tx)
         .await
         .map_err(db_err("Failed to bump memory updated_at"))?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!(
+            "Memory item not found: {item_id}"
+        )));
+    }
     Ok(())
 }
 
@@ -440,8 +443,18 @@ pub async fn remember_memory_tx(tx: &mut WriteTx, params: RememberParams<'_>) ->
 }
 
 /// Supersedes an active memory item with corrected text and invalidates prose
-/// summaries on every touched conversation. Returns the newly created item ID.
+/// summaries on every touched conversation. Returns the newly created item ID
+/// (or the previously created correction ID when `params.event_operation_id`
+/// was already committed on `params.write_conv_id`).
 pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> Result<String> {
+    if let Some(op_id) = params.event_operation_id {
+        if let Some(existing_id) =
+            find_existing_event_item_tx(tx, params.write_conv_id, op_id).await?
+        {
+            return Ok(existing_id);
+        }
+    }
+
     let row = sqlx::query(
         "SELECT i.kind, a.scope_kind, a.scope_key \
          FROM conversation_memory_items i \
@@ -499,7 +512,9 @@ pub async fn correct_memory_tx(tx: &mut WriteTx, params: CorrectParams<'_>) -> R
     .await
     .map_err(|err| AppError::Database(format!("Failed to supersede memory item: {err}")))?;
 
-    let affected = [params.target_id, new_id.as_str()];
+    // Put `new_id` first so `find_existing_event_item_tx` returns the
+    // already-created correction ID when an `event_operation_id` is replayed.
+    let affected = [new_id.as_str(), params.target_id];
     let touched = BTreeSet::from([params.write_conv_id, params.target_owner_conv_id]);
     for conv_id in touched {
         bump_memory_state_tx(
@@ -535,13 +550,9 @@ pub async fn forget_memory_tx(
 ) -> Result<()> {
     let meta = load_scope_meta_tx(tx, item_id).await?;
     if meta.forgotten == 0 {
-        if let Some(tb_scope) = effective_shareable_scope(
-            meta.scope_kind.as_deref(),
-            meta.scope_key.as_deref(),
-            &meta.kind,
-            &meta.space_id,
-            meta.is_plain_space_chat,
-        ) {
+        if let Some(tb_scope) =
+            meta.scope_for(meta.scope_kind.as_deref(), meta.scope_key.as_deref())
+        {
             insert_tombstone_tx(tx, item_id, tb_scope, &meta.space_id, now).await?;
         }
     }
@@ -687,18 +698,11 @@ pub async fn reactivate_memory_tx(tx: &mut WriteTx, params: ReactivateParams<'_>
     )
     .await?;
 
-    // Clear only the tombstone matching the reactivated scope so any earlier
-    // un-share tombstone for a different space stays intact for that space.
-    let reactivated_scope = match params.scope_kind {
-        Some("personal") => Some(ShareableMemoryScope::Personal),
-        Some("space") => params
-            .scope_key
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(ShareableMemoryScope::Space),
-        _ => None,
-    };
-    if let Some(scope) = reactivated_scope {
+    // Clear only the tombstone matching the reactivated scope (including
+    // `NULL`-scoped shared-kind items inheriting a plain space chat's space)
+    // so any earlier un-share tombstone for a different space stays intact.
+    let meta = load_scope_meta_tx(tx, params.item_id).await?;
+    if let Some(scope) = meta.scope_for(params.scope_kind, params.scope_key) {
         delete_tombstone_tx(tx, params.item_id, scope).await?;
     }
 
@@ -723,14 +727,20 @@ pub async fn verify_memory_tx(
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
-    ensure_attrs_row_tx(tx, item_id).await?;
-    sqlx::query("UPDATE conversation_memory_attributes SET verified_at = ? WHERE item_id = ?")
-        .bind(now)
-        .bind(item_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_err("Failed to verify memory item"))?;
     bump_item_updated_at_tx(tx, item_id, now).await?;
+    ensure_attrs_row_tx(tx, item_id).await?;
+    let updated =
+        sqlx::query("UPDATE conversation_memory_attributes SET verified_at = ? WHERE item_id = ?")
+            .bind(now)
+            .bind(item_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_err("Failed to verify memory item"))?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!(
+            "Memory item not found: {item_id}"
+        )));
+    }
     bump_many_tx(
         tx,
         touch_conv_ids,
@@ -884,8 +894,9 @@ pub async fn set_dates_tx(
     operation: &str,
     event_operation_id: Option<&str>,
 ) -> Result<()> {
+    bump_item_updated_at_tx(tx, item_id, now).await?;
     ensure_attrs_row_tx(tx, item_id).await?;
-    sqlx::query(
+    let updated = sqlx::query(
         "UPDATE conversation_memory_attributes SET valid_from = ?, valid_until = ? WHERE item_id = ?",
     )
     .bind(valid_from)
@@ -894,7 +905,11 @@ pub async fn set_dates_tx(
     .execute(&mut **tx)
     .await
     .map_err(db_err("Failed to update memory dates"))?;
-    bump_item_updated_at_tx(tx, item_id, now).await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!(
+            "Memory item not found: {item_id}"
+        )));
+    }
     bump_many_tx(
         tx,
         touch_conv_ids,

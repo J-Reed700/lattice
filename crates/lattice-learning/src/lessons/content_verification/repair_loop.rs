@@ -15,31 +15,10 @@ use lattice_core::domain::learning::acceptance::{
 };
 use lattice_core::domain::learning::claim_review::{ClaimEvent, ClaimId, ClaimState, StopReason};
 
-/// [`verify_and_repair_with_references`] over lexical references, for tests.
-#[cfg(test)]
-pub(crate) async fn verify_and_repair(
-    llm: &dyn LLMPort,
-    prompt: &str,
-    schema: &Value,
-    raw: String,
-    sources: &[LearningSourceDto],
-    output_tokens: usize,
-) -> Result<(String, LessonVerificationReport)> {
-    let references = ReferenceCollection::lexical(sources)?;
-    let shape = crate::lessons::shape::FixedSchema(schema.clone());
-    let mut numbered = sources.to_vec();
-    let started = restart(llm, prompt, &shape, &raw, &references, &mut numbered).await?;
-    verify_and_repair_with_references(
-        llm,
-        &BuiltinRuntimes::for_tests(),
-        prompt,
-        &shape,
-        raw,
-        &references,
-        (output_tokens, &mut numbered),
-        started,
-    )
-    .await
+/// Numbered sources and output-token budget carried through a verification run.
+pub(crate) struct VerificationBudget<'a> {
+    pub(crate) output_tokens: usize,
+    pub(crate) numbered: &'a mut Vec<LearningSourceDto>,
 }
 
 /// The checkpoint holding the sources this lesson's verification numbered to
@@ -94,19 +73,12 @@ pub(crate) async fn verify_and_repair_with_references(
     shape: &dyn ShapePolicy,
     raw: String,
     references: &ReferenceCollection<'_>,
-    (output_tokens, numbered): (usize, &mut Vec<LearningSourceDto>),
+    budget: VerificationBudget<'_>,
     restart: Restart,
 ) -> Result<(String, LessonVerificationReport)> {
     let policy = StandardPolicy::new();
     let mut review = open(
-        llm,
-        runtimes,
-        prompt,
-        shape,
-        raw,
-        references,
-        (output_tokens, numbered),
-        restart,
+        llm, runtimes, prompt, shape, raw, references, budget, restart,
     )
     .await?;
     round::run(&mut review, &policy).await
@@ -121,9 +93,13 @@ async fn open<'a, 'r>(
     shape: &'a dyn ShapePolicy,
     raw: String,
     references: &'a ReferenceCollection<'r>,
-    (output_tokens, numbered): (usize, &'a mut Vec<LearningSourceDto>),
+    budget: VerificationBudget<'a>,
     restart: Restart,
 ) -> Result<PreparationReview<'a, 'r>> {
+    let VerificationBudget {
+        output_tokens,
+        numbered,
+    } = budget;
     let readers = Readers::standard();
     let schema = shape.schema(Phase::Kept, numbered.len());
     let ledger = ClaimLedger::open(llm, &raw).await?;
@@ -173,7 +149,10 @@ pub(crate) async fn settle_after_cuts(
         shape,
         raw,
         references,
-        (4_000, &mut numbered),
+        VerificationBudget {
+            output_tokens: 4_000,
+            numbered: &mut numbered,
+        },
         Restart {
             writers: 0,
             saved: None,
@@ -328,7 +307,10 @@ impl Review for PreparationReview<'_, '_> {
             self.llm,
             policy,
             &mut self.ledger,
-            (&self.candidate, active),
+            passes::PassMaterial {
+                candidate: &self.candidate,
+                references: active,
+            },
             extraction,
             &self.checks,
         ))
@@ -354,8 +336,11 @@ impl Review for PreparationReview<'_, '_> {
             &self.readers,
             &self.ledger,
             &self.checks,
-            (&self.candidate, active),
-            (pass, &due),
+            passes::PassMaterial {
+                candidate: &self.candidate,
+                references: active,
+            },
+            passes::DueStatements { pass, due: &due },
         ))
         .await?;
         let stopped =
@@ -458,14 +443,18 @@ impl Review for PreparationReview<'_, '_> {
             crate::lesson_progress::new_references(Some(searched.sources_added.len()));
         }
         let read = async {
+            let material = passes::PassMaterial {
+                candidate: &self.candidate,
+                references: active,
+            };
             let readings = crate::lesson_progress::checks(passes::read_steps(
                 self.llm,
                 policy,
                 &self.readers,
                 &self.ledger,
                 &self.checks,
-                (&self.candidate, active),
-                (pass, &due),
+                material,
+                passes::DueStatements { pass, due: &due },
             ))
             .await?;
             // A hint's reading answers the user, whose claim no graph walks:
@@ -476,8 +465,11 @@ impl Review for PreparationReview<'_, '_> {
                     &self.readers,
                     &self.ledger,
                     &self.checks,
-                    (&self.candidate, active),
-                    (pass, &targets.hinted),
+                    material,
+                    passes::HintedStatements {
+                        pass,
+                        hinted: &targets.hinted,
+                    },
                 )
                 .await?
             } else {
@@ -539,8 +531,12 @@ impl Review for PreparationReview<'_, '_> {
         let recited = recite(
             &mut self.ledger,
             policy,
-            (&mut self.candidate, report),
-            (&mut *self.numbered, &mut self.cited_where_supported),
+            ReciteTarget {
+                candidate: &mut self.candidate,
+                report,
+                numbered: &mut *self.numbered,
+                tried: &mut self.cited_where_supported,
+            },
             active,
         )
         .await?;
@@ -807,6 +803,14 @@ async fn stop(ledger: &mut ClaimLedger, raw: &str, reason: StopReason) -> Result
     Ok(error)
 }
 
+/// Draft, report, and mutable citation state updated by [`recite`].
+pub(super) struct ReciteTarget<'a> {
+    pub(super) candidate: &'a mut Value,
+    pub(super) report: &'a LessonVerificationReport,
+    pub(super) numbered: &'a mut Vec<LearningSourceDto>,
+    pub(super) tried: &'a mut HashSet<(usize, String, String)>,
+}
+
 /// A claim supported elsewhere in the course keeps its text; the citation of
 /// its sentence moves to the passage found, or is added where the sentence has
 /// none of its own or shares it with a live statement, and the next pass reads
@@ -819,13 +823,15 @@ async fn stop(ledger: &mut ClaimLedger, raw: &str, reason: StopReason) -> Result
 pub(super) async fn recite(
     ledger: &mut ClaimLedger,
     policy: &dyn AcceptancePolicy,
-    (candidate, report): (&mut Value, &LessonVerificationReport),
-    (numbered, tried): (
-        &mut Vec<LearningSourceDto>,
-        &mut HashSet<(usize, String, String)>,
-    ),
+    target: ReciteTarget<'_>,
     references: &ReferenceCollection<'_>,
 ) -> Result<bool> {
+    let ReciteTarget {
+        candidate,
+        report,
+        numbered,
+        tried,
+    } = target;
     let waiting = ledger.at(policy, StepKind::Recite);
     let resolved = |id: &ClaimId, finding: &Finding| {
         finding.two_pass.supported_by.is_some()

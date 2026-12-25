@@ -2,7 +2,7 @@
 //!
 //! This port defines the interface for embedding generation services.
 //! The app's implementation is a model served by the bundled llama-server
-//! (`features::embedding::llama_cpp`); tests implement it with fakes.
+//! (`lattice_llm::embedding::llama_cpp`); tests implement it with fakes.
 
 use crate::shared::error::{AppError, Result};
 use async_trait::async_trait;

@@ -105,15 +105,15 @@ fn phrase_spans(normalized: &str) -> Vec<(usize, usize, Kind)> {
     for (phrase, kind) in PHRASES {
         for (pos, _) in normalized.match_indices(phrase) {
             let end = pos + phrase.len();
-            if !is_boundary(normalized[..pos].chars().next_back())
-                || !is_boundary(normalized[end..].chars().next())
-            {
+            let before = normalized.get(..pos).unwrap_or_default();
+            let after = normalized.get(end..).unwrap_or_default();
+            if !is_boundary(before.chars().next_back()) || !is_boundary(after.chars().next()) {
                 continue;
             }
             let ends_in_noun = ["passage", "lesson", "course"]
                 .iter()
                 .any(|noun| phrase.ends_with(noun));
-            if ends_in_noun && normalized[end..].starts_with(" of ") {
+            if ends_in_noun && after.starts_with(" of ") {
                 continue;
             }
             spans.push((pos, end, *kind));
@@ -140,16 +140,16 @@ fn mask_meta_phrases(text: &str) -> String {
 /// the lesson,", "the lesson's"), and the idiom "of course".
 fn gives_referent(masked: &str, noun: &str) -> bool {
     masked.match_indices(noun).any(|(pos, _)| {
-        let before = &masked[..pos];
+        let before = masked.get(..pos).unwrap_or_default();
         let mut end = pos + noun.len();
-        let plural = masked[end..].starts_with('s');
+        let plural = masked.get(end..).is_some_and(|rest| rest.starts_with('s'));
         if plural {
             end += 1;
         }
         if !is_boundary(before.chars().next_back()) {
             return false;
         }
-        let next = masked[end..].chars().next();
+        let next = masked.get(end..).and_then(|rest| rest.chars().next());
         if next.is_some_and(|c| c.is_ascii_alphanumeric()) {
             return false;
         }

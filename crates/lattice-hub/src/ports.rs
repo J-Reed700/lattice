@@ -17,7 +17,7 @@ use crate::domain::{
     PassageQuery, Proposal, ProposalId, QueueReceipt, RecallQuery, SearchPage, SourceRef,
     SourceText, StagedBlob, TokenDigest, Trust,
 };
-use crate::policy::EffectiveScope;
+use crate::policy::{EffectiveScope, WriteScope};
 
 /// Incrementally readable, `Send` byte stream for staged blob uploads and
 /// hub → local blob downloads. Lives in `ports` so `domain/` stays free of
@@ -229,7 +229,7 @@ pub trait BlobStaging: Send + Sync {
         &self,
         sha256: &ContentDigest,
         client: &ClientId,
-        scope: &EffectiveScope,
+        scope: &WriteScope,
     ) -> HubResult<BlobPresence>;
 
     /// Streams `stream` into staging storage, verifying its SHA-256 equals `sha256`.
@@ -248,7 +248,7 @@ pub trait Ingestor: Send + Sync {
     async fn import(
         &self,
         client: &ClientId,
-        scope: &EffectiveScope,
+        scope: &WriteScope,
         req: ImportRequest,
     ) -> HubResult<ImportReceipt>;
 }

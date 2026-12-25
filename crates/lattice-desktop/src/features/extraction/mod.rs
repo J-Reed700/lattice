@@ -2,9 +2,9 @@
 //!
 //! Wikilink parsing and document-title extraction. Despite the name,
 //! this feature is NOT about file-content extraction (PDF/DOCX/etc.).
-//! Those concerns live in the shared `infrastructure/extraction/` and
-//! `features/indexing/engine/extraction/` modules used by the indexing
-//! pipeline. Self-contained vertical slice.
+//! The file-content extractors live in `lattice-indexing`
+//! (`engine/extraction/`), and the markup reading they share in `lattice-core`
+//! (`shared/extraction/`). Self-contained vertical slice.
 //!
 //! ## Public surface
 //!

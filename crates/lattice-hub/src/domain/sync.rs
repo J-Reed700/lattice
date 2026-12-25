@@ -218,6 +218,9 @@ pub struct MemorySyncPage {
     /// High-water cursor for incremental follow-up syncs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<Cursor>,
+    /// Damaged entries the page passed over, as in [`super::ListPage::omitted`].
+    #[serde(default)]
+    pub omitted: u64,
     /// Effective scope snapshot for scope-revocation pruning on the spoke.
     pub scope_summary: MemorySyncScopeSummary,
 }

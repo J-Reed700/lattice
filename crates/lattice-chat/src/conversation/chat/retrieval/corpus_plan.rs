@@ -415,24 +415,27 @@ pub(super) fn followup_plan(
 
 fn contains_ascii_phrase(haystack: &str, phrase: &str) -> bool {
     let mut start = 0;
-    while let Some(offset) = haystack[start..].find(phrase) {
+    while let Some(tail) = haystack.get(start..) {
+        let Some(offset) = tail.find(phrase) else {
+            break;
+        };
         let idx = start + offset;
         let end = idx + phrase.len();
-        let before_ok = haystack[..idx]
-            .chars()
-            .next_back()
+        let before_ok = haystack
+            .get(..idx)
+            .and_then(|s| s.chars().next_back())
             .is_none_or(|c| !c.is_ascii_alphanumeric());
-        let after_ok = haystack[end..]
-            .chars()
-            .next()
+        let after_ok = haystack
+            .get(end..)
+            .and_then(|s| s.chars().next())
             .is_none_or(|c| !c.is_ascii_alphanumeric());
         if before_ok && after_ok {
             return true;
         }
-        start = idx + 1;
-        while !haystack.is_char_boundary(start) {
-            start += 1;
-        }
+        let Some(next_char) = haystack.get(idx..).and_then(|s| s.chars().next()) else {
+            break;
+        };
+        start = idx + next_char.len_utf8();
     }
     false
 }

@@ -71,7 +71,7 @@ shipping behavior and experiments:
 | Capability | Decision | Production behavior |
 | --- | --- | --- |
 | First-run embedding model | Qwen3 where there is a GPU | `Qwen3-Embedding-0.6B` on a machine with a working Metal (or CUDA) backend, `all-MiniLM-L6-v2` on CPU-only machines, where 0.6B parameters would make bulk indexing an overnight job |
-| Vector + keyword fusion | Keep and default on | Weighted RRF: vector `0.7`, keyword `0.3`, `k = 10` |
+| Vector + keyword fusion | Keep and default on | NQC-adaptive RRF (`FusionStrategy::AdaptiveReciprocalRank`, `k = 10`, modulating the `0.7` vector / `0.3` keyword priors by top-window score dispersion; `TM2C2` convex combination also available in `lattice-core`). The 2026-09-16 and 2026-10-12 baseline files in `results/` predate the adaptive switch and were measured on static `0.7/0.3` RRF. |
 | Qwen3 vector compression | Keep as an option, default off since 2026-10-12 | Full precision by default; 256-d i8 cost about 1.7 points of recall@5 on v3 ([2026-10-12](2026-10-12-RERANKER-FTS-HEADER-FUSION.md)) |
 | Corrective retrieval retry | Keep | Sufficiency may trigger one retry; it must not suppress an answer by itself |
 | Cross-encoder reranking | Keep as an experiment | Available, off by default; since 2026-10-12 the download is Qwen3-Reranker-0.6B, which lifts nDCG@5 on v3 but costs seconds per query ([2026-10-12](2026-10-12-RERANKER-FTS-HEADER-FUSION.md)) |

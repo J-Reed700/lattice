@@ -155,11 +155,14 @@ fn build_external_search_terms(
 pub(in crate::conversation::chat) fn search_text_without_url_tracking(text: &str) -> String {
     text.split_whitespace()
         .map(|word| {
-            let start = word.find("https://").or_else(|| word.find("http://"));
-            let Some(start) = start else {
+            let Some(candidate) = word
+                .find("https://")
+                .or_else(|| word.find("http://"))
+                .and_then(|start| word.get(start..))
+            else {
                 return word.to_string();
             };
-            let candidate = word[start..].trim_end_matches([')', ']', '>', ',', '.']);
+            let candidate = candidate.trim_end_matches([')', ']', '>', ',', '.']);
             match url::Url::parse(candidate) {
                 Ok(url) => {
                     let path = url

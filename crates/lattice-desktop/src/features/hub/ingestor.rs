@@ -13,7 +13,7 @@ use lattice_hub::domain::{
     ClientId, Denied, DocumentRef, HubError, HubResult, ImportReceipt, ImportRequest, InstanceId,
     Trust, VaultId,
 };
-use lattice_hub::policy::EffectiveScope;
+use lattice_hub::policy::WriteScope;
 use lattice_hub::ports::Ingestor;
 use std::path::Path;
 use std::sync::Arc;
@@ -67,7 +67,7 @@ impl Ingestor for CasHubIngestor {
     async fn import(
         &self,
         client: &ClientId,
-        scope: &EffectiveScope,
+        scope: &WriteScope,
         req: ImportRequest,
     ) -> HubResult<ImportReceipt> {
         // Defense in depth: verify target vault falls inside the permitted write scope.

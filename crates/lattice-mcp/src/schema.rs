@@ -1,6 +1,7 @@
 //! MCP tool parameter schemas (`search`, `read`, `recall`, `import`, `remember`, `revise`)
 //! and `tools/list` metadata.
 
+use lattice_hub::AvailableOperations;
 use schemars::{schema_for, JsonSchema};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,14 +12,6 @@ pub const TOOL_RECALL: &str = "recall";
 pub const TOOL_IMPORT: &str = "import";
 pub const TOOL_REMEMBER: &str = "remember";
 pub const TOOL_REVISE: &str = "revise";
-
-/// Controls which optional write/ingest tools are advertised in `tools/list`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ToolAvailability {
-    pub import: bool,
-    pub remember: bool,
-    pub revise: bool,
-}
 
 /// Input schema for the `search` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -194,31 +187,37 @@ fn destructive_write_annotations() -> Value {
     })
 }
 
-/// Returns the `tools` array for the MCP `tools/list` response.
-///
-/// Optional write/ingest tools are omitted on deployments where the
-/// corresponding ports are not wired.
-pub fn tool_definitions(available: ToolAvailability) -> Value {
-    let mut tools = vec![
-        json!({
+/// Returns the `tools` array for the MCP `tools/list` response: one tool for
+/// each operation the hub offers the authenticated caller.
+pub fn tool_definitions(available: AvailableOperations) -> Value {
+    let mut tools = Vec::new();
+
+    if available.search {
+        tools.push(json!({
             "name": TOOL_SEARCH,
             "description": "Search the granted Lattice library vaults for relevant passages with citations.",
             "inputSchema": input_schema::<SearchParams>(),
             "annotations": read_only_annotations(),
-        }),
-        json!({
+        }));
+    }
+
+    if available.read {
+        tools.push(json!({
             "name": TOOL_READ,
             "description": "Read full source text for a passage or document within granted vaults.",
             "inputSchema": input_schema::<ReadParams>(),
             "annotations": read_only_annotations(),
-        }),
-        json!({
+        }));
+    }
+
+    if available.recall {
+        tools.push(json!({
             "name": TOOL_RECALL,
             "description": "Recall remembered facts from the Lattice memory ledger within granted scopes.",
             "inputSchema": input_schema::<RecallParams>(),
             "annotations": read_only_annotations(),
-        }),
-    ];
+        }));
+    }
 
     if available.import {
         tools.push(json!({
@@ -229,7 +228,7 @@ pub fn tool_definitions(available: ToolAvailability) -> Value {
         }));
     }
 
-    if available.remember {
+    if available.propose {
         tools.push(json!({
             "name": TOOL_REMEMBER,
             "description": "Propose a new memory fact for owner review (or auto-accept for trusted, evidenced space facts when enabled).",

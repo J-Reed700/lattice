@@ -219,22 +219,22 @@ pub(super) async fn run_agentic_tool_loop_with_partial(
     let turn_cancel = container.turn_cancellation().turn_token(request_id);
     // Background work waits for the turn rather than evicting its prompt between rounds.
     let _held = llm.hold_cache(conv_id);
-    let mut conversation = Conversation::new(input)
+    let conversation = Conversation::new(input)
         .with_tools(tools_ref.unwrap_or(&[]).to_vec())
         // Enforce the reserved output room, or the model could overrun the window the
         // prompt was measured against.
         .with_output_limit(
             Some(u32::try_from(max_output_tokens).unwrap_or(u32::MAX)).filter(|budget| *budget > 0),
-        );
-    // Someone is watching this turn; it goes ahead of background work and
-    // may take the slot kept free for interactive requests.
-    conversation.priority = InferencePriority::Interactive;
-    conversation.cancel = Some(turn_cancel.clone());
-    // Every round of a conversation shares its prefix with the last one.
-    conversation.cache_key = Some(conv_id.to_string());
-    // The turn record can reveal provider-supplied reasoning on demand.
-    // Providers that expose none simply leave the disclosure absent.
-    conversation.include_reasoning = true;
+        )
+        // Someone is watching this turn; it goes ahead of background work and
+        // may take the slot kept free for interactive requests.
+        .with_priority(InferencePriority::Interactive)
+        .with_cancel(Some(turn_cancel.clone()))
+        // Every round of a conversation shares its prefix with the last one.
+        .with_cache_key(Some(conv_id.to_string()))
+        // The turn record can reveal provider-supplied reasoning on demand.
+        // Providers that expose none simply leave the disclosure absent.
+        .with_include_reasoning(true);
     // Whether the user lets the answer think. A round that can still call a
     // tool never does (see `ThinkingMode`).
     let answer_thinking = container

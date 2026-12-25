@@ -30,8 +30,7 @@ use crate::jsonrpc::{
 use crate::render;
 use crate::schema::{
     tool_definitions, EvidenceArg, ImportArgs, ReadParams, RecallParams, RememberArgs, ReviseArgs,
-    SearchParams, ToolAvailability, TOOL_IMPORT, TOOL_READ, TOOL_RECALL, TOOL_REMEMBER,
-    TOOL_REVISE, TOOL_SEARCH,
+    SearchParams, TOOL_IMPORT, TOOL_READ, TOOL_RECALL, TOOL_REMEMBER, TOOL_REVISE, TOOL_SEARCH,
 };
 use crate::security::{enforce_origin_host, OriginHostPolicy};
 use crate::sync::{handle_proposal_withdraw, handle_sync_documents, handle_sync_memories};
@@ -85,9 +84,13 @@ struct InitializeParams {
 /// - `GET /health`: minimal unauthenticated liveness check (`{"status":"ok"}`).
 ///
 /// Every route is wrapped in [`OriginHostPolicy`] validation (DNS-rebinding and
-/// browser CSRF guard). All routes except `/health` run [`require_auth`]
-/// **before** body limits or body extractors, so unauthenticated requests are
-/// rejected on headers with zero body bytes buffered.
+/// browser CSRF/CORS guard) running **before** [`require_auth`], so CORS
+/// preflight `OPTIONS` requests for allowlisted origins receive `204 No Content`
+/// with CORS headers without requiring bearer auth while disallowed origins are
+/// rejected with `403`. All non-preflight routes except `/health` run
+/// [`require_auth`] **before** body limits or body extractors, so
+/// unauthenticated requests are rejected on headers with zero body bytes
+/// buffered.
 pub fn router(hub: Hub, auth: Arc<dyn Authenticator>, security: OriginHostPolicy) -> Router {
     let state = AppState { hub };
     let authenticated = Router::new()
@@ -192,13 +195,7 @@ async fn dispatch_request(
         "ping" => ok_response(id, json!({})),
         "tools/list" => ok_response(
             id,
-            json!({
-                "tools": tool_definitions(ToolAvailability {
-                    import: hub.supports_import(),
-                    remember: hub.supports_remember(),
-                    revise: hub.supports_revise(),
-                })
-            }),
+            json!({ "tools": tool_definitions(hub.available_to(principal)) }),
         ),
         "tools/call" => handle_tool_call(hub, principal, header_version, id, params).await,
         _ => error_response(id, METHOD_NOT_FOUND, format!("method not found: {method}")),

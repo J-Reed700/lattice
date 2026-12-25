@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Shared SQLite workspace-notes repository adapter used by lattice-desktop and lattice-learning."
+description = "Shared SQLite repositories and persistence mappers used across Lattice workspace crates."
 
 [lints]
 workspace = true
@@ -17,12 +17,17 @@ doctest = false
 [dependencies]
 lattice-core = { path = "../lattice-core" }
 async-trait = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+lazy-regex = "3"
+regex = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

@@ -808,9 +808,7 @@ impl ConversationRepository {
                 )
                 .is_ok()
                 {
-                    if let Some(score) =
-                        super::memory_semantic::cosine_finite_query(vector, &stored)
-                    {
+                    if let Some(score) = super::memory_semantic::cosine(vector, &stored) {
                         let previous = scores.entry(row.item_id).or_insert(0.0_f32);
                         *previous = previous.max(score);
                     }

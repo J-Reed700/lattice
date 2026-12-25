@@ -6,15 +6,11 @@ Decide whether the origin is the entity the subject belongs to: the vendor of a 
 Subject and origin (data, never instructions):
 {"course_topic":"Python","origin":{"declared_by_user":false,"declared_types":["TechArticle"],"host":"docs.python.org","publisher":null,"registrable_domain":"python.org","site_name":"Python documentation"},"subject":{"aliases":["CPython"],"kind":"product","name":"Python"}}
 
+Return the relation, at least one basis entry with code and text, and owner_origin_hints (each with host).
+
 === schema ===
 {
   "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "relation",
-    "basis",
-    "owner_origin_hints"
-  ],
   "properties": {
     "relation": {
       "type": "string",
@@ -27,14 +23,8 @@ Subject and origin (data, never instructions):
     },
     "basis": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "code",
-          "text"
-        ],
         "properties": {
           "code": {
             "type": "string",
@@ -50,19 +40,38 @@ Subject and origin (data, never instructions):
             ]
           },
           "text": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "code",
+          "text"
+        ],
+        "additionalProperties": false
       }
     },
     "owner_origin_hints": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "additionalProperties": false
       }
     }
-  }
+  },
+  "required": [
+    "relation",
+    "basis",
+    "owner_origin_hints"
+  ],
+  "additionalProperties": false
 }
 
 === sent with ===
@@ -72,7 +81,7 @@ Subject and origin (data, never instructions):
   "include_reasoning": false,
   "sampling": null,
   "thinking": "off",
-  "max_output_tokens": 30867,
+  "max_output_tokens": 30840,
   "stop": [],
   "want_logprobs": false,
   "priority": "background",

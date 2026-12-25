@@ -98,5 +98,5 @@ screen. The screenshots are there to explain a failure.
   because generated tokens arrived more than 30 seconds apart. The limit only
   applies between generated chunks: before the first one, the app asks for
   `return_progress` and counts prompt-progress events as signs of life
-  (`crates/lattice-desktop/src/features/llm/llama_cpp/retry.rs`), and
+  (`crates/lattice-llm/src/llm/llama_cpp/retry.rs`), and
   streamed reasoning counts too. Real hardware emits many tokens a second.

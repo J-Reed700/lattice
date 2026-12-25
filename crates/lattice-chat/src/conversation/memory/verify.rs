@@ -610,22 +610,26 @@ fn clip_around(text: &str, start: usize, end: usize, max_chars: usize) -> (&str,
     if text.chars().count() <= max_chars {
         return (text, false);
     }
-    let start = start.min(text.len());
-    let end = end.min(text.len()).max(start);
-    let quote_chars = text[start..end].chars().count();
+    let start = text.floor_char_boundary(start);
+    let end = text.ceil_char_boundary(end).max(start);
+    let quote_chars = text.get(start..end).map_or(0, |s| s.chars().count());
     let remaining = max_chars.saturating_sub(quote_chars);
     let before_chars = remaining / 2;
     let after_chars = remaining.saturating_sub(before_chars);
 
     let mut clipped_start = start;
-    for (offset, _) in text[..start].char_indices().rev().take(before_chars) {
-        clipped_start = offset;
+    if let Some(before) = text.get(..start) {
+        for (offset, _) in before.char_indices().rev().take(before_chars) {
+            clipped_start = offset;
+        }
     }
     let mut clipped_end = end;
-    for (offset, character) in text[end..].char_indices().take(after_chars) {
-        clipped_end = end + offset + character.len_utf8();
+    if let Some(after) = text.get(end..) {
+        for (offset, character) in after.char_indices().take(after_chars) {
+            clipped_end = end + offset + character.len_utf8();
+        }
     }
-    (&text[clipped_start..clipped_end], true)
+    (text.get(clipped_start..clipped_end).unwrap_or(text), true)
 }
 
 /// Whether a verdict says why. The reason is the only sign the passages were

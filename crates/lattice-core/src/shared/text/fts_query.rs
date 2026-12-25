@@ -15,9 +15,9 @@
 
 use super::salience::term_salience;
 use super::{alphanumeric_terms, is_stopword, normalize_typographic_text};
-use once_cell::sync::Lazy;
 use rust_stemmers::{Algorithm, Stemmer};
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 /// Minimum length, in characters, of a term written in a script that separates
 /// words with spaces. Short English words carry almost no retrieval signal and
@@ -155,7 +155,7 @@ fn stem_term(term: &str) -> Option<String> {
         return None;
     }
     // global-state: immutable read-only stemmer instance initialized once for query normalization
-    static EN_STEMMER: Lazy<Stemmer> = Lazy::new(|| Stemmer::create(Algorithm::English));
+    static EN_STEMMER: LazyLock<Stemmer> = LazyLock::new(|| Stemmer::create(Algorithm::English));
     Some(EN_STEMMER.stem(term).to_string())
 }
 

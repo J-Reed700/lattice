@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
+pub use lattice_web::traits::browser_reader::{
+    unavailable, BrowserDomPage, BrowserPage, BrowserPageReader, DEFAULT_READ_TIMEOUT,
+};
 use serde::Deserialize;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder, Wry};
 use tokio::sync::{oneshot, Semaphore};
@@ -34,10 +38,6 @@ fn shared_browser_args(windows: &[tauri::utils::config::WindowConfig]) -> Option
 /// The reserved address the page reports back through. `.invalid` can never
 /// resolve (RFC 2606), so a report that somehow escaped would go nowhere.
 const REPORT_HOST: &str = "lattice-page-reader.invalid";
-
-/// How long one read may take, challenge included. A Cloudflare check clears
-/// in a few seconds when it clears at all.
-pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Browser windows open at once. Each is a whole web process; a deep-research
 /// round that hits several blocked sites should not open a dozen.
@@ -66,16 +66,6 @@ pub fn is_reader_window(label: &str) -> bool {
     label.starts_with(LABEL_PREFIX)
 }
 
-/// A page as the browser rendered it.
-#[derive(Debug, Clone)]
-pub struct BrowserPage {
-    /// Where the browser ended up, after redirects and the challenge.
-    pub final_url: String,
-    pub title: Option<String>,
-    /// Paragraph and heading text, chosen as the HTTP extractor chooses it.
-    pub text: String,
-}
-
 /// What a browser read reports back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadMode {
@@ -86,14 +76,6 @@ enum ReadMode {
     /// The rendered document's HTML with its stylesheets and lazy images
     /// written in, so a frozen copy renders without the network.
     Snapshot,
-}
-
-/// A rendered DOM page with its complete HTML document.
-#[derive(Debug, Clone)]
-pub struct BrowserDomPage {
-    pub final_url: String,
-    pub title: Option<String>,
-    pub html: String,
 }
 
 /// What the page's script posts back. It carries text only: the page writes
@@ -211,11 +193,6 @@ impl Assembly {
     }
 }
 
-/// Why a read fails when the web service has no [`BrowserReader`].
-pub fn unavailable() -> AppError {
-    AppError::ServiceNotAvailable("no browser is available to read pages".to_string())
-}
-
 /// Destroys the native OS webview on drop so cancelling or dropping a read
 /// future never leaks a `WKWebView`/`WebView2` process.
 struct WindowGuard {
@@ -258,6 +235,21 @@ impl WindowGuard {
 impl Drop for WindowGuard {
     fn drop(&mut self) {
         self.close_window();
+    }
+}
+
+#[async_trait]
+impl BrowserPageReader for BrowserReader {
+    async fn read(&self, url: &str, timeout: Duration) -> Result<BrowserPage> {
+        BrowserReader::read(self, url, timeout).await
+    }
+
+    async fn read_dom(&self, url: &str, timeout: Duration) -> Result<BrowserDomPage> {
+        BrowserReader::read_dom(self, url, timeout).await
+    }
+
+    async fn read_document(&self, url: &str, timeout: Duration) -> Result<BrowserDomPage> {
+        BrowserReader::read_document(self, url, timeout).await
     }
 }
 

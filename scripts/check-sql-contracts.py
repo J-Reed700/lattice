@@ -20,8 +20,12 @@ SOURCE_ROOTS = (
     'crates/lattice-chat/src',
     'crates/lattice-core/src',
     'crates/lattice-index/src',
+    'crates/lattice-indexing/src',
     'crates/lattice-learning/src',
+    'crates/lattice-llm/src',
+    'crates/lattice-review/src',
     'crates/lattice-store/src',
+    'crates/lattice-web/src',
 )
 
 def prepare(connection, sql):

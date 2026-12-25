@@ -36,11 +36,11 @@ pub async fn complete_text(
     context: &[String],
     call: TextCall,
 ) -> Result<String> {
-    let mut request = Conversation::new(from_context("", context, prompt));
-    request.priority = call.priority;
-    request.cancel = call.cancel;
-    request.cache_key = call.cache_key;
-    request.no_time_limit = call.no_time_limit;
+    let request = Conversation::new(from_context("", context, prompt))
+        .with_priority(call.priority)
+        .with_cancel(call.cancel)
+        .with_cache_key(call.cache_key)
+        .with_no_time_limit(call.no_time_limit);
     let response = llm.complete(&request).await?;
     if !response.tool_calls.is_empty() {
         return Err(AppError::InvalidState(

@@ -7,6 +7,8 @@ import { flushPendingSaves } from '@/lib/pendingSaves';
 import { heldForShutdown } from '@/lib/shutdownHolds';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
+const acknowledge = handleAsyncEvent((requestId: number) => emit('lattice:shutdown-acknowledged', { requestId }));
+
 /** Install before making the editor available; native quit waits for this reply. */
 export function useNativeShutdown() {
   const [ready, setReady] = useState(!isTauri());
@@ -35,7 +37,11 @@ export function useNativeShutdown() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<number>('lattice:shutdown-requested', handleAsyncEvent(async ({ payload: requestId }) => {
-      if (disposed || activeRequest.current !== null) return;
+      if (disposed) return;
+      // Native gives up on a window that does not say it got the request, and then waits as long as the save takes.
+      // A repeat of a request already being answered is acknowledged too.
+      acknowledge(requestId);
+      if (activeRequest.current !== null) return;
       const attempt = { requestId };
       activeRequest.current = attempt;
       // Page titles and other draft fields commit on blur. Commit them before
