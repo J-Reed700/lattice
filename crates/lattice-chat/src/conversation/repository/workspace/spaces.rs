@@ -216,10 +216,11 @@ impl ConversationRepository {
         .await?;
 
         // Only the conversation moves, with what was learned in it. Filing the
-        // documents it once cited into the destination as well made every other chat there search them too:
-        // moving one chat out of a patent space put the patent library in front
-        // of the whole space it landed in. What a space holds is decided by
-        // filing documents, never as a side effect of moving a chat.
+        // documents it once cited into the destination as well made every other
+        // chat there search them too: moving one chat out of a patent space put
+        // the patent library in front of the whole space it landed in. What a
+        // space holds is decided by filing documents, never as a side effect of
+        // moving a chat.
 
         tx.commit()
             .await

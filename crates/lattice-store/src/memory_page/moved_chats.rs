@@ -33,8 +33,8 @@ struct LeftBehind {
 /// One that had the chat's audience gets the new space's. One the user shared
 /// with somebody else stays shared with them. Earlier versions and forgotten ones
 /// move too, or a client of the old space could still read them, or read them again
-/// once restored. A correction that also replaces a memory of a chat that did not
-/// move stays where it is.
+/// once restored. A correction that also replaces a memory of a chat still in its
+/// space stays there until that chat moves too.
 pub async fn corrections_follow_chats_tx(
     tx: &mut WriteTx,
     chats: &[String],
@@ -67,8 +67,8 @@ pub async fn corrections_follow_chats_tx(
              SELECT earlier.kept_id, i.id FROM earlier \
              JOIN conversation_memory_items i ON i.superseded_by = earlier.id \
          ), \
-         learned(kept_id, has_moved, scope_kind) AS ( \
-             SELECT earlier.kept_id, c.id IN (SELECT chat_id FROM moved), a.scope_kind \
+         learned(kept_id, space_id, scope_kind) AS ( \
+             SELECT earlier.kept_id, c.space_id, a.scope_kind \
              FROM earlier \
              JOIN conversation_memory_items i ON i.id = earlier.id \
              JOIN conversations c ON c.id = i.conversation_id AND c.is_system_ledger = 0 \
@@ -86,7 +86,7 @@ pub async fn corrections_follow_chats_tx(
          JOIN conversations c ON c.id = i.conversation_id \
          LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
          WHERE NOT EXISTS (SELECT 1 FROM learned \
-                           WHERE learned.kept_id = i.id AND NOT learned.has_moved) \
+                           WHERE learned.kept_id = i.id AND learned.space_id = c.space_id) \
          ORDER BY i.created_at, i.id",
     )
     .bind(chats)
