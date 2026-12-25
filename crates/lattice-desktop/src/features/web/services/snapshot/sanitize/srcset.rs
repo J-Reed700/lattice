@@ -25,8 +25,8 @@ fn parse_srcset(srcset: &str) -> Vec<SrcsetCandidate> {
         let url_end = rest
             .find(|c: char| c.is_ascii_whitespace())
             .unwrap_or(rest.len());
-        let raw_url = &rest[..url_end];
-        rest = &rest[url_end..];
+        let (raw_url, after_url) = rest.split_at_checked(url_end).unwrap_or((rest, ""));
+        rest = after_url;
         let url = raw_url.trim_end_matches(',');
         let mut descriptors = "";
         if url.len() == raw_url.len() {
@@ -44,8 +44,9 @@ fn parse_srcset(srcset: &str) -> Vec<SrcsetCandidate> {
                 })
                 .map(|(i, _)| i)
                 .unwrap_or(rest.len());
-            descriptors = &rest[..end];
-            rest = &rest[end..];
+            let (desc, after_desc) = rest.split_at_checked(end).unwrap_or((rest, ""));
+            descriptors = desc;
+            rest = after_desc;
         }
         candidates.push(srcset_candidate(url, descriptors));
     }

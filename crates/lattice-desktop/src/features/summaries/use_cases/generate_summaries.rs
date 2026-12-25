@@ -26,7 +26,7 @@ use lattice_core::application::ports::{EmbeddingPort, LLMPort};
 use lattice_core::application::services::grounded_generation::{
     self, CallOptions, EvidenceSelection, GroundedRequest,
 };
-use lattice_core::application::services::model_contract::legacy;
+use lattice_core::application::services::model_contract::ask::Says;
 use lattice_core::shared::error::{AppError, Result};
 
 const VECTOR_CLEANUP_BATCH: u32 = 256;
@@ -670,14 +670,13 @@ fn summary_request(
     text: &str,
     cancel: &CancellationToken,
 ) -> GroundedRequest {
-    let mut request = legacy::grounded(call.system.clone(), task);
-    let says = legacy::grounded_says(&mut request);
-    *says.evidence_heading = heading.to_string();
-    *says.evidence =
+    let mut says = Says::new(call.system.clone(), task);
+    says.evidence_heading = heading.to_string();
+    says.evidence =
         grounded_generation::passages_from_text(source_id, text, prompt::BODY_PASSAGE_CHARS);
-    *says.selection = EvidenceSelection::Prefix;
-    *says.closing = prompt::response_contract().to_string();
-    request.call = CallOptions {
+    says.selection = EvidenceSelection::Prefix;
+    says.closing = prompt::response_contract().to_string();
+    says.in_prose(CallOptions {
         // Upkeep: queued behind anyone waiting on the model.
         priority: InferencePriority::Maintenance,
         cancel: Some(cancel.clone()),
@@ -686,8 +685,7 @@ fn summary_request(
         // cancel token, the scheduler and stall detection end a call instead.
         no_time_limit: true,
         ..Default::default()
-    };
-    request
+    })
 }
 
 /// One model call, parsed. `None` on transport failure, a source the

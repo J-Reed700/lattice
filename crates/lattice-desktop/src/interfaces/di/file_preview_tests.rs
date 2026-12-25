@@ -15,8 +15,6 @@ async fn library_preview_survives_policy_refresh_without_allowing_siblings() -> 
     let container = Container::new(
         database.database().clone(),
         None,
-        "http://127.0.0.1:1",
-        "test-model",
         data.path().to_path_buf(),
         Arc::default(),
     )
@@ -80,8 +78,6 @@ async fn a_saved_web_article_is_readable_through_the_viewers_command() -> anyhow
     let container = Container::new(
         database.database().clone(),
         None,
-        "http://127.0.0.1:1",
-        "test-model",
         data.path().to_path_buf(),
         Arc::default(),
     )

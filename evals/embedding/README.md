@@ -30,7 +30,7 @@ There is no CPU F32 reference. Candle on the CPU, in a test build, ran for 55 mi
 
 ## Parity test
 
-`features/embedding/llama_cpp/parity_tests.rs` (`#[ignore]`) starts the bundled server on the F16 GGUF and embeds the same texts. It then checks the result against every reference file present:
+`crates/lattice-llm/src/embedding/llama_cpp/parity_tests.rs` (`#[ignore]`) starts the bundled server on the F16 GGUF and embeds the same texts. It then checks the result against every reference file present:
 - every vector pair has cosine ≥ 0.9999;
 - every query's top-1 passage agrees;
 - the server's token count equals `tokens` for every passage.
@@ -44,7 +44,7 @@ Record each run in `results/`.
 
 ## Throughput
 
-`features/embedding/llama_cpp/throughput_bench.rs` (`#[ignore]`) measures:
+`crates/lattice-llm/src/embedding/llama_cpp/throughput_bench.rs` (`#[ignore]`) measures:
 - the model alone, at the index batch size and with the whole set per call;
 - the passage index loop end to end;
 - a sweep of the server's slot count.

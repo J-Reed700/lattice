@@ -418,10 +418,7 @@ impl EvidenceSpan {
         if end <= start || end > content.len() {
             return None;
         }
-        if !content.is_char_boundary(start) || !content.is_char_boundary(end) {
-            return None;
-        }
-        Some(&content[start..end])
+        content.get(start..end)
     }
 
     pub fn byte_len(&self) -> usize {

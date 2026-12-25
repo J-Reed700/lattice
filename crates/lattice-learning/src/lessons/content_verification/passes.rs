@@ -41,6 +41,27 @@ pub(super) struct Pass {
     pub(super) statements: Vec<Identified>,
 }
 
+/// Candidate lesson and active reference collection for a verification pass.
+#[derive(Clone, Copy)]
+pub(super) struct PassMaterial<'a, 'r> {
+    pub(super) candidate: &'a Value,
+    pub(super) references: &'a ReferenceCollection<'r>,
+}
+
+/// Statements due for reading along their acceptance graphs in a pass.
+#[derive(Clone, Copy)]
+pub(super) struct DueStatements<'a> {
+    pub(super) pass: &'a Pass,
+    pub(super) due: &'a [(ClaimId, Position)],
+}
+
+/// User-hinted statements queued for a single-page reading in a pass.
+#[derive(Clone, Copy)]
+pub(super) struct HintedStatements<'a> {
+    pub(super) pass: &'a Pass,
+    pub(super) hinted: &'a [ClaimId],
+}
+
 /// What the readings of a round made of the statements: the steps of each.
 pub(super) type Readings = Vec<(ClaimId, ReadSteps)>;
 
@@ -186,10 +207,14 @@ pub(super) async fn identify(
     llm: &dyn LLMPort,
     policy: &dyn AcceptancePolicy,
     ledger: &mut ClaimLedger,
-    (candidate, references): (&Value, &ReferenceCollection<'_>),
+    material: PassMaterial<'_, '_>,
     extraction: Extraction,
     checks: &ClaimChecks,
 ) -> Result<Pass> {
+    let PassMaterial {
+        candidate,
+        references,
+    } = material;
     let claims = statements(&extraction, checks);
     let citations = section_citations(candidate, references)?;
     let mut extracted = ledger.extracted(candidate, &claims, &extraction.executions);
@@ -256,9 +281,14 @@ pub(super) async fn read_steps(
     readers: &dyn ReaderSet,
     ledger: &ClaimLedger,
     checks: &ClaimChecks,
-    (candidate, references): (&Value, &ReferenceCollection<'_>),
-    (pass, due): (&Pass, &[(ClaimId, Position)]),
+    material: PassMaterial<'_, '_>,
+    target: DueStatements<'_>,
 ) -> Result<Readings> {
+    let PassMaterial {
+        candidate,
+        references,
+    } = material;
+    let DueStatements { pass, due } = target;
     let mut statements: Vec<(Statement<'_>, Position)> = Vec::with_capacity(due.len());
     let mut ids = Vec::with_capacity(due.len());
     for (id, position) in due {
@@ -551,9 +581,14 @@ pub(super) async fn read_hinted(
     readers: &dyn ReaderSet,
     ledger: &ClaimLedger,
     checks: &ClaimChecks,
-    (candidate, references): (&Value, &ReferenceCollection<'_>),
-    (pass, hinted): (&Pass, &[ClaimId]),
+    material: PassMaterial<'_, '_>,
+    target: HintedStatements<'_>,
 ) -> Result<Answers> {
+    let PassMaterial {
+        candidate,
+        references,
+    } = material;
+    let HintedStatements { pass, hinted } = target;
     let mut statements: Vec<Statement<'_>> = Vec::with_capacity(hinted.len());
     let mut ids = Vec::with_capacity(hinted.len());
     for id in hinted {

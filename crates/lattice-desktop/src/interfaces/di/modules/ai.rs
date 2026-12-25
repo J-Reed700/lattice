@@ -70,15 +70,13 @@ impl AIModule {
         database: Database,
         core: Arc<CoreModule>,
         model_provider: Arc<dyn LoadedChatModelPort>,
-        _llm_endpoint: &str,
-        _llm_model: &str,
         backend_devices: Arc<crate::features::llm::engine::system::BackendDevices>,
         tag_service: Arc<dyn TagServiceTrait>,
     ) -> lattice_core::shared::error::Result<Self> {
         let conversation = crate::features::conversation::di::build(database.clone());
 
         // Model catalog (HuggingFace + SQLite cache)
-        let downloaded_models = Arc::new(DownloadedModelRepository::new(database.clone()));
+        let downloaded_models = Arc::clone(core.downloaded_models());
 
         let huggingface = Arc::new(HuggingFaceAdapter::new()?) as Arc<dyn ModelCatalogPort>;
         let model_catalog_cache =

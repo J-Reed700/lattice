@@ -38,15 +38,17 @@ const FIREFOX_ACCEPT: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
 const SAFARI_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
+const DEFAULT_BROWSER_PROFILE: BrowserProfile = BrowserProfile {
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    sec_ch_ua: Some("\"Chromium\";v=\"122\", \"Not(A:Brand\";v=\"24\", \"Google Chrome\";v=\"122\""),
+    sec_ch_ua_mobile: "?0",
+    sec_ch_ua_platform: "\"macOS\"",
+    accept: CHROME_ACCEPT,
+    accept_language: "en-US,en;q=0.9",
+};
+
 const BROWSER_PROFILES: &[BrowserProfile] = &[
-    BrowserProfile {
-        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        sec_ch_ua: Some("\"Chromium\";v=\"122\", \"Not(A:Brand\";v=\"24\", \"Google Chrome\";v=\"122\""),
-        sec_ch_ua_mobile: "?0",
-        sec_ch_ua_platform: "\"macOS\"",
-        accept: CHROME_ACCEPT,
-        accept_language: "en-US,en;q=0.9",
-    },
+    DEFAULT_BROWSER_PROFILE,
     BrowserProfile {
         user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
         sec_ch_ua: Some("\"Not A(Brand\";v=\"99\", \"Google Chrome\";v=\"121\", \"Chromium\";v=\"121\""),
@@ -123,10 +125,11 @@ const BROWSER_PROFILES: &[BrowserProfile] = &[
 
 // ─── Profile Selection ──────────────────────────────────────────────────────
 
-#[allow(clippy::indexing_slicing)] // gen_range stays below BROWSER_PROFILES.len()
 pub fn random_profile() -> &'static BrowserProfile {
     let idx = rand::thread_rng().gen_range(0..BROWSER_PROFILES.len());
-    &BROWSER_PROFILES[idx]
+    BROWSER_PROFILES
+        .get(idx)
+        .unwrap_or(&DEFAULT_BROWSER_PROFILE)
 }
 
 // ─── Header Builders ────────────────────────────────────────────────────────

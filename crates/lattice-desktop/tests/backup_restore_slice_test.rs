@@ -275,8 +275,6 @@ async fn encrypted_backup_rejects_tampering_and_restores_full_cross_feature_stat
     let source_container = Container::new(
         source_db.clone(),
         None,
-        &custom_settings.llm.ollama_url,
-        &custom_settings.llm.model,
         source_app_data.clone(),
         Arc::default(),
     )
@@ -504,8 +502,6 @@ async fn encrypted_backup_rejects_tampering_and_restores_full_cross_feature_stat
     let sentinel_container = Container::new(
         target_db.clone(),
         None,
-        &SettingsDto::default().llm.ollama_url,
-        &SettingsDto::default().llm.model,
         target_app_data.clone(),
         Arc::default(),
     )
@@ -683,15 +679,8 @@ async fn encrypted_backup_rejects_tampering_and_restores_full_cross_feature_stat
 
     let restored_conn = setup_database(target_db_path).await?;
     let restored_db = restored_conn.database().clone();
-    let restored_container = Container::new(
-        restored_db.clone(),
-        None,
-        &restored_settings.llm.ollama_url,
-        &restored_settings.llm.model,
-        target_app_data,
-        Arc::default(),
-    )
-    .await?;
+    let restored_container =
+        Container::new(restored_db.clone(), None, target_app_data, Arc::default()).await?;
 
     // 5a. Document list fidelity.
     let restored_docs = restored_container

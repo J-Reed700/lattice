@@ -7,19 +7,42 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Five library and adapter crates sit between them: `lattice-index` (the passage
-and vector indexes), `lattice-store` (workspace notes), `lattice-learning`
-(Learning Studio's engine, on core, index and store), `lattice-git` (read-only
-pure-Rust git and diff adapters over `gix` and `imara-diff`), and
-`lattice-forge` (GitHub and GitLab HTTPS adapters). None depends on the desktop
-crate; `lattice-git` and `lattice-forge` are named only by the desktop crate's
-composition root (`interfaces/di`). The desktop crate keeps the learning
-plugin, its commands and the live evals, and reaches the engine through
-`features::learning`, which re-exports `lattice_learning`.
+Eleven library, adapter, and transport crates sit alongside `lattice-core` and
+`lattice-desktop` in the 13-crate workspace: `lattice-index` (the passage and
+vector indexes), `lattice-store` (SQLite repositories and row
+mappers for documents, chunks, embeddings, file intents, mentions, watched
+files and workspace notes), `lattice-indexing` (the document indexing pipeline,
+content extractors, chunking, watched folders, library GC and vision OCR, on
+core and store), `lattice-learning`
+(Learning Studio's engine, on core, index and store), `lattice-llm` (model
+inference, on core: the LLM clients, scheduler and instance pool, the bundled
+`llama-server` sidecars, embedding generation and model downloads),
+`lattice-audio` (the on-device Whisper and Kokoro speech engines on Candle, on
+core),
+`lattice-git` (read-only
+pure-Rust git and diff adapters over `gix` and `imara-diff`), `lattice-forge`
+(GitHub and GitLab HTTPS adapters), `lattice-hub` (headless memory hub domain,
+authorization policy, ports and use cases), `lattice-mcp` (stateless Streamable
+HTTP MCP transport and auth guard over `lattice-hub`), and `lattice-mcp-stdio`
+(standalone stdio-to-Streamable-HTTP bridge for the memory hub). None depends
+on the desktop crate; `lattice-git` and `lattice-forge` are named only by the
+desktop crate's composition root (`interfaces/di`). `lattice-llm` does not
+depend on the `tauri` runtime, only on `tauri-utils`, to find the running
+executable. The desktop crate keeps the
+learning plugin, its commands, the live evals, and the `lattice-hub` binary
+entry point, reaching the learning engine through `features::learning`, which
+re-exports `lattice_learning`. It likewise keeps the speech and transcription
+commands and plugins, and reaches those engines through `features::speech` and
+`features::transcription`, which re-export `lattice_audio`. The
+indexing commands, their DI wiring, the vault note sink and the integration
+tests that need desktop adapters stay there too, and reach `lattice_indexing`
+through `features::indexing` and `features::ocr`.
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
 lattice-learning's own `test-support` feature holds the fixtures that the
-desktop crate's learning evals call.
+desktop crate's learning evals call, lattice-llm's holds the mocks and test
+constructors that the desktop crate's tests use, and lattice-audio's holds the
+Whisper port that the desktop crate's ignored ingest test loads.
 Shared dependency pins, lints and build profiles live in the workspace
 manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
 and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
@@ -28,8 +51,8 @@ work directly from the repository root (as well as from `crates/lattice-desktop`
 The desktop application owns persistence and runtime ports under
 `crates/lattice-core/src/application/ports`. Domain values do not
 own SQL drivers, transport adapters, or application orchestration. Composition
-remains in the DI modules; adapters implement ports in infrastructure or
-existing feature repository modules.
+remains in the DI modules; adapters implement ports in infrastructure,
+existing feature repository modules or `lattice-store`.
 
 The sync API follows the same direction: HTTP and PostgreSQL depend on the
 sync service/repository contracts. HTTP error rendering and SQL row decoding
@@ -39,7 +62,8 @@ belong to their respective adapters, not the sync contracts.
 
 - Each vertical feature under `crates/lattice-desktop/src/features/<name>/` owns its
   engine, repositories, services, commands and plugin; Learning's engine,
-  repositories and services are the `lattice-learning` crate. Two production
+  repositories and services are the `lattice-learning` crate, and the indexing
+  and OCR engines are the `lattice-indexing` crate. Two production
   modules still load through `#[path]`: lattice-learning's
   `planning/curriculum_repository.rs` (`generation_recovery.rs`) and
   the macOS half of `infrastructure/setup/renderer_shutdown.rs`; the other
@@ -49,15 +73,21 @@ belong to their respective adapters, not the sync contracts.
   `infrastructure/persistence/repositories/sqlite_model_repository.rs`
   re-exports `model_management`'s `SqliteModelRepository`). Callers import
   `crate::features::<name>::...` directly.
+- Model inference is the `lattice-llm` crate (`llm/`, `embedding/`,
+  `download/`, `ml/` and `llama_server`). The desktop crate's `features/llm`,
+  `features/embedding` and `features/download` keep the Tauri commands and
+  plugins, the dependency wiring, the embedding repository, the download saga
+  and the UI event payloads, and re-export the engine modules they use.
 - Modules used by one feature live in it: conversation memory
   (`features/conversation/memory/`), the chat intent classifier and router
   (`conversation/chat/{intent,router}.rs`), the article extractor and stealth
   fetching (`features/web/services/{article_extractor,stealth}.rs`). Model
-  files are fetched by the shared download manager (`features/download`).
+  files are fetched by the shared download manager (lattice-llm's
+  `download/manager.rs`, reached through `features/download`).
 - Domain values that the application layer depends on (search value objects
   and results, conversation aggregates, download sessions and snapshots, QA
-  interpretation types, model download events) live in `domain/`, not in a
-  feature, so the layer rules above remain checkable.
+  interpretation types) live in `domain/`, not in a feature, so the layer
+  rules above remain checkable.
 - `bootstrap/` is the composition root: the startup sequence
   (`initialize_app`), startup reconciliation (stale downloads, orphaned
   sessions and model files, stuck turns, interrupted verifications), worker
@@ -66,11 +96,12 @@ belong to their respective adapters, not the sync contracts.
   `bin/*` may reference it. Setup steps with no feature imports
   (directories, database, tracing, tokenizer, the renderer shutdown hook)
   stay in `infrastructure/setup/`.
-- `interfaces/di/container.rs` holds construction and runtime state. 26
+- `interfaces/di/container.rs` holds construction and runtime state. 32 of 44
   features expose accessors through an `impl Container` block in their own
-  `di.rs` (conversation's is `di/`). batch, cache, compare, corpus_shape,
-  daily_notes, download, explorer, huggingface, jobs, learning, qa and
-  references have no registrar. `AppContainer` is gone.
+  `di.rs` (conversation's is `di/`, llm's is `di.rs` + `di/`). `activity`,
+  `batch`, `cache`, `corpus_shape`, `download`, `edits`, `explorer`,
+  `huggingface`, `jobs`, `learning`, `qa` and `references` have no registrar.
+  `AppContainer` is gone.
 - Large modules are split by responsibility with façades that preserve public
   paths. This is an incremental convention, not an enforced line-count limit.
   Chat separates wire contracts, routing, tool selection, prompt migration,
@@ -78,6 +109,12 @@ belong to their respective adapters, not the sync contracts.
   process ownership, registry cleanup, startup policy, failure classification,
   preflight, readiness, and tests. Some workflow and repository files remain
   large and still need further decomposition.
+- The workspace manifest (`Cargo.toml`) enforces `unsafe_code = "deny"` (with
+  `#[allow(unsafe_code)]` restricted to audited OS FFI, SIMD, and Wasmtime
+  precompiled-module boundaries) plus `clippy::unwrap_used`, `expect_used`,
+  `panic`, `unwrap_in_result`, `indexing_slicing`, and `string_slice = "deny"`
+  in production code. On macOS, platform FFI goes through the typed
+  `objc2` bindings (`objc2-core-foundation`, `objc2-core-graphics`).
 - The crate has no blanket `dead_code`, `unused_imports`, `unused_variables`,
   or `deprecated` allowances. Unread fields that must exist (guards,
   `FromRow` columns, serialized DTO fields) carry a targeted `#[allow]` with a
@@ -154,9 +191,9 @@ belong to their respective adapters, not the sync contracts.
 
 Detached tasks go through `shared/runtime/background` (`background::spawn`).
 Shutdown closes admission, cancels expensive work, and joins final writes before
-closing SQLite. The ratchet allows one raw spawn (`bootstrap/app.rs`);
-any other deliberate detached task carries a `// raw-spawn: <reason>` marker
-(today: file plugin setup and the Learning lab and container child processes).
+closing SQLite. The `raw-spawn` ratchet baseline is now `0`; any deliberate
+detached task carries a `// raw-spawn: <reason>` marker (such as file plugin
+setup and the Learning lab and container child processes).
 
 Durable jobs use `shared/runtime/jobs`. Its `JobStore` is the only code that
 reads or writes the `jobs`, `job_events` and `job_checkpoints` tables; a feature
@@ -234,18 +271,21 @@ features, feature cycles, feature re-exports of
 import from the source), `Container` imports outside adapter files, the
 composition root (`bootstrap`) referenced outside the entry points, raw spawns
 outside `shared/runtime`, global state, and file length; the header of
-`baseline.txt` lists each rule. A new or rising count fails; so does a
-falling one, until `bash scripts/check-rust-layer-boundaries.sh --write-baseline`
+`baseline.txt` lists each rule. Today `baseline.txt` is down to 5
+`old-model-call` entries — `infrastructure-imports-feature`, `feature-cycle`,
+`feature-reexport`, `container-import`, `composition-root-import`, `raw-spawn`,
+`global-state`, and `file-length` are all at `0`. A new or rising count fails;
+so does a falling one, until `bash scripts/check-rust-layer-boundaries.sh --write-baseline`
 records it. That command also rewrites `scripts/tauri-command-orphans.baseline`.
 Commit the smaller file; never add lines to get a change through.
 
-Feature-to-feature edges (`feature-edge`) are held at zero: the rule has no
-baseline, `--write-baseline` does not record it, and any reference from one
-feature into another fails. A feature reaches another through a core port
-(`lattice_core::application::ports`) or a core contract, and the composition
-root (`interfaces/di`) wires the adapter in. The only exceptions are edges
-where one feature is built on a lower-level one, allowed in
-`scripts/rust-architecture-check/feature-graph.txt`, one
+Feature-to-feature edges (`feature-edge`) and cycles (`feature-cycle`) are both
+held at zero: `feature-edge` has no baseline, `--write-baseline` does not record
+it, and any reference from one feature into another fails. A feature reaches
+another through a core port (`lattice_core::application::ports`) or a core
+contract, and the composition root (`interfaces/di`) wires the adapter in. The
+only exceptions are 6 explicit edges where one feature is built on a lower-level
+one, allowed in `scripts/rust-architecture-check/feature-graph.txt`, one
 `allow features::<a> features::<b>  # <reason>` line each, reason required;
 adding one is a design decision for review. Their references leave
 `feature-edge` but still count toward `feature-cycle`; the allowed edges must
@@ -353,12 +393,12 @@ Design and as-built notes: `docs/design/2026-09-19-conversation-memory.md`.
   `generate*` methods, the engine `LLMClient` trait and the separate sidecar
   client are gone. Responses carry replay items in each provider's own shape.
 - The bundled llama-server sidecar and a remote llama.cpp server share one
-  client, `LlamaCppLlm` (`features/llm/llama_cpp/`): messages, streaming, retry,
-  `/props`, `/tokenize` and slot pinning (`id_slot` with `cache_prompt`). The
-  cloud provider (`features/llm/cloud.rs`) adapts OpenAI Responses and Anthropic
-  Messages and is used only when selected explicitly.
+  client, `LlamaCppLlm` (lattice-llm's `llm/llama_cpp/`): messages, streaming,
+  retry, `/props`, `/tokenize` and slot pinning (`id_slot` with `cache_prompt`).
+  The cloud provider (lattice-llm's `llm/cloud.rs`) adapts OpenAI Responses and
+  Anthropic Messages and is used only when selected explicitly.
 - Every model call is admitted by one `InferenceScheduler` per backend
-  (`features/llm/scheduler/`) by `InferencePriority` (interactive,
+  (lattice-llm's `llm/scheduler/`) by `InferencePriority` (interactive,
   verification, maintenance, background), with one slot kept for interactive
   work and estimated tokens reserved against the window. The per-feature
   limiters (Ollama semaphore, compaction and Learning gates, judge fan-out cap)

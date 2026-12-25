@@ -84,11 +84,19 @@ impl RescoreVectorStore {
                 Ok(())
             }
             Backing::File { path, handle } => {
-                let mut bytes = Vec::with_capacity(vector.len() * F32_BYTES);
-                for value in vector {
-                    bytes.extend_from_slice(&value.to_le_bytes());
+                #[cfg(target_endian = "little")]
+                {
+                    let bytes: &[u8] = bytemuck::cast_slice(vector);
+                    self.write_slot(path, handle, key, bytes)
                 }
-                self.write_slot(path, handle, key, &bytes)
+                #[cfg(not(target_endian = "little"))]
+                {
+                    let mut bytes = Vec::with_capacity(vector.len() * F32_BYTES);
+                    for value in vector {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                    self.write_slot(path, handle, key, &bytes)
+                }
             }
         }
     }
@@ -117,10 +125,17 @@ impl RescoreVectorStore {
                 let Some(stored) = values.get(&key) else {
                     return false;
                 };
-                if stored.len() != self.dimension
-                    || stored.iter().all(|v| *v == 0.0)
-                    || stored.iter().any(|v| !v.is_finite())
-                {
+                if stored.len() != self.dimension {
+                    return false;
+                }
+                let mut any_non_zero = false;
+                for &v in stored {
+                    if !v.is_finite() {
+                        return false;
+                    }
+                    any_non_zero |= v != 0.0;
+                }
+                if !any_non_zero {
                     return false;
                 }
                 vector.copy_from_slice(stored);
@@ -130,10 +145,16 @@ impl RescoreVectorStore {
                 if self.read_slot(path, handle, key, bytes).is_err() {
                     return false;
                 }
+                let mut any_non_zero = false;
                 for (value, chunk) in vector.iter_mut().zip(bytes.as_chunks::<F32_BYTES>().0) {
-                    *value = f32::from_le_bytes(*chunk);
+                    let decoded = f32::from_le_bytes(*chunk);
+                    if !decoded.is_finite() {
+                        return false;
+                    }
+                    any_non_zero |= decoded != 0.0;
+                    *value = decoded;
                 }
-                !vector.iter().all(|v| *v == 0.0) && vector.iter().all(|v| v.is_finite())
+                any_non_zero
             }
         }
     }
@@ -147,11 +168,11 @@ impl RescoreVectorStore {
                 Ok(())
             }
             Backing::File { path, handle } => {
-                let zeros = vec![0u8; self.dimension * F32_BYTES];
                 // Nothing to clear if the file never reached this slot.
                 if self.slot_offset(key)? >= self.file_len(path, handle)? {
                     return Ok(());
                 }
+                let zeros = vec![0u8; self.dimension * F32_BYTES];
                 self.write_slot(path, handle, key, &zeros)
             }
         }

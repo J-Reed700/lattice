@@ -2112,32 +2112,11 @@ dependencies = [
 
 [[package]]
 name = "dirs"
-version = "5.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44c45a9d03d6676652bcb5e724c7e988de1acad23a711b5217ab9cbecbec2225"
-dependencies = [
- "dirs-sys 0.4.1",
-]
-
-[[package]]
-name = "dirs"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3e8aa94d75141228480295a7d0e7feb620b1a5ad9f12bc40be62411e38cce4e"
 dependencies = [
- "dirs-sys 0.5.0",
-]
-
-[[package]]
-name = "dirs-sys"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "520f05a5cbd335fae5a99ff7a6ab8627577660ee5cfd6a94a6a929b52ff0321c"
-dependencies = [
- "libc",
- "option-ext",
- "redox_users 0.4.6",
- "windows-sys 0.48.0",
+ "dirs-sys",
 ]
 
 [[package]]
@@ -2148,7 +2127,7 @@ checksum = "e01a3366d27ee9890022452ee61b2b63a67e6f13f58900b651ff5665f0bb1fab"
 dependencies = [
  "libc",
  "option-ext",
- "redox_users 0.5.2",
+ "redox_users",
  "windows-sys 0.61.2",
 ]
 
@@ -4833,15 +4812,6 @@ dependencies = [
 
 [[package]]
 name = "infer"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb33622da908807a06f9513c19b3c1ad50fab3e4137d82a78107d502075aa199"
-dependencies = [
- "cfb",
-]
-
-[[package]]
-name = "infer"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7"
@@ -5337,6 +5307,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-audio"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "chrono",
+ "hound",
+ "lattice-core",
+ "parking_lot 0.12.5",
+ "rand 0.8.6",
+ "rayon",
+ "rubato",
+ "serde",
+ "serde_json",
+ "specta",
+ "symphonia",
+ "tempfile",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "lattice-core"
 version = "1.0.0"
 dependencies = [
@@ -5346,7 +5344,7 @@ dependencies = [
  "bytes",
  "chrono",
  "derive_more 1.0.0",
- "dirs 5.0.1",
+ "dirs",
  "futures",
  "h2",
  "hex",
@@ -5355,11 +5353,11 @@ dependencies = [
  "libc",
  "mockall",
  "notify-debouncer-full",
- "objc",
- "once_cell",
+ "objc2",
  "parking_lot 0.12.5",
  "proptest",
  "psl",
+ "rand 0.8.6",
  "regex",
  "reqwest 0.12.28",
  "rust-stemmers",
@@ -5368,8 +5366,9 @@ dependencies = [
  "sha2 0.10.9",
  "specta",
  "sqlx",
+ "sysinfo",
  "tempfile",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tokio",
  "tokio-util",
  "tracing",
@@ -5394,31 +5393,30 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bip39",
- "candle-core",
- "candle-nn",
- "candle-transformers",
  "chacha20poly1305",
  "chrono",
  "criterion",
- "dirs 5.0.1",
+ "dirs",
  "encoding_rs",
  "futures",
  "hex",
  "hkdf 0.13.0",
- "hound",
  "ignore",
  "image",
  "imagesize",
- "infer 0.15.0",
+ "infer",
  "insta",
  "jsonschema",
  "keyring",
+ "lattice-audio",
  "lattice-core",
  "lattice-forge",
  "lattice-git",
  "lattice-hub",
  "lattice-index",
+ "lattice-indexing",
  "lattice-learning",
+ "lattice-llm",
  "lattice-mcp",
  "lattice-review",
  "lattice-store",
@@ -5430,11 +5428,7 @@ dependencies = [
  "mockall",
  "ndarray 0.16.1",
  "notify",
- "notify-debouncer-full",
- "objc",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "once_cell",
+ "objc2",
  "opener",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -5442,16 +5436,12 @@ dependencies = [
  "parking_lot 0.12.5",
  "petal-clustering",
  "petal-neighbors",
- "png 0.18.1",
  "proptest",
  "rand 0.8.6",
- "rayon",
  "readability-js",
  "regex",
  "reqwest 0.12.28",
  "rquickjs",
- "rubato",
- "rust-stemmers",
  "scraper",
  "semver",
  "serde",
@@ -5461,7 +5451,6 @@ dependencies = [
  "specta",
  "specta-typescript",
  "sqlx",
- "symphonia",
  "sysinfo",
  "tar",
  "tauri",
@@ -5472,16 +5461,14 @@ dependencies = [
  "tauri-plugin-wdio-webdriver",
  "tauri-specta",
  "tempfile",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tokenizers 0.15.2",
  "tokio",
- "tokio-stream",
  "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-normalization",
  "unicode-segmentation",
  "url",
  "urlencoding",
@@ -5490,7 +5477,6 @@ dependencies = [
  "walkdir",
  "webview2-com",
  "windows 0.52.0",
- "winreg 0.52.0",
  "wiremock",
  "zeroize",
  "zip",
@@ -5505,6 +5491,7 @@ dependencies = [
  "futures",
  "hex",
  "lattice-core",
+ "lattice-forge",
  "parking_lot 0.12.5",
  "proptest",
  "reqwest 0.12.28",
@@ -5543,7 +5530,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tokio",
  "tracing",
  "uuid",
@@ -5554,6 +5541,7 @@ name = "lattice-index"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "bytemuck",
  "lattice-core",
  "parking_lot 0.12.5",
  "proptest",
@@ -5569,13 +5557,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-indexing"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "lattice-core",
+ "lattice-store",
+ "lazy-regex",
+ "lopdf",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "parking_lot 0.12.5",
+ "png 0.18.1",
+ "proptest",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
+]
+
+[[package]]
 name = "lattice-learning"
 version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
- "dirs 5.0.1",
+ "dirs",
  "fsrs",
  "futures",
  "jsonschema",
@@ -5594,7 +5615,6 @@ dependencies = [
  "specta",
  "sqlx",
  "tar",
- "tauri-utils",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -5608,6 +5628,41 @@ dependencies = [
  "wasmtime-wasi",
  "wiremock",
  "zstd",
+]
+
+[[package]]
+name = "lattice-llm"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "dirs",
+ "futures",
+ "lattice-core",
+ "lattice-index",
+ "lru",
+ "parking_lot 0.12.5",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "sysinfo",
+ "tauri-utils",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokenizers 0.15.2",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "windows 0.52.0",
+ "wiremock",
 ]
 
 [[package]]
@@ -5627,7 +5682,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tokio",
  "tower",
  "tracing",
@@ -5641,10 +5696,9 @@ dependencies = [
  "async-trait",
  "keyring",
  "reqwest 0.12.28",
- "serde",
  "serde_json",
  "tempfile",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tokio",
  "url",
  "zeroize",
@@ -5681,9 +5735,18 @@ name = "lattice-store"
 version = "1.0.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "futures",
  "lattice-core",
+ "lazy-regex",
+ "regex",
+ "serde",
+ "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5956,15 +6019,6 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "670fdfda89751bc4a84ac13eaa63e205cf0fd22b4c9a5fbfa085b63c1f1d3a30"
-
-[[package]]
-name = "malloc_buf"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62bb907fe88d54d8d9ce32a3cceab4218ed2f6b7d35617cafe9adf84e43919cb"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "markup5ever"
@@ -6535,15 +6589,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a75e386ad4a252e96357fd400ed9b5c7afea048447f2fb0906652b47cf2aaa87"
 dependencies = [
  "cc",
-]
-
-[[package]]
-name = "objc"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "915b1b472bc21c53464d6c8461c9d3af805ba1ef837e1cac254428f4a77177b1"
-dependencies = [
- "malloc_buf",
 ]
 
 [[package]]
@@ -8209,17 +8254,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.1",
-]
-
-[[package]]
-name = "redox_users"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba009ff324d1fc1b900bd1fdb31564febe58a8ccc8a6fdbb93b543d33b13ca43"
-dependencies = [
- "getrandom 0.2.17",
- "libredox",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -10050,7 +10084,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "cookie",
- "dirs 6.0.0",
+ "dirs",
  "dunce",
  "embed_plist",
  "getrandom 0.3.4",
@@ -10102,7 +10136,7 @@ checksum = "bc9ce40b16101cb6ea63d3e221567affd1c3a9205f95d7bc574941a10636b632"
 dependencies = [
  "anyhow",
  "cargo_toml",
- "dirs 6.0.0",
+ "dirs",
  "glob",
  "heck 0.5.0",
  "json-patch",
@@ -10377,7 +10411,7 @@ dependencies = [
  "glob",
  "html5ever 0.29.1",
  "http",
- "infer 0.19.0",
+ "infer",
  "json-patch",
  "kuchikiki",
  "log",
@@ -10651,7 +10685,6 @@ dependencies = [
  "bytes",
  "libc",
  "mio 1.2.0",
- "parking_lot 0.12.5",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
@@ -11048,7 +11081,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15edbb0d80583e85ee8df283410038e17314df5cba30da2087a54a85216c0773"
 dependencies = [
  "crossbeam-channel",
- "dirs 6.0.0",
+ "dirs",
  "libappindicator",
  "muda",
  "objc2",
@@ -12540,16 +12573,6 @@ dependencies = [
 
 [[package]]
 name = "winreg"
-version = "0.52.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a277a57398d4bfa075df44f501a17cfdf8542d224f0d36095a2adc7aee4ef0a5"
-dependencies = [
- "cfg-if",
- "windows-sys 0.48.0",
-]
-
-[[package]]
-name = "winreg"
 version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
@@ -12761,7 +12784,7 @@ dependencies = [
  "block2",
  "cookie",
  "crossbeam-channel",
- "dirs 6.0.0",
+ "dirs",
  "dom_query",
  "dpi",
  "dunce",

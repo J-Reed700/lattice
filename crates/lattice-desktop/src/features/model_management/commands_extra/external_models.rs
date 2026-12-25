@@ -52,7 +52,7 @@ fn derive_external_model_id(path: &Path) -> String {
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
     let digest = hex::encode(hasher.finalize());
-    format!("external-{}", &digest[..24])
+    format!("external-{}", digest.get(..24).unwrap_or(digest.as_str()))
 }
 
 fn derive_external_model_name(path: &Path) -> String {

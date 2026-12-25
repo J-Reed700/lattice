@@ -233,8 +233,9 @@ where
 /// Skip to the end of the greeting.
 pub(crate) async fn read_greeting<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<()> {
     let mut seen = Vec::new();
+    let mut limited = reader.take((MAX_PREAMBLE_BYTES + 1) as u64);
     loop {
-        let read = reader
+        let read = limited
             .read_until(b'\n', &mut seen)
             .await
             .map_err(AppError::from)?;
@@ -292,7 +293,10 @@ pub(crate) async fn run(
 /// This executable as a runner: no inherited environment, the run's scratch
 /// directory as working directory and temporary directory, piped stdio.
 fn runner_command(runner: Runner, scratch: &Path) -> Result<BoundCommand> {
-    let executable = tauri_utils::platform::current_exe().map_err(|error| {
+    // In an AppImage this is the binary inside the mount, which stays while the
+    // app runs. `APPIMAGE` is not read: any program started from inside another
+    // AppImage inherits that one's value.
+    let executable = std::env::current_exe().map_err(|error| {
         AppError::InternalError(format!("Cannot locate this executable: {error}"))
     })?;
     let command = BoundCommand::new(executable)
@@ -641,6 +645,32 @@ pub(super) mod tests {
 
         let mut silent = tokio::io::BufReader::new(&b"some other program\n"[..]);
         assert!(read_greeting(&mut silent).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn read_greeting_rejects_unbounded_newline_free_output() {
+        let oversized = vec![b'a'; MAX_PREAMBLE_BYTES + 8 * 1024];
+        let mut reader = tokio::io::BufReader::new(oversized.as_slice());
+        let error = read_greeting(&mut reader).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                AppError::InvalidData(ref message)
+                    if message == "The lab runner did not identify itself."
+            ),
+            "{error:?}"
+        );
+
+        let mut endless = tokio::io::BufReader::new(tokio::io::repeat(b'x'));
+        let error = read_greeting(&mut endless).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                AppError::InvalidData(ref message)
+                    if message == "The lab runner did not identify itself."
+            ),
+            "{error:?}"
+        );
     }
 
     #[cfg(feature = "learning-labs")]

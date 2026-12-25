@@ -1,0 +1,62 @@
+[package]
+name = "lattice-indexing"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Document indexing pipeline, content extractors, chunking, watched folders, library GC, and vision OCR engine."
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+lattice-store = { path = "../lattice-store" }
+async-trait = { workspace = true }
+base64 = "0.23"
+chrono = { workspace = true }
+lazy-regex = "3"
+lopdf = { version = "0.44", default-features = false }
+parking_lot = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+specta = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+tokenizers = { version = "0.15", default-features = false, features = ["progressbar", "onig"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "fs", "io-util", "process"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+walkdir = "2.5"
+zip = "9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# OCR page rendering (`ocr/render.rs`). CoreGraphics rasterizes every PDF image
+# codec a scan can use (CCITT, JBIG2, JPX), which no pure-Rust crate in the tree
+# does.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFURL", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std", "CGAffineTransform", "CGBitmapContext", "CGColorSpace", "CGContext",
+    "CGImage", "CGPDFDocument", "CGPDFPage",
+] }
+png = "0.18"
+
+[dev-dependencies]
+lattice-core = { path = "../lattice-core", features = ["test-support"] }
+proptest = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+wiremock = "0.6"
+
+[features]
+# For `lattice-desktop` integration tests: adds `DeleteDocumentUseCase::library_gc`
+# and turns on `lattice-core`'s test doubles. The `mocks` module holds nothing
+# outside this crate's own tests.
+test-support = ["lattice-core/test-support"]

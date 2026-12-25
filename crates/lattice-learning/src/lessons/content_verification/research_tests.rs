@@ -1035,7 +1035,10 @@ async fn expanded_collection_checks_new_evidence_and_reuses_unchanged_comparison
                 &shape,
                 candidate.to_string(),
                 &references,
-                (3000, &mut numbered),
+                super::super::VerificationBudget {
+                    output_tokens: 3000,
+                    numbered: &mut numbered,
+                },
                 started,
             )
             .await

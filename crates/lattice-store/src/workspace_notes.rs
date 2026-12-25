@@ -29,8 +29,9 @@ pub const NOTE_COLUMNS: &str = r#"
     updated_at
 "#;
 
-/// Decodes one `NOTE_COLUMNS` row. The record lives in core, which does not
-/// depend on the database driver, so it cannot derive `sqlx::FromRow`.
+/// Decodes one `NOTE_COLUMNS` row. Domain and contract types in `lattice-core`
+/// stay driver-free and do not derive `sqlx::FromRow`, so row decoding lives
+/// in this adapter crate.
 pub fn note_from_row(row: SqliteRow) -> std::result::Result<WorkspaceNoteRecord, sqlx::Error> {
     Ok(WorkspaceNoteRecord {
         id: row.try_get("id")?,

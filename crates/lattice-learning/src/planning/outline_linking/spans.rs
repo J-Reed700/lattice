@@ -15,7 +15,7 @@ pub(super) fn sentence_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
             return None;
         }
         let mut end = i + c.len_utf8();
-        for next in text[end..].chars() {
+        for next in text.get(end..).unwrap_or_default().chars() {
             if matches!(next, '"' | '\u{201D}' | '\'' | '\u{2019}' | ')' | ']') {
                 end += next.len_utf8();
             } else if next.is_whitespace() {
@@ -105,7 +105,9 @@ pub(super) fn citable_span(
             .is_some_and(|before| before.ends_with('\n'));
     if !clean_start {
         if let Some(cut) = sentence_ends(text).next() {
-            text = &text[cut..];
+            if let Some(trimmed) = text.get(cut..) {
+                text = trimmed;
+            }
         }
     }
     let clean_end = passage.end_byte >= excerpt.len()
@@ -114,7 +116,9 @@ pub(super) fn citable_span(
             .is_some_and(|after| after.starts_with('\n'));
     if !clean_end {
         if let Some(cut) = last_sentence_end(text) {
-            text = &text[..cut];
+            if let Some(trimmed) = text.get(..cut) {
+                text = trimmed;
+            }
         }
     }
     // Runs of prose lines (blank lines may separate paragraphs inside a run).
@@ -137,19 +141,20 @@ pub(super) fn citable_span(
         .into_iter()
         .enumerate()
         .max_by_key(|(order, (start, end))| {
-            let shared = terms(&text[*start..*end]).intersection(&wanted).count();
+            let slice = text.get(*start..*end).unwrap_or_default();
+            let shared = terms(slice).intersection(&wanted).count();
             (shared, std::cmp::Reverse(*order))
         })
         .map(|(_, run)| run)?;
-    text = text[start..end].trim();
+    text = text.get(start..end)?.trim();
     while text.chars().count() > generation::MAX_QUOTE_CHARS {
         let limit = text
             .char_indices()
             .nth(generation::MAX_QUOTE_CHARS)
             .map_or(text.len(), |(i, _)| i);
-        let head = &text[..limit];
+        let head = text.get(..limit)?;
         let cut = last_sentence_end(head).or_else(|| head.rfind(char::is_whitespace))?;
-        text = text[..cut].trim_end();
+        text = text.get(..cut)?.trim_end();
     }
     lattice_core::shared::text::same_text::long_enough_quote(text).then(|| text.to_owned())
 }

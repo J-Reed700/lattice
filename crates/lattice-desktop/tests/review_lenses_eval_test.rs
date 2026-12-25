@@ -3,6 +3,8 @@
 //! custom rubric fencing, and real `GitReviewService` / `PassRun` / `ReviewTurn`
 //! execution without a live LLM.
 
+#![allow(clippy::string_slice)]
+
 use async_trait::async_trait;
 use lattice::features::git_review::pass::plan::coverage;
 use lattice::features::git_review::pass::run::{PassParams, PassRun};

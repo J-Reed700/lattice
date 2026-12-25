@@ -203,7 +203,10 @@ pub(super) async fn identified(
         model,
         &StandardPolicy::new(),
         ledger,
-        (lesson, &references),
+        passes::PassMaterial {
+            candidate: lesson,
+            references: &references,
+        },
         extraction(claims),
         &ClaimChecks::default(),
     )
@@ -360,8 +363,11 @@ async fn read_pass(
         reader,
         ledger,
         &checks,
-        (lesson, &references),
-        (pass, &due),
+        passes::PassMaterial {
+            candidate: lesson,
+            references: &references,
+        },
+        passes::DueStatements { pass, due: &due },
     )
     .await?;
     passes::record_readings(&policy, ledger, &mut checks, readings).await
@@ -521,8 +527,14 @@ async fn a_breach_while_recording_one_statement_holds_only_that_statement() -> R
         &reader,
         &ledger,
         &checks,
-        (&lesson, &references),
-        (&pass, &due),
+        passes::PassMaterial {
+            candidate: &lesson,
+            references: &references,
+        },
+        passes::DueStatements {
+            pass: &pass,
+            due: &due,
+        },
     )
     .await?;
 
@@ -985,8 +997,12 @@ async fn claims_on_two_sentences_of_a_section_at_recite_are_both_recited_in_one_
     let moved = super::super::repair_loop::recite(
         &mut ledger,
         &policy,
-        (&mut lesson, &report),
-        (&mut numbered, &mut HashSet::new()),
+        super::super::repair_loop::ReciteTarget {
+            candidate: &mut lesson,
+            report: &report,
+            numbered: &mut numbered,
+            tried: &mut HashSet::new(),
+        },
         &references,
     )
     .await?;
@@ -1040,8 +1056,12 @@ async fn a_recited_sentence_is_named_as_its_section_writes_it_not_as_the_extract
     super::super::repair_loop::recite(
         &mut ledger,
         &policy,
-        (&mut lesson, &report),
-        (&mut vec![sources[0].clone()], &mut HashSet::new()),
+        super::super::repair_loop::ReciteTarget {
+            candidate: &mut lesson,
+            report: &report,
+            numbered: &mut vec![sources[0].clone()],
+            tried: &mut HashSet::new(),
+        },
         &references,
     )
     .await?;
@@ -1093,8 +1113,12 @@ async fn a_second_claim_on_a_sentence_at_recite_waits_a_round_then_is_done_on_th
     let moved = super::super::repair_loop::recite(
         &mut ledger,
         &policy,
-        (&mut lesson, &report),
-        (&mut numbered, &mut tried),
+        super::super::repair_loop::ReciteTarget {
+            candidate: &mut lesson,
+            report: &report,
+            numbered: &mut numbered,
+            tried: &mut tried,
+        },
         &references,
     )
     .await?;
@@ -1116,8 +1140,12 @@ async fn a_second_claim_on_a_sentence_at_recite_waits_a_round_then_is_done_on_th
     let moved = super::super::repair_loop::recite(
         &mut ledger,
         &policy,
-        (&mut lesson, &report),
-        (&mut numbered, &mut tried),
+        super::super::repair_loop::ReciteTarget {
+            candidate: &mut lesson,
+            report: &report,
+            numbered: &mut numbered,
+            tried: &mut tried,
+        },
         &references,
     )
     .await?;
@@ -1170,8 +1198,12 @@ async fn a_claim_naming_context_its_sentence_leaves_implicit_is_cited_at_the_pas
     let moved = super::super::repair_loop::recite(
         &mut ledger,
         &policy,
-        (&mut lesson, &report),
-        (&mut vec![sources[0].clone()], &mut HashSet::new()),
+        super::super::repair_loop::ReciteTarget {
+            candidate: &mut lesson,
+            report: &report,
+            numbered: &mut vec![sources[0].clone()],
+            tried: &mut HashSet::new(),
+        },
         &references,
     )
     .await?;
@@ -3315,8 +3347,14 @@ async fn the_reading_phase_says_how_many_statements_are_checked() -> Result<()> 
             &reader,
             &ledger,
             &checks,
-            (&lesson, &references),
-            (&pass, &due),
+            passes::PassMaterial {
+                candidate: &lesson,
+                references: &references,
+            },
+            passes::DueStatements {
+                pass: &pass,
+                due: &due,
+            },
         ))
         .await;
 
@@ -3481,8 +3519,12 @@ async fn a_claim_at_recite_whose_finding_was_lost_is_recited_from_the_finding_re
         let moved = super::super::repair_loop::recite(
             &mut ledger,
             &policy,
-            (&mut lesson, &report),
-            (&mut vec![sources[0].clone()], &mut HashSet::new()),
+            super::super::repair_loop::ReciteTarget {
+                candidate: &mut lesson,
+                report: &report,
+                numbered: &mut vec![sources[0].clone()],
+                tried: &mut HashSet::new(),
+            },
             &references,
         )
         .await?;

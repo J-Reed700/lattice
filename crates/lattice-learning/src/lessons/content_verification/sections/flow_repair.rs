@@ -430,16 +430,37 @@ impl Answered for FlowRepair {
     }
 }
 
+/// Inputs for repairing the flow of a single section after claim cuts.
+pub(super) struct MendSection<'a> {
+    pub(super) schema: &'a Value,
+    pub(super) output_tokens: usize,
+    pub(super) unit: usize,
+    pub(super) block: bool,
+    pub(super) section: &'a Value,
+    pub(super) taken: &'a Taken,
+    pub(super) protected: &'a [Protected],
+    pub(super) lesson: &'a Value,
+    pub(super) wording: &'a Wording,
+}
+
 /// One section's flow repair: the section with the entries that stand, or
 /// `None` when none can. A gap whose entry cannot stand stays as cut, and so
 /// does a gap whose entry would leave the section no lesson.
 pub(super) async fn mend_section(
     llm: &dyn LLMPort,
-    (schema, output_tokens): (&Value, usize),
-    (unit, block, section): (usize, bool, &Value),
-    (taken, protected): (&Taken, &[Protected]),
-    (lesson, wording): (&Value, &Wording),
+    request: MendSection<'_>,
 ) -> Result<Option<Value>> {
+    let MendSection {
+        schema,
+        output_tokens,
+        unit,
+        block,
+        section,
+        taken,
+        protected,
+        lesson,
+        wording,
+    } = request;
     let Some(part) = FindingSite::in_candidate(lesson, unit).pointer() else {
         return Ok(None);
     };

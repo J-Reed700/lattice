@@ -227,19 +227,26 @@ fn item_text(item: &Value) -> String {
     parts.join(" ")
 }
 
-/// The nearest span of the supplied excerpts to `target` that shares at least
-/// `terms` of its terms and the share `minimum` of them, with the source it is
-/// in; the cited source `index` wins a tie.
+/// Matching criteria for finding the nearest real excerpt span.
+struct NearestQuery<'a> {
+    target: &'a str,
+    min_share: f64,
+    min_terms: usize,
+}
+
+/// The nearest span of the supplied excerpts to `query.target` that shares at
+/// least `query.min_terms` of its terms and `query.min_share` of them, with the
+/// source it is in; the cited source `index` wins a tie.
 fn nearest(
     excerpts: &Table,
     index: Option<u64>,
-    (target, minimum, terms): (&str, f64, usize),
+    query: NearestQuery<'_>,
 ) -> Option<(f64, u64, String)> {
     excerpts
         .iter()
         .filter_map(|(source, excerpt)| {
-            crate::reference_collection::best_quotation(target, excerpt)
-                .filter(|(_, shared, _)| *shared >= terms)
+            crate::reference_collection::best_quotation(query.target, excerpt)
+                .filter(|(_, shared, _)| *shared >= query.min_terms)
                 .map(|(share, _, text)| (share, *source, text.to_owned()))
         })
         .max_by(|a, b| {
@@ -247,7 +254,7 @@ fn nearest(
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| (Some(a.1) == index).cmp(&(Some(b.1) == index)))
         })
-        .filter(|(share, _, _)| *share >= minimum && *share > 0.0)
+        .filter(|(share, _, _)| *share >= query.min_share && *share > 0.0)
 }
 
 /// The source and passage a quotation the author could not match is cited to
@@ -266,9 +273,29 @@ fn reanchored(
         return None;
     }
     let (_, source, text) = (!quote.trim().is_empty())
-        .then(|| nearest(shown, index, (quote, 0.6, 1)))
+        .then(|| {
+            nearest(
+                shown,
+                index,
+                NearestQuery {
+                    target: quote,
+                    min_share: 0.6,
+                    min_terms: 1,
+                },
+            )
+        })
         .flatten()
-        .or_else(|| nearest(shown, index, (own_text, 0.0, 2)))?;
+        .or_else(|| {
+            nearest(
+                shown,
+                index,
+                NearestQuery {
+                    target: own_text,
+                    min_share: 0.0,
+                    min_terms: 2,
+                },
+            )
+        })?;
     holds(checked, Some(source), &text).then_some((source, text))
 }
 

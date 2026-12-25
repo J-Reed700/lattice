@@ -213,7 +213,13 @@ pub(super) fn strip_wrapping_quotes(value: &str) -> String {
         if starts && ends {
             let start = first.map_or(0, char::len_utf8);
             let end = last.map_or(0, char::len_utf8);
-            value = &value[start..value.len() - end];
+            if let Some(inner) = value
+                .len()
+                .checked_sub(end)
+                .and_then(|stop| value.get(start..stop))
+            {
+                value = inner;
+            }
         }
     }
     value.trim().to_string()

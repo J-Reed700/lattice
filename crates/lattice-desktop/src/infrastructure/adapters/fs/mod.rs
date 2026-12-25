@@ -1,6 +1,6 @@
 //! File system adapters.
 
-pub mod model_paths;
+pub use lattice_llm::model_paths;
 pub mod tokio_checksum;
 pub mod tokio_filesystem;
 
