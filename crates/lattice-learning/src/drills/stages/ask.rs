@@ -38,12 +38,6 @@ pub(crate) fn cancelled() -> AppError {
     AppError::Cancelled("The drill build was cancelled.".into())
 }
 
-/// A refusal the model is asked again with.
-#[allow(dead_code)]
-pub(crate) fn refuse(message: impl Into<String>) -> AppError {
-    AppError::InvalidInput(message.into())
-}
-
 /// `text` with every line ending turned into `\n`.
 pub(crate) fn normalise(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")

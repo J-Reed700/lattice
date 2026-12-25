@@ -823,7 +823,7 @@ pub(super) async fn rewrite(llm: &dyn LLMPort, request: &Request<'_>) -> Result<
         schema,
         output_tokens: request.output_tokens,
     };
-    let settled = ask::ask_once::<TeachingRewrite>(
+    let settled = ask::ask::<TeachingRewrite>(
         llm,
         &Asking {
             progress: None,
