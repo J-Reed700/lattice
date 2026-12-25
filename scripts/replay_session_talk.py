@@ -24,7 +24,7 @@ from pathlib import Path
 from replay_model import one_model, served_model
 
 ROOT = Path(__file__).resolve().parents[1]
-JUDGE = ROOT / "crates/lattice-desktop/src/features/conversation/chat/verification/judge.rs"
+JUDGE = ROOT / "crates/lattice-chat/src/conversation/chat/verification/judge.rs"
 LABELS = ROOT / "evals/tutor/session-talk-v1.json"
 
 

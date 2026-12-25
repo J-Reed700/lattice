@@ -1,5 +1,6 @@
 //! Tauri adapter for the transport-independent turn workflow.
-use super::{ChatResponse, ChatRuntime, ToolPreferences};
+use super::ports::ChatRuntime;
+use super::{ChatEventSink, ChatResponse, ToolPreferences};
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::error::{AppError, Result};
 use std::sync::Arc;
@@ -10,13 +11,23 @@ const STREAM_EVENT: &str = "llm-stream";
 
 /// Streams to every window: for a turn no window is waiting on, such as a
 /// research turn resumed after a restart.
-pub fn app_event_sink<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> super::ChatEventSink {
+pub fn app_event_sink<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> ChatEventSink {
     Arc::new(move |payload| {
         app.emit(STREAM_EVENT, payload)
             .map_err(|error| AppError::InvalidState(format!("Frontend disconnected: {error}")))
     })
 }
 
+/// Streams to one Tauri window.
+pub fn window_event_sink<R: tauri::Runtime>(window: tauri::Window<R>) -> ChatEventSink {
+    Arc::new(move |payload| {
+        window
+            .emit(STREAM_EVENT, payload)
+            .map_err(|error| AppError::InvalidState(format!("Frontend disconnected: {error}")))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn chat_with_conversation_impl<R: tauri::Runtime>(
     runtime: &dyn ChatRuntime,
     conversation_id: Option<String>,
@@ -28,11 +39,6 @@ pub async fn chat_with_conversation_impl<R: tauri::Runtime>(
     model: Option<ModelRef>,
     window: tauri::Window<R>,
 ) -> Result<ChatResponse> {
-    let emit = Arc::new(move |payload| {
-        window
-            .emit(STREAM_EVENT, payload)
-            .map_err(|error| AppError::InvalidState(format!("Frontend disconnected: {error}")))
-    });
     super::run_turn(
         runtime,
         conversation_id,
@@ -42,7 +48,7 @@ pub async fn chat_with_conversation_impl<R: tauri::Runtime>(
         request_id,
         attachments,
         model,
-        emit,
+        window_event_sink(window),
     )
     .await
 }

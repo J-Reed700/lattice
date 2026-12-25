@@ -5335,6 +5335,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-chat"
+version = "1.0.0"
+dependencies = [
+ "aho-corasick",
+ "async-trait",
+ "chrono",
+ "futures",
+ "hex",
+ "jsonschema",
+ "lattice-core",
+ "lattice-index",
+ "lattice-store",
+ "lazy-regex",
+ "lru",
+ "parking_lot 0.12.5",
+ "proptest",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "lattice-core"
 version = "1.0.0"
 dependencies = [
@@ -5386,7 +5423,6 @@ name = "lattice-desktop"
 version = "1.0.0"
 dependencies = [
  "aead-stream",
- "aho-corasick",
  "anyhow",
  "argon2",
  "async-trait",
@@ -5402,9 +5438,9 @@ dependencies = [
  "hkdf 0.13.0",
  "ignore",
  "insta",
- "jsonschema",
  "keyring",
  "lattice-audio",
+ "lattice-chat",
  "lattice-core",
  "lattice-forge",
  "lattice-git",
@@ -5463,7 +5499,6 @@ dependencies = [
  "tracing-appender",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-segmentation",
  "url",
  "urlencoding",
  "usearch",

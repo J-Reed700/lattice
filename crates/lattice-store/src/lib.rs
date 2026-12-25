@@ -11,6 +11,7 @@ pub mod document;
 pub mod embedding;
 pub mod file_intents;
 pub mod mappers;
+pub mod memory_ledger;
 pub mod mentions;
 pub mod watched_files;
 pub mod workspace_notes;

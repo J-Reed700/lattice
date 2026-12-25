@@ -53,6 +53,7 @@ lattice-learning = { path = "../lattice-learning", default-features = false }
 lattice-llm = { path = "../lattice-llm" }
 lattice-mcp = { path = "../lattice-mcp" }
 lattice-review = { path = "../lattice-review" }
+lattice-chat = { path = "../lattice-chat" }
 lattice-store = { path = "../lattice-store" }
 lattice-web = { path = "../lattice-web" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
@@ -74,7 +75,6 @@ tauri-specta = { version = "2.0.0-rc.14", features = ["derive", "typescript"], o
 serde = { workspace = true }
 serde_json = { workspace = true }
 semver = "1.0"
-jsonschema = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs", "process", "net", "signal"] }
 tempfile = { workspace = true }
 notify = "6.1"
@@ -90,7 +90,6 @@ chrono = { workspace = true }
 # run pretrained tokenizers for inference.
 tokenizers = { version = "0.15", default-features = false, features = ["progressbar", "onig"] }
 ndarray = "0.16.1"
-aho-corasick = "1.1"
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 usearch = "2.23"
@@ -102,7 +101,6 @@ hex = { workspace = true }
 # Runs the browser reader's check script in a test, behind the `learning-labs`
 # feature. The learner guests are lattice-learning's.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"], optional = true }
-unicode-segmentation = "1.10"
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
 dirs = { workspace = true }
 opener = "0.7"
@@ -170,6 +168,7 @@ lattice-learning = { path = "../lattice-learning", default-features = false, fea
 lattice-llm = { path = "../lattice-llm", features = ["test-support"] }
 lattice-review = { path = "../lattice-review", features = ["test-support"] }
 lattice-web = { path = "../lattice-web", features = ["test-support"] }
+lattice-chat = { path = "../lattice-chat", features = ["test-support"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = { workspace = true }
 insta = { version = "1.45", features = ["json", "redactions"] }

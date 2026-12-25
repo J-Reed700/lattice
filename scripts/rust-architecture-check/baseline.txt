@@ -75,7 +75,7 @@
 #                                                         listed here
 
 old-model-call application/services/claim_verification.rs answer 1
-old-model-call features/conversation/chat/intent.rs legacy 2
-old-model-call features/conversation/chat/tool_loop/image_pick.rs legacy 2
+old-model-call lattice-chat/conversation/chat/intent.rs legacy 2
+old-model-call lattice-chat/conversation/chat/tool_loop/image_pick.rs legacy 2
 old-model-call lattice-learning/lessons/structured_call.rs answer 3
 old-model-call lattice-learning/model_call.rs legacy 3
