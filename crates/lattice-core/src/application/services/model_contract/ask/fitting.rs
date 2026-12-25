@@ -26,6 +26,7 @@ pub(super) fn request_of(says: Says, schema: Option<Schema>, call: CallOptions) 
     request.selection = says.selection;
     request.closing = says.closing;
     request.history = says.history;
+    request.images = says.images;
     request.output_tokens = says.output_tokens;
     request.output_fills_window = says.output_fills_window;
     request.schema = schema;
@@ -90,7 +91,15 @@ pub(super) fn render_validated<'s, C: Answered>(
 ) -> Result<(Showing<'s>, GroundedRequest, Option<CompiledSchema>)> {
     let mut showing = scope.request();
     let says = C::says(input, &mut showing)?;
-    let schemas = schema_for::<C>(llm, &showing);
+    let schemas = if let Some(schema) = C::dynamic_schema(input) {
+        let validate = Some(CompiledSchema::compile(schema.clone()));
+        Schemas {
+            request: Some(schema),
+            validate,
+        }
+    } else {
+        schema_for::<C>(llm, &showing)
+    };
     Ok((
         showing,
         request_of(says, schemas.request, call.clone()),

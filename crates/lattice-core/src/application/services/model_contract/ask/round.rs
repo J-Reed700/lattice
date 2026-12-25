@@ -39,6 +39,7 @@ fn make_cut_off_sent(request: GroundedRequest) -> Sent {
         text: String::new(),
         finish: Finish::CutOff,
         usage: Usage::default(),
+        first_token_logprobs: None,
     }
 }
 

@@ -40,6 +40,7 @@ fn read_text<V: Variant>(text: &str) -> Plan<V::Question, V::Who> {
     let written = Written {
         text,
         ended: Ended::Complete,
+        first_token_logprobs: None,
     };
     match <Whole<Plan<V::Question, V::Who>> as Single>::read(&written, &showing) {
         Settled::Answered(plan) => plan,
@@ -215,6 +216,7 @@ fn a_full_loop_question_names_its_round_among_the_four_concrete_ones() {
     let written = Written {
         text: &plan.to_string(),
         ended: Ended::Complete,
+        first_token_logprobs: None,
     };
     assert!(matches!(
         <Whole<Plan<InLoop, Given>> as Single>::read(&written, &showing),

@@ -10,7 +10,8 @@ use tokio_util::sync::CancellationToken;
 use super::shape::Schema;
 use super::ContractCall;
 use crate::application::ports::llm_port::{
-    CompletionInput, InferencePriority, SamplingOverride, ThinkingMode, ToolChoice, ToolDefinition,
+    CompletionInput, ImagePart, InferencePriority, SamplingOverride, ThinkingMode, ToolChoice,
+    ToolDefinition,
 };
 use crate::application::services::grounded_generation::{
     CallOptions, EvidencePassage, EvidenceSelection, HistoryItem,
@@ -185,6 +186,8 @@ pub struct GroundedRequest {
     pub(super) closing: String,
     /// Sent whole ahead of the task; part of the request's fixed cost.
     pub(super) history: Vec<HistoryItem>,
+    /// Images attached to the user message when calling a vision-capable model.
+    pub(super) images: Vec<ImagePart>,
     /// Generation reservation, enforced on the request. Zero takes the
     /// planner's default for the model.
     pub(super) output_tokens: usize,
@@ -216,6 +219,7 @@ impl GroundedRequest {
             evidence_limit: None,
             closing: String::new(),
             history: Vec::new(),
+            images: Vec::new(),
             output_tokens: 0,
             output_scale: 1,
             output_fills_window: false,
@@ -255,6 +259,10 @@ impl GroundedRequest {
 
     pub fn history(&self) -> &[HistoryItem] {
         &self.history
+    }
+
+    pub fn images(&self) -> &[ImagePart] {
+        &self.images
     }
 
     pub fn output_tokens(&self) -> usize {
@@ -298,6 +306,7 @@ impl GroundedRequest {
             schema: self.schema.clone(),
             reasoning_effort: call.reasoning_effort,
             thinking: call.thinking,
+            want_logprobs: call.want_logprobs,
             max_output_tokens,
             ..CompletionRequest::empty()
         }

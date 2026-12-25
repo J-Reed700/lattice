@@ -937,7 +937,7 @@ fn check_schema() -> serde_json::Value {
         "additionalProperties": false,
         "required": ["reason", "passageTeachesTheLesson"],
         "properties": {
-            "reason": {"type": "string", "minLength": 1},
+            "reason": {"type": "string"},
             "passageTeachesTheLesson": {"type": "boolean"}
         }
     })

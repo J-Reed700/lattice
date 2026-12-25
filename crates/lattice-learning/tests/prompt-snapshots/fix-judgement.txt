@@ -101,15 +101,9 @@ def default_limiter(clock):
 === schema ===
 {
   "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "reason",
-    "outcome"
-  ],
   "properties": {
     "reason": {
-      "type": "string",
-      "minLength": 1
+      "type": "string"
     },
     "outcome": {
       "type": "string",
@@ -119,7 +113,12 @@ def default_limiter(clock):
         "not"
       ]
     }
-  }
+  },
+  "required": [
+    "reason",
+    "outcome"
+  ],
+  "additionalProperties": false
 }
 
 === sent with ===

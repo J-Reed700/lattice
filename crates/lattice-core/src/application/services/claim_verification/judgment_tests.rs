@@ -50,6 +50,27 @@ async fn a_chat_judge_reply_that_cannot_be_read_gets_one_correction() {
     assert_eq!(llm.sent().len(), 2);
 }
 
+/// Evidence cut to the room a check reports is sent and judged, not refused for its size.
+#[tokio::test]
+async fn evidence_that_fills_the_room_is_judged() {
+    let claim = "Rust has a borrow checker.";
+    let llm = Scripted::new(vec![Reply::Text(
+        "supported\nReason: The passage says so.\nSource quote: none".into(),
+    )]);
+    let checker = checker(&llm, CheckPolicy::Chat);
+    let room = checker.evidence_room_tokens(claim);
+    let words = (1..)
+        .take_while(|&words| llm.count_tokens(&"word ".repeat(words)) <= room)
+        .last()
+        .unwrap();
+    let evidence = ClaimEvidence {
+        text: "word ".repeat(words),
+        quote: None,
+    };
+    let judgment = checker.check(claim, &evidence).await;
+    assert!(matches!(judgment, ClaimJudgment::Judged(_)), "{judgment:?}");
+}
+
 #[tokio::test]
 async fn a_misconfigured_judge_call_fails_the_check() {
     let llm = Failing(|| AppError::InvalidConfig("no model is set".into()));

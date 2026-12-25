@@ -8,7 +8,7 @@
 //! strays from its schema never stops the lesson: an unusable plan becomes
 //! one topic, and a topic an unusable judgement leaves out is not judged.
 
-use super::{complete_json, invalid, parse_json};
+use super::{invalid, parse_json};
 use crate::content_verification::research::research_topics;
 use crate::dto::{LearningLessonDto, LearningProgramDto, LearningSourceDto};
 use crate::lesson_drafts::{checkpoint, record_checkpoint};

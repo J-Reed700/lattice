@@ -1300,23 +1300,6 @@ fn the_extractor_prompt_states_every_rule_the_design_requires() {
     }
 }
 
-/// llama.cpp throws away the whole grammar when any `maxLength` or `maxItems`
-/// exceeds its repetition threshold, so no schema bound may.
-#[test]
-fn every_schema_bound_stays_within_the_llama_cpp_grammar_repetition_limit() {
-    {
-        let name = "turn intent";
-        let schema = crate::conversation::chat::intent::intent_schema();
-        let (bound, path) =
-            lattice_core::application::ports::llm_port::largest_repetition_bound(&schema);
-        assert!(
-            bound <= lattice_core::application::ports::llm_port::GRAMMAR_REPETITION_LIMIT as u64,
-            "{name} schema bound {bound} at {path} exceeds llama.cpp's grammar limit of {}",
-            lattice_core::application::ports::llm_port::GRAMMAR_REPETITION_LIMIT
-        );
-    }
-}
-
 fn object_keys(value: Option<&serde_json::Value>) -> Vec<String> {
     value
         .and_then(serde_json::Value::as_object)

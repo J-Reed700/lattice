@@ -27,9 +27,15 @@ pub enum Among {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Field {
     Text,
+    /// A list of text items authored by the model.
+    Texts,
     Word(Vec<&'static str>),
-    /// A quantity the model judges, such as minutes. Never a position, an id or a count.
+    /// A boolean judgement.
+    Flag,
+    /// A whole number the model judges, such as minutes. Never a position, an id or a count.
     Number,
+    /// A floating-point score the model judges, such as a confidence in 0..=1.
+    Real,
     /// A placing pointer. `none` adds the member `"none"`.
     Point {
         prefix: &'static str,
@@ -85,6 +91,11 @@ impl Form {
         self.with(name, Field::Text)
     }
 
+    /// A list of strings the model authors.
+    pub fn texts(self, name: &'static str) -> Self {
+        self.with(name, Field::Texts)
+    }
+
     /// A judgement from a fixed vocabulary.
     pub fn word<W: Vocabulary>(self, name: &'static str) -> Self {
         self.with(
@@ -93,9 +104,19 @@ impl Form {
         )
     }
 
+    /// A boolean judgement.
+    pub fn flag(self, name: &'static str) -> Self {
+        self.with(name, Field::Flag)
+    }
+
     /// A whole number the model judges.
     pub fn number(self, name: &'static str) -> Self {
         self.with(name, Field::Number)
+    }
+
+    /// A floating-point number the model judges.
+    pub fn real(self, name: &'static str) -> Self {
+        self.with(name, Field::Real)
     }
 
     /// A placing pointer at one of the things of kind `K` the request shows.
