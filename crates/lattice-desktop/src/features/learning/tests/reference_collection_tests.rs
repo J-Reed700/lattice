@@ -14,7 +14,7 @@ use lattice_learning::reference_collection::ReferenceCollection;
 async fn live_rust_book_is_captured_beyond_chat_limit() -> Result<()> {
     use lattice_core::application::ports::WebServiceTrait;
     let dir = tempfile::tempdir().unwrap();
-    let web = crate::features::web::services::web::WebService::new(dir.path())?;
+    let web = crate::features::web::di::build_web_service(dir.path())?;
     let page = web
         .fetch_reference_content("https://doc.rust-lang.org/book/print.html")
         .await?;

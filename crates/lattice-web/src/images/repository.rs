@@ -8,7 +8,6 @@
 //! user message that carries it claims it and its refs become `att-1…`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use chrono::Utc;
 use lattice_core::application::contracts::images::{ChatImageDto, ImageOrigin};
@@ -16,8 +15,8 @@ use lattice_core::application::ports::chat_images::DRAFT_REQUEST_PREFIX;
 use lattice_core::shared::persistence::Database;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::traits::file_intents::{record_releases_sql, FileIntentJournal, CHAT_IMAGE_STORE};
 use lattice_core::shared::error::Result;
+use lattice_store::file_intents::{record_releases_sql, run_id, FileIntents, FileStore};
 
 const COLUMNS: &str = "id, conversation_id, request_id, message_id, ref AS image_ref, ext, mime, \
     sha256, byte_size, width, height, caption, source_url, source_title, image_url, origin, \
@@ -118,15 +117,14 @@ impl NewImageRow {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ImageRepository {
     db: Database,
-    intents: Arc<dyn FileIntentJournal>,
 }
 
 impl ImageRepository {
-    pub fn new(db: Database, intents: Arc<dyn FileIntentJournal>) -> Self {
-        Self { db, intents }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 
     /// Inserts `row` leased to its request and returns the ref it was given:
@@ -429,12 +427,11 @@ impl ImageRepository {
         let placeholders = vec!["?"; ids.len()].join(", ");
         let mut tx = self.db.begin_write().await?;
         let record_sql = record_releases_sql(
-            CHAT_IMAGE_STORE,
+            FileStore::ChatImage,
             "id || '.' || ext",
             &format!("chat_images WHERE id IN ({placeholders}){condition}"),
         );
-        let mut record =
-            sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str())).bind(self.intents.run_id());
+        let mut record = sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str())).bind(run_id());
         for id in ids {
             record = record.bind(id);
         }
@@ -453,7 +450,7 @@ impl ImageRepository {
     /// their records.
     pub async fn released(&self) -> Result<HashMap<String, Vec<i64>>> {
         let mut released: HashMap<String, Vec<i64>> = HashMap::new();
-        for intent in self.intents.pending(CHAT_IMAGE_STORE).await? {
+        for intent in self.intents().pending(FileStore::ChatImage).await? {
             released.entry(intent.name).or_default().push(intent.id);
         }
         Ok(released)
@@ -461,11 +458,17 @@ impl ImageRepository {
 
     /// Forget the records of pictures whose files are gone.
     pub async fn forget_released(&self, names: &[String]) -> Result<()> {
-        self.intents.forget_releases(CHAT_IMAGE_STORE, names).await
+        self.intents()
+            .forget_releases(FileStore::ChatImage, names)
+            .await
     }
 
     pub async fn forget_records(&self, ids: &[i64]) -> Result<()> {
-        self.intents.forget(ids).await
+        self.intents().forget(ids).await
+    }
+
+    fn intents(&self) -> FileIntents {
+        FileIntents::new(self.db.clone())
     }
 
     /// `(id, ext)` of every row: the files the sweep must keep.

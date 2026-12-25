@@ -1,6 +1,6 @@
 //! # Frozen web snapshots: storage, rows, job, URL scheme
 //!
-//! Everything around the capture engine (`features::web::services::snapshot`):
+//! Everything around the capture engine (`services::snapshot`):
 //! the files under `~/.lattice/web-snapshots/`, the `web_page_snapshots` rows,
 //! the durable `web_page_snapshot` job, the private `lattice-snapshot` URL
 //! scheme, the commands, and the sweep. Design:
@@ -183,7 +183,6 @@ pub struct WebPageSnapshotService {
 }
 
 impl WebPageSnapshotService {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         database: Database,
         root: PathBuf,
@@ -192,12 +191,16 @@ impl WebPageSnapshotService {
         events: Arc<dyn SnapshotEvents>,
         background: Arc<BackgroundTasks>,
         sweep_gate: Arc<SweepGate>,
-        intents: Arc<dyn crate::traits::FileIntentJournal>,
     ) -> Self {
         let repository = SnapshotRepository::new(database.clone());
         let store = SnapshotStore::new(root);
         Self {
-            gc: WebSnapshotGc::new(store.clone(), repository.clone(), intents, sweep_gate),
+            gc: WebSnapshotGc::new(
+                store.clone(),
+                repository.clone(),
+                lattice_store::file_intents::FileIntents::new(database.clone()),
+                sweep_gate,
+            ),
             shared: Arc::new(Shared {
                 repository,
                 store,

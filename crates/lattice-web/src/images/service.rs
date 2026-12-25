@@ -53,9 +53,8 @@ impl ChatImageService {
         network: Arc<dyn ImageNetwork>,
         background: Arc<BackgroundTasks>,
         sweep_gate: Arc<SweepGate>,
-        intents: Arc<dyn crate::traits::FileIntentJournal>,
     ) -> Self {
-        let repository = ImageRepository::new(database, intents);
+        let repository = ImageRepository::new(database);
         let store = ImageStore::new(root);
         Self {
             gc: ChatImageGc::new(store.clone(), repository.clone(), sweep_gate),

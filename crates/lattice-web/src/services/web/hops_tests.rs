@@ -147,7 +147,7 @@ async fn a_redirect_loop_ends_at_the_redirect_limit() {
 }
 
 /// Live: sites that moved, as they answer today. Run with
-/// `cargo test -p lattice-desktop --lib web::hops -- --ignored`.
+/// `cargo test -p lattice-web --lib web::hops -- --ignored`.
 #[tokio::test]
 #[ignore = "reads live sites"]
 async fn moved_sites_are_followed_home_and_others_stay() {

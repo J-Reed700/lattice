@@ -94,14 +94,12 @@ async fn fixture() -> Fixture {
     let dir = TempDir::new().unwrap();
     let sweep_gate = Arc::new(lattice_core::shared::fs::SweepGate::default());
     sweep_gate.open();
-    let db = Database::new(pool.clone());
     let service = Arc::new(ChatImageService::new(
-        db.clone(),
+        Database::new(pool.clone()),
         dir.path().join("chat-images"),
         Arc::new(NoNetwork),
         Arc::new(lattice_core::shared::runtime::background::BackgroundTasks::default()),
         sweep_gate,
-        Arc::new(crate::traits::file_intents::testing::SqliteFileIntentJournal::new(db)),
     ));
     Fixture { pool, dir, service }
 }

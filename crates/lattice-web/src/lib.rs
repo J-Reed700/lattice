@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_in_result))]
 #![cfg_attr(test, allow(clippy::indexing_slicing))]
 #![cfg_attr(test, allow(clippy::panic))]
+#![cfg_attr(test, allow(clippy::string_slice))]
 #![deny(unsafe_code)]
 
 //! Tauri-free web ingestion, Readability article extraction, frozen web
@@ -10,9 +11,8 @@
 //!
 //! Runtime integrations that require a live desktop shell (hidden webview
 //! [`traits::BrowserPageReader`], PDF extraction [`traits::PdfTextExtractor`],
-//! process-wide [`traits::FileIntentJournal`], and window event emission) are
-//! injected through traits and callbacks so this crate has zero `tauri`
-//! dependency.
+//! and window event emission) are injected through traits and callbacks so this
+//! crate has zero `tauri` dependency.
 
 pub mod domain;
 pub mod dto;
@@ -32,7 +32,6 @@ pub mod traits;
 pub mod use_cases;
 
 pub use traits::{
-    ArticleExtractorServiceTrait, BrowserDomPage, BrowserPage, BrowserPageReader,
-    FileIntentJournal, FileIntentRecord, PdfTextExtractor, WebArchiveServiceTrait,
-    WebCaptureServiceTrait, WebIngestionResult, WebIngestionServiceTrait,
+    ArticleExtractorServiceTrait, BrowserDomPage, BrowserPage, BrowserPageReader, PdfTextExtractor,
+    WebArchiveServiceTrait, WebCaptureServiceTrait, WebIngestionResult, WebIngestionServiceTrait,
 };

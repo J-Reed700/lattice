@@ -1,6 +1,6 @@
 //! A raw, bounded GET through the service's guarded client and site pacer,
 //! for callers in the web feature that need bytes rather than page text —
-//! the chat pictures in `features::web::images`. It adds no second client:
+//! the chat pictures in `images`. It adds no second client:
 //! the address guard, redirect policy and per-site pacing are the ones every
 //! page read goes through.
 

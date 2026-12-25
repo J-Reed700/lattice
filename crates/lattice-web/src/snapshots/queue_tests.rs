@@ -32,11 +32,10 @@ async fn service() -> (SqlitePool, Arc<WebPageSnapshotService>, tempfile::TempDi
         database.clone(),
         dir.path().join("web-snapshots"),
         Arc::new(MockPageCapture::new()),
-        lattice_core::shared::runtime::jobs::JobRuntime::new(database.clone()),
+        lattice_core::shared::runtime::jobs::JobRuntime::new(database),
         Arc::new(NoEvents),
         Arc::new(lattice_core::shared::runtime::background::BackgroundTasks::default()),
         sweep_gate,
-        Arc::new(crate::traits::file_intents::testing::SqliteFileIntentJournal::new(database)),
     ));
     (pool, service, dir)
 }

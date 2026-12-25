@@ -117,7 +117,7 @@ pub struct WebService {
     /// and dated reads (design §3.8).
     wayback: Wayback,
     /// Held while the finders are re-registered from the settings and the
-    /// keyring (`features::web::sources::reload`), one change at a time.
+    /// keyring (`sources::reload`), one change at a time.
     sourcing_reload: tokio::sync::Mutex<()>,
 }
 

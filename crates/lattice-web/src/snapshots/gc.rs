@@ -11,9 +11,9 @@ use std::time::{Duration, SystemTime};
 
 use super::repository::SnapshotRepository;
 use super::store::{is_valid_id, SnapshotStore, HTML_SUFFIX, PART_SUFFIX};
-use crate::traits::file_intents::{FileIntentJournal, WEB_SNAPSHOT_STORE};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::fs::SweepGate;
+use lattice_store::file_intents::{FileIntents, FileStore};
 
 /// How old an unfinished write must be before it is treated as abandoned.
 pub const STALE_PART_AGE: Duration = Duration::from_secs(60 * 60);
@@ -33,7 +33,7 @@ pub struct SweepReport {
 pub struct WebSnapshotGc {
     store: SnapshotStore,
     repository: SnapshotRepository,
-    intents: Arc<dyn FileIntentJournal>,
+    intents: FileIntents,
     gate: Arc<SweepGate>,
 }
 
@@ -41,7 +41,7 @@ impl WebSnapshotGc {
     pub fn new(
         store: SnapshotStore,
         repository: SnapshotRepository,
-        intents: Arc<dyn FileIntentJournal>,
+        intents: FileIntents,
         gate: Arc<SweepGate>,
     ) -> Self {
         Self {
@@ -54,7 +54,7 @@ impl WebSnapshotGc {
 
     pub async fn sweep(&self) -> Result<SweepReport> {
         let mut released: HashMap<String, Vec<i64>> = HashMap::new();
-        for intent in self.intents.pending(WEB_SNAPSHOT_STORE).await? {
+        for intent in self.intents.pending(FileStore::WebSnapshot).await? {
             released.entry(intent.name).or_default().push(intent.id);
         }
         if !self.gate.is_open() {

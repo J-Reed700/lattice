@@ -1,11 +1,14 @@
 //! Web feature dependency injection.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::features::web::services::archive::WebArchiveService;
 use crate::features::web::services::article_extractor::ArticleExtractorService;
 use crate::features::web::services::capture::WebCaptureService;
 use crate::features::web::services::ingestion::WebIngestionService;
+use crate::features::web::services::library_pdf::LibraryPdf;
+use crate::features::web::services::web::WebService;
 use crate::features::web::traits::ArticleExtractorServiceTrait;
 use crate::features::web::use_cases::{GetUrlPreviewUseCase, IngestWebUrlUseCase};
 use crate::features::web::{
@@ -66,60 +69,12 @@ pub fn build(
     })
 }
 
-/// Adapts the host's single [`crate::infrastructure::storage::FileIntents`]
-/// journal (and its process-wide `run_id`) to `lattice_web`.
-pub struct DesktopFileIntentJournal {
-    inner: crate::infrastructure::storage::FileIntents,
-}
-
-impl DesktopFileIntentJournal {
-    pub fn new(database: Database) -> Self {
-        Self {
-            inner: crate::infrastructure::storage::FileIntents::new(database),
-        }
-    }
-
-    fn parse_store(store: &str) -> Result<crate::infrastructure::storage::FileStore> {
-        match store {
-            "library" => Ok(crate::infrastructure::storage::FileStore::Library),
-            "web_snapshot" => Ok(crate::infrastructure::storage::FileStore::WebSnapshot),
-            "chat_image" => Ok(crate::infrastructure::storage::FileStore::ChatImage),
-            "attachment" => Ok(crate::infrastructure::storage::FileStore::Attachment),
-            other => Err(AppError::InvalidInput(format!(
-                "unknown file intent store: {other}"
-            ))),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl lattice_web::traits::FileIntentJournal for DesktopFileIntentJournal {
-    fn run_id(&self) -> &str {
-        crate::infrastructure::storage::file_intents::run_id()
-    }
-
-    async fn pending(&self, store: &str) -> Result<Vec<lattice_web::traits::FileIntentRecord>> {
-        let store = Self::parse_store(store)?;
-        Ok(self
-            .inner
-            .pending(store)
-            .await?
-            .into_iter()
-            .map(|intent| lattice_web::traits::FileIntentRecord {
-                id: intent.id,
-                name: intent.name,
-            })
-            .collect())
-    }
-
-    async fn forget(&self, ids: &[i64]) -> Result<()> {
-        self.inner.forget(ids).await
-    }
-
-    async fn forget_releases(&self, store: &str, names: &[String]) -> Result<()> {
-        let store = Self::parse_store(store)?;
-        self.inner.forget_releases(store, names).await
-    }
+/// The web service with the library's PDF reader attached. Built here and not
+/// with [`WebService::new`], which has no PDF reader and refuses every PDF.
+pub fn build_web_service(data_dir: &Path) -> Result<WebService> {
+    let service = WebService::new(data_dir)?;
+    service.attach_pdf_extractor(Arc::new(LibraryPdf));
+    Ok(service)
 }
 
 /// The frozen-copy feature: the capture engine behind its trait, the
@@ -134,7 +89,6 @@ pub fn build_page_snapshots(
 ) -> Result<Arc<crate::features::web::snapshots::WebPageSnapshotService>> {
     use crate::features::web::snapshots::{store::SnapshotStore, WebPageSnapshotService};
     let capture = crate::features::web::services::snapshot::build_page_capture()?;
-    let intents = Arc::new(DesktopFileIntentJournal::new(database.clone()));
     Ok(Arc::new(WebPageSnapshotService::new(
         database,
         SnapshotStore::default_root()?,
@@ -143,7 +97,6 @@ pub fn build_page_snapshots(
         events,
         background,
         sweep_gate,
-        intents,
     )))
 }
 
@@ -156,14 +109,12 @@ pub fn build_chat_images(
     sweep_gate: Arc<lattice_core::shared::fs::SweepGate>,
 ) -> Result<Arc<crate::features::web::images::ChatImageService>> {
     use crate::features::web::images::{store::ImageStore, ChatImageService};
-    let intents = Arc::new(DesktopFileIntentJournal::new(database.clone()));
     Ok(Arc::new(ChatImageService::new(
         database,
         ImageStore::default_root()?,
         web_service,
         background,
         sweep_gate,
-        intents,
     )))
 }
 

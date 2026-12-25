@@ -6,8 +6,6 @@
 //! when the archive had nothing either. The Internet Archive's lookups and
 //! copies live here too (design §3.7, §3.8). Every failure here is a miss:
 //! nothing in the cache may stop a fetch.
-//!
-//! [`FetchMemory`]: crate::features::conversation::chat
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

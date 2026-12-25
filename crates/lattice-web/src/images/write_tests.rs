@@ -4,7 +4,6 @@ use super::repository::{ImageRepository, NewImageRow};
 use lattice_core::application::contracts::images::ImageOrigin;
 use lattice_core::shared::persistence::Database;
 use sqlx::sqlite::SqlitePoolOptions;
-use std::sync::Arc;
 use std::time::Duration;
 
 fn new_row(id: &str) -> NewImageRow {
@@ -59,10 +58,7 @@ async fn a_picture_claimed_by_another_message_meanwhile_leaves_the_numbering_unb
         .unwrap();
     }
     let db = Database::new(pool.clone());
-    let repo = ImageRepository::new(
-        db.clone(),
-        Arc::new(crate::traits::file_intents::testing::SqliteFileIntentJournal::new(db)),
-    );
+    let repo = ImageRepository::new(db);
     repo.insert(&new_row("img-a")).await.unwrap();
     repo.insert(&new_row("img-b")).await.unwrap();
 

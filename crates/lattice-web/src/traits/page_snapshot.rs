@@ -2,8 +2,8 @@
 //! document: the "frozen copy" the Page view renders.
 //!
 //! Design: `docs/design/2026-10-13-frozen-web-snapshots.md` (§6.5). The engine
-//! behind it lives in `features::web::services::snapshot`; the storage, job
-//! and URL scheme that use it live in `features::web::snapshots`.
+//! behind it lives in `services::snapshot`; the storage, job
+//! and URL scheme that use it live in `snapshots`.
 
 use std::sync::Arc;
 

@@ -95,19 +95,13 @@ fn sweeps_over(
             Arc::new(AppEvents::default()),
             Arc::clone(background),
             Arc::clone(gate),
-            Arc::new(crate::features::web::di::DesktopFileIntentJournal::new(
-                database.clone(),
-            )),
         )),
         images: Arc::new(ChatImageService::new(
-            database.clone(),
+            database,
             home.join("chat-images"),
             Arc::new(NoNetwork),
             Arc::clone(background),
             Arc::clone(gate),
-            Arc::new(crate::features::web::di::DesktopFileIntentJournal::new(
-                database,
-            )),
         )),
     }
 }

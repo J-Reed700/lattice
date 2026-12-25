@@ -81,9 +81,6 @@ async fn fixture_with(register: bool) -> Fixture {
         events.clone(),
         Arc::new(lattice_core::shared::runtime::background::BackgroundTasks::default()),
         sweep_gate,
-        Arc::new(crate::features::web::di::DesktopFileIntentJournal::new(
-            database.clone(),
-        )),
     ));
     if register {
         let failures = jobs.register_all(vec![service.job_kind()]).await;

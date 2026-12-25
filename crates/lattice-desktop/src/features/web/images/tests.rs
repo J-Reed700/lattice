@@ -420,9 +420,6 @@ async fn fixture() -> Fixture {
         network.clone(),
         Arc::new(lattice_core::shared::runtime::background::BackgroundTasks::default()),
         sweep_gate,
-        Arc::new(crate::features::web::di::DesktopFileIntentJournal::new(
-            db.clone(),
-        )),
     ));
     Fixture {
         pool,
