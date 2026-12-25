@@ -159,7 +159,7 @@ async fn smoke_test_hybrid_search_empty_query() {
     }
 }
 
-/// Test that keyword_search doesn't panic with minimal payload
+/// Test that pure keyword search succeeds even when no embedding model is loaded
 #[tokio::test]
 async fn smoke_test_keyword_search_happy_path() {
     let container = setup_test_container()
@@ -179,14 +179,9 @@ async fn smoke_test_keyword_search_happy_path() {
             println!("✅ keyword_search (via hybrid_search_impl) returned results");
         }
         ApiResult::Error { error, .. } => {
-            println!(
-                "✅ keyword_search (via hybrid_search_impl) returned graceful error: {:?}",
+            panic!(
+                "Pure keyword search must not require an embedding model, got error: {:?}",
                 error
-            );
-            let err_msg = format!("{:?}", error);
-            assert!(
-                !err_msg.contains("panic") && !err_msg.contains("unwrap"),
-                "Error should not indicate panic or unwrap failure"
             );
         }
     }

@@ -295,6 +295,25 @@ export async function installTauriMock(page: Page) {
       };
     },
     corpus_reveal_entry: () => null,
+    // Default fallback handlers for the Memory Hub proposal queue; both
+    // `mockCommands` and `serveCommands` take precedence over these defaults.
+    hub_list_proposals: () => ({
+      items: [],
+      nextCursor: null,
+      totalPending: 0,
+    }),
+    hub_accept_proposal: (args) => ({
+      proposalId: String(args.proposalId ?? ''),
+      state: 'accepted',
+      alreadyDecided: false,
+      memoryId: null,
+    }),
+    hub_reject_proposal: (args) => ({
+      proposalId: String(args.proposalId ?? ''),
+      state: 'rejected',
+      alreadyDecided: false,
+      memoryId: null,
+    }),
   }), undefined);
   return { unsupported };
 }

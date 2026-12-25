@@ -4,6 +4,7 @@
 //! so `bin/lattice-hub` satisfies the `container-import` architecture rule.
 
 use crate::features::hub::di::ContainerReindexAdapter;
+use crate::features::hub::ingestor::AdoptedDocumentIndexer;
 use crate::features::hub::memory_forwarding::HubMemoryForwardJobHandler;
 use crate::features::hub::pull_sync::HubPullSyncJobHandler;
 use crate::features::hub::spoke_trigger::JobRuntimeSpokeTrigger;
@@ -80,6 +81,15 @@ pub async fn register_hub_uplink_job(
     instance_id: InstanceId,
     shutdown_token: CancellationToken,
 ) {
+    register_hub_uplink_job_with_indexer(container, instance_id, shutdown_token, None).await;
+}
+
+async fn register_hub_uplink_job_with_indexer(
+    container: &Container,
+    instance_id: InstanceId,
+    shutdown_token: CancellationToken,
+    indexer: Option<Arc<dyn AdoptedDocumentIndexer>>,
+) {
     let tokens: Arc<dyn SpokeTokenProvider> = Arc::new(EnvOrFileTokenProvider);
     let uplink_handler = Arc::new(HubUplinkJobHandler::new(
         container.database().clone(),
@@ -91,7 +101,10 @@ pub async fn register_hub_uplink_job(
         instance_id,
         Arc::clone(&tokens),
     ));
-    let reindex_adapter = Arc::new(ContainerReindexAdapter::new(container, shutdown_token));
+    let reindex_adapter = indexer.unwrap_or_else(|| {
+        Arc::new(ContainerReindexAdapter::new(container, shutdown_token))
+            as Arc<dyn AdoptedDocumentIndexer>
+    });
     let pull_sync_handler = Arc::new(
         HubPullSyncJobHandler::new(
             container.database().clone(),
@@ -144,7 +157,16 @@ pub async fn mount_headless_hub(
     }
     let instance_id = config.instance_id.clone();
     let handle = mount_hub(&container, config);
-    register_hub_uplink_job(&container, instance_id, handle.shutdown_token.clone()).await;
+    let shared_indexer = handle
+        .reindex_adapter()
+        .map(|adapter| adapter as Arc<dyn AdoptedDocumentIndexer>);
+    register_hub_uplink_job_with_indexer(
+        &container,
+        instance_id,
+        handle.shutdown_token.clone(),
+        shared_indexer,
+    )
+    .await;
 
     // Reclaim orphaned `.tmp-*` CAS staging debris at startup and periodically
     // while headless hub runs (supervised via `container.core.background()` and

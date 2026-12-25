@@ -17,9 +17,10 @@ use async_trait::async_trait;
 use candle_core::{Device, Tensor};
 use candle_transformers::models::whisper::{quantized_model, Config};
 use tokenizers::Tokenizer;
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
-use crate::transcription::engine::audio_decode::{decode_to_mono_16k, TARGET_SAMPLE_RATE};
+use crate::transcription::engine::audio_decode::{Mono16kStream, WHISPER_WINDOW_SAMPLES};
 use lattice_core::application::ports::transcription_port::{
     ActiveTranscriptionModel, Transcript, TranscriptionPort,
 };
@@ -31,14 +32,13 @@ use lattice_core::shared::runtime::with_autorelease_pool;
 mod decode;
 mod load;
 
+#[cfg(any(test, feature = "test-support"))]
 use decode::transcribe_pcm;
+use decode::{transcribe_stream, PcmWindowSource, SliceWindowSource};
 use load::load_whisper;
 
 /// How long a loaded model is kept resident after the last transcription.
 pub const TRANSCRIPTION_IDLE_TTL: Duration = Duration::from_secs(300);
-
-/// Longest recording accepted, in seconds.
-pub const MAX_AUDIO_SECS: u64 = 2 * 60 * 60;
 
 /// Threads one transcription runs on. Past this they only wait for each other:
 /// each step takes as long as its slowest thread, and a busy machine has one.
@@ -291,37 +291,120 @@ impl WhisperTranscriptionService {
 /// repo omits it still loads.
 const BUNDLED_MEL_FILTERS_80: &[u8] = include_bytes!("melfilters.bytes");
 
+impl PcmWindowSource for Mono16kStream {
+    fn next_window(&mut self) -> Result<Option<Vec<f32>>, AppError> {
+        Mono16kStream::next_window(self, WHISPER_WINDOW_SAMPLES)
+    }
+
+    fn duration_ms(&self) -> u64 {
+        self.total_duration_ms()
+    }
+}
+
+/// Cancels `token` if the async caller drops the transcription future early,
+/// signalling the blocking Whisper worker to stop between windows/steps.
+struct CancelOnDrop(CancellationToken);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+#[derive(Clone)]
+struct CancelScope {
+    caller: CancellationToken,
+    background: CancellationToken,
+    dropped: CancellationToken,
+}
+
+impl CancelScope {
+    fn new(caller: CancellationToken, background: CancellationToken) -> (Self, CancelOnDrop) {
+        let dropped = CancellationToken::new();
+        let guard = CancelOnDrop(dropped.clone());
+        (
+            Self {
+                caller,
+                background,
+                dropped,
+            },
+            guard,
+        )
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.caller.is_cancelled() || self.background.is_cancelled() || self.dropped.is_cancelled()
+    }
+
+    async fn cancelled(&self) {
+        tokio::select! {
+            () = self.caller.cancelled() => {}
+            () = self.background.cancelled() => {}
+            () = self.dropped.cancelled() => {}
+        }
+    }
+}
+
 impl WhisperTranscriptionService {
-    /// Runs the model over the samples `audio` yields on the blocking thread.
-    async fn run<F>(&self, audio: F) -> Result<Transcript, AppError>
+    /// Streams bounded 30-second PCM windows from `open_source` on a blocking
+    /// thread while observing cooperative cancellation from `cancel`, app
+    /// shutdown (`self.background`), or dropping the async future.
+    async fn run<S, F>(
+        &self,
+        cancel: CancellationToken,
+        open_source: F,
+    ) -> Result<Transcript, AppError>
     where
-        F: FnOnce() -> Result<(Vec<f32>, u64), AppError> + Send + 'static,
+        S: PcmWindowSource + 'static,
+        F: FnOnce() -> Result<S, AppError> + Send + 'static,
     {
+        let (scope, _cancel_on_drop) = CancelScope::new(cancel, self.background.token());
+        if scope.is_cancelled() {
+            return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+        }
+
         let Some(resolved) = self.resolve_model().await? else {
             return Err(AppError::ServiceNotAvailable(
                 "No transcription model is downloaded.".to_string(),
             ));
         };
 
-        let permit = self
-            .permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|e| AppError::InternalError(format!("transcription queue closed: {e}")))?;
+        if scope.is_cancelled() {
+            return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+        }
+
+        let permit = tokio::select! {
+            biased;
+            () = scope.cancelled() => {
+                return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+            }
+            acquired = self.permits.clone().acquire_owned() => {
+                acquired.map_err(|e| AppError::InternalError(format!("transcription queue closed: {e}")))?
+            }
+        };
 
         let loaded_slot = Arc::clone(&self.loaded);
         let last_used = Arc::clone(&self.last_used);
         let inference_pool = Arc::clone(&self.inference_pool);
         self.schedule_idle_unload();
 
+        let worker_scope = scope.clone();
         let outcome = tokio::task::spawn_blocking(move || -> Result<Transcript, AppError> {
             // The blocking child owns the permit. Dropping the async caller
             // cannot release inference admission while this closure still
-            // holds the model lock.
+            // holds the model lock, while `_cancel_on_drop` tells the decode
+            // loop to stop cooperatively at the next window/token boundary.
             let _permit = permit;
             with_autorelease_pool(move || -> Result<Transcript, AppError> {
-                let (samples, duration_ms) = audio()?;
+                if worker_scope.is_cancelled() {
+                    return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+                }
+
+                let mut source = open_source()?;
+
+                if worker_scope.is_cancelled() {
+                    return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+                }
 
                 let mut guard = loaded_slot.lock();
                 let needs_load = guard
@@ -352,14 +435,15 @@ impl WhisperTranscriptionService {
                         AppError::Other("transcription thread pool failed to initialize".into())
                     })?
                 };
-                let (segments, language) = threads
-                    .install(|| with_autorelease_pool(|| transcribe_pcm(loaded, &samples)))?;
+                let is_cancelled = || worker_scope.is_cancelled();
+                let (segments, language) =
+                    transcribe_stream(loaded, &mut source, Some(threads), &is_cancelled)?;
                 *last_used.lock() = Instant::now();
 
                 Ok(Transcript {
                     segments,
                     language,
-                    duration_ms,
+                    duration_ms: source.duration_ms(),
                 })
             })
         })
@@ -373,17 +457,24 @@ impl WhisperTranscriptionService {
 #[async_trait]
 impl TranscriptionPort for WhisperTranscriptionService {
     async fn transcribe(&self, audio: &Path) -> Result<Transcript, AppError> {
+        self.transcribe_cancellable(audio, CancellationToken::new())
+            .await
+    }
+
+    async fn transcribe_cancellable(
+        &self,
+        audio: &Path,
+        cancel: CancellationToken,
+    ) -> Result<Transcript, AppError> {
         let path = audio.to_path_buf();
-        self.run(move || {
-            let decoded = decode_to_mono_16k(&path, MAX_AUDIO_SECS)?;
-            Ok((decoded.samples, decoded.duration_ms))
-        })
-        .await
+        self.run(cancel, move || Mono16kStream::open(&path)).await
     }
 
     async fn transcribe_samples(&self, samples: Vec<f32>) -> Result<Transcript, AppError> {
-        let duration_ms = samples.len() as u64 * 1_000 / u64::from(TARGET_SAMPLE_RATE);
-        self.run(move || Ok((samples, duration_ms))).await
+        self.run(CancellationToken::new(), move || {
+            Ok(SliceWindowSource::new(samples))
+        })
+        .await
     }
 
     async fn is_ready(&self) -> Result<bool, AppError> {
@@ -426,12 +517,13 @@ pub fn direct_whisper_port(dir: PathBuf) -> Arc<dyn TranscriptionPort> {
                 dir: self.dir.clone(),
             };
             let mut loaded = load_whisper(&resolved)?;
-            let decoded = decode_to_mono_16k(audio, MAX_AUDIO_SECS)?;
-            let (segments, language) = transcribe_pcm(&mut loaded, &decoded.samples)?;
+            let mut stream = Mono16kStream::open(audio)?;
+            let (segments, language) =
+                transcribe_stream(&mut loaded, &mut stream, None, &|| false)?;
             Ok(Transcript {
                 segments,
                 language,
-                duration_ms: decoded.duration_ms,
+                duration_ms: stream.total_duration_ms(),
             })
         }
 

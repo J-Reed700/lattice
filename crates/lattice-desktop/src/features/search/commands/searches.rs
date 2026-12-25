@@ -212,7 +212,7 @@ pub(super) async fn search_fast_impl(
     query: String,
     limit: usize,
 ) -> lattice_core::shared::ipc::ApiResult<Vec<(String, f32)>> {
-    use lattice_core::shared::ipc::{ApiResult, ErrorCode};
+    use lattice_core::shared::ipc::ApiResult;
 
     // Input validation
     if let Err(e) = container
@@ -220,34 +220,24 @@ pub(super) async fn search_fast_impl(
         .input_validator()
         .validate_search_query(&query)
     {
-        return ApiResult::error(ErrorCode::InvalidInput, e.to_string());
+        return ApiResult::from_result::<AppError>(Err(e));
     }
 
     let embedding_service = match container.get_or_load_embedding().await {
         Ok(service) => service,
-        Err(e) => {
-            return ApiResult::error_with_details(
-                ErrorCode::ModelNotLoaded,
-                "Failed to load embedding model",
-                e.to_string(),
-            );
-        }
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     let query_embedding = match embedding_service.embed_query(&query).await {
         Ok(embedding) => embedding,
-        Err(e) => {
-            return ApiResult::error(ErrorCode::EmbeddingError, e.to_string());
-        }
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     // Perform vector search
     let search_service = container.search_service();
     let results = match search_service.search(&query_embedding, limit) {
         Ok(results) => results,
-        Err(e) => {
-            return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
-        }
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     // Transform results to tuples
@@ -281,7 +271,7 @@ pub async fn semantic_search_impl(
     container: &Container,
     request: SearchRequestDto,
 ) -> lattice_core::shared::ipc::ApiResult<SearchResponseDto> {
-    use lattice_core::shared::ipc::{ApiResult, ErrorCode};
+    use lattice_core::shared::ipc::ApiResult;
 
     // Input validation
     if let Err(e) = container
@@ -289,18 +279,11 @@ pub async fn semantic_search_impl(
         .input_validator()
         .validate_search_query(&request.query)
     {
-        return ApiResult::error(ErrorCode::InvalidInput, e.to_string());
+        return ApiResult::from_result::<AppError>(Err(e));
     }
 
     let use_case = container.semantic_search_use_case();
-    let response = match use_case.execute(request).await {
-        Ok(response) => response,
-        Err(e) => {
-            return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
-        }
-    };
-
-    ApiResult::success(response)
+    ApiResult::from_result(use_case.execute(request).await)
 }
 
 /// Hybrid search combining vector similarity and BM25 keyword matching
@@ -338,7 +321,7 @@ pub async fn hybrid_search_impl(
     limit: usize,
     search_mode: String,
 ) -> lattice_core::shared::ipc::ApiResult<Vec<SearchResultDto>> {
-    use lattice_core::shared::ipc::{ApiResult, ErrorCode};
+    use lattice_core::shared::ipc::ApiResult;
 
     // Input validation
     if let Err(e) = container
@@ -346,18 +329,11 @@ pub async fn hybrid_search_impl(
         .input_validator()
         .validate_search_query(&query)
     {
-        return ApiResult::error(ErrorCode::InvalidInput, e.to_string());
+        return ApiResult::from_result::<AppError>(Err(e));
     }
 
-    if let Err(e) = container.get_or_load_embedding().await {
-        return ApiResult::error_with_details(
-            ErrorCode::ModelNotLoaded,
-            "Failed to load embedding model",
-            e.to_string(),
-        );
-    }
-
-    // Determine search mode
+    // Determine search mode before loading embeddings so pure `"keyword"`
+    // BM25 search works cleanly even when no embedding model is loaded.
     let mode = match search_mode.as_str() {
         "semantic" => LibraryMode::Vector,
         "keyword" => LibraryMode::Keyword,
@@ -365,27 +341,24 @@ pub async fn hybrid_search_impl(
         _ => LibraryMode::Hybrid,
     };
 
+    if mode != LibraryMode::Keyword {
+        if let Err(e) = container.get_or_load_embedding().await {
+            return ApiResult::from_result::<AppError>(Err(e));
+        }
+    }
+
     let results = match container
         .hybrid_search_use_case()
         .execute(mode.request(&query, limit))
         .await
     {
         Ok(response) => response.results,
-        Err(e) => {
-            return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
-        }
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     // Enrich results
     let enrichment_service = container.search_enrichment_service();
-    let search_results = match enrich_hybrid_results(results, enrichment_service).await {
-        Ok(results) => results,
-        Err(e) => {
-            return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
-        }
-    };
-
-    ApiResult::success(search_results)
+    ApiResult::from_result(enrich_hybrid_results(results, enrichment_service).await)
 }
 
 // Access tracking helper

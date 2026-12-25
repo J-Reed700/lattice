@@ -1,6 +1,9 @@
-use super::decode::{argmax, compression_ratio};
+use super::decode::{argmax, compression_ratio, run_window_loop, PcmWindowSource};
 use super::*;
+use crate::transcription::engine::audio_decode::{TARGET_SAMPLE_RATE, WHISPER_WINDOW_SAMPLES};
 use candle_transformers::models::whisper;
+use lattice_core::domain::models::downloaded::DownloadedModel;
+use lattice_core::shared::error::Result as AppResult;
 
 // `prefer_float_weights()` and `limit_candle_threads()` set process-wide
 // environment variables, so each is tested in an integration binary of its own
@@ -127,4 +130,167 @@ fn compression_ratio_flags_repetition_loops() {
 fn argmax_picks_the_largest_value() {
     assert_eq!(argmax(&[0.1, 0.9, 0.4]).unwrap(), 1);
     assert!(argmax(&[]).is_err());
+}
+
+#[test]
+fn whisper_window_samples_matches_30s_encoder_geometry() {
+    assert_eq!(
+        WHISPER_WINDOW_SAMPLES,
+        whisper::N_FRAMES * whisper::HOP_LENGTH
+    );
+}
+
+struct SyntheticWindowSource {
+    remaining: usize,
+    window_len: usize,
+    pulled: usize,
+}
+
+impl PcmWindowSource for SyntheticWindowSource {
+    fn next_window(&mut self) -> Result<Option<Vec<f32>>, AppError> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        self.remaining -= 1;
+        self.pulled += 1;
+        Ok(Some(vec![0.0; self.window_len]))
+    }
+
+    fn duration_ms(&self) -> u64 {
+        (self.pulled as u64)
+            .saturating_mul(self.window_len as u64)
+            .saturating_mul(1_000)
+            / u64::from(TARGET_SAMPLE_RATE)
+    }
+}
+
+#[test]
+fn streaming_window_loop_stops_promptly_when_cancelled_between_windows() {
+    let cancel = CancellationToken::new();
+    let mut source = SyntheticWindowSource {
+        remaining: 10,
+        window_len: 16_000, // 1 s synthetic windows
+        pulled: 0,
+    };
+    let mut seen_windows = Vec::new();
+    let cancel_check = cancel.clone();
+
+    let err = run_window_loop(
+        &mut source,
+        &|| cancel_check.is_cancelled(),
+        |samples, start_ms, end_ms| {
+            seen_windows.push((samples.len(), start_ms, end_ms));
+            if seen_windows.len() == 2 {
+                cancel.cancel();
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(err, AppError::Cancelled(_)),
+        "expected AppError::Cancelled, got {err:?}"
+    );
+    assert_eq!(
+        seen_windows,
+        vec![(16_000, 0, 1_000), (16_000, 1_000, 2_000)]
+    );
+    // Window 3 must never be decoded/pulled once cancelled after window 2.
+    assert_eq!(source.pulled, 2);
+}
+
+#[test]
+fn streaming_window_loop_handles_recordings_longer_than_two_hours_without_cap_or_drift() {
+    // 300 × 30 s = 2.5 hours, verifying there is no arbitrary 2-hour cap and
+    // that window timestamps advance monotonically without overflow/drift.
+    let mut source = SyntheticWindowSource {
+        remaining: 300,
+        window_len: WHISPER_WINDOW_SAMPLES,
+        pulled: 0,
+    };
+    let mut count = 0u64;
+    let mut last_end_ms = 0u64;
+
+    run_window_loop(&mut source, &|| false, |samples, start_ms, end_ms| {
+        assert_eq!(samples.len(), WHISPER_WINDOW_SAMPLES);
+        assert_eq!(start_ms, count * 30_000);
+        assert_eq!(end_ms, (count + 1) * 30_000);
+        last_end_ms = end_ms;
+        count += 1;
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(count, 300);
+    assert_eq!(last_end_ms, 9_000_000);
+    assert_eq!(source.duration_ms(), 9_000_000);
+}
+
+struct EmptyModelRepo;
+
+#[async_trait]
+impl DownloadedModelRepository for EmptyModelRepo {
+    async fn delete(&self, _model_id: &str) -> AppResult<()> {
+        unreachable!()
+    }
+    async fn find_by_model_id(&self, _model_id: &str) -> AppResult<Option<DownloadedModel>> {
+        Ok(None)
+    }
+    async fn list(&self) -> AppResult<Vec<DownloadedModel>> {
+        Ok(Vec::new())
+    }
+    async fn delete_by_model_id_if_not_active(
+        &self,
+        _model_id: &str,
+        _active_model_id: &str,
+    ) -> AppResult<bool> {
+        unreachable!()
+    }
+    async fn find_by_id(&self, _id: &str) -> AppResult<Option<DownloadedModel>> {
+        Ok(None)
+    }
+    async fn save(&self, _model: &DownloadedModel) -> AppResult<()> {
+        unreachable!()
+    }
+    async fn is_downloaded(&self, _model_id: &str) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn has_any_embedding_model(&self) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn delete_if_not_active(&self, _id: &str) -> AppResult<Option<DownloadedModel>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn transcribe_cancellable_returns_cancelled_immediately_when_token_is_cancelled() {
+    let service = WhisperTranscriptionService::new(
+        Arc::new(EmptyModelRepo),
+        Arc::new(BackgroundTasks::default()),
+    );
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let err = service
+        .transcribe_cancellable(Path::new("/nonexistent/audio.wav"), cancel)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err, AppError::Cancelled(_)),
+        "expected AppError::Cancelled, got {err:?}"
+    );
+}
+
+#[tokio::test]
+async fn cancel_scope_triggers_when_async_future_is_dropped() {
+    let caller = CancellationToken::new();
+    let background = CancellationToken::new();
+    let (scope, guard) = CancelScope::new(caller, background);
+
+    assert!(!scope.is_cancelled());
+    drop(guard);
+    assert!(scope.is_cancelled());
 }
