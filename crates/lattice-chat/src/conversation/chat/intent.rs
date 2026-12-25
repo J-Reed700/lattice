@@ -3,20 +3,19 @@ use lattice_core::application::ports::llm_port::{InferencePriority, SamplingOver
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::application::services::model_contract::ask::{
-    self, Alone, Answered, Plain, Says, Settled,
+    ask_once, Answered, Plain, Settled,
 };
-use lattice_core::application::services::model_contract::shape::{
-    Authored, Ended, Fields, Form, Held, Schema, Shape, Single, Value as ShapeValue, Vocabulary,
-    Why, Written,
-};
-use lattice_core::application::services::model_contract::shown::{Scope, Showing};
-use lattice_core::application::services::model_contract::{Contract, ContractId};
+use lattice_core::application::services::model_contract::shape::{Shape, Single};
+use lattice_core::application::services::model_contract::shown::{Scope, Told};
 use lattice_core::shared::error::Result;
-use lattice_core::shared::text::trimmed_non_empty;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+
+use contract::{TurnNeedsCall, TurnPrompt, TurnTriageCall};
+
+mod contract;
 
 // What a turn needs, defined once for both prompts that ask for it.
 macro_rules! turn_needs {
@@ -50,157 +49,6 @@ Recent conversation:
 Recent document title: {recent_document_title}
 User message: {message}"
 );
-
-/// The answer's shape, sent as the request's schema rather than spelled out in
-/// the prompt: a format demand in the prompt is what costs a small model its
-/// accuracy, while the grammar holds the shape. No bound here comes near
-/// llama.cpp's grammar repetition limit, past which it would drop the grammar.
-pub(crate) fn intent_schema() -> serde_json::Value {
-    let mut scope = Scope::for_question();
-    let showing = scope.request();
-    <IntentShape as Shape>::schema(&showing, Held::Enums)
-        .map(|schema| schema.as_json().clone())
-        .unwrap_or_default()
-}
-
-pub(crate) fn unified_triage_schema() -> serde_json::Value {
-    let mut scope = Scope::for_question();
-    let showing = scope.request();
-    <UnifiedTriageShape as Shape>::schema(&showing, Held::Enums)
-        .map(|schema| schema.as_json().clone())
-        .unwrap_or_default()
-}
-
-impl Vocabulary for TriageDocumentAction {
-    const WORDS: &'static [(&'static str, Self)] = &[
-        ("none", Self::None),
-        ("use_last_document", Self::UseLastDocument),
-        ("new_search", Self::NewSearch),
-        ("clarify", Self::Clarify),
-    ];
-}
-
-struct TurnNeedsSchema;
-
-impl Authored for TurnNeedsSchema {
-    fn form() -> Form {
-        // Range left to the clamp in `TurnIntent::settled`: not every provider's
-        // structured output accepts numeric bounds.
-        Form::new()
-            .flag("needsKnowledgeBase")
-            .flag("needsWeb")
-            .flag("isFollowup")
-            .text("standaloneQuestion")
-            .real("confidence")
-    }
-
-    fn read(_fields: &mut Fields<'_, '_>) -> Option<Self> {
-        Some(Self)
-    }
-}
-
-struct UnifiedTriageSchema;
-
-impl Authored for UnifiedTriageSchema {
-    fn form() -> Form {
-        Form::new()
-            .flag("needsKnowledgeBase")
-            .flag("needsWeb")
-            .flag("isFollowup")
-            .text("standaloneQuestion")
-            .word::<TriageDocumentAction>("documentAction")
-            .text("clarifyQuestion")
-            .text("rationale")
-            .real("confidence")
-    }
-
-    fn read(_fields: &mut Fields<'_, '_>) -> Option<Self> {
-        Some(Self)
-    }
-}
-
-struct IntentShape;
-
-impl Shape for IntentShape {
-    type Statement = TurnIntent;
-
-    fn schema(showing: &Showing<'_>, pointers: Held) -> Option<Schema> {
-        <ShapeValue<TurnNeedsSchema> as Shape>::schema(showing, pointers)
-    }
-}
-
-impl Single for IntentShape {
-    fn read(written: &Written<'_>, _showing: &Showing<'_>) -> Settled<TurnIntent> {
-        match written.ended {
-            Ended::Declined => Settled::Unanswered(Why::Declined),
-            Ended::CutOff => Settled::Unanswered(Why::CutOff),
-            Ended::Complete => match parse_turn_intent(written.text) {
-                Some(intent) => Settled::Answered(intent),
-                None => Settled::Unanswered(Why::NotRead),
-            },
-        }
-    }
-}
-
-struct UnifiedTriageShape;
-
-impl Shape for UnifiedTriageShape {
-    type Statement = RawUnifiedTriage;
-
-    fn schema(showing: &Showing<'_>, pointers: Held) -> Option<Schema> {
-        <ShapeValue<UnifiedTriageSchema> as Shape>::schema(showing, pointers)
-    }
-}
-
-impl Single for UnifiedTriageShape {
-    fn read(written: &Written<'_>, _showing: &Showing<'_>) -> Settled<RawUnifiedTriage> {
-        match written.ended {
-            Ended::Declined => Settled::Unanswered(Why::Declined),
-            Ended::CutOff => Settled::Unanswered(Why::CutOff),
-            Ended::Complete => match parse_raw_unified_triage(written.text) {
-                Some(raw) => Settled::Answered(raw),
-                None => Settled::Unanswered(Why::NotRead),
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ClassificationPrompt {
-    prompt: String,
-}
-
-struct TurnIntentCall;
-
-impl Contract for TurnIntentCall {
-    const ID: ContractId = ContractId::new("turn-intent");
-    type Input = ClassificationPrompt;
-}
-
-impl Answered for TurnIntentCall {
-    type Answer = IntentShape;
-    const ALONE: Alone = Alone::Pending;
-
-    fn says(input: &ClassificationPrompt, _showing: &mut Showing<'_>) -> Result<Says> {
-        Ok(Says::new("", input.prompt.clone()))
-    }
-}
-
-struct UnifiedTriageCall;
-
-impl Contract for UnifiedTriageCall {
-    const ID: ContractId = ContractId::new("unified-turn-triage");
-    type Input = ClassificationPrompt;
-}
-
-impl Answered for UnifiedTriageCall {
-    type Answer = UnifiedTriageShape;
-    const ALONE: Alone = Alone::Pending;
-
-    fn says(input: &ClassificationPrompt, _showing: &mut Showing<'_>) -> Result<Says> {
-        Ok(Says::new("", input.prompt.clone()))
-    }
-}
 
 pub const DEFAULT_INTENT_CONFIDENCE_THRESHOLD: f32 = 0.5;
 
@@ -272,6 +120,15 @@ pub struct UnifiedTurnTriage {
     pub rationale: Option<String>,
     #[serde(default)]
     pub used_fallback: bool,
+}
+
+impl UnifiedTurnTriage {
+    /// The triage the turn may act on: its intent settled as
+    /// [`TurnIntent::settled`] does.
+    fn settled(mut self, confidence_threshold: f32) -> Self {
+        self.intent = self.intent.settled(confidence_threshold);
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -453,17 +310,9 @@ impl IntentClassifier {
     pub async fn classify(&self, input: &IntentInput) -> TurnIntent {
         let prompt = render_intent_prompt(&self.prompt_template, input);
 
-        match ask::ask_once::<TurnIntentCall>(
-            self.llm.as_ref(),
-            &Plain,
-            &mut Scope::for_question(),
-            &ClassificationPrompt { prompt },
-            &self.call_options(),
-        )
-        .await
-        {
-            Ok(Settled::Answered(parsed)) => {
-                let intent = parsed.settled(self.confidence_threshold);
+        match self.ask::<TurnNeedsCall>(prompt).await {
+            Ok(Some(needs)) => {
+                let intent = needs.settled(self.confidence_threshold);
                 info!(
                     needs_knowledge_base = intent.needs_knowledge_base,
                     needs_web = intent.needs_web,
@@ -471,10 +320,9 @@ impl IntentClassifier {
                     confidence = intent.confidence,
                     "Turn intent classification"
                 );
-
                 intent
             }
-            Ok(Settled::Unanswered(_)) => {
+            Ok(None) => {
                 warn!("Intent classifier returned unparsable output, falling back");
                 TurnIntent::fallback()
             }
@@ -495,17 +343,9 @@ impl IntentClassifier {
             input,
             recent_document_title,
         );
-        match ask::ask_once::<UnifiedTriageCall>(
-            self.llm.as_ref(),
-            &Plain,
-            &mut Scope::for_question(),
-            &ClassificationPrompt { prompt },
-            &self.call_options(),
-        )
-        .await
-        {
-            Ok(Settled::Answered(raw)) => {
-                let triage = settle_unified_triage(raw, self.confidence_threshold);
+        match self.ask::<TurnTriageCall>(prompt).await {
+            Ok(Some(draft)) => {
+                let triage = draft.settled(self.confidence_threshold);
                 info!(
                     needs_knowledge_base = triage.intent.needs_knowledge_base,
                     needs_web = triage.intent.needs_web,
@@ -516,7 +356,7 @@ impl IntentClassifier {
                 );
                 triage
             }
-            Ok(Settled::Unanswered(_)) => {
+            Ok(None) => {
                 warn!("Unified triage returned unparsable output, falling back");
                 unified_triage_fallback()
             }
@@ -526,18 +366,32 @@ impl IntentClassifier {
             }
         }
     }
-}
 
-impl IntentClassifier {
-    fn call_options(&self) -> CallOptions {
-        CallOptions {
-            sampling: Some(SamplingOverride::deterministic()),
-            // Part of the turn the user is waiting on: Stop cancels it.
-            priority: InferencePriority::Interactive,
-            cancel: self.cancel.clone(),
-            no_time_limit: true,
-            ..CallOptions::default()
-        }
+    /// The model's answer to `prompt`, or `None` when it could not be read.
+    async fn ask<C>(&self, prompt: String) -> Result<Option<<C::Answer as Shape>::Statement>>
+    where
+        C: Answered<Input = TurnPrompt>,
+        C::Answer: Single,
+    {
+        let settled = ask_once::<C>(
+            self.llm.as_ref(),
+            &Plain,
+            &mut Scope::for_question(),
+            &TurnPrompt(Told(prompt)),
+            &CallOptions {
+                sampling: Some(SamplingOverride::deterministic()),
+                // Part of the turn the user is waiting on: Stop cancels it.
+                priority: InferencePriority::Interactive,
+                cancel: self.cancel.clone(),
+                no_time_limit: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(match settled {
+            Settled::Answered(statement) => Some(statement),
+            Settled::Unanswered(_) => None,
+        })
     }
 }
 
@@ -561,23 +415,6 @@ fn render_unified_triage_prompt(
         .replace("{recent_document_title}", recent_document_title.trim())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawUnifiedTriage {
-    needs_knowledge_base: bool,
-    needs_web: bool,
-    is_followup: bool,
-    #[serde(default)]
-    standalone_question: Option<String>,
-    #[serde(default, alias = "document_action")]
-    document_action: Option<TriageDocumentAction>,
-    #[serde(default, alias = "clarify_question")]
-    clarify_question: Option<String>,
-    #[serde(default)]
-    rationale: Option<String>,
-    confidence: f32,
-}
-
 fn unified_triage_fallback() -> UnifiedTurnTriage {
     UnifiedTurnTriage {
         intent: TurnIntent::fallback(),
@@ -586,51 +423,6 @@ fn unified_triage_fallback() -> UnifiedTurnTriage {
         rationale: Some("fallback".to_string()),
         used_fallback: true,
     }
-}
-
-fn parse_raw_unified_triage(text: &str) -> Option<RawUnifiedTriage> {
-    let json = extract_json_object(text)?;
-    serde_json::from_str(&json).ok()
-}
-
-fn settle_unified_triage(raw: RawUnifiedTriage, confidence_threshold: f32) -> UnifiedTurnTriage {
-    let intent = TurnIntent {
-        needs_knowledge_base: raw.needs_knowledge_base,
-        needs_web: raw.needs_web,
-        is_followup: raw.is_followup,
-        standalone_question: raw.standalone_question,
-        confidence: raw.confidence,
-    }
-    .settled(confidence_threshold);
-    let document_action =
-        raw.document_action
-            .unwrap_or(if intent.needs_knowledge_base || intent.is_followup {
-                TriageDocumentAction::NewSearch
-            } else {
-                TriageDocumentAction::None
-            });
-    UnifiedTurnTriage {
-        intent,
-        document_action,
-        clarify_question: trimmed_non_empty(raw.clarify_question),
-        rationale: trimmed_non_empty(raw.rationale),
-        used_fallback: false,
-    }
-}
-
-fn parse_turn_intent(text: &str) -> Option<TurnIntent> {
-    let json = extract_json_object(text)?;
-    serde_json::from_str(&json).ok()
-}
-
-/// The text from the first `{` to the last `}`, when they are in that order.
-pub(super) fn extract_json_object(text: &str) -> Option<String> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    text.get(start..=end).map(str::to_string)
 }
 
 #[cfg(test)]

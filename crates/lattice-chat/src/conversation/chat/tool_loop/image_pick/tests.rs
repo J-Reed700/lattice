@@ -72,7 +72,7 @@ impl LLMPort for Judge {
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
-        true
+        false
     }
 }
 
@@ -165,7 +165,7 @@ async fn find_herons(llm: Arc<dyn LLMPort>) -> Called {
 
 #[tokio::test]
 async fn the_pick_keeps_only_the_candidates_the_model_chose() {
-    let judge = Judge::new(Some(r#"{"keep":["img-2"]}"#), Some(GRID_28));
+    let judge = Judge::new(Some(r#"{"picks":["p2"]}"#), Some(GRID_28));
     let called = find_herons(judge.clone()).await;
 
     assert_eq!(called.refs(), ["img-2"]);
@@ -194,6 +194,8 @@ async fn the_pick_keeps_only_the_candidates_the_model_chose() {
         &parts[2],
         ContentPart::Text { text } if text.contains("Subject: grey heron")
             && text.contains("What does a grey heron look like?")
+            && text.contains("[p1]")
+            && text.contains("[p2]")
     ));
     assert_eq!(
         pick.cache_key.as_deref(),
@@ -201,8 +203,8 @@ async fn the_pick_keeps_only_the_candidates_the_model_chose() {
     );
     assert!(pick.tools().is_empty());
     assert_eq!(
-        pick.schema().unwrap().as_json()["properties"]["keep"]["items"]["enum"],
-        json!(["img-1", "img-2"])
+        pick.contract().map(|call| call.id.as_str()),
+        Some("image-pick")
     );
 
     // Two candidates share one picture's worth of the geometry.
@@ -224,7 +226,7 @@ async fn the_pick_keeps_only_the_candidates_the_model_chose() {
 
 #[tokio::test]
 async fn keeping_none_answers_with_the_no_picture_note() {
-    let judge = Judge::new(Some(r#"{"keep":[]}"#), Some(GRID_28));
+    let judge = Judge::new(Some(r#"{"picks":[]}"#), Some(GRID_28));
     let called = find_herons(judge).await;
 
     assert!(called.refs().is_empty());
@@ -247,7 +249,7 @@ async fn a_pick_that_fails_keeps_every_candidate() {
 
 #[tokio::test]
 async fn a_model_that_cannot_see_is_not_asked() {
-    let judge = Judge::new(Some(r#"{"keep":[]}"#), None);
+    let judge = Judge::new(Some(r#"{"picks":[]}"#), None);
     let called = find_herons(judge.clone()).await;
 
     assert!(judge.requests().is_empty());
@@ -257,15 +259,4 @@ async fn a_model_that_cannot_see_is_not_asked() {
         .calls()
         .iter()
         .any(|call| call.starts_with("prepared")));
-}
-
-#[test]
-fn a_verdict_is_read_from_the_first_json_object_in_the_reply() {
-    let keep = parse_keep("```json\n{\"keep\": [\"img-1\", \"img-3\"]}\n```").unwrap();
-    assert_eq!(
-        keep,
-        HashSet::from(["img-1".to_string(), "img-3".to_string()])
-    );
-    assert_eq!(parse_keep("{\"drop\": []}"), None);
-    assert_eq!(parse_keep("no verdict"), None);
 }
