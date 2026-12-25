@@ -432,11 +432,14 @@ impl WebService {
         };
 
         // A host that says when to come back is asked once more after that
-        // wait, in full (§3.6); a 429 without one goes on to the browser and
-        // the archive. The caller's own deadline drops the read if the wait
-        // outlasts it.
+        // wait when it is brief (§3.6); a 429 without one (or with a long
+        // wait that would stall the per-site pacer lock) goes on to the
+        // browser and the archive.
+        const MAX_INLINE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            if let Some(wait) = retry_after(response.headers(), Utc::now()) {
+            if let Some(wait) =
+                retry_after(response.headers(), Utc::now()).filter(|w| *w <= MAX_INLINE_RETRY_AFTER)
+            {
                 debug!(
                     url,
                     ?wait,
@@ -559,8 +562,9 @@ impl WebService {
     ) -> Option<ReadPage> {
         match self.browser_read(url, page_read, http_status).await {
             Ok(page) if !page.content.trim().is_empty() => {
-                // The browser follows redirects the HTTP client never saw.
-                if page.final_url != url && validate_url_resolved(&page.final_url).await.is_err() {
+                // Always re-verify the resolved address (even when final_url == url)
+                // to block both hidden redirects and same-URL DNS rebinding.
+                if validate_url_resolved(&page.final_url).await.is_err() {
                     warn!(
                         url,
                         final_url = page.final_url.as_str(),

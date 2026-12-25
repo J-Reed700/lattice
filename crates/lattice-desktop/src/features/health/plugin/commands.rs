@@ -3,7 +3,8 @@
 use crate::features::health::backend_logs;
 use crate::features::health::commands as health_commands;
 use crate::interfaces::di::Container;
-use lattice_core::shared::ipc::{ApiError, ErrorCode};
+use lattice_core::shared::error::AppError;
+use lattice_core::shared::ipc::ApiError;
 use tauri::State;
 
 pub use super::types::*;
@@ -13,11 +14,7 @@ pub use super::types::*;
 pub async fn health_check(container: State<'_, Container>) -> Result<HealthStatus, ApiError> {
     let response = health_commands::health_check_impl(container.inner())
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e,
-            details: None,
-        })?;
+        .map_err(|e| ApiError::from(AppError::internal(&e)))?;
 
     Ok(HealthStatus {
         status: response.status,
@@ -33,11 +30,7 @@ pub async fn health_check(container: State<'_, Container>) -> Result<HealthStatu
 pub async fn get_system_stats(container: State<'_, Container>) -> Result<SystemStats, ApiError> {
     let stats = health_commands::get_system_stats_impl(container.inner())
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e,
-            details: None,
-        })?;
+        .map_err(|e| ApiError::from(AppError::internal(&e)))?;
 
     Ok(SystemStats {
         total_documents: stats.total_documents,
@@ -79,10 +72,10 @@ pub async fn initialize_database(container: State<'_, Container>) -> Result<Stri
 pub async fn get_backend_logs(limit: Option<u32>) -> Result<Vec<BackendLogEntry>, ApiError> {
     tokio::task::spawn_blocking(move || backend_logs::recent_backend_logs(limit))
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: format!("Failed to read backend logs: {}", e),
-            details: None,
+        .map_err(|e| {
+            ApiError::from(AppError::internal(&format!(
+                "Failed to read backend logs: {e}"
+            )))
         })?
         .map_err(ApiError::from)
 }

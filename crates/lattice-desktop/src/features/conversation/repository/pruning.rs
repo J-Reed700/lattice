@@ -183,55 +183,46 @@ impl ConversationRepository {
             return Ok(0);
         }
 
-        let placeholders = vec!["?"; message_ids.len()].join(",");
+        let ids_json = serde_json::to_string(message_ids)?;
 
         // The pictures that go with the messages by cascade, recorded as let
         // go of in the same transaction, so their files can be freed.
         let record_sql = record_releases_sql(
             FileStore::ChatImage,
             "id || '.' || ext",
-            &format!("chat_images WHERE conversation_id = ? AND message_id IN ({placeholders})"),
+            "chat_images WHERE conversation_id = ? AND message_id IN (SELECT value FROM json_each(?))",
         );
-        let mut record = sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str()))
+        sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str()))
             .bind(run_id())
-            .bind(conversation_id);
-        for id in message_ids {
-            record = record.bind(id);
-        }
-        record.execute(&mut **tx).await.map_err(|e| {
-            AppError::Database(format!("Failed to record released pictures: {}", e))
-        })?;
+            .bind(conversation_id)
+            .bind(&ids_json)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| {
+                AppError::Database(format!("Failed to record released pictures: {}", e))
+            })?;
 
         // Bookmarks first: `conversation_message_bookmarks` only cascades when
         // SQLite foreign keys are enabled, and a dangling bookmark is worse
         // than a redundant delete.
-        let bookmark_sql = format!(
-            "DELETE FROM conversation_message_bookmarks WHERE conversation_id = ? AND message_id IN ({})",
-            placeholders
-        );
-        let mut bookmark_query =
-            sqlx::query(sqlx::AssertSqlSafe(bookmark_sql.as_str())).bind(conversation_id);
-        for id in message_ids {
-            bookmark_query = bookmark_query.bind(id);
-        }
-        bookmark_query
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to delete bookmarks: {}", e)))?;
+        sqlx::query(
+            "DELETE FROM conversation_message_bookmarks WHERE conversation_id = ? AND message_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(conversation_id)
+        .bind(&ids_json)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to delete bookmarks: {}", e)))?;
 
-        let sql = format!(
-            "DELETE FROM conversation_messages WHERE conversation_id = ? AND id IN ({})",
-            placeholders
-        );
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(conversation_id);
-        for id in message_ids {
-            query = query.bind(id);
-        }
-        let deleted = query
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to delete messages: {}", e)))?
-            .rows_affected();
+        let deleted = sqlx::query(
+            "DELETE FROM conversation_messages WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(conversation_id)
+        .bind(&ids_json)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to delete messages: {}", e)))?
+        .rows_affected();
 
         #[derive(sqlx::FromRow)]
         struct MessageStats {

@@ -194,8 +194,8 @@ async function draw(source: string): Promise<RenderResult> {
     const clean = purify.sanitize(svg, {
       USE_PROFILES: { svg: true, svgFilters: true },
       ADD_TAGS: ['style'],
-      FORBID_TAGS: ['script', 'foreignObject'],
-      FORBID_ATTR: ['onload', 'onclick'],
+      FORBID_TAGS: ['script', 'foreignObject', 'a', 'use', 'animate', 'set'],
+      FORBID_ATTR: ['onload', 'onclick', 'href', 'xlink:href'],
     });
     return { kind: 'svg', svg: clean, width: naturalWidth(clean) };
   } catch (error) {

@@ -246,17 +246,9 @@ impl WebIngestionService {
             "rumble.com",
         ];
 
-        if known_video_hosts
+        known_video_hosts
             .iter()
             .any(|site| host_matches_domain(&host, site))
-        {
-            return true;
-        }
-
-        let path = parsed.path().to_ascii_lowercase();
-        [".mp4", ".mov", ".m4v", ".webm", ".mkv"]
-            .iter()
-            .any(|ext| path.ends_with(ext))
     }
 
     pub(super) fn extraction_strategies_for_url(&self, url: &str) -> Vec<ExtractionStrategy> {

@@ -5,6 +5,7 @@ import { Markdown } from 'tiptap-markdown';
 
 import { MediaLightbox } from '@/components/MediaLightbox';
 import { hasUnclosedFence } from '@/utils/assistantMarkdown';
+import { openExternalUrl } from '@/utils/openExternalUrl';
 import { fileLabel, findReplyMarks, writeMarksAsNumbers, type FileTarget } from '@/utils/replyPieces';
 
 import { createExtensions } from './extensions';
@@ -220,8 +221,23 @@ export function TiptapViewer({
               {figureCredit(openFigure) && <span className="media-lightbox-credit">{figureCredit(openFigure)}</span>}
             </>
           )}
-          actions={openFigure.sourceUrl ? (
-            <a href={openFigure.sourceUrl} target="_blank" rel="noopener noreferrer" className="media-lightbox-action">
+          actions={openFigure.sourceUrl && /^https?:\/\//i.test(openFigure.sourceUrl) ? (
+            <a
+              href={openFigure.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="media-lightbox-action"
+              onClick={(e) => {
+                e.preventDefault();
+                void openExternalUrl(openFigure.sourceUrl!);
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  void openExternalUrl(openFigure.sourceUrl!);
+                }
+              }}
+            >
               Open source page
             </a>
           ) : undefined}

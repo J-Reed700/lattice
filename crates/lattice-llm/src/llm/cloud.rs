@@ -180,7 +180,12 @@ impl CloudLlm {
             // Avoid echoing provider bodies which can contain submitted user text.
             if status == reqwest::StatusCode::BAD_REQUEST {
                 let error = status_error(self.protocol, status, &Value::Null);
-                let raw_reply = response.json::<Value>().await.unwrap_or(Value::Null);
+                let raw_reply = lattice_core::shared::http::read_json_bounded::<Value>(
+                    response,
+                    lattice_core::shared::http::MAX_ERROR_BODY_BYTES,
+                )
+                .await
+                .unwrap_or(Value::Null);
                 let reply = unwrap_error_reply(&raw_reply);
                 let kind = reply
                     .pointer("/error/type")
@@ -482,7 +487,12 @@ async fn classify_refusal(
 ) -> (Verdict, AppError) {
     let status = response.status();
     let reply = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        response.json::<Value>().await.unwrap_or(Value::Null)
+        lattice_core::shared::http::read_json_bounded::<Value>(
+            response,
+            lattice_core::shared::http::MAX_ERROR_BODY_BYTES,
+        )
+        .await
+        .unwrap_or(Value::Null)
     } else {
         Value::Null
     };

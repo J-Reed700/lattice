@@ -274,6 +274,30 @@ impl SettingsRepository {
         Ok(())
     }
 
+    /// Delete the stored auth header value for `server` when its URL origin changes.
+    async fn forget_header_if_url_changed(
+        &self,
+        server: RemoteServer,
+        previous_url: &str,
+        next_url: &str,
+    ) {
+        let Some(credentials) = &self.credentials else {
+            return;
+        };
+        if previous_url.trim().is_empty()
+            || lattice_core::application::services::credentials::remote_auth::same_server_url(
+                previous_url,
+                next_url,
+            )
+        {
+            return;
+        }
+        let key = CredentialKey::for_server(server);
+        if let Err(error) = credentials.delete_api_key(key.as_str()).await {
+            tracing::warn!(credential = key.as_str(), %error, "Could not clear stored auth header after server URL change");
+        }
+    }
+
     /// Delete the stored auth header values.
     async fn forget_header_secrets(&self) {
         let Some(credentials) = &self.credentials else {
@@ -325,6 +349,8 @@ impl SettingsRepository {
             )));
         }
 
+        let previous_ollama_url = existing.llm.ollama_url.clone();
+        let previous_llama_url = existing.llm.llama_cpp.url.clone();
         let final_settings = if merge {
             let mut existing = existing;
 
@@ -343,6 +369,18 @@ impl SettingsRepository {
         };
 
         self.persist(&final_settings).await?;
+        self.forget_header_if_url_changed(
+            RemoteServer::Ollama,
+            &previous_ollama_url,
+            &final_settings.llm.ollama_url,
+        )
+        .await;
+        self.forget_header_if_url_changed(
+            RemoteServer::LlamaCpp,
+            &previous_llama_url,
+            &final_settings.llm.llama_cpp.url,
+        )
+        .await;
 
         Ok(SettingsImportOutcome {
             vault_just_enabled: !previous_vault_enabled && final_settings.vault.enabled,
@@ -398,7 +436,23 @@ impl SettingsRepositoryPort for SettingsRepository {
 
     async fn save_all(&self, settings: &SettingsDto) -> Result<()> {
         let _guard = self.write_lock.lock().await;
-        self.persist(settings).await
+        let previous = self.get_all().await.ok();
+        self.persist(settings).await?;
+        if let Some(prev) = previous {
+            self.forget_header_if_url_changed(
+                RemoteServer::Ollama,
+                &prev.llm.ollama_url,
+                &settings.llm.ollama_url,
+            )
+            .await;
+            self.forget_header_if_url_changed(
+                RemoteServer::LlamaCpp,
+                &prev.llm.llama_cpp.url,
+                &settings.llm.llama_cpp.url,
+            )
+            .await;
+        }
+        Ok(())
     }
 
     async fn update(
@@ -411,6 +465,8 @@ impl SettingsRepositoryPort for SettingsRepository {
         let _guard = self.write_lock.lock().await;
 
         let mut settings = self.get_all().await?;
+        let previous_ollama_url = settings.llm.ollama_url.clone();
+        let previous_llama_url = settings.llm.llama_cpp.url.clone();
 
         match category {
             Some(cat) => {
@@ -491,6 +547,21 @@ impl SettingsRepositoryPort for SettingsRepository {
         }
 
         self.persist(&settings).await?;
+        // Clear stored remote auth header secrets only after validation & persist
+        // succeed so failed updates don't wipe credentials, and root-level updates
+        // cannot bypass URL-change invalidation.
+        self.forget_header_if_url_changed(
+            RemoteServer::Ollama,
+            &previous_ollama_url,
+            &settings.llm.ollama_url,
+        )
+        .await;
+        self.forget_header_if_url_changed(
+            RemoteServer::LlamaCpp,
+            &previous_llama_url,
+            &settings.llm.llama_cpp.url,
+        )
+        .await;
 
         Ok(settings)
     }

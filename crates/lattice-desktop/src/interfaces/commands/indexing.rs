@@ -55,11 +55,7 @@ pub async fn remove_indexed_file(
 ) -> Result<(), ApiError> {
     // 1. Find document ID by path
     let repo = container.search.document_repo();
-    let maybe_id = repo.find_id_by_path(&path).await.map_err(|e| ApiError {
-        code: ErrorCode::InternalError,
-        message: e.to_string(),
-        details: None,
-    })?;
+    let maybe_id = repo.find_id_by_path(&path).await.map_err(ApiError::from)?;
 
     if let Some(doc_id) = maybe_id {
         // 2. Delete using implementation (now returns ApiResult)
@@ -138,11 +134,7 @@ pub async fn clear_indexing_failure(
 pub async fn reindex_file(path: String, container: State<'_, Container>) -> Result<(), ApiError> {
     // 1. Find document ID by path
     let repo = container.search.document_repo();
-    let maybe_id = repo.find_id_by_path(&path).await.map_err(|e| ApiError {
-        code: ErrorCode::InternalError,
-        message: e.to_string(),
-        details: None,
-    })?;
+    let maybe_id = repo.find_id_by_path(&path).await.map_err(ApiError::from)?;
 
     if let Some(doc_id) = maybe_id {
         // 2. Reindex using implementation (now returns ApiResult)

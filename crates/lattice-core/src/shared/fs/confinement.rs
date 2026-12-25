@@ -73,6 +73,19 @@ pub fn resolve_against_existing_ancestor(path: &Path) -> Result<PathBuf, AppErro
     let mut cursor = path;
 
     loop {
+        // Reject dangling symlinks: if `cursor` itself exists as a symlink
+        // whose target does not exist, canonicalize() fails with NotFound and
+        // walking to parent would wrongly treat the symlink leaf as a new file
+        // inside root, letting a subsequent O_CREAT follow the symlink out.
+        if let Ok(meta) = std::fs::symlink_metadata(cursor) {
+            if meta.file_type().is_symlink() {
+                return Err(AppError::Security(format!(
+                    "Refusing to traverse dangling symlink: {}",
+                    cursor.display()
+                )));
+            }
+        }
+
         match cursor.parent() {
             Some(parent) => {
                 let name = cursor.file_name().ok_or_else(|| {
@@ -98,6 +111,149 @@ pub fn resolve_against_existing_ancestor(path: &Path) -> Result<PathBuf, AppErro
             }
         }
     }
+}
+
+/// Resolves `path` to a canonical form, propagating `AppError::Security` from
+/// dangling symlinks or unresolvable parent traversals rather than falling back
+/// to the raw unnormalized path.
+fn resolve_for_policy(path: &Path) -> Result<PathBuf, AppError> {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(AppError::Security(format!(
+            "Path traversal component is not allowed: {}",
+            path.display()
+        )));
+    }
+    match path.canonicalize() {
+        Ok(resolved) => Ok(resolved),
+        Err(_) => match resolve_against_existing_ancestor(path) {
+            Ok(resolved) => Ok(resolved),
+            Err(err @ AppError::Security(_)) => Err(err),
+            Err(_) => Ok(path.to_path_buf()),
+        },
+    }
+}
+
+/// Rejects files or directories inside sensitive OS system areas, credential
+/// stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, etc.), or Lattice's own `app_data_dir`
+/// (`lattice.db`, `backup/master.key`, `settings.json`).
+pub fn reject_sensitive_path(path: &Path, app_data_dir: Option<&Path>) -> Result<(), AppError> {
+    let resolved = resolve_for_policy(path)?;
+
+    if let Some(data_dir) = app_data_dir {
+        let canonical_data = data_dir
+            .canonicalize()
+            .unwrap_or_else(|_| data_dir.to_path_buf());
+        if resolved.starts_with(&canonical_data) {
+            return Err(AppError::Security(
+                "Access to Lattice's internal application data directory is denied".to_string(),
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        for blocked in ["/etc", "/private/etc", "/proc", "/sys", "/dev"] {
+            let blocked_path = Path::new(blocked);
+            if resolved == blocked_path || resolved.starts_with(blocked_path) {
+                return Err(AppError::Security(format!(
+                    "Access to sensitive system directory is denied: {}",
+                    resolved.display()
+                )));
+            }
+        }
+        // On macOS, APFS mounts the writable user data volume under
+        // `/System/Volumes/Data` (e.g. `/home` resolves there), so allow
+        // paths inside `/System/Volumes/Data` while blocking OS `/System`.
+        let system_root = Path::new("/System");
+        let macos_data_vol = Path::new("/System/Volumes/Data");
+        if (resolved == system_root || resolved.starts_with(system_root))
+            && !resolved.starts_with(macos_data_vol)
+        {
+            return Err(AppError::Security(format!(
+                "Access to sensitive system directory is denied: {}",
+                resolved.display()
+            )));
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let lower = resolved.to_string_lossy().to_ascii_lowercase();
+        for blocked in ["c:\\windows", "\\\\?\\c:\\windows"] {
+            if lower == blocked || lower.starts_with(&format!("{blocked}\\")) {
+                return Err(AppError::Security(format!(
+                    "Access to sensitive system directory is denied: {}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let canonical_home = home.canonicalize().unwrap_or(home);
+        for rel in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".kube",
+            ".docker",
+            ".azure",
+            ".config/gcloud",
+            "Library/Keychains",
+        ] {
+            let secret_dir = canonical_home.join(rel);
+            let canonical_secret = secret_dir.canonicalize().unwrap_or(secret_dir);
+            if resolved == canonical_secret || resolved.starts_with(&canonical_secret) {
+                return Err(AppError::Security(format!(
+                    "Access to sensitive credential directory is denied: {}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Rejects overly broad or sensitive directory roots (filesystem roots like `/`
+/// or `C:\`, bare `$HOME`, OS system roots, credential directories, or
+/// `app_data_dir`) from being registered as watched, indexed, or Explorer roots.
+pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result<(), AppError> {
+    reject_sensitive_path(path, app_data_dir)?;
+
+    let resolved = resolve_for_policy(path)?;
+
+    if resolved.parent().is_none() {
+        return Err(AppError::Security(
+            "Filesystem root cannot be registered as a workspace or watch folder".to_string(),
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        for exact_blocked in ["/usr", "/bin", "/sbin", "/var", "/private/var"] {
+            if resolved == Path::new(exact_blocked) {
+                return Err(AppError::Security(format!(
+                    "System directory cannot be registered as a workspace or watch folder: {}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let canonical_home = home.canonicalize().unwrap_or(home);
+        if resolved == canonical_home {
+            return Err(AppError::Security(
+                "Home directory root cannot be registered as a workspace or watch folder; pick a subfolder instead".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -185,5 +341,63 @@ mod tests {
     #[test]
     fn rejects_a_junction_pointing_outside_the_root() {
         link_cannot_leave_the_root(LinkKind::Junction);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_dangling_symlink_pointing_outside_the_root() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let dangling_target = outside.path().join("does-not-exist.txt");
+        let link = root.path().join("dangling-escape");
+        std::os::unix::fs::symlink(&dangling_target, &link).unwrap();
+
+        assert!(
+            confine_to_root(root.path(), &link).is_err(),
+            "a dangling symlink pointing outside the root must be rejected"
+        );
+    }
+
+    #[test]
+    fn reject_sensitive_path_blocks_system_and_app_data_locations() {
+        let app_data = tempdir().unwrap();
+        let user_dir = tempdir().unwrap();
+        let user_file = user_dir.path().join("notes.md");
+        std::fs::write(&user_file, "hello").unwrap();
+
+        assert!(reject_sensitive_path(&user_file, Some(app_data.path())).is_ok());
+        assert!(
+            reject_sensitive_path(&app_data.path().join("lattice.db"), Some(app_data.path()))
+                .is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            assert!(reject_sensitive_root(Path::new("/"), Some(app_data.path())).is_err());
+            assert!(reject_sensitive_path(Path::new("/etc/hosts"), Some(app_data.path())).is_err());
+            // Dangling symlink pointing into a sensitive location must fail closed.
+            let dangling = user_dir.path().join("dangling-etc");
+            std::os::unix::fs::symlink(Path::new("/etc/nonexistent-secret"), &dangling).unwrap();
+            assert!(reject_sensitive_path(&dangling, Some(app_data.path())).is_err());
+            // Non-existent path containing `..` traversal must fail closed.
+            assert!(reject_sensitive_path(
+                &user_dir.path().join("missing/../../etc/passwd"),
+                Some(app_data.path())
+            )
+            .is_err());
+        }
+        if let Some(home) = dirs::home_dir() {
+            assert!(reject_sensitive_root(&home, Some(app_data.path())).is_err());
+            assert!(reject_sensitive_path(
+                &home.join(".ssh").join("id_ed25519"),
+                Some(app_data.path())
+            )
+            .is_err());
+            assert!(reject_sensitive_path(
+                &home.join(".aws").join("credentials"),
+                Some(app_data.path())
+            )
+            .is_err());
+        }
     }
 }

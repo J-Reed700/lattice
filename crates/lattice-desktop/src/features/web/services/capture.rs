@@ -340,9 +340,11 @@ impl WebCaptureServiceTrait for WebCaptureService {
             debug!("URL redirected to: {}", final_url);
         }
 
-        let html = response.text().await.map_err(|e| {
-            AppError::Network(format!("Failed to read response body: {}", WithCauses(&e)))
-        })?;
+        let html = crate::features::web::services::web::read_text_bounded(
+            response,
+            crate::features::web::services::web::MAX_PAGE_BODY_BYTES,
+        )
+        .await?;
 
         let preview = self.extract_metadata(&html, &final_url);
 

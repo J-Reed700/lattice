@@ -5,13 +5,14 @@ import DOMPurify from 'dompurify';
 export function htmlReadingDocument(html: string, theme: 'light' | 'dark'): string {
   const content = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
-    FORBID_TAGS: ['style', 'link', 'meta'],
-    FORBID_ATTR: ['style', 'color', 'bgcolor', 'background'],
+    FORBID_TAGS: ['style', 'link', 'meta', 'form', 'base'],
+    FORBID_ATTR: ['style', 'color', 'bgcolor', 'background', 'href', 'xlink:href', 'formaction'],
   });
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
 :root { color-scheme: ${theme}; color: CanvasText; background: Canvas; }

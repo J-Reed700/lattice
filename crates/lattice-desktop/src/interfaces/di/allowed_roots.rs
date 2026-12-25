@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 pub(crate) struct AllowedRoots {
     settings_repo: Arc<dyn SettingsRepositoryPort>,
     database: Database,
+    data_dir: PathBuf,
     app_owned_roots: Vec<PathBuf>,
     file_access_config: Arc<FileAccessConfig>,
     /// Arrives in `Container::with_app_handle`, after construction.
@@ -21,12 +22,14 @@ impl AllowedRoots {
     pub(crate) fn new(
         settings_repo: Arc<dyn SettingsRepositoryPort>,
         database: Database,
+        data_dir: PathBuf,
         app_owned_roots: Vec<PathBuf>,
         file_access_config: Arc<FileAccessConfig>,
     ) -> Self {
         Self {
             settings_repo,
             database,
+            data_dir,
             app_owned_roots,
             file_access_config,
             app_handle: OnceLock::new(),
@@ -52,14 +55,15 @@ impl AllowedRoots {
         let settings = self.settings_repo.get_all().await?;
 
         let mut roots = self.app_owned_roots.clone();
+        let mut user_roots: Vec<PathBuf> = Vec::new();
 
         if settings.vault.enabled && !settings.vault.vault_path.is_empty() {
-            roots.push(PathBuf::from(&settings.vault.vault_path));
+            user_roots.push(PathBuf::from(&settings.vault.vault_path));
         }
 
         for indexed in &settings.indexing.indexed_paths {
             if !indexed.is_empty() {
-                roots.push(PathBuf::from(indexed));
+                user_roots.push(PathBuf::from(indexed));
             }
         }
 
@@ -70,11 +74,26 @@ impl AllowedRoots {
         )
         .await
         {
-            Ok(paths) => roots.extend(paths.into_iter().map(PathBuf::from)),
+            Ok(paths) => user_roots.extend(paths.into_iter().map(PathBuf::from)),
             Err(e) => tracing::warn!(
                 error = %e,
                 "could not read watch folders while recomputing allowed roots"
             ),
+        }
+
+        for candidate in user_roots {
+            if let Err(err) = lattice_core::shared::fs::confinement::reject_sensitive_root(
+                &candidate,
+                Some(&self.data_dir),
+            ) {
+                tracing::warn!(
+                    path = %candidate.display(),
+                    error = %err,
+                    "skipping sensitive directory from file-access allowed roots"
+                );
+                continue;
+            }
+            roots.push(candidate);
         }
 
         // The viewers load images and audio over `asset://`, whose static

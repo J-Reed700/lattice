@@ -230,18 +230,16 @@ pub(super) async fn query_edits(
     }
 
     if !query.contents.is_empty() {
-        builder.push(" AND (");
-        for (index, content) in query.contents.iter().enumerate() {
-            if index > 0 {
-                builder.push(" OR ");
-            }
-            builder.push("(kind = ");
-            builder.push_bind(&content.kind);
-            builder.push(" AND content_key = ");
-            builder.push_bind(&content.key);
-            builder.push(")");
-        }
-        builder.push(")");
+        let pairs: Vec<(&str, &str)> = query
+            .contents
+            .iter()
+            .map(|content| (content.kind.as_str(), content.key.as_str()))
+            .collect();
+        let pairs_json = serde_json::to_string(&pairs)?;
+        builder
+            .push(" AND EXISTS (SELECT 1 FROM json_each(")
+            .push_bind(pairs_json)
+            .push(") AS requested WHERE kind = json_extract(requested.value, '$[0]') AND content_key = json_extract(requested.value, '$[1]'))");
     }
 
     if let Some(since) = query.since {

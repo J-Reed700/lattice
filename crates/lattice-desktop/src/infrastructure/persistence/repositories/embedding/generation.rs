@@ -3,7 +3,6 @@ use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::embedding_encoding;
 use lattice_core::shared::persistence::Database;
-use sqlx::{QueryBuilder, Sqlite};
 use std::collections::HashMap;
 
 pub struct PreparedChunk<'a> {
@@ -30,21 +29,18 @@ pub async fn prepared_hashes(
     if chunk_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT chunk_id, content_hash FROM embedding_generation_vectors WHERE model_identity = ",
-    );
-    query.push_bind(identity);
-    query.push(" AND dimension = ");
-    query.push_bind(dimension as i64);
-    query.push(" AND chunk_id IN (");
-    let mut separated = query.separated(", ");
-    for chunk_id in chunk_ids {
-        separated.push_bind(*chunk_id);
-    }
-    separated.push_unseparated(")");
-
+    let ids_json = serde_json::to_string(chunk_ids)?;
     let mut read = db.begin_read().await?;
-    let rows: Vec<(String, String)> = query.build_query_as().fetch_all(&mut *read).await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT chunk_id, content_hash FROM embedding_generation_vectors \
+         WHERE model_identity = ? AND dimension = ? \
+         AND chunk_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(identity)
+    .bind(dimension as i64)
+    .bind(ids_json)
+    .fetch_all(&mut *read)
+    .await?;
     read.commit().await?;
     Ok(rows.into_iter().collect())
 }

@@ -90,6 +90,8 @@ impl FileAccessConfig {
         use std::path::Component;
 
         let path = path.as_ref();
+        crate::security::validated_file::PathSecurityValidator::validate(path)
+            .map_err(|e| AppError::InvalidInput(e.to_string()))?;
 
         // STRATEGY: Try to canonicalize (resolves symlinks, matches allowed_roots form).
         // If that fails (path doesn't exist), fall back to path normalization.

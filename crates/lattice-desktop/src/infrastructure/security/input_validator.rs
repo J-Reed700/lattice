@@ -390,13 +390,14 @@ impl InputValidator {
             )),
         })?;
 
-        // Check 4: Must be an absolute path
+        // Check 4: Must be an absolute path and not a sensitive system/credential root
         let path_obj = std::path::Path::new(path);
         if !path_obj.is_absolute() {
             return Err(AppError::InvalidInput(
                 "Directory path must be absolute".to_string(),
             ));
         }
+        lattice_core::shared::fs::confinement::reject_sensitive_root(path_obj, None)?;
 
         if require_exists {
             if !path_obj.exists() {

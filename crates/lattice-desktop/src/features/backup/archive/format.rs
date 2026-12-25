@@ -31,6 +31,15 @@ pub const CHUNK_SIZE: usize = 1024 * 1024;
 /// Upper bound on the plaintext header, to stop a hostile file from making
 /// the reader allocate arbitrarily.
 pub const MAX_HEADER_LEN: u32 = 64 * 1024;
+/// Physical/security bounds on untrusted Argon2id passphrase slot parameters
+/// parsed from the plaintext header before AEAD authentication can run.
+/// Prevents pre-auth OOM or multi-hour CPU DoS from crafted backup files.
+pub const MIN_ARGON2_M_COST_KIB: u32 = 64;
+pub const MAX_ARGON2_M_COST_KIB: u32 = 512 * 1024; // 512 MiB
+pub const MIN_ARGON2_T_COST: u32 = 1;
+pub const MAX_ARGON2_T_COST: u32 = 16;
+pub const MIN_ARGON2_P_COST: u32 = 1;
+pub const MAX_ARGON2_P_COST: u32 = 8;
 /// Archive file extension (no leading dot).
 pub const ARCHIVE_EXTENSION: &str = "lattice-backup";
 /// Subfolder created inside the user's chosen destination.
@@ -291,17 +300,53 @@ pub fn read_header<R: Read>(r: &mut R) -> Result<(ArchiveHeader, Vec<u8>), Archi
     if header.version != FORMAT_VERSION {
         return Err(ArchiveError::UnsupportedVersion(header.version));
     }
+    if header.cipher != CIPHER_ID {
+        return Err(ArchiveError::Corrupt(format!(
+            "unsupported backup cipher {}",
+            header.cipher
+        )));
+    }
+    if header.compression != COMPRESSION_ID {
+        return Err(ArchiveError::Corrupt(format!(
+            "unsupported backup compression {}",
+            header.compression
+        )));
+    }
     if header.chunk_size == 0 || header.chunk_size as usize > 16 * CHUNK_SIZE {
         return Err(ArchiveError::Corrupt(format!(
             "implausible chunk size {}",
             header.chunk_size
         )));
     }
+    for slot in &header.envelope.slots {
+        if let KeySlot::Passphrase {
+            m_cost_kib,
+            t_cost,
+            p_cost,
+            ..
+        } = slot
+        {
+            validate_argon2_cost(*m_cost_kib, *t_cost, *p_cost)?;
+        }
+    }
     let mut aad = Vec::with_capacity(12 + json.len());
     aad.extend_from_slice(&magic);
     aad.extend_from_slice(&len_bytes);
     aad.extend_from_slice(&json);
     Ok((header, aad))
+}
+
+/// Validates untrusted Argon2id cost parameters against physical memory/CPU bounds.
+pub fn validate_argon2_cost(m_cost_kib: u32, t_cost: u32, p_cost: u32) -> Result<(), ArchiveError> {
+    if !(MIN_ARGON2_M_COST_KIB..=MAX_ARGON2_M_COST_KIB).contains(&m_cost_kib)
+        || !(MIN_ARGON2_T_COST..=MAX_ARGON2_T_COST).contains(&t_cost)
+        || !(MIN_ARGON2_P_COST..=MAX_ARGON2_P_COST).contains(&p_cost)
+    {
+        return Err(ArchiveError::Corrupt(format!(
+            "implausible argon2 parameters (m={m_cost_kib} KiB, t={t_cost}, p={p_cost})"
+        )));
+    }
+    Ok(())
 }
 
 /// Timestamped archive filename for `now`.
@@ -383,5 +428,42 @@ mod tests {
         assert!(is_archive_file_name(&name));
         assert!(!is_archive_file_name(&format!("{name}{PART_SUFFIX}")));
         assert!(!is_archive_file_name("notes.md"));
+    }
+
+    #[test]
+    fn rejects_unsupported_cipher_compression_and_extreme_argon2_costs() {
+        let mut bad_cipher = header();
+        bad_cipher.cipher = "none".into();
+        let mut buf = Vec::new();
+        write_header(&mut buf, &bad_cipher).unwrap();
+        assert!(matches!(
+            read_header(&mut std::io::Cursor::new(buf)),
+            Err(ArchiveError::Corrupt(_))
+        ));
+
+        let mut bad_comp = header();
+        bad_comp.compression = "gzip".into();
+        let mut buf = Vec::new();
+        write_header(&mut buf, &bad_comp).unwrap();
+        assert!(matches!(
+            read_header(&mut std::io::Cursor::new(buf)),
+            Err(ArchiveError::Corrupt(_))
+        ));
+
+        let mut extreme_kdf = header();
+        extreme_kdf.envelope.slots = vec![KeySlot::Passphrase {
+            salt: "s".into(),
+            m_cost_kib: MAX_ARGON2_M_COST_KIB + 1,
+            t_cost: 3,
+            p_cost: 1,
+            nonce: "n".into(),
+            wrapped_key: "w".into(),
+        }];
+        let mut buf = Vec::new();
+        write_header(&mut buf, &extreme_kdf).unwrap();
+        assert!(matches!(
+            read_header(&mut std::io::Cursor::new(buf)),
+            Err(ArchiveError::Corrupt(_))
+        ));
     }
 }

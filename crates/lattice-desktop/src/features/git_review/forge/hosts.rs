@@ -126,6 +126,13 @@ impl GitReviewService {
             .has_api_key(&token_key)
             .await
             .unwrap_or(false);
+        let destination_changed = existing
+            .as_ref()
+            .is_some_and(|saved| saved.kind != kind || saved.api_base != record.api_base);
+        // Never replay an existing keychain PAT to a different API base URL or forge kind.
+        if destination_changed && token.is_none() && had_token {
+            hub.credentials().delete_api_key(&token_key).await?;
+        }
         if let Some(token) = &token {
             hub.credentials().set_api_key(&token_key, token).await?;
         }

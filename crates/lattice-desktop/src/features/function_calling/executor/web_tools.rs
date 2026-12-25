@@ -231,12 +231,12 @@ impl FunctionExecutor {
                 });
             }
 
-            let payload = response.json::<serde_json::Value>().await.map_err(|e| {
-                AppError::Network(format!(
-                    "Invalid Wikipedia API response: {}",
-                    WithCauses(&e)
-                ))
-            })?;
+            let payload: serde_json::Value = lattice_core::shared::http::read_json_bounded(
+                response,
+                lattice_core::shared::http::MAX_UNTRUSTED_BODY_BYTES,
+            )
+            .await
+            .map_err(|e| AppError::Network(format!("Invalid Wikipedia API response: {e}")))?;
 
             let mut results = Vec::new();
             if let Some(items) = payload
@@ -325,12 +325,12 @@ impl FunctionExecutor {
                 });
             }
 
-            let payload = response.json::<serde_json::Value>().await.map_err(|e| {
-                AppError::Network(format!(
-                    "Invalid Wikipedia API response: {}",
-                    WithCauses(&e)
-                ))
-            })?;
+            let payload: serde_json::Value = lattice_core::shared::http::read_json_bounded(
+                response,
+                lattice_core::shared::http::MAX_UNTRUSTED_BODY_BYTES,
+            )
+            .await
+            .map_err(|e| AppError::Network(format!("Invalid Wikipedia API response: {e}")))?;
 
             let page_title = payload
                 .get("title")

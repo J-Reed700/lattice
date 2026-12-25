@@ -66,10 +66,11 @@ async function loadSavedArticle(article: SavedWebArticleDto, api: ApiClient): Pr
 }
 
 /**
- * HTMLViewer - Renders web article HTML in sandboxed iframe
+ * HTMLViewer - Renders web article HTML in a null-origin sandboxed iframe
  *
- * Security: Uses sandbox="allow-same-origin" to prevent script execution
- * while allowing styles and images to render.
+ * Security: Uses sandbox="" with a frame-level CSP meta tag to prevent script
+ * execution and isolate the preview from the Tauri webview origin while
+ * allowing sanitized inline styles and data-URI images to render.
  */
 export function HTMLViewer(props: HTMLViewerProps) {
   const api = useApi();
@@ -208,7 +209,8 @@ function ReadingPage({ readPath, load, title, showTitle = false, originalUrl, li
         <iframe
           srcDoc={readingDocument}
           className="h-full w-full border-0"
-          sandbox="allow-same-origin"
+          sandbox=""
+          referrerPolicy="no-referrer"
           title={title || 'Web Article'}
         />
       </div>

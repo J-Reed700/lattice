@@ -57,22 +57,7 @@ pub async fn download_model(
                 status: status.to_string(),
             })
         }
-        Err(e) => {
-            // Map AppError to ApiError with appropriate error codes
-            let (code, message) = match e {
-                AppError::InvalidInput(msg) => (ErrorCode::InvalidInput, msg),
-                AppError::NotFound(msg) => (ErrorCode::NotFound, msg),
-                AppError::RateLimitExceeded(msg) => (ErrorCode::RateLimitExceeded, msg),
-                AppError::Network(msg) => (ErrorCode::NetworkError, msg),
-                _ => (ErrorCode::InternalError, e.to_string()),
-            };
-
-            Err(ApiError {
-                code,
-                message,
-                details: None,
-            })
-        }
+        Err(e) => Err(ApiError::from(e)),
     }
 }
 
@@ -84,11 +69,7 @@ pub async fn download_model(
 pub async fn check_first_run_status(container: State<'_, Container>) -> Result<String, ApiError> {
     check_first_run_status_impl(container.inner())
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e,
-            details: None,
-        })
+        .map_err(|e| ApiError::from(AppError::internal(&e)))
 }
 
 /// Start downloading the default embedding model used during first run.
@@ -101,11 +82,7 @@ pub async fn download_default_embedding_model(
 ) -> Result<String, ApiError> {
     download_default_embedding_model_impl(container.inner())
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e,
-            details: None,
-        })
+        .map_err(|e| ApiError::from(AppError::internal(&e)))
 }
 
 /// Files a safetensors-era embedding download left in a curated embedding
@@ -405,10 +382,13 @@ pub async fn get_model_download_path<R: tauri::Runtime>(
 ) -> Result<String, ApiError> {
     use tauri::Manager;
 
-    let internal = |message: String| ApiError {
-        code: ErrorCode::InternalError,
-        message: "Couldn't read the models folder".to_string(),
-        details: Some(message),
+    let internal = |message: String| {
+        tracing::warn!(error = %message, "Failed to read the models folder");
+        ApiError {
+            code: ErrorCode::InternalError,
+            message: "Couldn't read the models folder".to_string(),
+            details: None,
+        }
     };
 
     let app_data_dir = app_handle

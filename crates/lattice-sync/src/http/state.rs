@@ -12,6 +12,7 @@ pub struct AppState {
     pub sync_service: Arc<dyn SyncService>,
     pub auth: AuthConfig,
     pub cors_allowed_origins: Vec<HeaderValue>,
+    pub enforce_loopback_host: bool,
 }
 
 impl AppState {
@@ -26,6 +27,12 @@ impl AppState {
             sync_service,
             auth,
             cors_allowed_origins,
+            enforce_loopback_host: false,
         }
+    }
+
+    pub fn with_loopback_host_check(mut self, enabled: bool) -> Self {
+        self.enforce_loopback_host = enabled;
+        self
     }
 }

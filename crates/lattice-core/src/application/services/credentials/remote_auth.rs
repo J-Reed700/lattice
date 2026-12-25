@@ -118,7 +118,7 @@ pub async fn header_for_test(
     header(credentials, server, name).await
 }
 
-fn same_server_url(left: &str, right: &str) -> bool {
+pub fn same_server_url(left: &str, right: &str) -> bool {
     let normalize = |url: &str| url.trim().trim_end_matches('/').to_owned();
     normalize(left) == normalize(right)
 }
