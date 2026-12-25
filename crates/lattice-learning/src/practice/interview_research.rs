@@ -97,6 +97,31 @@ struct PlannedSearches {
     needs: Vec<PlannedNeed>,
 }
 
+impl PlannedSearches {
+    /// The searches of `raw` that carry nothing private, at most `limit`.
+    fn public(raw: &str, private: &[&str], limit: usize) -> serde_json::Result<Vec<PlannedNeed>> {
+        Ok(serde_json::from_str::<Self>(raw)?
+            .needs
+            .into_iter()
+            .flat_map(|need| public_needs(need, private))
+            .take(limit)
+            .collect())
+    }
+}
+
+/// The searches a settled plan asks for.
+fn settled_searches(
+    settled: Settled<String>,
+    private: &[&str],
+    limit: usize,
+) -> Result<Vec<PlannedNeed>> {
+    match settled {
+        Settled::Answered(raw) => PlannedSearches::public(&raw, private, limit)
+            .map_err(|error| invalid(format!("The research plan could not be read: {error}"))),
+        Settled::Unanswered(why) => Err(ask::failed(&why)),
+    }
+}
+
 fn planned_searches_schema() -> Schema {
     Schema::from_json(serde_json::json!({
         "type": "object",
@@ -428,18 +453,10 @@ pub async fn research_interview_target(
         &crate::model_call::answer_options(),
     )
     .await;
-    let mut needs = match planned {
-        Ok(Settled::Answered(raw)) => serde_json::from_str::<PlannedSearches>(&raw)
-            .map(|parsed| {
-                parsed
-                    .needs
-                    .into_iter()
-                    .flat_map(|need| public_needs(need, &private))
-                    .take(COMPANY_SEARCHES)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-        Ok(Settled::Unanswered(_)) => Vec::new(),
+    let mut needs = match planned
+        .and_then(|settled| settled_searches(settled, &private, COMPANY_SEARCHES))
+    {
+        Ok(needs) => needs,
         Err(err) => {
             tracing::warn!(%err, "Company research planning unavailable; retaining captured context");
             Vec::new()
@@ -482,16 +499,10 @@ impl Answered for InterviewAnswerSearches {
     }
 
     fn accept(input: &AnswerSearchesInput, raw: &String) -> std::result::Result<(), Refusal> {
-        let parsed: PlannedSearches = serde_json::from_str(raw)
-            .map_err(|_| Refusal("The interview answer research plan was malformed.".into()))?;
         let private: Vec<&str> = input.private.iter().map(String::as_str).collect();
-        let filtered = parsed
-            .needs
-            .into_iter()
-            .flat_map(|need| public_needs(need, &private))
-            .take(ANSWER_SEARCHES)
-            .count();
-        if input.has_non_behavioral && filtered == 0 {
+        let searches = PlannedSearches::public(raw, &private, ANSWER_SEARCHES)
+            .map_err(|_| Refusal("The interview answer research plan was malformed.".into()))?;
+        if input.has_non_behavioral && searches.is_empty() {
             return Err(Refusal(
                 "Plan at least one public concept or official_docs search for non-behavioral interview questions without copying private text.".into(),
             ));
@@ -551,18 +562,9 @@ pub async fn research_interview_answers(
         &crate::model_call::answer_options(),
     )
     .await;
-    let needs = match needs {
-        Ok(Settled::Answered(raw)) => serde_json::from_str::<PlannedSearches>(&raw)
-            .map(|parsed| {
-                parsed
-                    .needs
-                    .into_iter()
-                    .flat_map(|need| public_needs(need, &private))
-                    .take(ANSWER_SEARCHES)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-        Ok(Settled::Unanswered(_)) => Vec::new(),
+    let needs = match needs.and_then(|settled| settled_searches(settled, &private, ANSWER_SEARCHES))
+    {
+        Ok(needs) => needs,
         Err(error) => {
             tracing::warn!(%error, "Interview answer research unavailable; answer guides must disclose evidence gaps");
             Vec::new()
