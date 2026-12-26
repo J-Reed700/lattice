@@ -30,9 +30,26 @@ pub type EmbedText = Arc<dyn Fn(&Passage) -> String + Send + Sync>;
 /// embedded in batches this size; a course's index embeds the same way.
 pub const BATCH_SIZE: usize = 16;
 
-/// Passages embedded between saves of the vectors file, which is what a
-/// crash can cost a build. Explorer's cadence, shared with a course's index.
-pub const SAVE_EVERY: usize = 500;
+/// Minimum passages embedded between saves of the vectors file, which is what a
+/// crash can cost a build. For large indexes, the effective interval scales
+/// proportionally (`max(save_every, vectors.count() / 10)`) so full-graph HNSW
+/// + keymap checkpoints remain O(N) total disk I/O rather than O(N^2).
+pub const SAVE_EVERY: usize = 2_000;
+
+/// Maximum wall-clock time between checkpoints while embedding is making
+/// progress, so slow models still persist periodically even on large indexes.
+const SAVE_MAX_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Number of pending documents whose passages are fetched per SQLite query.
+/// Bounds per-batch memory while avoiding N+1 `passages_of` queries.
+const PASSAGE_FETCH_DOCS: usize = 64;
+
+/// Effective passage threshold before the next checkpoint save.
+/// Scales proportionally with the current index size (`current_vectors / 10`)
+/// while honoring `base_save_every` as the floor.
+pub(crate) fn next_save_threshold(base_save_every: usize, current_vectors: usize) -> usize {
+    base_save_every.max(1).max(current_vectors / 10)
+}
 
 /// How an index embeds: the model, the owner's batch and save sizes, and
 /// the turn order every index's embedding follows.
@@ -137,40 +154,52 @@ pub async fn embed_pending(
         finished: Vec::new(),
     };
     let mut since_save = 0usize;
-    'documents: for key in pending {
+    let mut last_save = Instant::now();
+    'documents: for key_chunk in pending.chunks(PASSAGE_FETCH_DOCS) {
         if cancel.is_cancelled() {
             embedded.cancelled = true;
             break;
         }
-        let passages = store.passages_of(&key).await?;
-        if passages.is_empty() {
-            round.finished.push(key);
-            continue;
-        }
-        round.waiting.insert(key, passages.len());
-        for passage in passages {
-            round.batch.push(passage);
-            if round.batch.len() < embedding.batch_size.max(1) {
-                continue;
-            }
-            if !take_turn(embedding, store, cancel, progress).await {
-                embedded.cancelled = true;
-                break 'documents;
-            }
-            let count = round.embed_batch().await?;
-            embedded.passages += count;
-            since_save += count;
-            progress.embedded(count);
-            if since_save >= embedding.save_every {
-                since_save = 0;
-                let marked = save(store, vectors, &mut round.finished).await?;
-                if marked > 0 {
-                    progress.saved(marked);
-                }
-            }
+        let mut passages_by_doc = store.passages_for_documents(key_chunk).await?;
+        for key in key_chunk {
             if cancel.is_cancelled() {
                 embedded.cancelled = true;
                 break 'documents;
+            }
+            let passages = passages_by_doc.remove(key).unwrap_or_default();
+            if passages.is_empty() {
+                round.finished.push(key.clone());
+                continue;
+            }
+            round.waiting.insert(key.clone(), passages.len());
+            for passage in passages {
+                round.batch.push(passage);
+                if round.batch.len() < embedding.batch_size.max(1) {
+                    continue;
+                }
+                if !take_turn(embedding, store, cancel, progress).await {
+                    embedded.cancelled = true;
+                    break 'documents;
+                }
+                let count = round.embed_batch().await?;
+                embedded.passages += count;
+                since_save += count;
+                progress.embedded(count);
+                let save_threshold = next_save_threshold(embedding.save_every, vectors.count());
+                if since_save >= save_threshold
+                    || (since_save > 0 && last_save.elapsed() >= SAVE_MAX_INTERVAL)
+                {
+                    since_save = 0;
+                    let marked = save(store, vectors, &mut round.finished).await?;
+                    last_save = Instant::now();
+                    if marked > 0 {
+                        progress.saved(marked);
+                    }
+                }
+                if cancel.is_cancelled() {
+                    embedded.cancelled = true;
+                    break 'documents;
+                }
             }
         }
     }
@@ -273,5 +302,20 @@ impl Round<'_> {
         // A query embedding from a chat turn gets its turn between batches.
         tokio::task::yield_now().await;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_save_threshold_scales_proportionally_for_large_indexes() {
+        assert_eq!(next_save_threshold(2, 4), 2);
+        assert_eq!(next_save_threshold(0, 0), 1);
+        assert_eq!(next_save_threshold(SAVE_EVERY, 0), SAVE_EVERY);
+        assert_eq!(next_save_threshold(SAVE_EVERY, 10_000), SAVE_EVERY);
+        assert_eq!(next_save_threshold(SAVE_EVERY, 50_000), 5_000);
+        assert_eq!(next_save_threshold(SAVE_EVERY, 100_000), 10_000);
     }
 }

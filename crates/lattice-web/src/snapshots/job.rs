@@ -223,9 +223,9 @@ impl WebPageSnapshotJob {
         context: &JobContext,
         row: &SnapshotRow,
     ) -> std::result::Result<crate::traits::page_snapshot::CapturedPage, CaptureError> {
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<CaptureProgress>();
+        let (sender, mut receiver) = tokio::sync::watch::channel::<Option<CaptureProgress>>(None);
         let sink: ProgressSink = Arc::new(move |progress| {
-            let _ = sender.send(progress);
+            let _ = sender.send_replace(Some(progress));
         });
         let request = CaptureRequest {
             url: row.requested_url.clone(),
@@ -241,9 +241,12 @@ impl WebPageSnapshotJob {
         loop {
             tokio::select! {
                 result = &mut capture => return result,
-                progress = receiver.recv(), if open => {
-                    let Some(progress) = progress else {
+                changed = receiver.changed(), if open => {
+                    if changed.is_err() {
                         open = false;
+                        continue;
+                    }
+                    let Some(progress) = receiver.borrow_and_update().clone() else {
                         continue;
                     };
                     if last.is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL) {

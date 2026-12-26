@@ -4,6 +4,9 @@
 const LOOP_CHECK_MIN_BYTES: usize = 4_096;
 /// Bytes of new output between consecutive loop checks.
 pub(super) const LOOP_CHECK_STRIDE_BYTES: usize = 256;
+/// Bytes of new output between heavy 4-word shingle-collapse checks during
+/// streaming, avoiding a 24 KB lowercase + HashMap pass every 256 bytes.
+pub(super) const SHINGLE_CHECK_STRIDE_BYTES: usize = 2_048;
 /// Sliding tail inspected for repetition loops.
 const LOOP_WINDOW_BYTES: usize = 24_576;
 /// Consecutive identical copies of a period that confirm a runaway loop.
@@ -106,9 +109,39 @@ fn has_shingle_collapse(window: &[u8]) -> bool {
     unique_collapsed && second_half_recycled
 }
 
+fn tail_u64(slice: &[u8]) -> Option<u64> {
+    let bytes: [u8; 8] = slice.get(slice.len().checked_sub(8)?..)?.try_into().ok()?;
+    Some(u64::from_ne_bytes(bytes))
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let (&first, _) = needle.split_first()?;
+    let &last = needle.last()?;
+    let n = needle.len();
+    let limit = haystack.len().checked_sub(n)?;
+    let search = haystack.get(..=limit)?;
+    let mut pos = 0usize;
+    while let Some(rel) = search.get(pos..)?.iter().position(|&b| b == first) {
+        let idx = pos + rel;
+        if haystack.get(idx + n - 1) == Some(&last) && haystack.get(idx..idx + n) == Some(needle) {
+            return Some(idx);
+        }
+        pos = idx + 1;
+    }
+    None
+}
+
 /// Detects a confirmed degenerate repetition loop in the tail of streamed
 /// output without imposing any length limit on unique content.
+#[cfg(test)]
 pub(super) fn has_repetition_loop(text: &str) -> bool {
+    has_repetition_loop_streaming(text, true)
+}
+
+/// Streaming entry point that allows running the expensive 4-word shingle
+/// analysis at a coarser stride (`SHINGLE_CHECK_STRIDE_BYTES`) than the fast
+/// exact-byte checks (`LOOP_CHECK_STRIDE_BYTES`).
+pub(super) fn has_repetition_loop_streaming(text: &str, check_shingles: bool) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() < LOOP_CHECK_MIN_BYTES {
         return false;
@@ -127,18 +160,22 @@ pub(super) fn has_repetition_loop(text: &str) -> bool {
     }
     let max_period = MAX_CYCLE_BYTES.min(window.len() / CONSECUTIVE_LOOP_REPEATS);
     if max_period >= MIN_CYCLE_BYTES {
+        let end_u64 = tail_u64(window);
         for period in MIN_CYCLE_BYTES..=max_period {
-            let Some(unit) = window.get(window.len() - period..) else {
-                continue;
-            };
-            if unit.iter().all(u8::is_ascii_whitespace) {
+            let prev_end = window.len() - period;
+            // O(1) tail-u64 pre-filter eliminates >99.9999% of non-matching
+            // periods before any slice comparison or whitespace scan.
+            if window.get(..prev_end).and_then(tail_u64) != end_u64 {
                 continue;
             }
+            let Some(unit) = window.get(prev_end..) else {
+                continue;
+            };
             let repeated = (1..CONSECUTIVE_LOOP_REPEATS).all(|copy| {
                 let end = window.len() - copy * period;
                 window.get(end - period..end) == Some(unit)
             });
-            if repeated {
+            if repeated && !unit.iter().all(u8::is_ascii_whitespace) {
                 return true;
             }
         }
@@ -155,10 +192,7 @@ pub(super) fn has_repetition_loop(text: &str) -> bool {
                 let mut count = 0usize;
                 let mut cursor = 0usize;
                 while let Some(rest) = window.get(cursor..) {
-                    let Some(found) = rest
-                        .windows(REPEAT_BLOCK_BYTES)
-                        .position(|slice| slice == needle)
-                    else {
+                    let Some(found) = find_subslice(rest, needle) else {
                         break;
                     };
                     count += 1;
@@ -183,16 +217,39 @@ pub(super) fn has_repetition_loop(text: &str) -> bool {
                 }
             }
         }
-        // Align `window` to a UTF-8 char boundary before shingle analysis.
-        let mut utf8_start = start;
-        while utf8_start < bytes.len() && !text.is_char_boundary(utf8_start) {
-            utf8_start += 1;
-        }
-        if let Some(utf8_window) = bytes.get(utf8_start..) {
-            if has_shingle_collapse(utf8_window) {
-                return true;
+        if check_shingles {
+            // Align `window` to a UTF-8 char boundary before shingle analysis.
+            let mut utf8_start = start;
+            while utf8_start < bytes.len() && !text.is_char_boundary(utf8_start) {
+                utf8_start += 1;
+            }
+            if let Some(utf8_window) = bytes.get(utf8_start..) {
+                if has_shingle_collapse(utf8_window) {
+                    return true;
+                }
             }
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_subslice_locates_exact_matches() {
+        assert_eq!(find_subslice(b"hello world", b"world"), Some(6));
+        assert_eq!(find_subslice(b"aaaaa", b"aaa"), Some(0));
+        assert_eq!(find_subslice(b"hello", b"world"), None);
+        assert_eq!(find_subslice(b"hi", b"longer"), None);
+    }
+
+    #[test]
+    fn streaming_check_detects_exact_cycle_without_shingles() {
+        let unit = "The quick brown fox jumps over the lazy dog. ";
+        let repeated = unit.repeat(200);
+        assert!(has_repetition_loop_streaming(&repeated, false));
+        assert!(has_repetition_loop(&repeated));
+    }
 }

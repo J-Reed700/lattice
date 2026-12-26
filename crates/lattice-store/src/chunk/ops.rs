@@ -190,6 +190,21 @@ pub async fn find_conversation_attached_chunk_ids(
     })
 }
 
+/// Ids of documents attached to a conversation (covered by partial index
+/// `idx_documents_owner_conversation`).
+pub async fn find_conversation_attached_document_ids(
+    conn: &mut SqliteConnection,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar("SELECT id FROM documents WHERE owner_conversation_id IS NOT NULL")
+        .fetch_all(conn)
+        .await
+        .map_err(|e| {
+            AppError::Database(format!(
+                "Failed to list conversation attachment documents: {e}"
+            ))
+        })
+}
+
 pub async fn find_by_document(
     conn: &mut SqliteConnection,
     document_id: &str,

@@ -432,19 +432,28 @@ impl CourseIndexes {
     /// deleted while the app was not running, or whose directory a delete
     /// could not remove. Only directories named by a program id are touched.
     pub async fn sweep(&self) -> Result<()> {
-        let Ok(entries) = std::fs::read_dir(&self.base_dir) else {
+        let Ok(mut entries) = tokio::fs::read_dir(&self.base_dir).await else {
             return Ok(());
         };
+        let mut candidates = Vec::new();
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if uuid::Uuid::parse_str(&name).is_ok()
+                && entry.file_type().await.is_ok_and(|kind| kind.is_dir())
+            {
+                candidates.push((name, entry.path()));
+            }
+        }
+        drop(entries);
+        if candidates.is_empty() {
+            return Ok(());
+        }
         let programs: HashSet<String> = repository::program_ids(&self.database)
             .await?
             .into_iter()
             .collect();
-        for entry in entries.filter_map(|entry| entry.ok()) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_index = entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && uuid::Uuid::parse_str(&name).is_ok();
-            if is_index && !programs.contains(&name) {
-                let path = entry.path();
+        for (name, path) in candidates {
+            if !programs.contains(&name) {
                 self.live.evict_and_close(&path).await;
                 remove_dir(&path).await;
             }
@@ -501,6 +510,7 @@ async fn locked<'a>(
 
 /// Removes an index directory; one already gone is fine.
 async fn remove_dir(dir: &Path) {
+    lattice_index::passage_index::store::evict_read_only_pool(dir).await;
     match lattice_core::shared::fs::removal::remove_written_dir(dir.to_path_buf()).await {
         Ok(()) => info!(dir = %dir.display(), "Removed a course index"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

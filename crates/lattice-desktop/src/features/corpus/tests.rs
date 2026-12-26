@@ -942,7 +942,7 @@ impl EmbedderSource for FixedEmbedderSource {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top_k() {
+async fn explorer_adapter_search_continues_into_deduplicated_fts_past_max_search_top_k() {
     let temp = tempfile::tempdir().unwrap();
     let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
     let repo_dir = canonical_temp.join("open-repo");
@@ -1014,10 +1014,12 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
     );
     assert!(!p1.truncated);
 
-    // Page 2 (offset 1, page_size 1): reaches max_search_top_k = 2 while 3rd hit exists -> truncated!
+    // Page 2 (offset 1, page_size 1): reaches max_search_top_k = 2 while 3rd hit exists ->
+    // falls through to deduplicated snapshot-backed FTS5 continuation (`hf:<id>:<off>`)
+    // instead of truncating!
     let p2 = adapter
         .search(&CorpusSearchRequestDto {
-            source_id,
+            source_id: source_id.clone(),
             query: "alpha_token".into(),
             path_prefix: None,
             cursor: p1.next_cursor,
@@ -1026,8 +1028,38 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
         .await
         .unwrap();
     assert_eq!(p2.hits.len(), 1);
-    assert!(p2.next_cursor.is_none());
-    assert!(p2.truncated);
+    assert!(
+        p2.next_cursor
+            .as_deref()
+            .is_some_and(|c| c.starts_with("hf:")),
+        "expected deduplicated FTS continuation cursor hf:<id>:<off>, got {:?}",
+        p2.next_cursor
+    );
+    assert!(!p2.truncated);
+
+    // Page 3 (deduplicated FTS5 continuation): returns the remaining unseen 3rd hit
+    // with zero duplicates, zero skips, and no trailing empty page.
+    let p3 = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id,
+            query: "alpha_token".into(),
+            path_prefix: None,
+            cursor: p2.next_cursor,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    assert_eq!(p3.hits.len(), 1);
+    assert!(p3.next_cursor.is_none());
+    assert!(!p3.truncated);
+
+    let mut returned_paths: Vec<String> = [p1.hits, p2.hits, p3.hits]
+        .into_iter()
+        .flatten()
+        .map(|h| h.path)
+        .collect();
+    returned_paths.sort();
+    assert_eq!(returned_paths, vec!["one.rs", "three.rs", "two.rs"]);
 
     manager.shutdown().await;
 }

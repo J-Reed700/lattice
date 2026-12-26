@@ -3,8 +3,8 @@
 use super::bank::{lesson_questions_in, CandidateReviewStatus, LessonQuestionScope};
 use crate::content_verification::verified_text::quotes_alike;
 use crate::content_verification::UnverifiedPolicy;
-use crate::lessons::claim_reviews::repository::load_in;
-use crate::repository::verified_text::policy_in;
+use crate::lessons::claim_reviews::repository::{load_in, LessonScope};
+use crate::repository::verified_text::policies_in;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::WriteTx;
 use lattice_core::shared::text::same_text;
@@ -38,18 +38,14 @@ async fn unverified_candidates_inner(
     .filter_map(|(lesson_id, count)| usize::try_from(count).ok().map(|n| (lesson_id, n)))
     .collect();
 
-    let lesson_ids: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM learning_lessons WHERE program_id=?")
-            .bind(program_id)
-            .fetch_all(&mut *connection)
-            .await?;
+    let policies = policies_in(connection, LessonScope::Program(program_id)).await?;
 
     let mut unverified_questions: HashSet<(String, usize)> = HashSet::new();
     let mut unverified_quotes: HashMap<String, Vec<String>> = HashMap::new();
+    let mut poisoned_blocks_by_lesson: HashMap<String, HashSet<usize>> = HashMap::new();
 
-    for lesson_id in lesson_ids {
+    for (lesson_id, policy) in policies {
         let block_count = block_counts.get(&lesson_id).copied().unwrap_or(0);
-        let policy = policy_in(connection, &lesson_id).await?;
         for index in policy.unverified_question_indices(block_count) {
             unverified_questions.insert((lesson_id.clone(), index));
         }
@@ -66,24 +62,35 @@ async fn unverified_candidates_inner(
             .map(|(unit, _)| unit)
             .collect();
         if !poisoned_blocks.is_empty() {
-            let block_rows: Vec<(i64, String)> =
-                sqlx::query_as("SELECT ordinal, body FROM learning_blocks WHERE lesson_id=?")
-                    .bind(&lesson_id)
-                    .fetch_all(&mut *connection)
-                    .await?;
-            for (ordinal, body) in block_rows {
-                if usize::try_from(ordinal)
-                    .ok()
-                    .is_some_and(|idx| poisoned_blocks.contains(&idx))
-                {
-                    for (start, end) in sentences(&body) {
-                        if let Some(piece) = body.get(start..end).map(str::trim) {
-                            if piece.chars().count() >= same_text::MIN_QUOTE_CHARS {
-                                unverified_quotes
-                                    .entry(lesson_id.clone())
-                                    .or_default()
-                                    .push(piece.to_owned());
-                            }
+            poisoned_blocks_by_lesson.insert(lesson_id, poisoned_blocks);
+        }
+    }
+
+    if !poisoned_blocks_by_lesson.is_empty() {
+        let poisoned_lessons: Vec<&str> = poisoned_blocks_by_lesson
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let block_rows: Vec<(String, i64, String)> = sqlx::query_as(
+            "SELECT lesson_id, ordinal, body FROM learning_blocks \
+             WHERE lesson_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(&poisoned_lessons)?)
+        .fetch_all(&mut *connection)
+        .await?;
+        for (lesson_id, ordinal, body) in block_rows {
+            if usize::try_from(ordinal).ok().is_some_and(|idx| {
+                poisoned_blocks_by_lesson
+                    .get(&lesson_id)
+                    .is_some_and(|blocks| blocks.contains(&idx))
+            }) {
+                for (start, end) in sentences(&body) {
+                    if let Some(piece) = body.get(start..end).map(str::trim) {
+                        if piece.chars().count() >= same_text::MIN_QUOTE_CHARS {
+                            unverified_quotes
+                                .entry(lesson_id.clone())
+                                .or_default()
+                                .push(piece.to_owned());
                         }
                     }
                 }

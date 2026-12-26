@@ -3,14 +3,15 @@
 //! Executes two-phase search scoped to a single Explorer folder:
 //! - Phase 1 (`p:`): keyset-paginated filename/path hits (zero FTS/hybrid work
 //!   while filename pages fill).
-//! - Phase 2 (`c:0`, `f:<offset>`, `h:<snapshot_id>:<offset>`): content passage
-//!   hits via either progressive cached hybrid search (open folder) or
-//!   deterministic read-only FTS5 pagination (closed folder or `f:` cursor).
+//! - Phase 2 (`c:0`, `f:<offset>`, `h:<snapshot_id>:<offset>`,
+//!   `hf:<snapshot_id>:<fts_offset>`): content passage hits via progressive
+//!   cached hybrid search (open folder, falling through to deduplicated FTS5
+//!   past `max_search_top_k`) or deterministic read-only FTS5 pagination.
 
 use super::super::index::search::{join_relative, FolderHit, FolderSearch};
 use super::search_support::{
     map_path_cursor_in, map_path_cursor_out, parse_search_cursor, path_hit, stable_bm25_score,
-    InsertOutcome, SearchCursor, SnapshotLookup, INITIAL_HYBRID_WINDOW_PAGES,
+    InsertOutcome, SearchCursor, SnapshotIdsLookup, SnapshotLookup, INITIAL_HYBRID_WINDOW_PAGES,
     SESSION_EXPIRED_MESSAGE,
 };
 use super::{
@@ -27,6 +28,7 @@ use lattice_core::application::ports::corpus::CorpusSearchPort;
 use lattice_core::domain::corpus::{CorpusIndexState, CorpusSearchMatchKind, CorpusSourceId};
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::{AppError, Result};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -34,6 +36,7 @@ enum ContentContinuation {
     Start,
     Fts(u32),
     Hybrid { snapshot_id: u64, offset: usize },
+    HybridFts { snapshot_id: u64, fts_offset: u32 },
 }
 
 fn hybrid_hit(source_id: &CorpusSourceId, hit: FolderHit) -> CorpusSearchHitDto {
@@ -84,6 +87,9 @@ impl ExplorerCorpusAdapter {
     async fn collect_hybrid_page(
         &self,
         folder_search: &FolderSearch,
+        index_dir: &Path,
+        full_prefix: &str,
+        index_offset: &str,
         source_id: &CorpusSourceId,
         query: &str,
         path_prefix: &str,
@@ -179,11 +185,153 @@ impl ExplorerCorpusAdapter {
             }
         }
 
-        let (next_cursor, truncated) = if cursor_offset < final_ranked_len || !final_exhausted {
-            (Some(format!("h:{snapshot_id}:{cursor_offset}")), false)
-        } else {
-            (None, final_truncated)
-        };
+        if cursor_offset < final_ranked_len || !final_exhausted {
+            return Ok(CorpusSearchPageDto {
+                source_id: source_id.clone(),
+                hits,
+                next_cursor: Some(format!("h:{snapshot_id}:{cursor_offset}")),
+                index_state,
+                truncated: false,
+            });
+        }
+
+        if final_truncated {
+            // Reached the bounded in-memory hybrid top-K window with additional
+            // matches beyond it: continue via read-only FTS5 starting from
+            // offset 0, deduplicating against passage IDs already materialized
+            // in the hybrid snapshot so zero lexical hits are skipped or
+            // duplicated and no empty trailing page is emitted.
+            let seen_ids = {
+                let mut cache = self.hybrid_snapshots.lock();
+                cache.seen_ids(snapshot_id, source_id, query, path_prefix, Instant::now())
+            };
+            if let SnapshotIdsLookup::Hit(seen_passage_ids) = seen_ids {
+                let remaining = needed.saturating_sub(collected);
+                return self
+                    .collect_dedup_fts_page(
+                        index_dir,
+                        full_prefix,
+                        index_offset,
+                        source_id,
+                        query,
+                        snapshot_id,
+                        0,
+                        remaining,
+                        hits,
+                        &seen_passage_ids,
+                        index_state,
+                        true,
+                    )
+                    .await;
+            }
+            return Ok(CorpusSearchPageDto {
+                source_id: source_id.clone(),
+                hits,
+                next_cursor: None,
+                index_state,
+                truncated: true,
+            });
+        }
+
+        Ok(CorpusSearchPageDto {
+            source_id: source_id.clone(),
+            hits,
+            next_cursor: None,
+            index_state,
+            truncated: false,
+        })
+    }
+
+    /// Scans read-only FTS5 starting from `start_fts_offset`, skipping any
+    /// passage IDs already materialized in the hybrid snapshot (`seen_passage_ids`).
+    /// Uses `(needed + 1)` lookahead so `next_cursor` (`hf:<snapshot_id>:<off>`)
+    /// is emitted if and only if at least one more unseen FTS5 hit exists.
+    #[allow(clippy::too_many_arguments)]
+    async fn collect_dedup_fts_page(
+        &self,
+        index_dir: &Path,
+        full_prefix: &str,
+        index_offset: &str,
+        source_id: &CorpusSourceId,
+        query: &str,
+        snapshot_id: u64,
+        start_fts_offset: u32,
+        needed: usize,
+        mut hits: Vec<CorpusSearchHitDto>,
+        seen_passage_ids: &HashSet<i64>,
+        index_state: CorpusIndexState,
+        report_truncated_when_no_unseen_fts: bool,
+    ) -> Result<CorpusSearchPageDto> {
+        let mut fts_offset = start_fts_offset;
+        let mut collected = 0usize;
+        let mut next_unseen_offset: Option<u32> = None;
+        let batch_size = u32::try_from(needed.saturating_add(1).max(64))
+            .unwrap_or(MAX_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE);
+
+        'scan: loop {
+            let Some(fts_page) = registry::search_passages_fts(
+                index_dir,
+                full_prefix,
+                query,
+                fts_offset,
+                batch_size,
+            )
+            .await?
+            else {
+                break;
+            };
+            let fetched_len = fts_page.hits.len();
+            let has_more = fts_page.has_more;
+
+            for (idx, hit) in fts_page.hits.into_iter().enumerate() {
+                if seen_passage_ids.contains(&hit.passage.id) {
+                    continue;
+                }
+                let Some(path) = strip_offset(index_offset, &hit.passage.document) else {
+                    continue;
+                };
+                if collected < needed {
+                    let name = basename(&path);
+                    let language = language_for(&path);
+                    let start_line = u32::try_from(hit.passage.start).unwrap_or(u32::MAX);
+                    let end_line = u32::try_from(hit.passage.end).unwrap_or(u32::MAX);
+                    hits.push(CorpusSearchHitDto {
+                        source_id: source_id.clone(),
+                        path,
+                        name,
+                        language,
+                        start_line: Some(start_line),
+                        end_line: Some(end_line),
+                        snippet: chunker::body_of(&hit.passage.text).to_string(),
+                        score: stable_bm25_score(hit.bm25),
+                        match_kind: CorpusSearchMatchKind::Lexical,
+                    });
+                    collected += 1;
+                } else {
+                    let Some(rel) = u32::try_from(idx).ok() else {
+                        break 'scan;
+                    };
+                    next_unseen_offset = fts_offset.checked_add(rel);
+                    break 'scan;
+                }
+            }
+
+            if !has_more {
+                break;
+            }
+            let Some(step) = u32::try_from(fetched_len).ok().filter(|&n| n > 0) else {
+                break;
+            };
+            let Some(advanced) = fts_offset.checked_add(step) else {
+                break;
+            };
+            fts_offset = advanced;
+        }
+
+        let next_cursor = next_unseen_offset.map(|off| format!("hf:{snapshot_id}:{off}"));
+        let truncated =
+            report_truncated_when_no_unseen_fts && collected == 0 && next_cursor.is_none();
         Ok(CorpusSearchPageDto {
             source_id: source_id.clone(),
             hits,
@@ -349,6 +497,13 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                 snapshot_id,
                 offset,
             },
+            SearchCursor::HybridFtsContinuation {
+                snapshot_id,
+                fts_offset,
+            } => ContentContinuation::HybridFts {
+                snapshot_id,
+                fts_offset,
+            },
         };
 
         let needed = (page_size as usize).saturating_sub(hits.len());
@@ -404,6 +559,9 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                 };
                 self.collect_hybrid_page(
                     &folder_search,
+                    &index_dir,
+                    &full_prefix,
+                    &index_offset,
                     &req.source_id,
                     query,
                     &path_prefix,
@@ -412,6 +570,47 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                     needed,
                     hits,
                     index_state,
+                )
+                .await
+            }
+            ContentContinuation::HybridFts {
+                snapshot_id,
+                fts_offset,
+            } => {
+                let seen_ids = {
+                    let mut cache = self.hybrid_snapshots.lock();
+                    cache.seen_ids(
+                        snapshot_id,
+                        &req.source_id,
+                        query,
+                        &path_prefix,
+                        Instant::now(),
+                    )
+                };
+                let seen_passage_ids = match seen_ids {
+                    SnapshotIdsLookup::Mismatch => {
+                        return Err(AppError::InvalidInput(format!(
+                            "Invalid search cursor: hf:{snapshot_id}:{fts_offset}"
+                        )));
+                    }
+                    SnapshotIdsLookup::Miss => {
+                        return Err(AppError::InvalidInput(SESSION_EXPIRED_MESSAGE.to_string()));
+                    }
+                    SnapshotIdsLookup::Hit(ids) => ids,
+                };
+                self.collect_dedup_fts_page(
+                    &index_dir,
+                    &full_prefix,
+                    &index_offset,
+                    &req.source_id,
+                    query,
+                    snapshot_id,
+                    fts_offset,
+                    needed,
+                    hits,
+                    &seen_passage_ids,
+                    index_state,
+                    false,
                 )
                 .await
             }
@@ -439,6 +638,9 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                             return self
                                 .collect_hybrid_page(
                                     &folder_search,
+                                    &index_dir,
+                                    &full_prefix,
+                                    &index_offset,
                                     &req.source_id,
                                     query,
                                     &path_prefix,

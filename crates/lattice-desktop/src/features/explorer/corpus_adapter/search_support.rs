@@ -85,6 +85,12 @@ pub(super) enum SnapshotLookup {
     Miss,
 }
 
+pub(super) enum SnapshotIdsLookup {
+    Hit(HashSet<i64>),
+    Mismatch,
+    Miss,
+}
+
 pub(super) enum InsertOutcome {
     Cached(u64),
     Oversized(Vec<(i64, f32)>),
@@ -210,6 +216,45 @@ impl HybridSearchSnapshotCache {
         }
     }
 
+    /// Returns the set of passage IDs already materialized in `snapshot_id`
+    /// (refreshing its sliding TTL & LRU position) so FTS5 continuation past
+    /// `max_search_top_k` can skip already-served hybrid hits without skipping
+    /// or duplicating lexical hits.
+    pub(super) fn seen_ids(
+        &mut self,
+        snapshot_id: u64,
+        source_id: &CorpusSourceId,
+        query: &str,
+        path_prefix: &str,
+        now: Instant,
+    ) -> SnapshotIdsLookup {
+        if snapshot_id == 0 || snapshot_id > self.next_id {
+            return SnapshotIdsLookup::Mismatch;
+        }
+        self.evict_expired(now);
+        let Some(pos) = self
+            .entries
+            .iter()
+            .position(|entry| entry.snapshot_id == snapshot_id)
+        else {
+            return SnapshotIdsLookup::Miss;
+        };
+        let Some(entry) = self.entries.get(pos) else {
+            return SnapshotIdsLookup::Miss;
+        };
+        if entry.source_id != *source_id || entry.query != query || entry.path_prefix != path_prefix
+        {
+            return SnapshotIdsLookup::Mismatch;
+        }
+        let Some(mut entry) = self.entries.remove(pos) else {
+            return SnapshotIdsLookup::Miss;
+        };
+        entry.last_accessed = now;
+        let ids: HashSet<i64> = entry.ranked.iter().map(|(id, _)| *id).collect();
+        self.entries.push_back(entry);
+        SnapshotIdsLookup::Hit(ids)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn insert(
         &mut self,
@@ -328,6 +373,7 @@ pub(super) enum SearchCursor<'a> {
     ContentStart,
     Fts(u32),
     HybridSnapshot { snapshot_id: u64, offset: usize },
+    HybridFtsContinuation { snapshot_id: u64, fts_offset: u32 },
 }
 
 pub(super) fn parse_search_cursor(cursor: Option<&str>) -> Result<SearchCursor<'_>> {
@@ -357,6 +403,20 @@ pub(super) fn parse_search_cursor(cursor: Option<&str>) -> Result<SearchCursor<'
                 Ok(SearchCursor::HybridSnapshot {
                     snapshot_id,
                     offset,
+                })
+            } else if let Some(rest) = raw.strip_prefix("hf:") {
+                let (id_str, off_str) = rest.split_once(':').ok_or_else(|| {
+                    AppError::InvalidInput(format!("Invalid search cursor: {raw}"))
+                })?;
+                let snapshot_id = id_str
+                    .parse::<u64>()
+                    .map_err(|_| AppError::InvalidInput(format!("Invalid search cursor: {raw}")))?;
+                let fts_offset = off_str
+                    .parse::<u32>()
+                    .map_err(|_| AppError::InvalidInput(format!("Invalid search cursor: {raw}")))?;
+                Ok(SearchCursor::HybridFtsContinuation {
+                    snapshot_id,
+                    fts_offset,
                 })
             } else {
                 Err(AppError::InvalidInput(format!(
@@ -711,6 +771,13 @@ mod tests {
             SearchCursor::HybridSnapshot {
                 snapshot_id: 7,
                 offset: 4
+            }
+        ));
+        assert!(matches!(
+            parse_search_cursor(Some("hf:7:4")).unwrap(),
+            SearchCursor::HybridFtsContinuation {
+                snapshot_id: 7,
+                fts_offset: 4
             }
         ));
         assert!(matches!(

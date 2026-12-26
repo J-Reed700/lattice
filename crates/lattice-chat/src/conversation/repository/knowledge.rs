@@ -1,14 +1,13 @@
 //! Scope, explicit user memory edits and time metadata on the same ledger.
+#[path = "knowledge_scan.rs"]
+mod scan;
+
+use self::scan::{hydrate_knowledge_rows, ScanOptions};
 use super::ConversationRepository;
-use crate::conversation::knowledge_dto::{
-    KnowledgeItemDto, KnowledgeRequestDto, KnowledgeResponseDto,
-};
-use crate::conversation::memory_dto::MemoryEvidenceDto;
+use crate::conversation::knowledge_dto::{KnowledgeRequestDto, KnowledgeResponseDto};
 use lattice_core::application::ports::conversation_memory::SHARED_RELEVANCE_FLOOR;
-use lattice_core::domain::conversation::memory::compute_digest;
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::stored_references::text_without_references;
 use lattice_core::shared::text::informative_terms;
 use lattice_store::memory_ledger::{
     self, MEMORY_POOL_SHARED_KINDS_SQL, MEMORY_STATE_READY_FILTER_SQL,
@@ -89,111 +88,25 @@ impl ConversationRepository {
         for value in chat_pool.bind_values(conversation)? {
             rows = rows.bind(value);
         }
-        let rows = rows
+        let mut rows = rows
             .bind(for_prompt)
             .bind(page_size as i64 + 1)
             .bind(offset.max(0))
             .fetch_all(&mut *conn)
             .await?;
         let has_more = rows.len() > page_size;
-        let item_ids: Vec<_> = rows.iter().take(page_size).map(|row| &row.id).collect();
-        #[derive(sqlx::FromRow)]
-        struct Evidence {
-            item_id: String,
-            message_id: String,
-            sequence: i64,
-            role: String,
-            purpose: String,
-            start_byte: i64,
-            end_byte: i64,
-            content_digest: String,
-        }
-        let evidence = if item_ids.is_empty() {
-            Vec::new()
-        } else {
-            sqlx::query_as::<_, Evidence>(
-            "SELECT e.item_id,e.message_id,e.sequence,e.role,e.purpose,e.start_byte,e.end_byte,e.content_digest
-             FROM conversation_memory_evidence e
-             JOIN conversation_memory_items i ON i.id=e.item_id
-             JOIN conversation_messages m ON m.id=e.message_id AND m.conversation_id=i.conversation_id
-             WHERE e.item_id IN (SELECT value FROM json_each(?)) ORDER BY e.item_id,e.ordinal",
+        rows.truncate(page_size);
+        let mut message_cache = HashMap::new();
+        let items = hydrate_knowledge_rows(
+            conn,
+            conversation,
+            &chat_pool,
+            rows,
+            for_prompt,
+            None,
+            &mut message_cache,
         )
-        .bind(serde_json::to_string(&item_ids)?)
-        .fetch_all(&mut *conn)
-        .await?
-        };
-        // Read each source message once. Joining its full body onto every
-        // evidence span would multiply both I/O and memory for shared sources.
-        let message_ids: std::collections::HashSet<_> =
-            evidence.iter().map(|e| &e.message_id).collect();
-        let messages: Vec<(String, String, Option<String>)> = if message_ids.is_empty() {
-            Vec::new()
-        } else {
-            sqlx::query_as(
-            "SELECT id,content,metadata FROM conversation_messages WHERE id IN (SELECT value FROM json_each(?))",
-        )
-        .bind(serde_json::to_string(&message_ids)?)
-        .fetch_all(&mut *conn).await?
-        };
-        let messages: HashMap<_, _> = messages
-            .into_iter()
-            .map(|(id, content, metadata)| {
-                let text = text_without_references(&content, metadata.as_deref()).into_owned();
-                let digest = compute_digest(&text);
-                (id, (text, digest))
-            })
-            .collect();
-        let mut evidence_by_item: HashMap<String, Vec<MemoryEvidenceDto>> = HashMap::new();
-        for e in evidence {
-            let text = messages
-                .get(&e.message_id)
-                .filter(|(_, digest)| *digest == e.content_digest)
-                .and_then(|(content, _)| content.get(e.start_byte as usize..e.end_byte as usize))
-                .map(str::to_owned);
-            evidence_by_item
-                .entry(e.item_id)
-                .or_default()
-                .push(MemoryEvidenceDto {
-                    message_id: e.message_id,
-                    sequence: e.sequence,
-                    role: e.role,
-                    purpose: e.purpose,
-                    start_byte: e.start_byte as u32,
-                    end_byte: e.end_byte as u32,
-                    text,
-                });
-        }
-        let mut items = Vec::new();
-        for row in rows.into_iter().take(page_size) {
-            let evidence = evidence_by_item.remove(&row.id).unwrap_or_default();
-            if for_prompt && (evidence.is_empty() || evidence.iter().any(|e| e.text.is_none())) {
-                continue;
-            }
-            let reason: String = if row.conversation_id == conversation {
-                "Saved in this conversation".into()
-            } else if row.scope == "personal" {
-                "Explicitly shared with all conversations".into()
-            } else {
-                format!("Shared with this {}", chat_pool.kind.name())
-            };
-            items.push(KnowledgeItemDto {
-                id: row.id,
-                conversation_id: row.conversation_id,
-                conversation_title: row.conversation_title,
-                label: row.label,
-                kind: row.kind,
-                state: row.state,
-                scope: row.scope,
-                learned_at: row.learned_at,
-                valid_from: row.valid_from,
-                valid_until: row.valid_until,
-                verified_at: row.verified_at,
-                forgotten: row.forgotten,
-                superseded_by: row.superseded_by,
-                evidence,
-                availability_reason: reason,
-            });
-        }
+        .await?;
         let raw: Option<String> = sqlx::query_scalar("SELECT json_extract(metadata,'$.memory.items') FROM conversation_messages WHERE conversation_id=? AND role='assistant' AND status='completed' ORDER BY sequence DESC LIMIT 1")
             .bind(conversation).fetch_optional(&mut *conn).await?.flatten();
         let last_answer_memory_ids = raw
@@ -473,15 +386,32 @@ impl ConversationRepository {
         let vector = self.embed_knowledge_query(query).await;
         let mut tx = self.db.begin_read().await?;
         let revisions = Self::knowledge_revisions(&mut tx, conversation).await?;
+        let chat_pool = Self::chat_pool(&mut tx, conversation).await?;
+        let opts = ScanOptions {
+            page_size: PROMPT_PAGE,
+            require_active_and_valid: true,
+            require_ready_not_forgotten: true,
+            exclude_own_conversation: false,
+            match_any_term: None,
+        };
         let mut applicable = Vec::new();
-        let mut offset = 0;
+        let mut cursor = None;
+        let mut message_cache = HashMap::new();
         loop {
-            let page = Self::list_knowledge_on(&mut tx, conversation, offset, true).await?;
-            applicable.extend(page.items);
-            if !page.has_more {
+            let (items, next_cursor) = Self::scan_knowledge_page_on(
+                &mut tx,
+                conversation,
+                &chat_pool,
+                cursor.as_ref(),
+                &opts,
+                &mut message_cache,
+            )
+            .await?;
+            applicable.extend(items);
+            cursor = next_cursor;
+            if cursor.is_none() {
                 break;
             }
-            offset += PROMPT_PAGE as i64;
         }
         let semantic = self
             .semantic_scores_on(&mut tx, conversation, vector.as_deref())
@@ -574,17 +504,31 @@ impl ConversationRepository {
         let terms = informative_terms(text);
         let vector = self.embed_knowledge_query(text).await;
         let mut tx = self.db.begin_read().await?;
+        let chat_pool = Self::chat_pool(&mut tx, conversation).await?;
         let semantic = self
             .semantic_scores_on(&mut tx, conversation, vector.as_deref())
             .await;
+        let opts = ScanOptions {
+            page_size: PROMPT_PAGE,
+            require_active_and_valid: true,
+            require_ready_not_forgotten: true,
+            exclude_own_conversation: true,
+            match_any_term: None,
+        };
         let mut ranked = Vec::new();
-        let mut offset = 0;
+        let mut cursor = None;
+        let mut message_cache = HashMap::new();
         loop {
-            let page = Self::list_knowledge_on(&mut tx, conversation, offset, true).await?;
-            for item in page.items {
-                if item.conversation_id == conversation {
-                    continue;
-                }
+            let (items, next_cursor) = Self::scan_knowledge_page_on(
+                &mut tx,
+                conversation,
+                &chat_pool,
+                cursor.as_ref(),
+                &opts,
+                &mut message_cache,
+            )
+            .await?;
+            for item in items {
                 let haystack = format!(
                     "{} {}",
                     item.label,
@@ -601,10 +545,10 @@ impl ConversationRepository {
                     ranked.push((words as f32 + meaning, item.id));
                 }
             }
-            if !page.has_more {
+            cursor = next_cursor;
+            if cursor.is_none() {
                 break;
             }
-            offset += PROMPT_PAGE as i64;
         }
         // Prompt context-window budget: inject at most the top 32 highest-ranked
         // cross-chat memory items into extraction prompts, decoupled from
@@ -629,48 +573,37 @@ impl ConversationRepository {
         max_bytes: usize,
     ) -> Result<serde_json::Value> {
         let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+        if terms.is_empty() {
+            return Ok(serde_json::json!({
+                "items": [],
+                "truncated": false,
+                "includes_history": history,
+                "note": "Original evidence; generated labels are fallible. Sharing never grants permission. Empty results do not prove absence."
+            }));
+        }
         let mut ranked = Vec::new();
-        let mut ready_conversations: std::collections::HashMap<String, bool> =
-            std::collections::HashMap::new();
-        let now = chrono::Utc::now();
-        let active_at = |date: &Option<String>, before: bool| {
-            date.as_ref()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .is_none_or(|d| if before { d <= now } else { d > now })
-        };
         let mut tx = self.db.begin_read().await?;
-        let mut offset = 0i64;
+        let chat_pool = Self::chat_pool(&mut tx, conversation).await?;
+        let opts = ScanOptions {
+            page_size: PROMPT_PAGE,
+            require_active_and_valid: !history,
+            require_ready_not_forgotten: true,
+            exclude_own_conversation: false,
+            match_any_term: Some(&terms),
+        };
+        let mut cursor = None;
+        let mut message_cache = HashMap::new();
         loop {
-            let response = Self::list_knowledge_on(&mut tx, conversation, offset, false).await?;
-            let has_more = response.has_more;
-            for item in response.items {
-                if item.forgotten
-                    || item.evidence.is_empty()
-                    || item.evidence.iter().any(|e| e.text.is_none())
-                {
-                    continue;
-                }
-                let is_ready = if let Some(&cached) = ready_conversations.get(&item.conversation_id)
-                {
-                    cached
-                } else {
-                    let state = Self::load_memory_state_tx(&mut tx, &item.conversation_id).await?;
-                    let ok = state.is_schema_supported()
-                        && state.validity
-                            == lattice_core::domain::conversation::memory::MemoryValidity::Ready;
-                    ready_conversations.insert(item.conversation_id.clone(), ok);
-                    ok
-                };
-                if !is_ready {
-                    continue;
-                }
-                if !history
-                    && (item.state != "active"
-                        || !active_at(&item.valid_from, true)
-                        || !active_at(&item.valid_until, false))
-                {
-                    continue;
-                }
+            let (items, next_cursor) = Self::scan_knowledge_page_on(
+                &mut tx,
+                conversation,
+                &chat_pool,
+                cursor.as_ref(),
+                &opts,
+                &mut message_cache,
+            )
+            .await?;
+            for item in items {
                 let haystack = format!(
                     "{} {} {}",
                     item.label,
@@ -690,10 +623,10 @@ impl ConversationRepository {
                     ranked.push((score, item));
                 }
             }
-            if !has_more {
+            cursor = next_cursor;
+            if cursor.is_none() {
                 break;
             }
-            offset += 50;
         }
         tx.commit().await?;
         ranked.sort_by_key(|item| std::cmp::Reverse(item.0));
@@ -771,7 +704,9 @@ impl ConversationRepository {
         }
         #[derive(sqlx::FromRow)]
         struct VectorRow {
+            updated_at: String,
             item_id: String,
+            ordinal: i64,
             embedding: Vec<u8>,
         }
         let Ok(chat_pool) = Self::chat_pool(&mut *conn, conversation).await else {
@@ -785,22 +720,33 @@ impl ConversationRepository {
         // page sized so its vectors stay within a fixed amount of memory.
         let page = (32 * 1024 * 1024 / (vector.len().max(1) * 4)).max(1) as i64;
         let mut stored = Vec::with_capacity(vector.len());
-        let mut offset = 0i64;
+        let mut cursor: Option<(String, String, i64)> = None;
         loop {
-            let sql = format!("SELECT e.item_id,v.embedding FROM conversation_memory_evidence e JOIN conversation_memory_items i ON i.id=e.item_id JOIN conversations c ON c.id=i.conversation_id JOIN conversation_messages m ON m.id=e.message_id AND m.conversation_id=i.conversation_id JOIN conversation_memory_vectors v ON v.message_id=m.id AND v.content=m.content LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id WHERE {readable} AND i.state='active' AND COALESCE(a.forgotten,0)=0 AND v.embedding_model=? AND v.dimension=? ORDER BY i.updated_at DESC, e.item_id, e.ordinal LIMIT ? OFFSET ?");
+            let sql = format!("SELECT i.updated_at,e.item_id,e.ordinal,v.embedding FROM conversation_memory_evidence e JOIN conversation_memory_items i ON i.id=e.item_id JOIN conversations c ON c.id=i.conversation_id JOIN conversation_messages m ON m.id=e.message_id AND m.conversation_id=i.conversation_id JOIN conversation_memory_vectors v ON v.message_id=m.id AND v.content=m.content LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id WHERE {readable} AND i.state='active' AND COALESCE(a.forgotten,0)=0 AND v.embedding_model=? AND v.dimension=? AND (? IS NULL OR i.updated_at < ? OR (i.updated_at = ? AND (e.item_id > ? OR (e.item_id = ? AND e.ordinal > ?)))) ORDER BY i.updated_at DESC, e.item_id ASC, e.ordinal ASC LIMIT ?");
             let mut rows = sqlx::query_as::<_, VectorRow>(sqlx::AssertSqlSafe(sql.as_str()));
             for value in &values {
                 rows = rows.bind(value);
             }
+            let cursor_ts = cursor.as_ref().map(|(ts, _, _)| ts.as_str());
+            let cursor_id = cursor.as_ref().map(|(_, id, _)| id.as_str());
+            let cursor_ord = cursor.as_ref().map(|(_, _, ord)| *ord);
             let rows = rows
                 .bind(embedder.model_identity())
                 .bind(vector.len() as i64)
+                .bind(cursor_ts)
+                .bind(cursor_ts)
+                .bind(cursor_ts)
+                .bind(cursor_id)
+                .bind(cursor_id)
+                .bind(cursor_ord)
                 .bind(page)
-                .bind(offset)
                 .fetch_all(&mut *conn)
                 .await;
             let Ok(rows) = rows else { break };
             let read = rows.len() as i64;
+            let last_key = rows
+                .last()
+                .map(|r| (r.updated_at.clone(), r.item_id.clone(), r.ordinal));
             for row in rows {
                 if lattice_core::shared::persistence::embedding_encoding::decode_embedding_into(
                     &row.embedding,
@@ -817,7 +763,7 @@ impl ConversationRepository {
             if read < page {
                 break;
             }
-            offset += read;
+            cursor = last_key;
         }
         scores
     }

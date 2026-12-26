@@ -85,7 +85,7 @@ async fn save_batch_validates_every_vector_before_writing() {
     ));
     let mut tx = db.begin_write().await.unwrap();
 
-    assert!(ops::save_batch(&mut tx, entries).await.is_err());
+    assert!(ops::save_batch(&mut tx, &entries).await.is_err());
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM text_embeddings")
         .fetch_one(&mut *tx)
         .await
@@ -94,12 +94,12 @@ async fn save_batch_validates_every_vector_before_writing() {
 
     let non_finite = Embedding::new(ChunkId::new(), "model".into(), 2);
     assert!(
-        ops::save_batch(&mut tx, vec![(non_finite, vec![f32::NAN, 0.0])])
+        ops::save_batch(&mut tx, &[(non_finite, vec![f32::NAN, 0.0])])
             .await
             .is_err()
     );
 
-    let valid_entries = (0..301)
+    let valid_entries: Vec<_> = (0..301)
         .map(|index| {
             (
                 Embedding::new(ChunkId::from(format!("saved-{index}")), "model".into(), 2),
@@ -107,7 +107,7 @@ async fn save_batch_validates_every_vector_before_writing() {
             )
         })
         .collect();
-    ops::save_batch(&mut tx, valid_entries).await.unwrap();
+    ops::save_batch(&mut tx, &valid_entries).await.unwrap();
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM text_embeddings")
         .fetch_one(&mut *tx)
         .await

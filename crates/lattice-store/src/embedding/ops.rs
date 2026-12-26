@@ -75,7 +75,7 @@ pub async fn save(tx: &mut WriteTx, entity: &DomainEmbedding, vector: Vec<f32>) 
     Ok(())
 }
 
-pub async fn save_batch(tx: &mut WriteTx, entries: Vec<(DomainEmbedding, Vec<f32>)>) -> Result<()> {
+pub async fn save_batch(tx: &mut WriteTx, entries: &[(DomainEmbedding, Vec<f32>)]) -> Result<()> {
     use sqlx::QueryBuilder;
     use std::time::Instant;
     use tracing::info;
@@ -90,39 +90,33 @@ pub async fn save_batch(tx: &mut WriteTx, entries: Vec<(DomainEmbedding, Vec<f32
 
     // Validate the whole input before writing any rows, then encode only one
     // SQL batch at a time to avoid holding a second copy of every vector.
-    for (entity, vector) in &entries {
+    for (entity, vector) in entries {
         EmbeddingMapper::validate_dimension(entity, vector)?;
     }
 
     let total_count = entries.len();
     let batch_count = total_count.div_ceil(EMBEDDING_BATCH_SIZE);
-    let mut entries = entries.into_iter();
-    loop {
-        let batch: Vec<_> = entries
-            .by_ref()
-            .take(EMBEDDING_BATCH_SIZE)
+    for chunk in entries.chunks(EMBEDDING_BATCH_SIZE) {
+        let batch: Vec<_> = chunk
+            .iter()
             .map(|(entity, vector)| {
-                let dto = EmbeddingMapper::to_dto(&entity, vector);
                 let embedding_bytes =
-                    lattice_core::shared::persistence::embedding_encoding::encode_embedding(
-                        &dto.embedding,
-                    );
-                let id = format!("emb_{}", dto.chunk_id);
-                let dimension = dto.dimension as i32;
-                let created_at = dto.computed_at.to_rfc3339();
+                    lattice_core::shared::persistence::embedding_encoding::encode_embedding(vector);
+                let chunk_id = entity.chunk_id().to_string();
+                let id = format!("emb_{chunk_id}");
+                let model_name = entity.model_name().to_string();
+                let dimension = entity.dimension() as i32;
+                let created_at = entity.computed_at().to_rfc3339();
                 (
                     id,
-                    dto.chunk_id,
+                    chunk_id,
                     embedding_bytes,
-                    dto.model_name,
+                    model_name,
                     dimension,
                     created_at,
                 )
             })
             .collect();
-        if batch.is_empty() {
-            break;
-        }
         let mut query_builder = QueryBuilder::new(
             "INSERT INTO text_embeddings (id, chunk_id, embedding, model_name, dimension, created_at) "
         );
@@ -211,6 +205,27 @@ pub async fn find_by_chunk_id(
         }
         None => Ok(None),
     }
+}
+
+/// Returns only the `chunk_id`s that have embeddings for `document_id`,
+/// avoiding fetching and decoding full embedding BLOBs.
+pub async fn find_chunk_ids_by_document_id(
+    conn: &mut SqliteConnection,
+    document_id: &str,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        r#"
+        SELECT e.chunk_id
+        FROM text_embeddings e
+        INNER JOIN text_chunks c ON e.chunk_id = c.id
+        WHERE c.document_id = ?
+        ORDER BY c.chunk_index ASC
+        "#,
+    )
+    .bind(document_id)
+    .fetch_all(conn)
+    .await
+    .map_err(|e| AppError::Database(format!("Failed to find embedding chunk ids: {e}")))
 }
 
 pub async fn find_by_document_id(

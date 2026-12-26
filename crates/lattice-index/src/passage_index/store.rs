@@ -14,112 +14,32 @@
 //! left beside it would put old vectors behind new passages.
 
 use super::chunking::NewPassage;
-use lattice_core::shared::persistence::{
-    Database, PersistenceError, PersistenceErrorKind, WriteTx,
-};
+use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::{AppError, Result};
+use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
-use sqlx::{Connection, Row, SqliteConnection};
+use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 mod browse;
+mod layout;
+
+use layout::{
+    clear_directory, file_identity, under, FileIdentity, META_VERSION, SCHEMA, SCHEMA_VERSION,
+};
+
+pub(super) use layout::db_error;
+#[cfg(test)]
+pub(super) use layout::remove_index_file;
+
 pub use browse::{
     DirectoryChildRow, DirectoryPage, DocumentPage, FtsPassageHit, FtsPassagePage,
     IndexedDocumentRow,
 };
-
-pub const DB_FILE: &str = "passages.db";
-/// The tables' shape. A store recorded under another version is rebuilt.
-const SCHEMA_VERSION: &str = "2";
-const META_VERSION: &str = "version";
-/// The embedding identity the vectors file beside the store was made with;
-/// `vectors` reads and writes it.
-pub const META_IDENTITY: &str = "identity";
-
-/// `AUTOINCREMENT` so a passage id is never handed out twice: the vectors
-/// file is saved in batches, and an id reused after a crash would put a new
-/// passage behind an old passage's vector. `span_start`/`span_end` are the
-/// owner's units; the store never reads them.
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS index_documents (
-    key TEXT PRIMARY KEY,
-    stamp TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    embedded INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS passages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    document TEXT NOT NULL,
-    span_start INTEGER NOT NULL,
-    span_end INTEGER NOT NULL,
-    text TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS passages_document ON passages(document);
-CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
-    text, document UNINDEXED, content='passages', content_rowid='id',
-    tokenize="unicode61 tokenchars '_'"
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS passages_vocab USING fts5vocab(passages_fts, 'row');
-CREATE TRIGGER IF NOT EXISTS passages_ai AFTER INSERT ON passages BEGIN
-    INSERT INTO passages_fts(rowid, text, document) VALUES (new.id, new.text, new.document);
-END;
-CREATE TRIGGER IF NOT EXISTS passages_ad AFTER DELETE ON passages BEGIN
-    INSERT INTO passages_fts(passages_fts, rowid, text, document)
-    VALUES ('delete', old.id, old.text, old.document);
-END;
-"#;
-
-/// `column` is `?1` or sits under it as a `/`-separated key; `''` matches
-/// everything.
-fn under(column: &str) -> String {
-    format!("(?1 = '' OR {column} = ?1 OR substr({column}, 1, length(?1) + 1) = ?1 || '/')")
-}
-
-/// A pool that timed out is a busy store, not a broken one: the index job
-/// waits and resumes from its checkpoints instead of ending as failed.
-pub(super) fn db_error<E: Into<PersistenceError>>(action: &str) -> impl Fn(E) -> AppError + '_ {
-    move |error| {
-        let error = error.into();
-        match error.kind() {
-            PersistenceErrorKind::Busy => AppError::DatabaseBusy(format!(
-                "Passage index: busy, could not {action}; saved work is retained"
-            )),
-            _ => AppError::Database(format!("Passage index: failed to {action}: {error}")),
-        }
-    }
-}
-
-/// What the store holds for one document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Document {
-    /// The owner's cheap check for "changed since": a folder's `size:mtime`.
-    pub stamp: String,
-    pub content_hash: String,
-    /// Every passage of it is in the saved vectors file.
-    pub embedded: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Passage {
-    pub id: i64,
-    pub document: String,
-    pub start: usize,
-    pub end: usize,
-    /// As indexed.
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Counts {
-    pub documents_total: u32,
-    pub documents_embedded: u32,
-    pub passages_total: u32,
-    /// Passages of documents marked embedded: in the saved vectors file.
-    pub passages_embedded: u32,
-}
+pub use layout::{Counts, Document, Passage, DB_FILE, META_IDENTITY};
 
 /// Documents and passages under `prefix`. Every passage has its document's
 /// row (both are written in one transaction), so the join drops nothing.
@@ -172,55 +92,168 @@ async fn read_document_keys(
         .await
 }
 
-/// A short-lived connection to `dir`'s store; `None` when it has none or it
-/// will not open. Reading through one leaves a live store's pool untouched.
-async fn connect(dir: &Path) -> Option<SqliteConnection> {
-    let db = dir.join(DB_FILE);
-    if !db.exists() {
-        return None;
+/// Maximum cached read-only pools kept open concurrently to stay well within
+/// OS file-descriptor (`RLIMIT_NOFILE`) limits.
+const MAX_CACHED_RO_POOLS: usize = 32;
+
+struct CachedRoPool {
+    pool: SqlitePool,
+    identity: FileIdentity,
+    last_used: Instant,
+}
+
+// global-state: bounded process-wide cache of read-only passage store pools keyed by path + file identity to avoid per-page SQLx worker-thread churn
+static RO_POOLS: LazyLock<Mutex<HashMap<PathBuf, CachedRoPool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Returns a pooled read-only pool matching `(db, identity)` along with any
+/// evicted/replaced pools that the async caller must `.close().await`.
+fn get_or_create_ro_pool(db: &Path, identity: FileIdentity) -> (SqlitePool, Vec<SqlitePool>) {
+    let now = Instant::now();
+    let mut evicted = Vec::new();
+    let mut pools = RO_POOLS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if let Some(entry) = pools.get_mut(db) {
+        if !entry.pool.is_closed() && entry.identity == identity {
+            entry.last_used = now;
+            return (entry.pool.clone(), evicted);
+        }
+        if let Some(stale) = pools.remove(db) {
+            evicted.push(stale.pool);
+        }
     }
+
+    if pools.len() >= MAX_CACHED_RO_POOLS {
+        if let Some(lru_key) = pools
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(path, _)| path.clone())
+        {
+            if let Some(old) = pools.remove(&lru_key) {
+                evicted.push(old.pool);
+            }
+        }
+    }
+
     let options = SqliteConnectOptions::new()
-        .filename(&db)
+        .filename(db)
+        .read_only(true)
         .busy_timeout(Duration::from_secs(2));
-    SqliteConnection::connect_with(&options).await.ok()
+    let pool = SqlitePoolOptions::new()
+        .max_connections(2)
+        .min_connections(0)
+        .idle_timeout(Some(Duration::from_secs(15)))
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy_with(options);
+
+    pools.insert(
+        db.to_path_buf(),
+        CachedRoPool {
+            pool: pool.clone(),
+            identity,
+            last_used: now,
+        },
+    );
+    (pool, evicted)
 }
 
-async fn connect_or_fail(dir: &Path) -> Result<SqliteConnection> {
-    connect(dir).await.ok_or_else(|| {
-        AppError::Database(format!(
+/// Evicts and closes any cached read-only pool for `dir`'s `passages.db`.
+/// Must be called before rebuilding, deleting, or closing a store directory so
+/// no stale handles linger (especially on Windows).
+pub async fn evict_read_only_pool(dir: &Path) {
+    let db = dir.join(DB_FILE);
+    let evicted = {
+        let mut pools = RO_POOLS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        pools.remove(&db)
+    };
+    if let Some(entry) = evicted {
+        entry.pool.close().await;
+    }
+}
+
+/// Acquires a pooled strictly read-only connection to `dir`'s `passages.db`
+/// without touching any open write pool or mutating/migrating the database.
+async fn acquire_read_only(dir: &Path) -> Result<PoolConnection<Sqlite>> {
+    let db = dir.join(DB_FILE);
+    let Ok(meta) = tokio::fs::metadata(&db).await else {
+        evict_read_only_pool(dir).await;
+        return Err(AppError::Database(format!(
             "Passage index: could not open {}",
-            dir.join(DB_FILE).display()
-        ))
-    })
+            db.display()
+        )));
+    };
+    let identity = file_identity(&meta);
+    let (pool, evicted) = get_or_create_ro_pool(&db, identity);
+    for old in evicted {
+        old.close().await;
+    }
+    match pool.acquire().await {
+        Ok(conn) => Ok(conn),
+        Err(error) => {
+            evict_read_only_pool(dir).await;
+            Err(db_error("open passages.db read-only")(error))
+        }
+    }
 }
 
-/// The meta of `dir`'s store, read through a short-lived connection; empty
+/// Best-effort read-only acquire for metadata inspection: returns `Ok(None)`
+/// when `passages.db` does not exist, `Err(())` when it exists but could not be
+/// opened.
+async fn try_acquire_read_only(
+    dir: &Path,
+) -> std::result::Result<Option<PoolConnection<Sqlite>>, ()> {
+    let db = dir.join(DB_FILE);
+    let meta = match tokio::fs::metadata(&db).await {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            evict_read_only_pool(dir).await;
+            return Ok(None);
+        }
+        Err(_) => {
+            evict_read_only_pool(dir).await;
+            return Err(());
+        }
+    };
+    let identity = file_identity(&meta);
+    let (pool, evicted) = get_or_create_ro_pool(&db, identity);
+    for old in evicted {
+        old.close().await;
+    }
+    match pool.acquire().await {
+        Ok(conn) => Ok(Some(conn)),
+        Err(_) => {
+            evict_read_only_pool(dir).await;
+            Err(())
+        }
+    }
+}
+
+/// The meta of `dir`'s store, read through a pooled read-only connection; empty
 /// when it has none or it is unreadable.
 pub(super) async fn read_meta_of(dir: &Path) -> HashMap<String, String> {
     let db_path = dir.join(DB_FILE);
-    match connect(dir).await {
-        Some(mut connection) => {
-            let meta = read_meta(&mut connection).await;
-            let _ = connection.close().await;
-            match meta {
-                Ok(map) => map,
-                Err(error) => {
-                    tracing::warn!(
-                        path = %db_path.display(),
-                        %error,
-                        "Passage index: failed to read store metadata"
-                    );
-                    HashMap::new()
-                }
-            }
-        }
-        None => {
-            if db_path.exists() {
+    match try_acquire_read_only(dir).await {
+        Ok(Some(mut connection)) => match read_meta(&mut connection).await {
+            Ok(map) => map,
+            Err(error) => {
                 tracing::warn!(
                     path = %db_path.display(),
-                    "Passage index: existing store could not be opened to read metadata"
+                    %error,
+                    "Passage index: failed to read store metadata"
                 );
+                HashMap::new()
             }
+        },
+        Ok(None) => HashMap::new(),
+        Err(()) => {
+            tracing::warn!(
+                path = %db_path.display(),
+                "Passage index: existing store could not be opened to read metadata"
+            );
             HashMap::new()
         }
     }
@@ -231,37 +264,22 @@ pub(super) async fn read_counts_and_meta_of(
     dir: &Path,
     prefix: &str,
 ) -> Result<(Counts, HashMap<String, String>)> {
-    let mut connection = connect_or_fail(dir).await?;
-    let read = async {
-        let meta = read_meta(&mut connection).await?;
-        let counts = read_counts(&mut connection, prefix).await?;
-        Ok::<_, sqlx::Error>((counts, meta))
-    }
-    .await;
-    let _ = connection.close().await;
-    read.map_err(db_error("read the index"))
+    let mut connection = acquire_read_only(dir).await?;
+    let meta = read_meta(&mut connection)
+        .await
+        .map_err(db_error("read the index"))?;
+    let counts = read_counts(&mut connection, prefix)
+        .await
+        .map_err(db_error("read the index"))?;
+    Ok((counts, meta))
 }
 
 /// The document keys `dir`'s store holds.
 pub(super) async fn read_document_keys_of(dir: &Path) -> Result<Vec<String>> {
-    let mut connection = connect_or_fail(dir).await?;
-    let keys = read_document_keys(&mut connection).await;
-    let _ = connection.close().await;
-    keys.map_err(db_error("read the index's documents"))
-}
-
-/// Opens a short-lived strictly read-only connection to `dir`'s `passages.db`
-/// (`read_only(true)` + 2s busy timeout) without touching any open write pool
-/// or mutating/migrating the database.
-async fn connect_read_only(dir: &Path) -> Result<SqliteConnection> {
-    let db = dir.join(DB_FILE);
-    let options = SqliteConnectOptions::new()
-        .filename(&db)
-        .read_only(true)
-        .busy_timeout(Duration::from_secs(2));
-    SqliteConnection::connect_with(&options)
+    let mut connection = acquire_read_only(dir).await?;
+    read_document_keys(&mut connection)
         .await
-        .map_err(db_error("open passages.db read-only"))
+        .map_err(db_error("read the index's documents"))
 }
 
 /// Keyset-paginated read of `index_documents` in `dir`'s store under `prefix`.
@@ -273,8 +291,8 @@ pub async fn read_documents_page_of(
     cursor: Option<&str>,
     page_size: u32,
 ) -> Result<DocumentPage> {
-    let mut connection = connect_read_only(dir).await?;
-    let page = browse::query_documents_page(
+    let mut connection = acquire_read_only(dir).await?;
+    browse::query_documents_page(
         &mut connection,
         prefix,
         query_substring,
@@ -282,9 +300,8 @@ pub async fn read_documents_page_of(
         cursor,
         page_size,
     )
-    .await;
-    let _ = connection.close().await;
-    page.map_err(db_error("list indexed documents"))
+    .await
+    .map_err(db_error("list indexed documents"))
 }
 
 #[cfg(test)]
@@ -297,8 +314,8 @@ pub(super) async fn read_documents_page_of_with_batch_size(
     page_size: u32,
     batch_size: usize,
 ) -> Result<DocumentPage> {
-    let mut connection = connect_read_only(dir).await?;
-    let page = browse::query_documents_page_with_batch_size(
+    let mut connection = acquire_read_only(dir).await?;
+    browse::query_documents_page_with_batch_size(
         &mut connection,
         prefix,
         query_substring,
@@ -307,9 +324,8 @@ pub(super) async fn read_documents_page_of_with_batch_size(
         page_size,
         batch_size,
     )
-    .await;
-    let _ = connection.close().await;
-    page.map_err(db_error("list indexed documents"))
+    .await
+    .map_err(db_error("list indexed documents"))
 }
 
 /// Two-phase keyset-paginated read of immediate child directories (`"d:<name>"`)
@@ -320,10 +336,8 @@ pub async fn read_directory_page_of(
     cursor: Option<&str>,
     page_size: u32,
 ) -> Result<DirectoryPage> {
-    let mut connection = connect_read_only(dir).await?;
-    let page = browse::query_directory_page(&mut connection, prefix, cursor, page_size).await;
-    let _ = connection.close().await;
-    page
+    let mut connection = acquire_read_only(dir).await?;
+    browse::query_directory_page(&mut connection, prefix, cursor, page_size).await
 }
 
 /// Read-only BM25 FTS5 passage search over `dir`'s closed store under `prefix`.
@@ -334,56 +348,15 @@ pub async fn search_passages_fts_of(
     offset: u32,
     page_size: u32,
 ) -> Result<FtsPassagePage> {
-    let mut connection = connect_read_only(dir).await?;
-    let page = browse::query_passages_fts(&mut connection, prefix, query, offset, page_size).await;
-    let _ = connection.close().await;
-    page.map_err(db_error("search indexed passages"))
-}
-
-/// The store file of the index layout before this one, which a rebuild
-/// removes with its journal.
-const EARLIER_DB_FILE: &str = "chunks.db";
-
-/// Whether a file named `name` belongs to an index: the store or the earlier
-/// layout's, their journals, or a vectors file made against either.
-fn index_file(name: &str) -> bool {
-    name.starts_with(DB_FILE)
-        || name.starts_with(EARLIER_DB_FILE)
-        || name.starts_with(super::vectors::PREFIX)
-}
-
-/// Removes the index's own files directly in `dir`: the store, its journal
-/// and any vectors file made against it. Anything else in the directory is
-/// left alone, so a wrong directory never loses a file the index did not
-/// write.
-fn clear_directory(dir: &Path) -> Result<()> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let owned = entry.file_name().to_str().is_some_and(index_file);
-        if owned && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            remove_index_file(&entry.path())?;
-        }
-    }
-    Ok(())
-}
-
-/// Removes one of the index's files; one already gone counts as removed.
-pub(super) fn remove_index_file(path: &Path) -> Result<()> {
-    match lattice_core::shared::fs::removal::remove_written_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(AppError::FileStorage(format!(
-                "Passage index: could not remove {}: {error}",
-                path.display()
-            )))
-        }
-        _ => Ok(()),
-    }
+    let mut connection = acquire_read_only(dir).await?;
+    browse::query_passages_fts(&mut connection, prefix, query, offset, page_size)
+        .await
+        .map_err(db_error("search indexed passages"))
 }
 
 /// Clears `dir` off the runtime, since a held file is waited for.
 async fn cleared(dir: &Path) -> Result<()> {
+    evict_read_only_pool(dir).await;
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || clear_directory(&dir))
         .await
@@ -480,6 +453,7 @@ impl PassageStore {
     /// Opens (creating if needed) the store in `dir`. A directory without a
     /// store, or with one of another version, is emptied first.
     pub async fn open(dir: &Path) -> Result<Self> {
+        evict_read_only_pool(dir).await;
         tokio::fs::create_dir_all(dir).await.map_err(|error| {
             AppError::FileStorage(format!(
                 "Passage index: could not create {}: {error}",
@@ -536,6 +510,9 @@ impl PassageStore {
 
     pub async fn close(&self) {
         self.db.close().await;
+        if !self.dir.as_os_str().is_empty() {
+            evict_read_only_pool(&self.dir).await;
+        }
     }
 
     pub async fn meta(&self, key: &str) -> Result<Option<String>> {
@@ -756,6 +733,38 @@ impl PassageStore {
         .map_err(db_error("read passages"))?;
         read.commit().await.map_err(db_error("read passages"))?;
         Ok(rows.into_iter().map(passage).collect())
+    }
+
+    /// Passages for a batch of document keys, grouped by document key in span order.
+    pub async fn passages_for_documents(
+        &self,
+        keys: &[String],
+    ) -> Result<HashMap<String, Vec<Passage>>> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let keys_json = serde_json::to_string(keys)?;
+        let mut read = self
+            .db
+            .begin_read()
+            .await
+            .map_err(db_error("read passages"))?;
+        let rows = sqlx::query(
+            "SELECT id, document, span_start, span_end, text FROM passages
+             WHERE document IN (SELECT value FROM json_each(?))
+             ORDER BY document, span_start, id",
+        )
+        .bind(keys_json)
+        .fetch_all(&mut *read)
+        .await
+        .map_err(db_error("read passages"))?;
+        read.commit().await.map_err(db_error("read passages"))?;
+        let mut by_doc: HashMap<String, Vec<Passage>> = HashMap::with_capacity(keys.len());
+        for row in rows {
+            let p = passage(row);
+            by_doc.entry(p.document.clone()).or_default().push(p);
+        }
+        Ok(by_doc)
     }
 
     /// The passages with these ids that still exist, in no particular order.

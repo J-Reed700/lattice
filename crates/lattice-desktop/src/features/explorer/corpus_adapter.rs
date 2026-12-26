@@ -63,9 +63,10 @@ const DEFAULT_SEARCH_PAGE_SIZE: u32 = 50;
 /// arbitrarily large corpora by following `next_cursor`.
 const MAX_PAGE_SIZE: u32 = 1_000;
 
-/// Upper bound on in-memory hybrid vector+BM25 candidate scoring per search
-/// session, bounding interactive search latency and RAM while allowing deep
-/// progressive pagination on demand.
+/// Bounded in-memory hybrid vector+BM25 candidate window per search session
+/// (RAM/latency budget for the hybrid snapshot cache). Beyond this window,
+/// search pagination continues via deduplicated read-only FTS5
+/// (`hf:<snapshot_id>:<fts_offset>`) rather than truncating lexical results.
 const DEFAULT_MAX_SEARCH_TOP_K: usize = 10_000;
 
 /// Corpus source adapter backed by Explorer's `explorer_folders` table and

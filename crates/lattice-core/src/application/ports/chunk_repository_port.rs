@@ -69,6 +69,12 @@ pub trait ChunkRepositoryPort: RepositoryPort<Chunk> + Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Document IDs attached to a conversation. Excluded from vault-wide
+    /// vector searches via `VectorSearchPort::search_excluded`.
+    async fn find_conversation_attached_document_ids(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     /// Deletes every chunk of a document, as part of deleting the document.
     ///
     /// # Errors

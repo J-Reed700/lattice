@@ -65,20 +65,63 @@ pub async fn store_prepared_batch(
     identity: &str,
     chunks: &[PreparedChunk<'_>],
 ) -> Result<()> {
+    use lattice_core::shared::persistence::bind_limit::rows_per_statement;
+    use sqlx::QueryBuilder;
+
     if chunks.is_empty() {
         return Ok(());
     }
+    const BATCH_SIZE: usize = rows_per_statement(5, 0);
     let mut tx = db.begin_write().await?;
-    for chunk in chunks {
-        sqlx::query("INSERT OR REPLACE INTO embedding_generation_vectors (model_identity, chunk_id, content_hash, embedding, dimension) SELECT ?, id, ?, ?, ? FROM text_chunks WHERE id = ? AND COALESCE(NULLIF(contextualized_content, ''), content) = ?")
-            .bind(identity)
-            .bind(chunk.content_hash)
-            .bind(embedding_encoding::encode_embedding(chunk.vector))
-            .bind(chunk.vector.len() as i64)
-            .bind(chunk.chunk_id)
-            .bind(chunk.text)
-            .execute(&mut *tx)
-            .await?;
+    for batch in chunks.chunks(BATCH_SIZE) {
+        let ids: Vec<&str> = batch.iter().map(|c| c.chunk_id).collect();
+        let ids_json = serde_json::to_string(&ids)?;
+        let current_texts: HashMap<String, String> = sqlx::query_as::<_, (String, String)>(
+            "SELECT id, COALESCE(NULLIF(contextualized_content, ''), content) \
+             FROM text_chunks WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(ids_json)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+
+        let matched: Vec<_> = batch
+            .iter()
+            .filter(|chunk| {
+                current_texts
+                    .get(chunk.chunk_id)
+                    .is_some_and(|current| current == chunk.text)
+            })
+            .map(|chunk| {
+                (
+                    chunk.chunk_id,
+                    chunk.content_hash,
+                    embedding_encoding::encode_embedding(chunk.vector),
+                    chunk.vector.len() as i64,
+                )
+            })
+            .collect();
+
+        if matched.is_empty() {
+            continue;
+        }
+
+        let mut qb = QueryBuilder::new(
+            "INSERT OR REPLACE INTO embedding_generation_vectors \
+             (model_identity, chunk_id, content_hash, embedding, dimension) ",
+        );
+        qb.push_values(
+            matched,
+            |mut b, (chunk_id, content_hash, embedding, dimension)| {
+                b.push_bind(identity)
+                    .push_bind(chunk_id)
+                    .push_bind(content_hash)
+                    .push_bind(embedding)
+                    .push_bind(dimension);
+            },
+        );
+        qb.build().execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())

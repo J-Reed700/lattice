@@ -32,12 +32,22 @@ pub async fn extract_csv_file(path: &Path, mime_type: &str) -> Result<ExtractedC
         ','
     };
 
-    let processed_text = format_csv_for_search(&csv_content, delimiter);
+    let (processed_text, word_count, char_count) = tokio::task::spawn_blocking(move || {
+        let processed = format_csv_for_search(&csv_content, delimiter);
+        let word_count = processed.split_whitespace().count();
+        let char_count = processed.chars().count();
+        (processed, word_count, char_count)
+    })
+    .await
+    .map_err(|e| IndexingError::ContentExtraction {
+        path: path.display().to_string(),
+        reason: format!("CSV extraction task failed: {e}"),
+    })?;
 
     let metadata = ContentMetadata {
         page_count: None,
-        word_count: processed_text.split_whitespace().count(),
-        char_count: processed_text.chars().count(),
+        word_count,
+        char_count,
         language: None,
     };
 
@@ -53,47 +63,51 @@ pub async fn extract_csv_file(path: &Path, mime_type: &str) -> Result<ExtractedC
 
 /// Format CSV content for better searchability.
 ///
-/// Converts CSV rows into "header: value" format for better semantic search.
+/// Converts CSV rows into "header: value" format for better semantic search,
+/// streaming directly into a single pre-allocated `String`.
 fn format_csv_for_search(csv: &str, delimiter: char) -> String {
-    let lines: Vec<&str> = csv.lines().collect();
-
-    if lines.is_empty() {
+    let mut lines = csv.lines();
+    let Some(header_line) = lines.next() else {
         return String::new();
-    }
+    };
 
-    let headers: Vec<&str> = lines
-        .first()
-        .map(|line| line.split(delimiter).map(|s| s.trim()).collect())
-        .unwrap_or_default();
-
+    let headers: Vec<&str> = header_line.split(delimiter).map(str::trim).collect();
     if headers.is_empty() {
         return csv.to_string();
     }
 
-    let mut result = Vec::new();
+    let mut out = String::with_capacity(csv.len().saturating_mul(2));
 
-    for line in lines.iter().skip(1) {
+    for line in lines {
         if line.trim().is_empty() {
             continue;
         }
 
-        let values: Vec<&str> = line.split(delimiter).map(|s| s.trim()).collect();
-
-        let mut row_parts = Vec::new();
-        for (i, value) in values.iter().enumerate() {
-            if let Some(header) = headers.get(i) {
-                if !value.is_empty() {
-                    row_parts.push(format!("{}: {}", header, value));
-                }
+        let row_start = out.len();
+        let mut wrote_cell = false;
+        for (i, raw_value) in line.split(delimiter).enumerate() {
+            let Some(&header) = headers.get(i) else {
+                break;
+            };
+            let value = raw_value.trim();
+            if value.is_empty() {
+                continue;
             }
-        }
-
-        if !row_parts.is_empty() {
-            result.push(row_parts.join(", "));
+            if !wrote_cell {
+                if row_start > 0 {
+                    out.push('\n');
+                }
+                wrote_cell = true;
+            } else {
+                out.push_str(", ");
+            }
+            out.push_str(header);
+            out.push_str(": ");
+            out.push_str(value);
         }
     }
 
-    result.join("\n")
+    out
 }
 
 #[cfg(test)]
@@ -126,11 +140,12 @@ mod tests {
 
     #[test]
     fn test_csv_formatting() {
-        let csv = "Name,Age\nAlice,30\nBob,25";
+        let csv = "Name,Age\nAlice,30\n\nBob,25\nCharlie,";
         let formatted = format_csv_for_search(csv, ',');
 
-        assert!(formatted.contains("Name: Alice"));
-        assert!(formatted.contains("Age: 30"));
-        assert!(formatted.contains("Name: Bob"));
+        assert_eq!(
+            formatted,
+            "Name: Alice, Age: 30\nName: Bob, Age: 25\nName: Charlie"
+        );
     }
 }
