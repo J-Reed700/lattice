@@ -31,6 +31,7 @@ use async_trait::async_trait;
 use axum::Router;
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::ipc::ApiError;
 use lattice_hub::domain::{InstanceId, Sensitivity};
 use lattice_hub::ports::{
     AuditLog, BlobReader, BlobStaging, DocumentManifest, GrantStore, Ingestor, MemoryRecall,
@@ -441,6 +442,17 @@ async fn apply_later_changes(
     }
 }
 
+fn sanitized_restart_reason(err: AppError) -> String {
+    let api = ApiError::from(err);
+    let Some(detail) = api.details.as_deref().map(str::trim) else {
+        return api.message;
+    };
+    if detail.is_empty() || api.message.contains(detail) {
+        return api.message;
+    }
+    format!("{}: {detail}", api.message)
+}
+
 async fn restart_or_stop(
     container: &Container,
     controller: &HubHostController,
@@ -448,10 +460,7 @@ async fn restart_or_stop(
     match start_with_saved_settings(container, controller).await {
         Ok(started) => Ok(started),
         Err(err) => {
-            let reason = match err {
-                AppError::InvalidInput(reason) => reason,
-                other => other.to_string(),
-            };
+            let reason = sanitized_restart_reason(err);
             let message = format!(
                 "Your change is saved, but the server could not restart with it and was \
                  stopped. {reason}"
@@ -599,5 +608,30 @@ mod tests {
         container.core.background().close();
         container.core.background().wait().await;
         assert!(!indexer.queue_indexing("too-late", path, None).await);
+    }
+
+    #[test]
+    fn restart_reason_sanitizes_database_errors_and_preserves_invalid_input() {
+        let input = sanitized_restart_reason(AppError::InvalidInput(
+            "Could not bind Memory Hub to 127.0.0.1:7420: address in use".into(),
+        ));
+        assert_eq!(
+            input,
+            "Could not bind Memory Hub to 127.0.0.1:7420: address in use"
+        );
+
+        let schema = sanitized_restart_reason(AppError::Database(
+            "failed to load hub host settings: no such table: hub_host_settings".into(),
+        ));
+        assert!(schema.starts_with("Database error"));
+        assert!(
+            !schema.contains("hub_host_settings"),
+            "schema detail leaked: {schema}"
+        );
+
+        let busy = sanitized_restart_reason(AppError::DatabaseBusy(
+            "failed to begin write tx: database is locked".into(),
+        ));
+        assert!(busy.starts_with("Database busy"));
     }
 }

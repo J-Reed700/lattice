@@ -14,6 +14,7 @@ use lattice_core::domain::memory_catalog::{
     MAX_MEMORY_CATALOG_PAGE_SIZE, MEMORY_BULK_TX_BATCH_SIZE,
 };
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::persistence::Database;
 use std::collections::HashSet;
 use std::str::FromStr;
@@ -228,7 +229,7 @@ pub async fn memory_bulk_command_impl(
             Ok(outcome) => outcome,
             Err(error) if index == 0 => return Err(error),
             Err(error) => {
-                failure = Some(error.to_string());
+                failure = Some(sanitized_bulk_failure(error));
                 break;
             }
         };
@@ -248,6 +249,17 @@ pub async fn memory_bulk_command_impl(
         skipped_ids,
         failure,
     })
+}
+
+fn sanitized_bulk_failure(error: AppError) -> String {
+    let api = ApiError::from(error);
+    let Some(detail) = api.details.as_deref().map(str::trim) else {
+        return api.message;
+    };
+    if detail.is_empty() || api.message.contains(detail) {
+        return api.message;
+    }
+    format!("{}: {detail}", api.message)
 }
 
 fn parse_target_scope(
