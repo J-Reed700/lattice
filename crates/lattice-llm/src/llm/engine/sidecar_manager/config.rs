@@ -44,7 +44,7 @@ impl SidecarBinary {
     /// install when the sidecar is already present on disk. Unit tests and
     /// builds with the `test-support` feature never fall back.
     pub fn installed_path(self) -> std::io::Result<PathBuf> {
-        let exe = tauri_utils::platform::current_exe()?;
+        let exe = lattice_core::shared::process::current_exe_path()?;
         let dir = exe.parent().ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,

@@ -485,12 +485,31 @@ fn crate_prefix(source_root: &Path) -> Result<String, Error> {
     Ok(format!("{}/", name.to_string_lossy()))
 }
 
-/// Every `.rs` file below the root that is too long. Unlike the other rules
-/// this reads files from disk rather than following `mod` declarations, so a
-/// file no module reaches still counts.
+/// Every `.rs` file below the root (and a sibling `examples/` directory, when
+/// `root` is a crate's `src/`) that is too long. Unlike the other rules this
+/// reads files from disk rather than following `mod` declarations, so a file
+/// no module reaches still counts.
 pub fn length_findings(root: &Path, prefix: &str) -> Result<Vec<Finding>, Error> {
     let mut found = Vec::new();
-    let mut directories = vec![root.to_path_buf()];
+    scan_length_dir(root, root, prefix, &mut found)?;
+    if root.file_name().is_some_and(|name| name == "src") {
+        if let Some(crate_dir) = root.parent() {
+            let examples = crate_dir.join("examples");
+            if examples.is_dir() {
+                scan_length_dir(&examples, crate_dir, prefix, &mut found)?;
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn scan_length_dir(
+    dir: &Path,
+    strip_root: &Path,
+    prefix: &str,
+    found: &mut Vec<Finding>,
+) -> Result<(), Error> {
+    let mut directories = vec![dir.to_path_buf()];
     while let Some(directory) = directories.pop() {
         let mut entries = fs::read_dir(&directory)?
             .map(|entry| entry.map(|entry| entry.path()))
@@ -501,7 +520,7 @@ pub fn length_findings(root: &Path, prefix: &str) -> Result<Vec<Finding>, Error>
                 directories.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let relative = path
-                    .strip_prefix(root)?
+                    .strip_prefix(strip_root)?
                     .components()
                     .map(|part| part.as_os_str().to_string_lossy())
                     .collect::<Vec<_>>()
@@ -512,7 +531,7 @@ pub fn length_findings(root: &Path, prefix: &str) -> Result<Vec<Finding>, Error>
             }
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// Test-only by name: `tests.rs`, `*_tests.rs`, or a file under `tests/`.
@@ -692,10 +711,11 @@ fn is_review_code(prefix: &str, relative: &str) -> bool {
                 || REVIEW_PORTS.contains(&relative)))
 }
 
-/// Maps an extracted feature crate path (`lattice_{audio,chat,indexing,learning,
-/// llm,review,web}::...`) to the desktop `features::<name>` it owns, or `None`
-/// for shared infrastructure modules housed in those crates (`compute_device`,
-/// `metadata_extraction`, `file_cleanup`, `llama_server`, `ml`, `model_paths`).
+/// Maps an extracted feature crate path (`lattice_{audio,chat,hub,indexing,
+/// learning,llm,mcp,review,web}::...`) to the desktop `features::<name>` it
+/// owns, or `None` for shared infrastructure modules housed in those crates
+/// (`compute_device`, `metadata_extraction`, `file_cleanup`, `llama_server`,
+/// `ml`, `model_paths`).
 ///
 /// Desktop code in `features/` or `infrastructure/` naming an extracted feature
 /// crate directly participates in `feature-edge`, `feature-cycle`,
@@ -717,6 +737,7 @@ fn extracted_feature(segments: &[String]) -> Option<&'static str> {
             Some("function_calling") => Some("function_calling"),
             _ => Some("chat"),
         },
+        "lattice_hub" | "lattice_mcp" => Some("hub"),
         "lattice_indexing" => match second {
             Some("metadata_extraction") => None,
             Some("ocr") => Some("ocr"),
@@ -3627,5 +3648,87 @@ feature-cycle: 1 edges.
 "
         );
         assert!(unknown.unwrap_err().to_string().contains("unknown rule"));
+    }
+
+    #[test]
+    fn lattice_hub_and_mcp_participate_in_feature_edges_reexports_and_infra_rules() {
+        let other_feature = source(
+            "features/chat/service.rs",
+            &["features", "chat", "service"],
+            r#"
+            use lattice_hub::Hub;
+            pub use lattice_mcp::OriginHostPolicy;
+            "#,
+        );
+        assert_eq!(
+            counted(&other_feature, &HashSet::new()),
+            vec![
+                row(FEATURE_EDGE, "features::chat", "features::hub", 2),
+                row(
+                    FEATURE_REEXPORT,
+                    "features/chat/service.rs",
+                    "features::hub",
+                    1,
+                ),
+            ]
+        );
+
+        let infra = source(
+            "infrastructure/net/bridge.rs",
+            &["infrastructure", "net", "bridge"],
+            r#"
+            use lattice_hub::domain::InstanceId;
+            use lattice_mcp::router;
+            "#,
+        );
+        assert_eq!(
+            counted(&infra, &HashSet::new()),
+            vec![row(
+                INFRASTRUCTURE_IMPORTS_FEATURE,
+                "infrastructure/net/bridge.rs",
+                "features::hub",
+                2,
+            )]
+        );
+
+        let own_hub = source(
+            "features/hub/di.rs",
+            &["features", "hub", "di"],
+            r#"
+            use lattice_hub::Hub;
+            pub use lattice_mcp::OriginHostPolicy;
+            "#,
+        );
+        assert!(counted(&own_hub, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn length_findings_scans_sibling_examples_and_skips_example_tests() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "lattice-length-examples-{}-{unique}",
+            std::process::id()
+        ));
+        let src = base.join("src");
+        let examples = base.join("examples/demo");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&examples).unwrap();
+        fs::write(src.join("lib.rs"), "pub fn ok() {}\n").unwrap();
+        fs::write(examples.join("main.rs"), "\n".repeat(MAX_LINES + 1)).unwrap();
+        fs::write(examples.join("tests.rs"), "\n".repeat(MAX_LINES + 50)).unwrap();
+
+        let found: Vec<_> = length_findings(&src, "")
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.key.rule, f.key.subject))
+            .collect();
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(
+            found,
+            vec![(FILE_LENGTH.to_string(), "examples/demo/main.rs".to_string())]
+        );
     }
 }

@@ -279,6 +279,20 @@ fn check_integration_tests(
     Ok(())
 }
 
+fn check_integration_tests_if_present(
+    root: &Path,
+    failures: &mut usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tests = root
+        .parent()
+        .ok_or("source root has no parent")?
+        .join("tests");
+    if tests.is_dir() {
+        check_integration_tests(root, failures)?;
+    }
+    Ok(())
+}
+
 fn test_module_files(items: &[Item], module_dir: &Path, attribute_dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for item in items {
@@ -614,11 +628,15 @@ fn check_core(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// Every crate source root checked against `crate_boundaries::RULES`: both
-/// `--core` (`lattice-core`) and every `--library` crate.
+/// Every crate source root checked against `crate_boundaries::RULES`: `--core`
+/// (`lattice-core`), the standalone API crate (`lattice-sync`, when given),
+/// and every `--library` crate.
 fn crate_boundary_roots(options: &Options) -> Vec<PathBuf> {
-    let mut roots = Vec::with_capacity(options.libraries.len() + 1);
+    let mut roots = Vec::with_capacity(options.libraries.len() + 2);
     roots.push(options.core.clone());
+    if let Some(api) = &options.api {
+        roots.push(api.clone());
+    }
     roots.extend(options.libraries.iter().cloned());
     roots
 }
@@ -630,11 +648,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         checker.join("baseline.txt"),
         checker.join("feature-graph.txt"),
     );
-    let libraries: Vec<&Path> = options.libraries.iter().map(PathBuf::as_path).collect();
+    let mut ratchet_libraries: Vec<&Path> =
+        options.libraries.iter().map(PathBuf::as_path).collect();
+    if let Some(api) = options.api.as_deref() {
+        ratchet_libraries.push(api);
+    }
     let files = ratchet::Files {
         baseline: &baseline,
         feature_graph: &feature_graph,
-        libraries: &libraries,
+        libraries: &ratchet_libraries,
     };
     let roots = [options.app.as_path(), options.core.as_path()];
     if let Some(list) = &options.list {
@@ -648,9 +670,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ratchet::check(&roots, &files, options.write_baseline, &mut failures)?;
     let mut data_roots = roots.to_vec();
     data_roots.extend(options.api.as_deref());
-    data_roots.extend(&libraries);
+    data_roots.extend(options.libraries.iter().map(PathBuf::as_path));
     data_access::check(&data_roots, &mut failures)?;
     check_app(&options.app, &options.libraries, &mut failures)?;
+    let mut checked_test_roots = HashSet::from([options.app.canonicalize()?]);
+    for root in crate_boundary_roots(&options) {
+        let canonical = root.canonicalize()?;
+        if checked_test_roots.insert(canonical.clone()) {
+            check_integration_tests_if_present(&canonical, &mut failures)?;
+        }
+    }
     check_core(&options.core, &mut failures)?;
     crate_boundaries::check(&crate_boundary_roots(&options), &mut failures)?;
     if let Some(api) = &options.api {
@@ -947,10 +976,11 @@ mod tests {
     }
 
     #[test]
-    fn crate_boundary_roots_include_core_and_all_libraries() {
+    fn crate_boundary_roots_include_core_api_and_all_libraries() {
         let parse = |arguments: &[&str]| parse_args(arguments.iter().map(OsString::from)).unwrap();
         let options = parse(&[
             "crates/lattice-desktop/src",
+            "crates/lattice-sync/src",
             "--core",
             "crates/lattice-core/src",
             "--library",
@@ -962,9 +992,38 @@ mod tests {
             crate_boundary_roots(&options),
             vec![
                 PathBuf::from("crates/lattice-core/src"),
+                PathBuf::from("crates/lattice-sync/src"),
                 PathBuf::from("crates/lattice-chat/src"),
                 PathBuf::from("crates/lattice-review/src"),
             ]
         );
+    }
+
+    #[test]
+    fn check_integration_tests_if_present_skips_missing_dir_and_catches_library_orphans() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("lattice-lib-tests-{}-{unique}", std::process::id()));
+        let no_tests_src = base.join("no-tests/src");
+        let with_tests_src = base.join("with-tests/src");
+        let with_tests_dir = base.join("with-tests/tests/helpers");
+        fs::create_dir_all(&no_tests_src).unwrap();
+        fs::create_dir_all(&with_tests_dir).unwrap();
+        fs::write(
+            with_tests_dir.join("orphan.rs"),
+            "#[test] fn never_runs() { assert_eq!(1, 1); }\n",
+        )
+        .unwrap();
+
+        let mut failures = 0;
+        check_integration_tests_if_present(&no_tests_src, &mut failures).unwrap();
+        assert_eq!(failures, 0);
+
+        check_integration_tests_if_present(&with_tests_src, &mut failures).unwrap();
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(failures, 1);
     }
 }
