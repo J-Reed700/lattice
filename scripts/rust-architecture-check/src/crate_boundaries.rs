@@ -1,13 +1,16 @@
 //! Per-crate dependency and import boundaries: the Memory Hub crates (design
-//! doc `docs/design/2026-12-20-memory-hub.md` §3), and the engine
-//! crates (`lattice-llm`, `lattice-audio`, `lattice-indexing`, `lattice-store`),
-//! which must build without the desktop shell or the `tauri` runtime.
+//! doc `docs/design/2026-12-20-memory-hub.md` §3), `lattice-core`, and the
+//! engine crates (`lattice-llm`, `lattice-audio`, `lattice-indexing`,
+//! `lattice-store`, `lattice-chat`, `lattice-review`, `lattice-web`), which
+//! must build without the desktop shell, unauthorized `tauri` crates, or
+//! heavy crates owned by another adapter/engine (`candle-*`, `gix`).
 //!
 //! Each rule is enforced on both the crate's `Cargo.toml` (all dependency
 //! tables, including `dev-dependencies`, `build-dependencies`, `target.*`,
 //! and `package = "..."` renames) and every `.rs` file below its `src/`
 //! (and `tests/`, if present).
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -29,10 +32,14 @@ struct CrateRule {
     forbidden_packages: &'static [&'static str],
     /// Cargo package name prefixes forbidden in any dependency table.
     forbidden_package_prefixes: &'static [&'static str],
+    /// Exact Cargo package names explicitly exempted from `forbidden_package_prefixes`.
+    allowed_packages: &'static [&'static str],
     /// Exact Rust crate names (as written in paths) forbidden in source.
     forbidden_imports: &'static [&'static str],
     /// Rust crate name prefixes forbidden in source.
     forbidden_import_prefixes: &'static [&'static str],
+    /// Exact Rust crate names explicitly exempted from `forbidden_import_prefixes`.
+    allowed_imports: &'static [&'static str],
     /// Human-readable rationale printed with each violation.
     reason: &'static str,
 }
@@ -48,10 +55,14 @@ const RULES: &[CrateRule] = &[
             "reqwest",
             "rmcp",
             "lattice-desktop",
+            "lattice",
+            "gix",
+            "imara-diff",
             "lattice-mcp",
             "lattice-mcp-stdio",
         ],
-        forbidden_package_prefixes: &["tauri-"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
         forbidden_imports: &[
             "tauri",
             "sqlx",
@@ -62,109 +73,213 @@ const RULES: &[CrateRule] = &[
             "lattice_desktop",
             // `lattice-desktop`'s library crate is named `lattice`.
             "lattice",
+            "gix",
+            "imara_diff",
             "lattice_mcp",
             "lattice_mcp_stdio",
         ],
-        forbidden_import_prefixes: &["tauri_"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
         reason: "lattice-hub has zero lattice-* dependencies (no I/O, Tauri, sqlx, HTTP, or MCP)",
     },
     CrateRule {
         crate_name: "lattice-mcp",
-        forbidden_packages: &["lattice-desktop", "tauri", "sqlx"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["lattice_desktop", "lattice", "tauri", "sqlx"],
-        forbidden_import_prefixes: &["tauri_"],
+        forbidden_packages: &[
+            "lattice-desktop",
+            "lattice",
+            "tauri",
+            "sqlx",
+            "gix",
+            "imara-diff",
+        ],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &[
+            "lattice_desktop",
+            "lattice",
+            "tauri",
+            "sqlx",
+            "gix",
+            "imara_diff",
+        ],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
         reason: "lattice-mcp is transport only and may not depend on lattice-desktop, tauri, or sqlx",
     },
     CrateRule {
         crate_name: "lattice-mcp-stdio",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["lattice-", "tauri-"],
-        forbidden_imports: &["lattice", "tauri"],
-        forbidden_import_prefixes: &["lattice_", "tauri_"],
+        forbidden_packages: &["tauri", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["lattice-", "tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["lattice", "tauri", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["lattice_", "tauri_", "candle_"],
+        allowed_imports: &[],
         reason: "lattice-mcp-stdio is a standalone bridge and may not depend on any lattice-* or tauri* crate",
     },
     CrateRule {
         crate_name: "lattice-core",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-core may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-learning",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "non-desktop crates may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-index",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "non-desktop crates may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-git",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-git may not depend on lattice-desktop, tauri*, or candle-* crates",
     },
     CrateRule {
         crate_name: "lattice-forge",
-        forbidden_packages: &["tauri"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "non-desktop crates may not depend on tauri or tauri-* crates",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "non-desktop crates may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-llm",
-        // Exact names: `tauri-utils`, which lattice-llm uses, is allowed.
-        forbidden_packages: &["tauri", "lattice-desktop"],
-        forbidden_package_prefixes: &[],
+        // `tauri-utils` is explicitly allowlisted for `current_exe()`; all other
+        // `tauri` / `tauri-*` crates (plugins, runtime, specta, build) remain forbidden.
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &["tauri-utils"],
         // `lattice-desktop`'s library crate is named `lattice`.
-        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
-        forbidden_import_prefixes: &[],
-        reason: "lattice-llm may not depend on lattice-desktop or the tauri runtime",
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &["tauri_utils"],
+        reason: "lattice-llm may not depend on lattice-desktop, tauri (except tauri-utils), candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-audio",
         // `lattice` is `lattice-desktop`'s library crate name.
-        forbidden_packages: &["lattice-desktop", "lattice", "tauri", "sqlx"],
+        forbidden_packages: &[
+            "lattice-desktop",
+            "lattice",
+            "tauri",
+            "sqlx",
+            "gix",
+            "imara-diff",
+        ],
         forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["lattice_desktop", "lattice", "tauri", "sqlx"],
+        allowed_packages: &[],
+        forbidden_imports: &[
+            "lattice_desktop",
+            "lattice",
+            "tauri",
+            "sqlx",
+            "gix",
+            "imara_diff",
+        ],
         forbidden_import_prefixes: &["tauri_"],
-        reason:
-            "lattice-audio holds engines only and may not depend on lattice-desktop, tauri, or sqlx",
+        allowed_imports: &[],
+        reason: "lattice-audio holds engines only and may not depend on lattice-desktop, tauri, sqlx, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-indexing",
-        forbidden_packages: &["tauri", "lattice-desktop"],
-        forbidden_package_prefixes: &["tauri-"],
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
         // `lattice-desktop`'s library crate is named `lattice`.
-        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "lattice-indexing may not depend on lattice-desktop or tauri",
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-indexing may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
     CrateRule {
         crate_name: "lattice-store",
-        forbidden_packages: &["tauri", "lattice-desktop"],
-        forbidden_package_prefixes: &["tauri-"],
-        forbidden_imports: &["tauri", "lattice_desktop", "lattice"],
-        forbidden_import_prefixes: &["tauri_"],
-        reason: "lattice-store may not depend on lattice-desktop or tauri",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-store may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
+    },
+    CrateRule {
+        crate_name: "lattice-chat",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-chat may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
+    },
+    CrateRule {
+        crate_name: "lattice-review",
+        forbidden_packages: &[
+            "tauri",
+            "lattice-desktop",
+            "lattice",
+            "gix",
+            "imara-diff",
+            "reqwest",
+            "lattice-git",
+            "lattice-forge",
+        ],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &[
+            "tauri",
+            "lattice_desktop",
+            "lattice",
+            "gix",
+            "imara_diff",
+            "reqwest",
+            "lattice_git",
+            "lattice_forge",
+        ],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-review may not depend on lattice-desktop, tauri*, candle-*, reqwest, or git/forge adapter crates",
+    },
+    CrateRule {
+        crate_name: "lattice-web",
+        forbidden_packages: &["tauri", "lattice-desktop", "lattice", "gix", "imara-diff"],
+        forbidden_package_prefixes: &["tauri-", "candle-"],
+        allowed_packages: &[],
+        forbidden_imports: &["tauri", "lattice_desktop", "lattice", "gix", "imara_diff"],
+        forbidden_import_prefixes: &["tauri_", "candle_"],
+        allowed_imports: &[],
+        reason: "lattice-web may not depend on lattice-desktop, tauri*, candle-*, or git adapter crates",
     },
 ];
 
 impl CrateRule {
     fn forbids_package(&self, name: &str) -> bool {
+        if self.allowed_packages.contains(&name) {
+            return false;
+        }
         self.forbidden_packages.contains(&name)
             || self
                 .forbidden_package_prefixes
@@ -173,6 +288,9 @@ impl CrateRule {
     }
 
     fn forbids_import(&self, name: &str) -> bool {
+        if self.allowed_imports.contains(&name) {
+            return false;
+        }
         self.forbidden_imports.contains(&name)
             || self
                 .forbidden_import_prefixes
@@ -181,15 +299,19 @@ impl CrateRule {
     }
 }
 
-/// Checks every library root whose parent directory matches one of `RULES`.
-pub fn check(libraries: &[PathBuf], failures: &mut usize) -> Result<(), Error> {
-    for src_root in libraries {
+/// Checks every crate source root whose parent directory matches one of `RULES`.
+pub fn check(roots: &[PathBuf], failures: &mut usize) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    for src_root in roots {
         let canonical = src_root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", src_root.display()))?;
         let Some(crate_dir) = canonical.parent() else {
             continue;
         };
+        if !seen.insert(crate_dir.to_path_buf()) {
+            continue;
+        }
         let Some(crate_name) = crate_dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
@@ -886,12 +1008,17 @@ use tauri_utils::platform::current_exe;
             "lattice-core",
             "lattice-learning",
             "lattice-index",
+            "lattice-indexing",
             "lattice-store",
+            "lattice-audio",
             "lattice-git",
             "lattice-forge",
             "lattice-hub",
             "lattice-mcp",
             "lattice-mcp-stdio",
+            "lattice-chat",
+            "lattice-review",
+            "lattice-web",
         ] {
             let rule = rule_for(crate_name);
             let deps: Vec<String> = forbidden_manifest_deps(manifest, rule)
@@ -911,6 +1038,188 @@ use tauri_utils::platform::current_exe;
                 "{crate_name} imports"
             );
         }
+    }
+
+    #[test]
+    fn llm_forbids_other_tauri_crates_and_heavy_non_owned_crates_while_allowing_tauri_utils() {
+        let manifest = r#"
+[dependencies]
+tauri-utils = "2.9.3"
+tauri-plugin-shell = "2"
+tauri-runtime = "2"
+tauri-specta = "2"
+tauri-build = "2"
+candle-core = "0.11"
+gix = "0.91"
+imara-diff = "0.2"
+lattice = { path = "../lattice-desktop" }
+"#;
+        let found: Vec<String> = forbidden_manifest_deps(manifest, rule_for("lattice-llm"))
+            .into_iter()
+            .map(|(_, pkg)| pkg)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "tauri-plugin-shell",
+                "tauri-runtime",
+                "tauri-specta",
+                "tauri-build",
+                "candle-core",
+                "gix",
+                "imara-diff",
+                "lattice",
+            ]
+        );
+
+        let source = r#"
+use tauri_utils::platform::current_exe;
+use tauri_plugin_shell::ShellExt;
+use tauri_runtime::Runtime;
+use tauri_specta::Builder;
+use candle_core::Device;
+use gix::Repository;
+"#;
+        let found: Vec<String> = inspect_imports(source, rule_for("lattice-llm"))
+            .unwrap()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "tauri_plugin_shell::ShellExt",
+                "tauri_runtime::Runtime",
+                "tauri_specta::Builder",
+                "candle_core::Device",
+                "gix::Repository",
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_review_and_web_forbid_desktop_tauri_and_unauthorized_heavy_crates() {
+        let manifest = r#"
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+tauri = "2"
+tauri-plugin-dialog = "2"
+lattice-desktop = { path = "../lattice-desktop" }
+app = { package = "lattice", path = "../lattice-desktop" }
+candle-core = "0.11"
+gix = "0.91"
+imara-diff = "0.2"
+"#;
+        let source = r#"
+use lattice_core::domain::DocumentId;
+use tauri::AppHandle;
+use tauri_plugin_dialog::DialogExt;
+use lattice_desktop::container;
+use lattice::features;
+use candle_nn::VarBuilder;
+use gix::Repository;
+use imara_diff::Diff;
+"#;
+        for name in ["lattice-chat", "lattice-review", "lattice-web"] {
+            let deps: Vec<String> = forbidden_manifest_deps(manifest, rule_for(name))
+                .into_iter()
+                .map(|(_, pkg)| pkg)
+                .collect();
+            assert_eq!(
+                deps,
+                vec![
+                    "tauri",
+                    "tauri-plugin-dialog",
+                    "lattice-desktop",
+                    "lattice",
+                    "candle-core",
+                    "gix",
+                    "imara-diff",
+                ],
+                "{name} manifest"
+            );
+
+            let imports: Vec<String> = inspect_imports(source, rule_for(name))
+                .unwrap()
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect();
+            assert_eq!(
+                imports,
+                vec![
+                    "tauri::AppHandle",
+                    "tauri_plugin_dialog::DialogExt",
+                    "lattice_desktop::container",
+                    "lattice::features",
+                    "candle_nn::VarBuilder",
+                    "gix::Repository",
+                    "imara_diff::Diff",
+                ],
+                "{name} imports"
+            );
+        }
+    }
+
+    #[test]
+    fn review_rule_forbids_reqwest_and_direct_git_or_forge_adapters() {
+        let manifest = r#"
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+reqwest = "0.12"
+lattice-git = { path = "../lattice-git" }
+lattice-forge = { path = "../lattice-forge" }
+"#;
+        let deps: Vec<String> = forbidden_manifest_deps(manifest, rule_for("lattice-review"))
+            .into_iter()
+            .map(|(_, pkg)| pkg)
+            .collect();
+        assert_eq!(deps, vec!["reqwest", "lattice-git", "lattice-forge"]);
+
+        let source = r#"
+use reqwest::Client;
+use lattice_git::GixOpener;
+use lattice_forge::ForgeRegistry;
+"#;
+        let imports: Vec<String> = inspect_imports(source, rule_for("lattice-review"))
+            .unwrap()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect();
+        assert_eq!(
+            imports,
+            vec![
+                "reqwest::Client",
+                "lattice_git::GixOpener",
+                "lattice_forge::ForgeRegistry",
+            ]
+        );
+    }
+
+    #[test]
+    fn check_enforces_lattice_core_rule_and_deduplicates_roots() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "lattice-crate-boundaries-core-{}-{unique}",
+            std::process::id()
+        ));
+        let core_dir = base.join("lattice-core");
+        let core_src = core_dir.join("src");
+        fs::create_dir_all(&core_src).unwrap();
+        fs::write(
+            core_dir.join("Cargo.toml"),
+            "[package]\nname = \"lattice-core\"\n[dependencies]\ntauri = \"2\"\n",
+        )
+        .unwrap();
+        fs::write(core_src.join("lib.rs"), "use tauri::Manager;\n").unwrap();
+
+        let mut failures = 0;
+        let result = check(&[core_src.clone(), core_src], &mut failures);
+        fs::remove_dir_all(&base).unwrap();
+        result.unwrap();
+        assert_eq!(failures, 2, "manifest + source, checked once");
     }
 
     #[test]
