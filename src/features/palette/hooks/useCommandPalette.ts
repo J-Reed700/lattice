@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 
 import { OPEN_PALETTE_EVENT } from '@/shared/commands/openPaletteEvent'
 
@@ -15,6 +15,31 @@ export interface CommandPaletteState {
 }
 
 const MAX_RECENT_ITEMS = 5
+const STORAGE_KEY = 'lattice-command-palette'
+
+function loadStoredCommandPaletteState(): CommandPaletteState {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored) {
+      const data: unknown = JSON.parse(stored)
+      if (data && typeof data === 'object') {
+        const record = data as { recentSearches?: unknown; recentDocuments?: unknown }
+        return {
+          isOpen: false,
+          recentSearches: Array.isArray(record.recentSearches) ? (record.recentSearches as RecentItem[]) : [],
+          recentDocuments: Array.isArray(record.recentDocuments) ? (record.recentDocuments as RecentItem[]) : [],
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Failed to load command palette state:', error)
+  }
+  return {
+    isOpen: false,
+    recentSearches: [],
+    recentDocuments: [],
+  }
+}
 
 /**
  * useCommandPalette
@@ -27,31 +52,16 @@ const MAX_RECENT_ITEMS = 5
  * - Local storage persistence
  */
 export function useCommandPalette() {
-  const [state, setState] = useState<CommandPaletteState>({
-    isOpen: false,
-    recentSearches: [],
-    recentDocuments: [],
-  })
+  const [state, setState] = useState<CommandPaletteState>(loadStoredCommandPaletteState)
+  const hasMountedRef = useRef(false)
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('lattice-command-palette')
-      if (stored) {
-        const data = JSON.parse(stored)
-        setState(prev => ({
-          ...prev,
-          recentSearches: data.recentSearches || [],
-          recentDocuments: data.recentDocuments || [],
-        }))
-      }
-    } catch (error) {
-      console.error('Failed to load command palette state:', error)
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
     }
-  }, [])
-
-  useEffect(() => {
     try {
-      localStorage.setItem('lattice-command-palette', JSON.stringify({
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
         recentSearches: state.recentSearches,
         recentDocuments: state.recentDocuments,
       }))

@@ -35,6 +35,7 @@ import { chooseFiles, chooseFolder } from '@/features/files/hooks/filePickers'
 import { useAddToLibrary } from '@/features/files/hooks/useAddToLibrary'
 import { fetchDocument, openFilePath } from '@/features/files/hooks/useLibraryDocumentActions'
 import type { RecentItem } from '@/features/palette/hooks/useCommandPalette'
+import { fromDocumentMetadata, fromSearchResult, type ResolvedReaderTarget } from '@/features/reading/model/sourceAdapter'
 import { quickSearchDocuments } from '@/features/search/hooks/useSearchQuery'
 import { useAppNavigate } from '@/hooks/useAppNavigate'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -64,6 +65,7 @@ export interface CommandPaletteDialogProps {
   addRecentDocument: (id: string, label: string) => void
   clearRecentSearches: () => void
   onShowShortcuts: () => void
+  onPreviewTarget?: (target: ResolvedReaderTarget) => void
 }
 
 export function CommandPaletteDialog({
@@ -75,6 +77,7 @@ export function CommandPaletteDialog({
   addRecentDocument,
   clearRecentSearches,
   onShowShortcuts,
+  onPreviewTarget,
 }: CommandPaletteDialogProps) {
   const api = useApi()
   const navigate = useAppNavigate()
@@ -214,6 +217,7 @@ export function CommandPaletteDialog({
           const docResult = await fetchDocument(docId, api)
           if (!docResult.ok) {
             logger.error('Failed to retrieve document metadata', { component: 'command-palette', docId, error: docResult.error })
+            toast.error("Couldn't open document", { message: docResult.error })
             return
           }
           const { filePath } = docResult.data
@@ -221,6 +225,11 @@ export function CommandPaletteDialog({
           const openResult = await openFilePath(filePath, api)
           if (!openResult.ok) {
             logger.error('Failed to open document', { component: 'command-palette', docId, path: filePath, error: openResult.error })
+            toast.error("Couldn't open document", { message: openResult.error })
+            return
+          }
+          if (openResult.data?.action === 'render_internal') {
+            onPreviewTarget?.(fromDocumentMetadata(docResult.data))
           }
         } catch (error) {
           logger.error('Unexpected error opening recent document', {
@@ -228,10 +237,11 @@ export function CommandPaletteDialog({
             docId,
             error: error instanceof Error ? error.message : String(error),
           })
+          toast.error("Couldn't open document", { message: getErrorMessage(error) })
         }
       })
     },
-    [addRecentDocument, api, run],
+    [addRecentDocument, api, onPreviewTarget, run],
   )
 
   const handleSearchResultSelect = useCallback(
@@ -244,12 +254,20 @@ export function CommandPaletteDialog({
         const filePath = result.path ?? (typeof metadataPath === 'string' ? metadataPath : undefined)
         if (!filePath) return
         const openResult = await openFilePath(filePath, api)
-        if (!openResult.ok) logger.error('Failed to open file:', { error: openResult.error })
+        if (!openResult.ok) {
+          logger.error('Failed to open file:', { error: openResult.error })
+          toast.error("Couldn't open document", { message: openResult.error })
+          return
+        }
+        if (openResult.data?.action === 'render_internal') {
+          onPreviewTarget?.(fromSearchResult(result))
+        }
       } catch (error) {
         logger.error('Failed to open search result:', { error })
+        toast.error("Couldn't open document", { message: getErrorMessage(error) })
       }
     },
-    [addRecentDocument, addRecentSearch, api, close, searchQuery],
+    [addRecentDocument, addRecentSearch, api, close, onPreviewTarget, searchQuery],
   )
 
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC')

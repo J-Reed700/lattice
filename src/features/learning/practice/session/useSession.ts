@@ -30,13 +30,15 @@ export function useSession({ programId, initial, draft }: UseSessionArgs) {
   draftRef.current = draft;
   const movingRef = useRef(false);
   const checkingRef = useRef(false);
+  const finishingRef = useRef(false);
+  const errorNonceRef = useRef(0);
   const [activityAt, setActivityAt] = useState(0);
   const [checking, setChecking] = useState(false);
   const [asking, setAsking] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [replyBusy, setReplyBusy] = useState(false);
-  const [replyError, setReplyError] = useState<string | null>(null);
+  const [replyError, setReplyError] = useState<{ message: string; nonce: number } | null>(null);
   const [sendError, setSendError] = useState<Failure | null>(null);
   const [actionError, setActionError] = useState<Failure | null>(null);
 
@@ -60,7 +62,9 @@ export function useSession({ programId, initial, draft }: UseSessionArgs) {
         apply(await sessionApi.respond({ programId, sessionId }));
       }
     } catch (error) {
-      if (alive.current) setReplyError(getErrorMessage(error));
+      if (alive.current) {
+        setReplyError({ message: getErrorMessage(error), nonce: ++errorNonceRef.current });
+      }
     } finally {
       responding.current = false;
       if (alive.current) setReplyBusy(false);
@@ -178,36 +182,54 @@ export function useSession({ programId, initial, draft }: UseSessionArgs) {
 
   const reveal = () => guarded(() => sessionApi.revealSolution({ operationId: newId(), programId, sessionId }));
 
-  const send = async (content: string, spoken: boolean, operationId = newId()): Promise<void> => {
+  const send = async (content: string, spoken: boolean, operationId = newId()): Promise<'waiting' | 'no-reply' | 'failed'> => {
     touch();
     setSendError(null);
+    setReplyError(null);
     try {
-      apply(
-        await sessionApi.sendTurn({
-          operationId,
-          programId,
-          sessionId,
-          content,
-          spoken,
-          piece: draftRef.current.piece(),
-          expectedRevision: sessionRef.current.revision,
-        }),
-      );
+      const prevLastId = sessionRef.current.turns[sessionRef.current.turns.length - 1]?.id ?? null;
+      const next = await sessionApi.sendTurn({
+        operationId,
+        programId,
+        sessionId,
+        content,
+        spoken,
+        piece: draftRef.current.piece(),
+        expectedRevision: sessionRef.current.revision,
+      });
+      apply(next);
+      const latestTurn = next.turns[next.turns.length - 1];
+      const hasImmediateReply = latestTurn
+        ? latestTurn.id !== prevLastId && latestTurn.speaker !== 'learner'
+        : false;
+      return next.cuePending || hasImmediateReply ? 'waiting' : 'no-reply';
     } catch (error) {
-      setSendError({ message: getErrorMessage(error), retry: () => void send(content, spoken, operationId) });
+      setSendError({
+        message: getErrorMessage(error),
+        nonce: ++errorNonceRef.current,
+        retry: () => void send(content, spoken, operationId),
+      });
       void refresh();
+      return 'failed';
     }
   };
 
   const finish = async (operationId = newId()) => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
     setFinishing(true);
-    await draftRef.current.flush();
-    const finished = await guarded(
-      () => sessionApi.finish({ operationId, programId, sessionId, piece: draftRef.current.piece() }),
-      () => void finish(operationId),
-    );
-    if (finished) await invalidatePracticeSessions(client, programId);
-    setFinishing(false);
+    try {
+      const flushed = await draftRef.current.flush();
+      if (!flushed) return;
+      const finished = await guarded(
+        () => sessionApi.finish({ operationId, programId, sessionId, piece: draftRef.current.piece() }),
+        () => void finish(operationId),
+      );
+      if (finished) await invalidatePracticeSessions(client, programId);
+    } finally {
+      finishingRef.current = false;
+      setFinishing(false);
+    }
   };
 
   const shown = actionError ?? draft.failure;
@@ -227,7 +249,9 @@ export function useSession({ programId, initial, draft }: UseSessionArgs) {
     finishing,
     moving,
     replyBusy,
-    threadError: replyError ? { message: replyError, retry: () => void drain() } : sendError,
+    threadError: replyError
+      ? { message: replyError.message, nonce: replyError.nonce, retry: () => void drain() }
+      : sendError,
     touch,
     check,
     own,

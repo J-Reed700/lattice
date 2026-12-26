@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, RefreshCw, Upload } from 'lucide-react';
 
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useApi } from '@/contexts/ApiContext';
 import { awaitsPreparation, blockedConflicts, blockedReason, CONFLICT_KINDS, conflictPolicyOption, existingCourseConflict, isBlocked, proceedingPolicies } from '@/features/learning/portability/conflictPolicies';
 import { usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
@@ -26,6 +27,7 @@ export function ImportCourseFlow({ headingLevel, programId, onImported }: { head
   const scope = programId ?? 'standalone';
   const onImportedRef = useRef(onImported);
   onImportedRef.current = onImported;
+  const cancelConfirmRef = useRef<HTMLButtonElement | null>(null);
 
   const state = usePortabilityRunStore((store) => store.importFlow);
   const markMounted = usePortabilityRunStore((store) => store.markImportMounted);
@@ -129,7 +131,50 @@ export function ImportCourseFlow({ headingLevel, programId, onImported }: { head
       </div>}
 
       {preview.status === 'pending' && <div className="mt-4 flex flex-wrap gap-2">{preview.canApply && <button type="button" disabled={busy} onClick={() => setApplyConfirm(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-40"><Check size={13} />Apply these changes</button>}<button type="button" disabled={busy} onClick={() => void abandonPreview(api, client)} className="h-8 rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-50">Cancel preview</button>{!preview.canApply && blocked.length === 0 && <span className="self-center text-xxs text-warning-fg">This preview is not eligible to apply. Review its warnings and conflicts.</span>}</div>}
-      {applyConfirm && <div role="dialog" aria-modal="true" aria-labelledby={`${ids}-confirm`} className="mt-4 rounded-xl border border-danger/30 bg-danger-muted/35 p-4"><PartHeading id={`${ids}-confirm`} className="font-sans text-sm font-semibold text-text-primary">Apply the reviewed import?</PartHeading><p className="mt-1 text-xs leading-5 text-text-secondary">This will write {preview.changes.length} listed change{preview.changes.length === 1 ? '' : 's'} as “{policy.label}”. The pack checksum will be checked again before writing.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" autoFocus disabled={busy} onClick={() => void runApply()} className="h-8 rounded-lg border border-danger/30 bg-danger-muted px-3.5 text-xs font-semibold text-danger-fg hover:bg-danger/20 disabled:opacity-50">{applyPending ? 'Applying…' : 'Confirm import'}</button><button type="button" disabled={busy} onClick={() => setApplyConfirm(false)} className="h-8 rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-50">Keep reviewing</button></div></div>}
+      <Dialog
+        open={applyConfirm}
+        onOpenChange={(open) => {
+          if (!open && !busy) setApplyConfirm(false);
+        }}
+      >
+        {applyConfirm && (
+          <DialogContent
+            hideClose
+            overlayClassName="bg-overlay"
+            className="block max-w-md rounded-xl border border-danger/30 bg-surface p-5 shadow-lg"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              cancelConfirmRef.current?.focus();
+            }}
+          >
+            <DialogTitle className="font-sans text-base font-semibold tracking-tight text-text-primary">
+              Apply the reviewed import?
+            </DialogTitle>
+            <DialogDescription className="mt-2 text-xs leading-5 text-text-secondary">
+              This will write {preview.changes.length} listed change{preview.changes.length === 1 ? '' : 's'} as “{policy.label}”. The pack checksum will be checked again before writing.
+            </DialogDescription>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                ref={cancelConfirmRef}
+                type="button"
+                disabled={busy}
+                onClick={() => setApplyConfirm(false)}
+                className="h-8 rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-50"
+              >
+                Keep reviewing
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runApply()}
+                className="h-8 rounded-lg border border-danger/30 bg-danger-muted px-3.5 text-xs font-semibold text-danger-fg hover:bg-danger/20 disabled:opacity-50"
+              >
+                {applyPending ? 'Applying…' : 'Confirm import'}
+              </button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </article>}
   </section>;
 }

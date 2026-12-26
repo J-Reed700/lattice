@@ -190,6 +190,7 @@ export const usePortabilityRunStore = create<PortabilityRunStore>((set, get) => 
     api: ApiClient,
     client: QueryClient,
     target: LearningPackImportPreviewDto,
+    nextPendingAction: ImportPendingAction = null,
   ): Promise<LearningPackImportPreviewDto | undefined> => {
     const entry = nextRetryEntry(
       get().importFlow.retryCancel,
@@ -200,7 +201,7 @@ export const usePortabilityRunStore = create<PortabilityRunStore>((set, get) => 
     try {
       const updated = unwrap(await api.cancelLearningPackImportPreview(entry.request));
       client.setQueryData(learningPortabilityKey(updated.programId), updated);
-      patchImportFlow({ pendingAction: null, retryCancel: null });
+      patchImportFlow({ pendingAction: nextPendingAction, retryCancel: null });
       return updated.importPreviews.find((item) => item.id === target.id) ?? { ...target, status: 'cancelled' as const };
     } catch (cause) {
       patchImportFlow({
@@ -331,10 +332,10 @@ export const usePortabilityRunStore = create<PortabilityRunStore>((set, get) => 
     chooseImportPolicy: async (api, client, policy) => {
       const current = get().importFlow;
       if (!current.preview || current.pendingAction !== null) return;
-      patchImportFlow({ failure: null, notice: '', applyConfirm: false });
+      patchImportFlow({ pendingAction: 'preview', failure: null, notice: '', applyConfirm: false });
       let targetPreview = current.preview;
       if (targetPreview.status === 'pending') {
-        const cancelled = await cancelPendingPreview(api, client, targetPreview);
+        const cancelled = await cancelPendingPreview(api, client, targetPreview, 'preview');
         if (!cancelled) return;
         patchImportFlow({ preview: cancelled });
         targetPreview = cancelled;

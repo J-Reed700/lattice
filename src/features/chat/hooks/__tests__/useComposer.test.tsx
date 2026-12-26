@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WEB_TOOL_NAMES } from '@/features/chat/components/composer/toolNames';
 import { useComposer } from '@/features/chat/hooks/useComposer';
+import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
+import type { ChatImage } from '@/types/conversation';
 
 const store = vi.hoisted(() => ({
   conversations: [{ id: 'conversation-1', spaceId: 'space-thesis' }],
@@ -45,6 +47,7 @@ function render(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useStagedPicturesStore.setState({ byConversation: {} });
   store.sendMessage.mockResolvedValue(undefined);
 });
 
@@ -294,5 +297,40 @@ describe('the unsent text', () => {
     first.unmount();
 
     expect(render().result.current.input).toBe('');
+  });
+
+  it('re-stages taken pictures when sendMessage returns busy or throws', async () => {
+    const picture: ChatImage = {
+      id: '0123456789abcdef0123456789abcdef',
+      ref: 'att-1',
+      fileName: '0123456789abcdef0123456789abcdef.png',
+      mime: 'image/png',
+      width: 100,
+      height: 100,
+      byteSize: 1200,
+      caption: '',
+      sourceUrl: null,
+      sourceTitle: null,
+      origin: 'attachment',
+      license: null,
+      attribution: null,
+    };
+    const { result } = render({ staged: [], importStaged: vi.fn(), takePictures: () => [picture] });
+    store.sendMessage.mockResolvedValueOnce('busy');
+    act(() => result.current.setInput('Look at this'));
+
+    await act(async () => {
+      await result.current.handleSubmit(submit);
+    });
+    expect(useStagedPicturesStore.getState().byConversation['conversation-1']).toEqual([picture]);
+
+    useStagedPicturesStore.setState({ byConversation: {} });
+    store.sendMessage.mockRejectedValueOnce(new Error('ipc crashed'));
+    act(() => result.current.setInput('Retry this'));
+
+    await act(async () => {
+      await expect(result.current.handleSubmit(submit)).rejects.toThrow('ipc crashed');
+    });
+    expect(useStagedPicturesStore.getState().byConversation['conversation-1']).toEqual([picture]);
   });
 });

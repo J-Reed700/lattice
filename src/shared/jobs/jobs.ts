@@ -59,10 +59,14 @@ export function useJobStatus(onJob: JobSubscriber): void {
   useEffect(() => onJobStatus((job) => latest.current(job)), []);
 }
 
+export async function listJobs(kinds: readonly string[]): Promise<JobDto[]> {
+  return unwrapApiResult(await apiCall('list_jobs', { kinds: [...kinds] }));
+}
+
 export const jobsQueryOptions = (kinds: readonly string[]) =>
   queryOptions({
     queryKey: jobKeys.list(kinds),
-    queryFn: async () => unwrapApiResult(await apiCall('list_jobs', { kinds: [...kinds] })),
+    queryFn: () => listJobs(kinds),
     // Kept current by the status event, not by refetching.
     staleTime: Infinity,
   });

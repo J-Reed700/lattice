@@ -261,11 +261,13 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
   const handleStartImport = useCallback(async () => {
     if (!canImport) return;
 
+    const retryableFiles = files.filter((file) => isRetryableStatus(file.status) && !file.jobId);
+    const filePaths = retryableFiles.map((file) => file.path);
+    const submittedPaths = new Set(filePaths);
+
     try {
       setIsImporting(true);
       const collectionIdForRun = selectedCollectionId;
-      const retryableFiles = files.filter((file) => isRetryableStatus(file.status) && !file.jobId);
-      const filePaths = retryableFiles.map((file) => file.path);
       const result = sourceGroup
         ? await startBatchImport(filePaths, selectedSpaceId || undefined, { sourceGroup })
         : await startBatchImport(filePaths, selectedSpaceId || undefined);
@@ -284,7 +286,9 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
 
         setFiles((prev) =>
           prev.map((f) =>
-            isRetryableStatus(f.status) && !f.jobId ? { ...f, jobId: result.data, status: 'queued' as const, errorMessage: undefined } : f
+            submittedPaths.has(f.path) && isRetryableStatus(f.status) && !f.jobId
+              ? { ...f, jobId: result.data, status: 'queued' as const, errorMessage: undefined }
+              : f
           )
         );
       } else {
@@ -296,7 +300,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
       const errorMsg = getErrorMessage(error);
       setIsImporting(false);
       setFiles((prev) =>
-        prev.map((f) => f.jobId || f.status === 'success' ? f : {
+        prev.map((f) => !submittedPaths.has(f.path) || f.jobId || f.status === 'success' ? f : {
           ...f,
           status: 'error' as const,
           errorMessage: errorMsg,

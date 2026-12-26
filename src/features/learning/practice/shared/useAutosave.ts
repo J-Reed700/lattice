@@ -63,8 +63,8 @@ export function useAutosave<T>({
   const [state, setState] = useState<AutosaveState>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  const latest = useRef({ value, revision, save });
-  latest.current = { value, revision, save };
+  const latest = useRef({ value, revision, save, enabled });
+  latest.current = { value, revision, save, enabled };
   const scopeRef = useRef<ScopeState<T>>({ generation: 0, revision, saved: value });
   const prevScopeKeyRef = useRef<string | null | undefined>(scopeKey);
   const pendingEditRef = useRef<PendingSnapshot<T> | null>(null);
@@ -98,7 +98,7 @@ export function useAutosave<T>({
 
   const saveIfChanged = useCallback(async (targetScope: ScopeState<T>): Promise<void> => {
     for (;;) {
-      if (targetScope.generation !== scopeRef.current.generation) return;
+      if (targetScope.generation !== scopeRef.current.generation || !latest.current.enabled) return;
       const current = latest.current.value;
       if (Object.is(current, targetScope.saved)) return;
       pendingEditRef.current = null;
@@ -137,8 +137,19 @@ export function useAutosave<T>({
     return () => {
       mountedRef.current = false;
       clearTimer();
+      const pending = pendingEditRef.current;
+      pendingEditRef.current = null;
+      const currentScope = scopeRef.current;
+      if (pending) {
+        if (
+          pending.scopeKey === prevScopeKeyRef.current &&
+          !Object.is(pending.value, currentScope.saved)
+        ) {
+          chainRef.current = chainRef.current.then(() => saveDetached(currentScope, pending));
+        }
+      }
     };
-  }, [clearTimer]);
+  }, [clearTimer, saveDetached]);
 
   useEffect(() => {
     if (prevScopeKeyRef.current === scopeKey) return;

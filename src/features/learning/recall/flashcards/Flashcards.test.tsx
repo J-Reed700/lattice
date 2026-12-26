@@ -369,4 +369,38 @@ describe('Flashcards', () => {
     await user.click(screen.getByRole('button', { name: 'Delete card' }));
     await waitFor(() => expect(mocks.deleteCard).toHaveBeenCalledWith('card'));
   });
+
+  it('ignores flashcard session shortcuts when a modal dialog is open or defaultPrevented is true', () => {
+    const qaCard: StudyCardDto = {
+      ...card,
+      id: 'card-qa',
+      format: 'question_answer',
+      options: [],
+    };
+    show(<FlashcardSession cards={[qaCard]} mode="flashcard" title="Biology" onClose={vi.fn()} />);
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+    try {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+      });
+      expect(screen.queryByRole('button', { name: /Again/ })).not.toBeInTheDocument();
+    } finally {
+      dialog.remove();
+    }
+
+    const prevented = new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    act(() => {
+      window.dispatchEvent(prevented);
+    });
+    expect(screen.queryByRole('button', { name: /Again/ })).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+    });
+    expect(screen.getByRole('button', { name: /Again/ })).toBeInTheDocument();
+  });
 });

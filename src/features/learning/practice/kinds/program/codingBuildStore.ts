@@ -3,8 +3,7 @@ import { create } from 'zustand';
 import { newId } from '@/lib/api';
 import type * as Wire from '@/lib/bindings';
 import { getErrorMessage } from '@/lib/errorUtils';
-import { apiCall } from '@/shared/ipc/transport';
-import { onJobStatus } from '@/shared/jobs/jobs';
+import { listJobs, onJobStatus } from '@/shared/jobs/jobs';
 
 import { programApi } from './programApi';
 import { sessionApi } from '../../session/sessionApi';
@@ -54,11 +53,14 @@ export function sameCodingBuildChoice(a: CodingBuildChoice, b: CodingBuildChoice
 
 export async function listActivePracticeBuildJob(programId: string): Promise<Wire.JobDto | null> {
   try {
-    const result = await apiCall('list_jobs', { kinds: [PRACTICE_BUILD_JOB_KIND] });
-    if (!result.ok || !Array.isArray(result.data)) return null;
+    // Wait for any discarded in-flight startBuild to record its ignored job ID
+    // and request backend cancellation before scanning backend jobs.
+    await awaitPendingDiscardStarts(programId);
+    const jobs = await listJobs([PRACTICE_BUILD_JOB_KIND]);
+    if (!Array.isArray(jobs)) return null;
     const ignored = useCodingBuildStore.getState().ignoredJobIds[programId];
     return (
-      result.data.find(
+      jobs.find(
         (job) =>
           isCodingBuildSubject(job.subjectId, programId) &&
           !ignored?.[job.id] &&
@@ -81,7 +83,31 @@ let listenerUnsubscribe: (() => void) | null = null;
 const buildRequestTokens = new Map<string, number>();
 const sessionRequestTokens = new Map<string, number>();
 const inFlightBuildPrograms = new Set<string>();
+const inFlightStartBuilds = new Map<string, Promise<void>>();
+const pendingDiscardStarts = new Map<string, Set<Promise<void>>>();
 const startingSessionPrograms = new Set<string>();
+
+function trackPendingDiscardStart(programId: string, startPromise: Promise<void>) {
+  let set = pendingDiscardStarts.get(programId);
+  if (!set) {
+    set = new Set();
+    pendingDiscardStarts.set(programId, set);
+  }
+  const tracked = startPromise.catch(() => undefined).finally(() => {
+    const current = pendingDiscardStarts.get(programId);
+    current?.delete(tracked);
+    if (current?.size === 0) pendingDiscardStarts.delete(programId);
+  });
+  set.add(tracked);
+}
+
+async function awaitPendingDiscardStarts(programId: string): Promise<void> {
+  while (true) {
+    const pending = pendingDiscardStarts.get(programId);
+    if (!pending?.size) return;
+    await Promise.all([...pending]);
+  }
+}
 
 function ensureGlobalJobListener() {
   if (listenerUnsubscribe) return;
@@ -251,17 +277,33 @@ export const useCodingBuildStore = create<CodingBuildStore>((set, get) => {
           },
         }));
 
-        const result = await programApi.startBuild({
-          operationId,
-          programId,
-          lessonId: choice.lessonId ?? null,
-          form: choice.form,
-          language: choice.language,
-          difficulty: choice.difficulty,
-          focus: choice.focus ?? null,
+        let resolveStartSettled!: () => void;
+        const startSettled = new Promise<void>((resolve) => {
+          resolveStartSettled = resolve;
         });
+        inFlightStartBuilds.set(programId, startSettled);
+
+        let result: Awaited<ReturnType<typeof programApi.startBuild>>;
+        try {
+          result = await programApi.startBuild({
+            operationId,
+            programId,
+            lessonId: choice.lessonId ?? null,
+            form: choice.form,
+            language: choice.language,
+            difficulty: choice.difficulty,
+            focus: choice.focus ?? null,
+          });
+        } catch (error) {
+          if (inFlightStartBuilds.get(programId) === startSettled) {
+            inFlightStartBuilds.delete(programId);
+          }
+          resolveStartSettled();
+          throw error;
+        }
         if (buildRequestTokens.get(programId) !== requestToken) {
-          // Discarded while the build was being queued: stop it as well.
+          // Discarded while the build was being queued: stop it and record its
+          // job ID before releasing discard waiters so it can never re-attach.
           cancelAbandonedBuild(result.jobId);
           set((state) => ({
             ignoredJobIds: {
@@ -269,8 +311,16 @@ export const useCodingBuildStore = create<CodingBuildStore>((set, get) => {
               [programId]: { ...(state.ignoredJobIds[programId] ?? {}), [result.jobId]: true },
             },
           }));
+          if (inFlightStartBuilds.get(programId) === startSettled) {
+            inFlightStartBuilds.delete(programId);
+          }
+          resolveStartSettled();
           return;
         }
+        if (inFlightStartBuilds.get(programId) === startSettled) {
+          inFlightStartBuilds.delete(programId);
+        }
+        resolveStartSettled();
 
         patchHandle(programId, (handle) => {
           if (handle.operationId !== operationId) return handle;
@@ -368,6 +418,11 @@ export const useCodingBuildStore = create<CodingBuildStore>((set, get) => {
       const handle = get().handles[programId];
       const jobId = handle?.jobId ?? null;
       if (jobId && handle?.phase.kind === 'building') cancelAbandonedBuild(jobId);
+      const activeStart = inFlightStartBuilds.get(programId);
+      if (activeStart) {
+        inFlightStartBuilds.delete(programId);
+        trackPendingDiscardStart(programId, activeStart);
+      }
       buildRequestTokens.set(programId, (buildRequestTokens.get(programId) ?? 0) + 1);
       sessionRequestTokens.set(programId, (sessionRequestTokens.get(programId) ?? 0) + 1);
       inFlightBuildPrograms.delete(programId);
@@ -391,6 +446,8 @@ export function resetCodingBuildStore() {
   buildRequestTokens.clear();
   sessionRequestTokens.clear();
   inFlightBuildPrograms.clear();
+  inFlightStartBuilds.clear();
+  pendingDiscardStarts.clear();
   startingSessionPrograms.clear();
   if (listenerUnsubscribe) {
     listenerUnsubscribe();

@@ -48,9 +48,7 @@ export function useProgramDraft({
   return {
     piece: () => filesRef.current,
     signature: files.map((file) => `${file.path}\u0000${file.content}`).join('\u0001'),
-    flush: async () => {
-      await lab.flush();
-    },
+    flush: () => lab.flush(),
     failure: failed
       ? {
           message: lab.error ?? 'Your code could not be saved.',

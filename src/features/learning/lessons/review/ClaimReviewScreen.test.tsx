@@ -10,6 +10,7 @@ import { review, teachingFinding, unsupportedItem } from '@/features/learning/le
 import { resetLessonAuditStore } from '@/features/learning/lessons/review/lessonAuditStore';
 import { resetSourceRecheckStore } from '@/features/learning/sources/sourceRecheckStore';
 import type { ClaimExcerptDto, ClaimReviewItemDto, LessonClaimReviewDto } from '@/lib/bindings';
+import { useEditorStore } from '@/shared/edits/editorStore';
 
 const api = vi.hoisted(() => ({
   review: vi.fn(), resolve: vi.fn(), resume: vi.fn(), audit: vi.fn(), settle: vi.fn(), trust: vi.fn(), setTrust: vi.fn(), clearTrust: vi.fn(), version: vi.fn(), plan: vi.fn(),
@@ -46,6 +47,7 @@ describe('Claim review screen', () => {
     vi.resetAllMocks();
     resetLessonAuditStore();
     resetSourceRecheckStore();
+    useEditorStore.setState({ current: null, next: null });
     api.audit.mockResolvedValue(ok(null));
     api.plan.mockResolvedValue(ok({ jobs: [] }));
     api.trust.mockResolvedValue(ok({ sources: [], claim: null }));
@@ -348,5 +350,24 @@ describe('Claim review screen', () => {
     const resume = await screen.findByRole('button', { name: 'Resume verification' });
     await waitFor(() => expect(resume).toBeDisabled());
     expect(screen.getByText(/Verification is running/)).toBeVisible();
+  });
+
+  it('does not exit the review screen on Escape while the shared ContentEditor is open', async () => {
+    const onBack = show(review([waitingOnSource(1)]));
+    await waitFor(() => expect(statement()).toHaveTextContent('Monarch fact number 1'));
+
+    useEditorStore.setState({
+      current: {
+        address: { content: { kind: 'learning.section', key: 'lesson-1/0' }, path: '/body', fragment: null },
+        options: {},
+      },
+      next: null,
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true, cancelable: true });
+    expect(onBack).not.toHaveBeenCalled();
+
+    useEditorStore.setState({ current: null, next: null });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true, cancelable: true });
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

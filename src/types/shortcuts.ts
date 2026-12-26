@@ -45,6 +45,8 @@ export interface UseKeyboardShortcutsOptions {
   context?: ShortcutContext;
   enabled?: boolean;
   preventDefault?: boolean;
+  /** Allow shortcuts to fire while a modal `[role="dialog"]` or `[role="alertdialog"]` is open. */
+  allowInDialog?: boolean;
 }
 
 export interface KeyboardShortcutRegistration {

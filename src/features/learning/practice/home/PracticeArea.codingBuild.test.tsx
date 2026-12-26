@@ -31,6 +31,11 @@ vi.mock('@/shared/ipc/transport', () => ({
   },
 }));
 vi.mock('@/shared/jobs/jobs', () => ({
+  listJobs: async () => {
+    const result = await mocks.listJobs();
+    if (!result?.ok) throw new Error(result?.error ?? 'list_jobs failed');
+    return result.data;
+  },
   useJobStatus: (subscriber: (job: Wire.JobDto) => void) => {
     mocks.subscribers.add(subscriber);
   },
@@ -221,5 +226,34 @@ describe('PracticeArea coding build lifecycle (real CodingEntry + store)', () =>
 
     publishJob(buildJob({ id: 'job-new', status: 'completed', progressCurrent: 3, resultRef: 'activity-new' }));
     expect(await screen.findByTestId('practice-session')).toHaveTextContent('Session session-new');
+  });
+
+  it('cancels and ignores an abandoned build job if discardBuild fires while startBuild is still in flight', async () => {
+    let resolveAbandonedStart!: (value: { jobId: string }) => void;
+    mocks.startBuild
+      .mockImplementationOnce(() => new Promise<{ jobId: string }>((resolve) => { resolveAbandonedStart = resolve; }))
+      .mockResolvedValueOnce({ jobId: 'job-fresh' });
+    mocks.listJobs
+      .mockResolvedValueOnce({ ok: true, data: [] })
+      .mockResolvedValue({ ok: true, data: [buildJob({ id: 'job-abandoned', status: 'running' })] });
+
+    const choice = { form: 'build' as const, language: 'python', difficulty: 'easy' as const, setting: 'coached' as const };
+    const firstBuild = useCodingBuildStore.getState().ensureBuild('course-1', choice);
+    await waitFor(() => expect(mocks.startBuild).toHaveBeenCalledTimes(1));
+
+    // Discard before startBuild returns its job ID, then immediately start a second build.
+    useCodingBuildStore.getState().discardBuild('course-1');
+    const secondBuild = useCodingBuildStore.getState().ensureBuild('course-1', { ...choice, difficulty: 'hard' });
+
+    // Resolving the abandoned startBuild must cancel its job ID and record it in ignoredJobIds
+    // BEFORE the second build calls listJobs, so it can never re-attach to job-abandoned.
+    await act(async () => {
+      resolveAbandonedStart({ jobId: 'job-abandoned' });
+      await Promise.all([firstBuild, secondBuild]);
+    });
+
+    expect(mocks.cancelBuild).toHaveBeenCalledExactlyOnceWith('job-abandoned');
+    expect(mocks.startBuild).toHaveBeenCalledTimes(2);
+    expect(useCodingBuildStore.getState().handles['course-1']?.jobId).toBe('job-fresh');
   });
 });

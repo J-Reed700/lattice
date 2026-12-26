@@ -375,6 +375,28 @@ describe('FileBrowser', () => {
       await open(doc('map', { filePath: '/library/map.xyz', fileType: 'xyz' }));
       await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('Failed to open file', { message: 'no app' }));
     });
+
+    it('discards a stale async resolveDocumentPath result after a newer file is opened', async () => {
+      let resolveFirst!: (path: string | null) => void;
+      h.resolveDocumentPath.mockImplementationOnce(
+        () => new Promise<string | null>((resolve) => { resolveFirst = resolve; }),
+      );
+      render(<FileBrowser />);
+
+      // Start opening a relative-path doc that needs async resolution, then open an immediate doc.
+      let firstOpen!: Promise<void>;
+      act(() => {
+        firstOpen = h.props.ListView.onFileOpen(doc('slow', { filePath: 'library/slow.md' }));
+      });
+      await open(doc('fast', { filePath: '/library/fast.md' }));
+      await waitFor(() => expect(preview().source?.filePath).toBe('/library/fast.md'));
+
+      await act(async () => {
+        resolveFirst('/Users/ada/library/slow.md');
+        await firstOpen;
+      });
+      expect(preview().source?.filePath).toBe('/library/fast.md');
+    });
   });
 
   it('passes ask-about and the focused document to the palette', () => {

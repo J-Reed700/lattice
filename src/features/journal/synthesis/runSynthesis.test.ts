@@ -196,4 +196,25 @@ describe('synthesis workflow', () => {
     expect(await applySynthesis(first, queries)).toBe(true);
     expect(VaultAPI.quickCapture).not.toHaveBeenCalled();
   });
+
+  it('prevents duplicate synthesis starts when runSynthesis is invoked concurrently', async () => {
+    let resolveList!: (value: { ok: true; data: JournalSynthesisDto[] }) => void;
+    apiCallMock.mockImplementation((command: string) => {
+      if (command === 'list_journal_syntheses') {
+        return new Promise((resolve) => { resolveList = resolve; });
+      }
+      if (command === 'synthesize_journal_entries') {
+        return Promise.resolve({ ok: true, data: synthesis({}, { id: 'started-once', status: 'pending', finishedAt: null, resultRef: null }) });
+      }
+      return Promise.resolve({ ok: true, data: [] });
+    });
+    const queries = client();
+
+    const first = runSynthesis(options, queries);
+    const second = runSynthesis(options, queries);
+    resolveList({ ok: true, data: [] });
+
+    expect(await Promise.all([first, second])).toEqual([true, false]);
+    expect(calls('synthesize_journal_entries')).toHaveLength(1);
+  });
 });

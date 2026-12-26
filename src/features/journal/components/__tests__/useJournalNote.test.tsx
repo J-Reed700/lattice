@@ -440,6 +440,35 @@ describe('useJournalNote pages', () => {
     expect(result.current.activeNote?.id).toBe('note_week');
   });
 
+  it('deduplicates concurrent empty-journal bootstrap creation into a single createWorkspaceNote call', async () => {
+    const created = note({ id: 'note_boot', title: 'Journal · Fresh', content: '', journalId: 'space_empty' });
+    const pendingCreate = deferred<{ ok: true; data: WorkspaceNote }>();
+    listWorkspaceNotes.mockResolvedValue({ ok: true, data: { notes: [] } });
+    createWorkspaceNote.mockImplementation(() => pendingCreate.promise);
+
+    const queryClientA = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClientB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA = renderHook(
+      () => useJournalNote({ journalSpaceId: 'space_empty', journalName: 'Fresh' }),
+      { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClientA }, children) },
+    );
+    const hookB = renderHook(
+      () => useJournalNote({ journalSpaceId: 'space_empty', journalName: 'Fresh' }),
+      { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClientB }, children) },
+    );
+
+    await waitFor(() => expect(createWorkspaceNote).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      pendingCreate.resolve({ ok: true, data: created });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(hookA.result.current.activeNote?.id).toBe('note_boot'));
+    await waitFor(() => expect(hookB.result.current.activeNote?.id).toBe('note_boot'));
+    expect(createWorkspaceNote).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 

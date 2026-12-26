@@ -11,6 +11,7 @@ import { deferred } from '@/tests/deferred';
 import { logger } from '@/utils/logger';
 
 import { CommandPalette } from '../CommandPalette';
+import { CommandPaletteDialog } from '../CommandPaletteDialog';
 
 const api = VaultAPI as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
@@ -328,5 +329,63 @@ describe('CommandPalette actions', () => {
     await open();
     expect(screen.queryByText('Recent searches')).not.toBeInTheDocument();
     expect(console.error).toHaveBeenCalledWith('Failed to load command palette state:', expect.any(SyntaxError));
+  });
+
+  it('preserves localStorage recents on mount without overwriting them with empty arrays', async () => {
+    const saved = JSON.stringify({
+      recentSearches: [{ id: 's1', label: 'mitochondria', timestamp: 1 }],
+      recentDocuments: [{ id: 'doc-1', label: 'Cell cycle', timestamp: 2 }],
+    });
+    localStorage.setItem('lattice-command-palette', saved);
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    renderPalette();
+    await open();
+    expect(screen.getByText('mitochondria')).toBeInTheDocument();
+    expect(screen.getByText('Cell cycle')).toBeInTheDocument();
+    expect(setItemSpy).not.toHaveBeenCalledWith('lattice-command-palette', JSON.stringify({ recentSearches: [], recentDocuments: [] }));
+  });
+
+  it('opens an internal preview when openFile returns render_internal and surfaces open failures as error toasts', async () => {
+    const onPreviewTarget = vi.fn();
+    api.getDocument.mockResolvedValue({
+      ok: true,
+      data: {
+        id: 'doc-1',
+        fileName: 'cells.pdf',
+        filePath: '/library/cells.pdf',
+        mimeType: 'application/pdf',
+        category: 'Document',
+        fileSizeBytes: 512,
+        modifiedAt: '2026-10-01T00:00:00Z',
+      },
+    });
+    api.openFile.mockResolvedValueOnce({ ok: true, data: { action: 'render_internal' } });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/home']}>
+          <CommandPaletteDialog
+            isOpen
+            recentSearches={[]}
+            recentDocuments={[{ id: 'doc-1', label: 'Cell cycle', timestamp: 1 }]}
+            close={vi.fn()}
+            addRecentSearch={vi.fn()}
+            addRecentDocument={vi.fn()}
+            clearRecentSearches={vi.fn()}
+            onShowShortcuts={vi.fn()}
+            onPreviewTarget={onPreviewTarget}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    choose('Cell cycle');
+    await waitFor(() =>
+      expect(onPreviewTarget).toHaveBeenCalledWith(
+        expect.objectContaining({ source: expect.objectContaining({ documentId: 'doc-1' }) }),
+      ),
+    );
+
+    api.openFile.mockResolvedValueOnce({ ok: false, error: 'moved' });
+    choose('Cell cycle');
+    await waitFor(() => expect(toasts()).toContainEqual(expect.objectContaining({ type: 'error', title: "Couldn't open document", message: 'moved' })));
   });
 });

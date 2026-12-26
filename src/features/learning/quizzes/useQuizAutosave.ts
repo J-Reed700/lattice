@@ -22,6 +22,40 @@ function confirmedOf(form: LearningAssessmentFormDto) {
   return new Map(form.items.map((item) => [item.id, fingerprintOf(item, draftOf(item))]));
 }
 
+interface FormSaveSession {
+  form: LearningAssessmentFormDto;
+  programId: string;
+  drafts: Record<string, ItemDraft>;
+  revision: number;
+  status: LearningAssessmentFormDto['status'];
+  confirmed: Map<string, string>;
+  retry: { request: SaveLearningAssessmentResponseRequestDto; fingerprint: string } | null;
+  conflict: boolean;
+  flight: Promise<boolean> | null;
+}
+
+function createSession(form: LearningAssessmentFormDto, programId: string): FormSaveSession {
+  return {
+    form,
+    programId,
+    drafts: draftsOf(form),
+    revision: form.revision,
+    status: form.status,
+    confirmed: confirmedOf(form),
+    retry: null,
+    conflict: false,
+    flight: null,
+  };
+}
+
+function hasPendingWork(session: FormSaveSession): boolean {
+  if (session.status === 'submitted' || session.conflict) return false;
+  if (session.retry !== null) return true;
+  return session.form.items.some(
+    (entry) => session.confirmed.get(entry.id) !== fingerprintOf(entry, session.drafts[entry.id] ?? draftOf(entry)),
+  );
+}
+
 /**
  * Per-item autosave for an active quiz form. Each changed answer is saved once,
  * against the form's revision, with an operation id reused until it lands; the
@@ -29,105 +63,174 @@ function confirmedOf(form: LearningAssessmentFormDto) {
  */
 export function useQuizAutosave(form: LearningAssessmentFormDto, programId: string, reload: () => Promise<LearningAssessmentFormDto | undefined>) {
   const save = useSaveQuizResponse();
-  const [drafts, setDrafts] = useState<Record<string, ItemDraft>>(() => draftsOf(form));
+  const sessionRef = useRef<FormSaveSession | null>(null);
+  if (sessionRef.current === null) {
+    sessionRef.current = createSession(form, programId);
+  }
+  const activeSession = sessionRef.current;
+  if (activeSession.form.id === form.id && activeSession.programId === programId) {
+    activeSession.form = form;
+  }
+
+  const [drafts, setDrafts] = useState<Record<string, ItemDraft>>(() => activeSession.drafts);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
-  const conflictRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [, setSavedTick] = useState(0);
-  const draftsRef = useRef(drafts);
-  const revisionRef = useRef(form.revision);
-  const confirmedRef = useRef(confirmedOf(form));
-  const retryRef = useRef<{ request: SaveLearningAssessmentResponseRequestDto; fingerprint: string } | null>(null);
-  const flightRef = useRef<Promise<boolean> | null>(null);
-  // The status after the last save: answering a paused form resumes it.
-  const statusRef = useRef(form.status);
+  const mountedRef = useRef(true);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // A new immutable form is the only reason to replace the local answers.
-  const resetForForm = useEffectEvent(() => {
-    const initial = draftsOf(form);
-    setDrafts(initial);
-    draftsRef.current = initial;
-    revisionRef.current = form.revision;
-    statusRef.current = form.status;
-    confirmedRef.current = confirmedOf(form);
-    retryRef.current = null;
-    conflictRef.current = false;
-    setConflict(false);
-    setSaveError(null);
-  });
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
-    resetForForm();
-  }, [form.id]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const send = useCallback(async (request: SaveLearningAssessmentResponseRequestDto, fingerprint: string) => {
-    retryRef.current = { request, fingerprint };
+  const sendForSession = useCallback(async (
+    session: FormSaveSession,
+    request: SaveLearningAssessmentResponseRequestDto,
+    fingerprint: string,
+  ) => {
+    session.retry = { request, fingerprint };
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
     try {
       const saved = await save.mutateAsync(request);
       if (saved.revision !== request.expectedRevision + 1) {
-        conflictRef.current = true;
-        setConflict(true);
-        setSaveError('This quiz changed elsewhere. Reload it to continue; your answers stay here.');
+        session.conflict = true;
+        if (isCurrent()) {
+          setConflict(true);
+          setSaveError('This quiz changed elsewhere. Reload it to continue; your answers stay here.');
+        }
         return false;
       }
-      revisionRef.current = saved.revision;
-      statusRef.current = saved.status;
-      confirmedRef.current.set(request.response.itemId, fingerprint);
-      retryRef.current = null;
-      setSaveError(null);
-      setConflict(false);
-      conflictRef.current = false;
-      setSavedTick((tick) => tick + 1);
+      session.revision = saved.revision;
+      session.status = saved.status;
+      session.confirmed.set(request.response.itemId, fingerprint);
+      session.retry = null;
+      session.conflict = false;
+      if (isCurrent()) {
+        setSaveError(null);
+        setConflict(false);
+        setSavedTick((tick) => tick + 1);
+      }
       return true;
     } catch (error) {
-      setSaveError(message(error));
-      conflictRef.current = isConflict(error);
-      setConflict(conflictRef.current);
+      session.conflict = isConflict(error);
+      if (isCurrent()) {
+        setSaveError(message(error));
+        setConflict(session.conflict);
+      }
       return false;
     }
   }, [save]);
 
-  const flush = useCallback(async () => {
-    if (statusRef.current === 'submitted') return true;
-    if (flightRef.current) return flightRef.current;
+  const flushSession = useCallback(async (session: FormSaveSession) => {
+    if (session.status === 'submitted') return true;
+    if (session.conflict) return false;
+    if (session.flight) return session.flight;
+    if (!hasPendingWork(session)) return true;
+    const isCurrent = () => mountedRef.current && sessionRef.current === session;
     const flight = (async () => {
       while (true) {
-        if (conflictRef.current) return false;
+        if (session.conflict) return false;
         // Resolve an uncertain write with its original payload before sending
         // newer edits, even if the learner has since reverted an answer.
-        let pending = retryRef.current;
+        let pending = session.retry;
         if (!pending) {
           // Revisit every item after each save: an earlier answer can change
           // while a later one is in flight.
-          const item = form.items.find((entry) => confirmedRef.current.get(entry.id) !== fingerprintOf(entry, draftsRef.current[entry.id] ?? draftOf(entry)));
+          const item = session.form.items.find(
+            (entry) => session.confirmed.get(entry.id) !== fingerprintOf(entry, session.drafts[entry.id] ?? draftOf(entry)),
+          );
           if (!item) return true;
-          const draft = draftsRef.current[item.id] ?? draftOf(item);
+          const draft = session.drafts[item.id] ?? draftOf(item);
           pending = {
             fingerprint: fingerprintOf(item, draft),
-            request: { operationId: newOperationId(), programId, formId: form.id, expectedRevision: revisionRef.current, response: responseOf(item, draft), assistance: [] },
+            request: {
+              operationId: newOperationId(),
+              programId: session.programId,
+              formId: session.form.id,
+              expectedRevision: session.revision,
+              response: responseOf(item, draft),
+              assistance: [],
+            },
           };
         }
-        if (!(await send(pending.request, pending.fingerprint))) return false;
+        if (!(await sendForSession(session, pending.request, pending.fingerprint))) return false;
       }
     })();
-    flightRef.current = flight;
-    try { return await flight; } finally { if (flightRef.current === flight) flightRef.current = null; }
-  }, [form, programId, send]);
+    session.flight = flight;
+    if (isCurrent()) setSaving(true);
+    try {
+      return await flight;
+    } finally {
+      if (session.flight === flight) session.flight = null;
+      if (isCurrent()) setSaving(false);
+    }
+  }, [sendForSession]);
+
+  const flushSessionRef = useRef(flushSession);
+  flushSessionRef.current = flushSession;
+
+  const flush = useCallback(() => {
+    clearTimer();
+    return flushSessionRef.current(sessionRef.current!);
+  }, [clearTimer]);
 
   const flushRef = useRef(flush);
   flushRef.current = flush;
+
+  // A new immutable form is the only reason to replace the local answers;
+  // flush any unsaved edits on the form being left or unmounted first.
+  const ensureSessionForForm = useEffectEvent(() => {
+    const current = sessionRef.current;
+    if (current?.form.id !== form.id || current.programId !== programId) {
+      const next = createSession(form, programId);
+      sessionRef.current = next;
+      setDrafts(next.drafts);
+      setConflict(false);
+      setSaveError(null);
+      setSaving(false);
+      return next;
+    }
+    return current;
+  });
+
+  useEffect(() => {
+    const session = ensureSessionForForm();
+    return () => {
+      clearTimer();
+      if (hasPendingWork(session)) {
+        void flushSessionRef.current(session);
+      }
+    };
+  }, [form.id, programId, clearTimer]);
+
   useEffect(() => registerPendingSave(() => flushRef.current()), [form.id]);
 
   useEffect(() => {
     if (form.status === 'submitted') return;
-    const timer = setTimeout(() => { void flushRef.current(); }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [drafts, form.status, form.id]);
+    clearTimer();
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void flushRef.current();
+    }, DEBOUNCE_MS);
+    return clearTimer;
+  }, [drafts, form.status, form.id, clearTimer]);
 
   const update = useCallback((itemId: string, patch: Partial<ItemDraft>) => {
-    const current = draftsRef.current;
+    const session = sessionRef.current!;
+    const current = session.drafts;
     const next = { ...current, [itemId]: { ...current[itemId], ...patch } };
-    draftsRef.current = next;
+    session.drafts = next;
     setDrafts(next);
   }, []);
 
@@ -137,17 +240,36 @@ export function useQuizAutosave(form: LearningAssessmentFormDto, programId: stri
   const reloadKeepingAnswers = useCallback(async () => {
     const fresh = await reload();
     if (!fresh) return;
-    revisionRef.current = fresh.revision;
-    statusRef.current = fresh.status;
-    confirmedRef.current = confirmedOf(fresh);
-    retryRef.current = null;
-    conflictRef.current = false;
+    const session = sessionRef.current!;
+    if (session.form.id !== fresh.id) return;
+    session.form = fresh;
+    session.revision = fresh.revision;
+    session.status = fresh.status;
+    session.confirmed = confirmedOf(fresh);
+    session.retry = null;
+    session.conflict = false;
     setConflict(false);
     setSaveError(null);
     await flushRef.current();
   }, [reload]);
 
-  const unsaved = form.items.some((item) => confirmedRef.current.get(item.id) !== fingerprintOf(item, drafts[item.id] ?? draftOf(item)));
-  const state: SaveState = saveError ? 'error' : save.isPending ? 'saving' : unsaved ? 'unsaved' : 'saved';
-  return { drafts, update, flush, retry, reloadKeepingAnswers, state, saveError, conflict, revision: () => revisionRef.current, status: () => statusRef.current };
+  const currentSession = sessionRef.current!;
+  const isCurrentSession = currentSession.form.id === form.id && currentSession.programId === programId;
+  const isSaving = isCurrentSession && (saving || currentSession.flight !== null);
+  const unsaved =
+    isCurrentSession &&
+    form.items.some((item) => currentSession.confirmed.get(item.id) !== fingerprintOf(item, drafts[item.id] ?? draftOf(item)));
+  const state: SaveState = saveError ? 'error' : isSaving ? 'saving' : unsaved ? 'unsaved' : 'saved';
+  return {
+    drafts,
+    update,
+    flush,
+    retry,
+    reloadKeepingAnswers,
+    state,
+    saveError,
+    conflict,
+    revision: () => sessionRef.current!.revision,
+    status: () => sessionRef.current!.status,
+  };
 }

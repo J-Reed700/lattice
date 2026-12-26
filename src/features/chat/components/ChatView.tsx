@@ -133,14 +133,30 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
   // Chat never shows a bound chat: an Explorer thread would be continued
   // without its folder, and a tutor chat lives in its course. Coming back
   // lands on the newest Chat conversation instead, or on none.
-  const activeConversation = conversations.find((conversation) => conversation.id === activeConversationId);
+  const activeConversation =
+    conversations.find((conversation) => conversation.id === activeConversationId) ??
+    (activeConversationId
+      ? queryClient.getQueryData<Conversation>(conversationKeys.detail(activeConversationId))
+      : undefined);
   const activeIsBound = Boolean(activeConversation && isBoundChat(activeConversation));
   useEffect(() => {
     if (!activeIsBound) return;
+    if (activeConversationId) {
+      setSearchParams(
+        (prev) => {
+          if (prev.get('conversationId') !== activeConversationId) return prev;
+          const nextParams = new URLSearchParams(prev);
+          nextParams.delete('conversationId');
+          nextParams.delete('messageId');
+          return nextParams;
+        },
+        { replace: true },
+      );
+    }
     const next = conversations.find((conversation) => !isBoundChat(conversation));
     if (next) void selectConversation(next.id);
     else conversationUiStore.setState({ activeConversationId: null });
-  }, [activeIsBound, conversations, selectConversation]);
+  }, [activeConversationId, activeIsBound, conversations, selectConversation, setSearchParams]);
 
   const handleNewConversation = useCallback(async (): Promise<{ ok: boolean; conversationId?: string }> => {
     if (creatingRef.current) return { ok: false };
@@ -276,7 +292,9 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
 
     void (async () => {
       const conversationId = activeConversationId;
-      const conversation = conversations.find((item) => item.id === conversationId);
+      const conversation =
+        conversations.find((item) => item.id === conversationId) ??
+        queryClient.getQueryData<Conversation>(conversationKeys.detail(conversationId));
       const spaceId = conversation?.spaceId ?? GENERAL_SPACE_ID;
 
       // Space membership is the one scoping lever the backend enforces, so
@@ -296,7 +314,7 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
         spaceId === GENERAL_SPACE_ID ? `Asking about ${fileName}.` : `Scoped to ${fileName}.`
       );
     })();
-  }, [activeConversationId, api, conversations, linkDocumentToSpace, loadConversationLinkedDocuments, pendingDocumentLink]);
+  }, [activeConversationId, api, conversations, linkDocumentToSpace, loadConversationLinkedDocuments, pendingDocumentLink, queryClient]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -320,22 +338,56 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
   useEffect(() => {
     const requestedConversationId = searchParams.get('conversationId');
     if (!requestedConversationId) return;
+    const knownRequested =
+      conversations.find((conversation) => conversation.id === requestedConversationId) ??
+      queryClient.getQueryData<Conversation>(conversationKeys.detail(requestedConversationId));
+    if (knownRequested && isBoundChat(knownRequested)) {
+      setSearchParams(
+        (prev) => {
+          if (prev.get('conversationId') !== requestedConversationId) return prev;
+          const nextParams = new URLSearchParams(prev);
+          nextParams.delete('conversationId');
+          nextParams.delete('messageId');
+          return nextParams;
+        },
+        { replace: true },
+      );
+      return;
+    }
     if (activeConversationId === requestedConversationId) return;
     if (selectingConversationRef.current === requestedConversationId) return;
 
     selectingConversationRef.current = requestedConversationId;
     void selectConversation(requestedConversationId).finally(() => {
       const detail = queryClient.getQueryData<Conversation>(conversationKeys.detail(requestedConversationId));
-      if (detail?.tangentParentId) {
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.set('conversationId', detail.tangentParentId);
-        setSearchParams(nextParams, { replace: true });
+      if (detail && isBoundChat(detail)) {
+        setSearchParams(
+          (prev) => {
+            if (prev.get('conversationId') !== requestedConversationId) return prev;
+            const nextParams = new URLSearchParams(prev);
+            nextParams.delete('conversationId');
+            nextParams.delete('messageId');
+            return nextParams;
+          },
+          { replace: true },
+        );
+      } else if (detail?.tangentParentId) {
+        const parentId = detail.tangentParentId;
+        setSearchParams(
+          (prev) => {
+            if (prev.get('conversationId') !== requestedConversationId) return prev;
+            const nextParams = new URLSearchParams(prev);
+            nextParams.set('conversationId', parentId);
+            return nextParams;
+          },
+          { replace: true },
+        );
       }
       if (selectingConversationRef.current === requestedConversationId) {
         selectingConversationRef.current = null;
       }
     });
-  }, [activeConversationId, queryClient, searchParams, selectConversation, setSearchParams]);
+  }, [activeConversationId, conversations, queryClient, searchParams, selectConversation, setSearchParams]);
 
   useEffect(() => {
     const requestedConversationId = searchParams.get('conversationId');
@@ -343,9 +395,15 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
     if (!requestedConversationId || requestedMessageId) return;
     if (activeConversationId !== requestedConversationId) return;
 
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('conversationId');
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams(
+      (prev) => {
+        if (prev.get('conversationId') !== requestedConversationId || prev.get('messageId')) return prev;
+        const nextParams = new URLSearchParams(prev);
+        nextParams.delete('conversationId');
+        return nextParams;
+      },
+      { replace: true },
+    );
   }, [activeConversationId, searchParams, setSearchParams]);
 
   useEffect(() => {
@@ -359,10 +417,21 @@ export function ChatView({ createFlashcards }: ChatViewProps) {
     // scrolled to.
     return scrollToMessage(requestedMessageId, {
       onSettled: () => {
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.delete('conversationId');
-        nextParams.delete('messageId');
-        setSearchParams(nextParams, { replace: true });
+        setSearchParams(
+          (prev) => {
+            if (
+              prev.get('conversationId') !== requestedConversationId ||
+              prev.get('messageId') !== requestedMessageId
+            ) {
+              return prev;
+            }
+            const nextParams = new URLSearchParams(prev);
+            nextParams.delete('conversationId');
+            nextParams.delete('messageId');
+            return nextParams;
+          },
+          { replace: true },
+        );
       },
     });
   }, [activeConversationId, searchParams, setSearchParams]);

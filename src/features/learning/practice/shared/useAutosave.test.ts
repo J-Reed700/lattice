@@ -285,6 +285,31 @@ describe('useAutosave', () => {
     expect(save).toHaveBeenLastCalledWith('s2-edited', 10);
     expect(result.current.state).toBe('saved');
   });
+
+  it('flushes a pending debounced edit on unmount before the delay elapses', async () => {
+    const save = vi.fn().mockResolvedValue({ revision: 2 });
+    const { rerender, unmount } = setup(save, { value: 'initial', revision: 1, scopeKey: 's1' });
+    rerender({ value: 'edited-before-unmount', revision: 1, scopeKey: 's1' });
+    expect(save).not.toHaveBeenCalled();
+
+    await act(async () => {
+      unmount();
+      await Promise.resolve();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith('edited-before-unmount', 1);
+  });
+
+  it('does not save on explicit flush when disabled', async () => {
+    const save = vi.fn().mockResolvedValue({ revision: 2 });
+    const { result, rerender } = setup(save, { value: 'first', enabled: false });
+    rerender({ value: 'second', enabled: false });
+    await act(async () => {
+      await result.current.flush();
+    });
+    expect(result.current.state).toBe('idle');
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 describe('saveStatusOf', () => {

@@ -14,6 +14,7 @@ import { useRefocusAfterTurn } from '@/features/chat/components/composer/useRefo
 import type { AttachmentImport } from '@/features/chat/hooks/useAttachmentImport';
 import { useComposerToolPreferences } from '@/features/chat/hooks/useComposerToolPreferences';
 import { useSpaceDocuments } from '@/features/chat/hooks/useSpaceDocuments';
+import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { useModelWarmupStore } from '@/features/model/stores/modelWarmupStore';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import type { GenerationOutcome } from '@/shared/conversations/conversationsStore.types';
@@ -218,14 +219,29 @@ export function useComposer({
 
     accepted?.();
 
-    return sendMessage(
-      message,
-      targetConversationId,
-      resolveEffectiveToolPreferences(),
-      attachmentNames,
-      attachmentDocumentIds,
-      pictures.length > 0 ? pictures : undefined
-    );
+    try {
+      const outcome = await sendMessage(
+        message,
+        targetConversationId,
+        resolveEffectiveToolPreferences(),
+        attachmentNames,
+        attachmentDocumentIds,
+        pictures.length > 0 ? pictures : undefined
+      );
+      if (
+        pictures.length > 0 &&
+        targetConversationId &&
+        (outcome === 'busy' || outcome === undefined)
+      ) {
+        useStagedPicturesStore.getState().add(targetConversationId, pictures);
+      }
+      return outcome;
+    } catch (error) {
+      if (pictures.length > 0 && targetConversationId) {
+        useStagedPicturesStore.getState().add(targetConversationId, pictures);
+      }
+      throw error;
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {

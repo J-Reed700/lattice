@@ -104,23 +104,32 @@ export function useWebPageSnapshot(conversationId: string | null, url: string | 
   }, [conversationId, url, queryClient, queryKey]);
 
   const mutation = useMutation({
-    mutationFn: () => captureWebPageSnapshot(conversationId ?? '', url ?? ''),
-    onSuccess: (snapshot) => {
-      void queryClient.invalidateQueries({ queryKey: webPageSnapshotListQueryKey(conversationId ?? '') });
-      queryClient.setQueryData<WebPageSnapshotDto | null>(queryKey, (current) =>
-        mergeSnapshot(current, snapshot),
+    mutationFn: (vars: { conversationId: string; url: string }) =>
+      captureWebPageSnapshot(vars.conversationId, vars.url),
+    onSuccess: (snapshot, vars) => {
+      void queryClient.invalidateQueries({ queryKey: webPageSnapshotListQueryKey(vars.conversationId) });
+      queryClient.setQueryData<WebPageSnapshotDto | null>(
+        webPageSnapshotQueryKey(vars.conversationId, vars.url),
+        (current) => mergeSnapshot(current, snapshot),
       );
     },
   });
   const { mutate } = mutation;
   const capture = useCallback(() => {
-    if (enabled) mutate();
-  }, [enabled, mutate]);
+    if (enabled && url) {
+      mutate({ conversationId: conversationId ?? '', url });
+    }
+  }, [conversationId, enabled, mutate, url]);
+
+  const isCapturingCurrent =
+    mutation.isPending &&
+    mutation.variables?.url === url &&
+    mutation.variables?.conversationId === (conversationId ?? '');
 
   return {
     snapshot: query.data ?? null,
     isLoading: enabled && query.isPending,
-    isCapturing: mutation.isPending,
+    isCapturing: isCapturingCurrent,
     capture,
     retry: capture,
   };

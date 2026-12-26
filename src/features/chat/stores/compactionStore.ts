@@ -28,6 +28,7 @@ interface CompactionStore {
   cancel: (_conversationId: string) => void;
   fail: (_conversationId: string, _error: string) => void;
   dismiss: (_conversationId: string) => void;
+  clear: (_conversationId: string) => void;
 }
 
 export const useCompactionStore = create<CompactionStore>((set, get) => ({
@@ -81,5 +82,13 @@ export const useCompactionStore = create<CompactionStore>((set, get) => ({
     const runs = { ...get().runs };
     delete runs[conversationId];
     set({ runs });
+  },
+
+  clear: (conversationId) => {
+    if (!(conversationId in get().runs)) return;
+    set((state) => {
+      const { [conversationId]: _removed, ...runs } = state.runs;
+      return { runs };
+    });
   },
 }));

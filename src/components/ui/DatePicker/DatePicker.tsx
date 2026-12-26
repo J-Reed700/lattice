@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { format } from 'date-fns';
+import { format, startOfDay } from 'date-fns';
 import { Calendar, X } from 'lucide-react';
 import { DayPicker } from 'react-day-picker';
 
@@ -59,7 +59,13 @@ export function DatePicker({
     onSelect(undefined);
   };
 
+  const today = startOfDay(new Date());
+  const isTodayDisabled =
+    (minDate !== undefined && today < startOfDay(minDate)) ||
+    (maxDate !== undefined && today > startOfDay(maxDate));
+
   const handleToday = () => {
+    if (isTodayDisabled) return;
     onSelect(new Date());
     setIsOpen(false);
   };
@@ -173,6 +179,7 @@ export function DatePicker({
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-border-subtle pt-3">
             <button
               type="button"
+              disabled={isTodayDisabled}
               onClick={handleToday}
               className="
                 rounded
@@ -188,6 +195,10 @@ export function DatePicker({
                 focus:outline-hidden
                 focus-visible:ring-2
                 focus-visible:ring-ring
+                disabled:opacity-40
+                disabled:cursor-not-allowed
+                disabled:hover:bg-transparent
+                disabled:hover:text-accent
               "
             >
               Today

@@ -29,6 +29,7 @@ export interface LinkBarProps {
 }
 
 interface ClickedLink {
+  snapshotId: string;
   url: string;
   /** Bumped per click, so the same link clicked twice restarts the timer. */
   seq: number;
@@ -49,11 +50,12 @@ export function LinkBar({ conversationId, snapshotId, onOpenFrozenCopy }: LinkBa
   const [link, setLink] = useState<ClickedLink | null>(null);
 
   useEffect(() => {
+    setLink(null);
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listenValidated(TauriEventNames.WebPageSnapshot.Link, EventSchemas.WebPageSnapshot.Link, ({ payload }) => {
       if (payload.snapshotId !== snapshotId) return;
-      setLink((previous) => ({ url: payload.url, seq: (previous?.seq ?? 0) + 1 }));
+      setLink((previous) => ({ snapshotId, url: payload.url, seq: (previous?.seq ?? 0) + 1 }));
     })
       .then((stop) => {
         if (disposed) stop();
@@ -68,9 +70,11 @@ export function LinkBar({ conversationId, snapshotId, onOpenFrozenCopy }: LinkBa
     };
   }, [snapshotId]);
 
+  const activeLink = link?.snapshotId === snapshotId ? link : null;
+
   // Is there a frozen copy of the clicked page in this conversation? Without
   // the list the bar still offers the browser.
-  const target = link ? normalizeSnapshotUrl(link.url) : null;
+  const target = activeLink ? normalizeSnapshotUrl(activeLink.url) : null;
   const snapshotsQuery = useQuery({
     queryKey: webPageSnapshotListQueryKey(conversationId),
     queryFn: () => listWebPageSnapshots(conversationId),
@@ -89,13 +93,13 @@ export function LinkBar({ conversationId, snapshotId, onOpenFrozenCopy }: LinkBa
   );
 
   useEffect(() => {
-    if (!link) return;
+    if (!activeLink) return;
     const timer = window.setTimeout(() => setLink(null), LINK_BAR_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [link]);
+  }, [activeLink]);
 
-  if (!link) return null;
-  const { host, path } = splitUrl(link.url);
+  if (!activeLink) return null;
+  const { host, path } = splitUrl(activeLink.url);
 
   return (
     <div
@@ -113,7 +117,7 @@ export function LinkBar({ conversationId, snapshotId, onOpenFrozenCopy }: LinkBa
       <button
         type="button"
         onClick={() => {
-          void openExternalUrl(link.url);
+          void openExternalUrl(activeLink.url);
           setLink(null);
         }}
         className={`${barButton} text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--text-primary)/0.07)]`}

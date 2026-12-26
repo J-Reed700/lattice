@@ -16,7 +16,7 @@ function fakeWork(session: Wire.PracticeSessionDto): { brief: string; start: str
 }
 
 /** What the draft's flush calls, so a test can see the work was saved first. */
-export const flushDraft = vi.fn(async () => undefined);
+export const flushDraft = vi.fn(async (): Promise<boolean | undefined> => true);
 
 function useFakeDraft({ session }: { programId: string; session: Wire.PracticeSessionDto }): KindDraft {
   const [text, setText] = useState(fakeWork(session).start);
@@ -25,7 +25,7 @@ function useFakeDraft({ session }: { programId: string; session: Wire.PracticeSe
   return {
     piece: () => ref.current,
     signature: text,
-    flush: () => flushDraft(),
+    flush: async () => (await flushDraft()) !== false,
     failure: null,
     state: { text, setText } satisfies FakeState,
   };

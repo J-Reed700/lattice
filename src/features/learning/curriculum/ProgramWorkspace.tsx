@@ -186,20 +186,28 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const handleSelectFramework = (action: FrameworkAction) => {
     switch (action) {
       case 'recall-dump':
-        nav.setRecallView('brain-dump');
-        selectTab('recall');
+        void afterSaving(() => {
+          nav.setRecallView('brain-dump');
+          activateTab('recall');
+        });
         break;
       case 'spaced-repetition':
-        nav.setRecallView('evolution');
-        selectTab('recall');
+        void afterSaving(() => {
+          nav.setRecallView('evolution');
+          activateTab('recall');
+        });
         break;
       case 'feynman':
-        practiceView.openAttempt('feynman');
-        selectTab('workbench');
+        void afterSaving(() => {
+          practiceView.openAttempt('feynman');
+          activateTab('workbench');
+        });
         break;
       case 'interleaving':
-        nav.setRecallView('lesson');
-        selectTab('recall');
+        void afterSaving(() => {
+          nav.setRecallView('lesson');
+          activateTab('recall');
+        });
         break;
       case 'dual-coding':
         selectMoreTab('canvas');
@@ -323,7 +331,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             dueCount={dueCount}
             onSelect={selectTab}
             onSelectMore={selectMoreTab}
-            onReselect={(reselected) => { if (reselected === 'workbench') practiceView.openHome(); }}
+            onReselect={(reselected) => {
+              if (reselected === 'workbench') {
+                void afterSaving(() => practiceView.openHome());
+              }
+            }}
             onManagePreparation={activeProgram ? () => setControlCenterOpen(true) : null}
             onSelectFramework={handleSelectFramework}
           />
@@ -415,7 +427,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                   <QuizzesOverview
                     program={program}
                     formId={nav.quizFormId}
-                    onFormIdChange={nav.setQuizFormId}
+                    onFormIdChange={(nextFormId) => void afterSaving(() => nav.setQuizFormId(nextFormId))}
                     focusModuleId={nav.quizModuleFocus}
                     onOpenLesson={(lessonId) => {
                       const target = allLessons.find(({ lesson }) => lesson.id === lessonId);

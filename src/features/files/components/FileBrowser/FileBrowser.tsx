@@ -6,7 +6,7 @@
  * as hairline rows. No cards, no badges, no explanatory copy.
  */
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { FileBrowserSkeleton } from '@/components/Skeleton';
@@ -247,8 +247,11 @@ export function FileBrowser() {
     [navigate],
   );
 
+  const openTokenRef = useRef(0);
+
   const handleCorpusEntryOpen = useCallback(
     (source: CorpusSourceDto, entry: CorpusEntryDto, hit?: CorpusSearchHitDto) => {
+      openTokenRef.current += 1;
       const target = fromCorpusEntry(source, entry, hit);
       setPreviewSource(target.source);
       setPreviewLocator(target.locator);
@@ -257,11 +260,13 @@ export function FileBrowser() {
   );
 
   const handleClosePreview = useCallback(() => {
+    openTokenRef.current += 1;
     setPreviewSource(null);
     setPreviewLocator(null);
   }, []);
 
   const handleFileOpen = useCallback(async (doc: DocumentMetadata) => {
+    const token = ++openTokenRef.current;
     setFocusedDocument(doc.id);
     setPreviewLocator(null);
 
@@ -274,6 +279,7 @@ export function FileBrowser() {
       const { source } = fromDocumentMetadata(doc);
       if (!isHttpUrl(doc.filePath) && !isAbsolutePath(doc.filePath)) {
         const resolvedPath = await resolveDocumentPath(doc, api);
+        if (openTokenRef.current !== token) return;
         if (resolvedPath) {
           setPreviewSource({ ...source, filePath: resolvedPath });
           return;
@@ -291,6 +297,7 @@ export function FileBrowser() {
     }
 
     const openById = await openDocumentFile(doc.id, api);
+    if (openTokenRef.current !== token) return;
     if (!openById.ok) {
       toast.error('Failed to open file', { message: openById.error });
     }

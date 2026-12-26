@@ -471,4 +471,49 @@ describe('batchUrlImportRunner (real runner)', () => {
       { extractArticle: true },
     );
   });
+
+  it.each([
+    ['failed', 'error', 'URL import failed'],
+    ['cancelled', 'info', 'Import cancelled'],
+    ['interrupted', 'error', 'Import was interrupted before finishing'],
+  ] as const)('handles abnormal terminal status %s honestly without claiming 100%% success', async (terminalStatus, toastType, expectedMessage) => {
+    const api = createFakeApi({
+      startBatchUrlImport: vi.fn(async () => ({ ok: true as const, data: `job-${terminalStatus}` })),
+      getBatchJobStatus: vi.fn(async () => ({
+        ok: true as const,
+        data: makeStatus({
+          id: `job-${terminalStatus}`,
+          jobId: `job-${terminalStatus}`,
+          status: terminalStatus,
+          totalItems: 2,
+          total_items: 2,
+          completedItems: 0,
+          completed_items: 0,
+          failedItems: 0,
+          failed_items: 0,
+          items: [
+            { itemId: '1', target: 'https://example.org/a', status: 'pending', documentId: null },
+            { itemId: '2', target: 'https://example.org/b', status: 'pending', documentId: null },
+          ],
+        }),
+      })),
+    });
+
+    setBatchUrlText('https://example.org/a\nhttps://example.org/b', api);
+    await vi.advanceTimersByTimeAsync(500);
+    await Promise.resolve();
+
+    await startBatchUrlImportRun(api);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const state = useBatchUrlImportStore.getState();
+    expect(state.isImporting).toBe(false);
+    expect(state.progress).toBe(0);
+    expect(state.runError).toContain(expectedMessage);
+    expect(state.items.every((item) => item.status === 'error')).toBe(true);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.type).toBe(toastType);
+    expect(toasts.some((item) => item.type === 'success')).toBe(false);
+  });
 });

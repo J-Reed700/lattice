@@ -14,6 +14,12 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { z } from 'zod';
 
+import type {
+  WebPageSnapshotChangedEvent,
+  WebPageSnapshotDto,
+  WebPageSnapshotLinkEvent,
+} from '@/lib/bindings';
+
 
 /**
  * Zod schemas for runtime validation of event payloads
@@ -156,118 +162,42 @@ export namespace EventSchemas {
       progressMessage: z.string().nullable(),
       verified: z.boolean().nullable(),
       readerText: z.string().nullable().optional(),
-    });
+    }) satisfies z.ZodType<WebPageSnapshotDto>;
 
     /// Every status flip and progress step of a capture, debounced by the backend.
     export const Changed = z.object({
       conversationId: z.string(),
       url: z.string(),
       snapshot: Snapshot,
-    });
+    }) satisfies z.ZodType<WebPageSnapshotChangedEvent>;
 
     /// A link clicked inside a frozen page. The page itself never navigates.
     export const Link = z.object({
       snapshotId: z.string(),
       url: z.string(),
-    });
+    }) satisfies z.ZodType<WebPageSnapshotLinkEvent>;
   }
 }
 
 
 export namespace TauriEvents {
   export namespace Downloads {
-    /**
-     * Download status for both single and batch downloads
-     */
-    export type DownloadStatus = 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
-
-    /**
-     * Per-file status for multi-file downloads
-     */
-    export type FileStatus = 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
-
-    /**
-     * Per-file progress information for batch downloads
-     */
-    export interface FileSnapshot {
-      id: string;
-      filename: string;
-      bytesDownloaded: number;
-      totalBytes: number;
-      status: FileStatus;
-      errorMessage?: string | null;
-    }
-
-    /**
-     * Single file download snapshot
-     *
-     * Represents simple downloads with one file (PDFs, images, documents).
-     * Architecturally distinct from Batch which handles multi-file model downloads.
-     */
-    export interface Single {
-      kind: 'single';
-      id: string;
-      filename: string;
-      bytesDownloaded: number;
-      totalBytes: number | null;
-      bytesPerSecond: number;
-      percentage: number | null;
-      etaSeconds: number | null;
-      status: DownloadStatus;
-      /** The full final path; absent from older payloads. */
-      destination?: string;
-      modelId?: string | null;
-      modelName?: string | null;
-      errorMessage?: string | null;
-    }
-
-    /**
-     * Multi-file download batch snapshot
-     *
-     * Represents complex downloads with multiple files (LLM models with tokenizer, config, weights).
-     * Provides aggregate metrics across all files in the batch.
-     */
-    export interface Batch {
-      kind: 'batch';
-      id: string;
-      groupName: string;
-      files: FileSnapshot[];
-      totalFiles: number;
-      completedFiles: number;
-      aggregateBytesDownloaded: number;
-      aggregateTotalBytes: number;
-      aggregateBytesPerSecond: number;
-      aggregatePercentage: number;
-      aggregateEtaSeconds: number | null;
-      status: DownloadStatus;
-    }
-
-    /**
-     * Discriminated union of download snapshots
-     */
-    export type StateSnapshot = Single | Batch;
-
-    /**
-     * Download completed event
-     * Emitted when a download is fully written and ready.
-     * Note: uses camelCase to match Rust serialization.
-     */
-    export interface Completed {
-      modelId: string;
-      modelName: string;
-      totalSize: number;
-      fileCount: number;
-      timestamp: string;
-    }
-
-    /**
-     * Download failed event
-     * Emitted when a download fails
-     */
-    export interface Failed {
-      id: string;
-      error: string;
-    }
+    /** Download status for both single and batch downloads. */
+    export type DownloadStatus = Single['status'];
+    /** Per-file status for multi-file downloads. */
+    export type FileStatus = FileSnapshot['status'];
+    /** Per-file progress information for batch downloads. */
+    export type FileSnapshot = z.infer<typeof EventSchemas.Downloads.FileSnapshot>;
+    /** Single file download snapshot. */
+    export type Single = z.infer<typeof EventSchemas.Downloads.Single>;
+    /** Multi-file download batch snapshot. */
+    export type Batch = z.infer<typeof EventSchemas.Downloads.Batch>;
+    /** Discriminated union of download snapshots. */
+    export type StateSnapshot = z.infer<typeof EventSchemas.Downloads.StateSnapshot>;
+    /** Download completed event. */
+    export type Completed = z.infer<typeof EventSchemas.Downloads.Completed>;
+    /** Download failed event. */
+    export type Failed = z.infer<typeof EventSchemas.Downloads.Failed>;
   }
 
   export namespace WebPageSnapshot {

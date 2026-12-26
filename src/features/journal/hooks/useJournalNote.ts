@@ -91,6 +91,35 @@ const DEBOUNCE_MS = 450;
 export const UNTITLED_PAGE = 'Untitled page';
 
 /**
+ * Deduplicates concurrent empty-journal bootstrap creations per API instance
+ * and space ID (e.g. React StrictMode double-mount or rapid prop updates).
+ */
+const bootstrapCreatesByApi = new WeakMap<object, Map<string, Promise<WorkspaceNote>>>();
+
+function getOrCreateBootstrapNote(
+  api: ReturnType<typeof useApi>,
+  journalSpaceId: string,
+): Promise<WorkspaceNote> {
+  let bySpace = bootstrapCreatesByApi.get(api);
+  if (!bySpace) {
+    bySpace = new Map();
+    bootstrapCreatesByApi.set(api, bySpace);
+  }
+  const existing = bySpace.get(journalSpaceId);
+  if (existing) return existing;
+  const created = api
+    .createWorkspaceNote(UNTITLED_PAGE, journalSpaceId)
+    .then(unwrapApiResult)
+    .finally(() => {
+      if (bySpace.get(journalSpaceId) === created) {
+        bySpace.delete(journalSpaceId);
+      }
+    });
+  bySpace.set(journalSpaceId, created);
+  return created;
+}
+
+/**
  * Owns the per-journal notebook WorkspaceNote lifecycle: load, debounced
  * autosave, flush on unload.
  */
@@ -120,6 +149,7 @@ export function useJournalNote(options: {
   const dirtyRef = useRef<boolean>(false);
   const appliedRequestRef = useRef<string | null>(null);
   const selectionSeqRef = useRef<number>(0);
+  const deletedIdsRef = useRef<Set<string>>(new Set());
 
   const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const persistQueue = useRef(createNoteSaveQueue(api));
@@ -202,16 +232,18 @@ export function useJournalNote(options: {
           noteRef.current = result.data;
         }
         // Keep the sidebar's page list honest: a save moves the page to the top of
-        // "most recently updated" and may have renamed it.
-        setPagesForSpace(targetSpaceId, (current) =>
-          sortPages(
-            current.some((page) => page.id === result.data.id)
-              ? current.map((page) =>
-                  page.id === result.data.id ? result.data : page,
-                )
-              : [...current, result.data],
-          ),
-        );
+        // "most recently updated" and may have renamed it, unless it was deleted.
+        if (!deletedIdsRef.current.has(result.data.id)) {
+          setPagesForSpace(targetSpaceId, (current) =>
+            sortPages(
+              current.some((page) => page.id === result.data.id)
+                ? current.map((page) =>
+                    page.id === result.data.id ? result.data : page,
+                  )
+                : [...current, result.data],
+            ),
+          );
+        }
         await queryClient.invalidateQueries({
           queryKey: WORKSPACE_NOTES_QUERY_KEY,
         });
@@ -348,9 +380,7 @@ export function useJournalNote(options: {
       }
 
       if (!target) {
-        target = unwrapApiResult(
-          await api.createWorkspaceNote(UNTITLED_PAGE, journalSpaceId),
-        );
+        target = await getOrCreateBootstrapNote(api, journalSpaceId);
         await queryClient.invalidateQueries({
           queryKey: WORKSPACE_NOTES_QUERY_KEY,
         });
@@ -552,6 +582,7 @@ export function useJournalNote(options: {
         setSaveError(result.error);
         return false;
       }
+      deletedIdsRef.current.add(noteId);
       let remaining: WorkspaceNote[] = [];
       setPagesForSpace(targetSpaceId, (current) => {
         remaining = current.filter((page) => page.id !== noteId);
@@ -589,6 +620,7 @@ export function useJournalNote(options: {
       setSaveError(result.error);
       return false;
     }
+    deletedIdsRef.current.add(current.id);
     if (noteRef.current?.id === current.id) {
       dirtyRef.current = false;
       setHasPendingChanges(false);

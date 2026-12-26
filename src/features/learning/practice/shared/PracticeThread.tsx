@@ -20,12 +20,14 @@ export interface ThreadMessage {
   name?: string;
 }
 
+export type PracticeThreadSendResult = void | 'waiting' | 'no-reply' | 'failed';
+
 export interface PracticeThreadProps {
   label: string;
   messages: ThreadMessage[];
-  onSend: (content: string, spoken: boolean) => Promise<void>;
+  onSend: (content: string, spoken: boolean) => Promise<PracticeThreadSendResult>;
   busy?: string | null;
-  error?: { message: string; retry?: () => void; reload?: { label: string; run: () => void } } | null;
+  error?: { message: string; nonce?: number; retry?: () => void; reload?: { label: string; run: () => void } } | null;
   placeholder?: string;
   /** The composer's accessible name. */
   inputLabel?: string;
@@ -86,9 +88,11 @@ function Hint({ children }: { children: React.ReactNode }) {
 
 interface ReplyWait {
   after: string | null;
+  /** Error nonce showing when the turn started; any distinct nonce means a new failure. */
+  initialNonce: number | undefined;
   /** True once no error is showing, so the next one is new. */
   clear: boolean;
-  resolve: (outcome: 'answered' | 'failed') => void;
+  resolve: (outcome: 'answered' | 'cancelled' | 'failed') => void;
 }
 
 function newerReply(messages: ThreadMessage[], after: string | null): ThreadMessage | undefined {
@@ -112,25 +116,53 @@ function VoiceControls({ messages, error, onSend, setText, disabled }: FooterPro
       wait.resolve('answered');
     } else if (!error) {
       wait.clear = true;
-    } else if (wait.clear) {
+    } else if (wait.clear || (error.nonce !== undefined && error.nonce !== wait.initialNonce)) {
       waiting.current = null;
       wait.resolve('failed');
     }
   }, [messages, error]);
 
+  useEffect(() => {
+    if (!disabled || !waiting.current) return;
+    const wait = waiting.current;
+    waiting.current = null;
+    wait.resolve('cancelled');
+  }, [disabled]);
+
+  useEffect(
+    () => () => {
+      const wait = waiting.current;
+      if (wait) {
+        waiting.current = null;
+        wait.resolve('cancelled');
+      }
+    },
+    [],
+  );
+
   const { phase, toggle } = useVoiceConversation({
     conversationId: null,
     send: async (text) => {
       const after = current.current.messages[current.current.messages.length - 1]?.id ?? null;
-      const outcome = new Promise<'answered' | 'failed'>((resolve) => {
-        waiting.current = { after, clear: !current.current.error, resolve };
+      const initialNonce = current.current.error?.nonce;
+      const outcome = new Promise<'answered' | 'cancelled' | 'failed'>((resolve) => {
+        waiting.current = { after, initialNonce, clear: !current.current.error, resolve };
       });
+      let sendOutcome: PracticeThreadSendResult;
       try {
-        await onSend(text, true);
+        sendOutcome = await onSend(text, true);
       } catch {
         waiting.current = null;
         setText(text);
         return 'failed';
+      }
+      if (sendOutcome === 'failed') {
+        waiting.current = null;
+        return 'failed';
+      }
+      if (sendOutcome === 'no-reply') {
+        waiting.current = null;
+        return 'cancelled';
       }
       const reply = newerReply(current.current.messages, after);
       if (reply && waiting.current) {
@@ -138,11 +170,26 @@ function VoiceControls({ messages, error, onSend, setText, disabled }: FooterPro
         waiting.current = null;
         return 'answered';
       }
+      const latestError = current.current.error;
+      const activeWait = waiting.current;
+      if (activeWait && latestError) {
+        if (activeWait.clear || (latestError.nonce !== undefined && latestError.nonce !== initialNonce)) {
+          waiting.current = null;
+          return 'failed';
+        }
+      }
       return outcome;
     },
     reply: () => answer.current,
     fill: setText,
   });
+
+  useEffect(() => {
+    if (phase !== 'off' || !waiting.current) return;
+    const wait = waiting.current;
+    waiting.current = null;
+    wait.resolve('cancelled');
+  }, [phase]);
 
   return (
     <>

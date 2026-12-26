@@ -137,6 +137,21 @@ function getEffectiveShortcut(
   return customShortcuts[id] || defaultKeys;
 }
 
+function hasOpenDialog(): boolean {
+  const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+  for (const dialog of dialogs) {
+    if (
+      dialog instanceof HTMLElement &&
+      !dialog.hasAttribute('hidden') &&
+      dialog.getAttribute('aria-hidden') !== 'true' &&
+      dialog.getAttribute('data-state') !== 'closed'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Main hook for registering keyboard shortcuts
  */
@@ -153,6 +168,7 @@ export function useKeyboardShortcuts(
     context,
     enabled = true,
     preventDefault = true,
+    allowInDialog = false,
   } = options;
 
   const shortcutsRef = useRef(shortcuts);
@@ -215,19 +231,29 @@ export function useKeyboardShortcuts(
     if (!enabled) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Respect handlers that already claimed this keypress (e.g. Tiptap, dialogs).
+      if (event.defaultPrevented) return;
       // Don't trigger shortcuts when typing in inputs (unless it's a global shortcut)
       // Runtime type guard instead of type cast
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
+      const dialogOpen = hasOpenDialog();
+      const isContentEditable =
+        target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
       const isInput = target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
-        target.isContentEditable;
+        isContentEditable;
 
       const customShortcuts = getCachedCustomShortcuts();
       for (const shortcut of shortcutsRef.current) {
         const effectiveKeys = getEffectiveShortcut(shortcut.id, shortcut.keys, customShortcuts);
 
         if (matchesShortcut(event, effectiveKeys)) {
+          const shortcutAllowsDialog = shortcut.options?.allowInDialog ?? allowInDialog;
+          if (dialogOpen && !shortcutAllowsDialog) {
+            continue;
+          }
+
           // Skip if typing in input and not a global shortcut
           if (isInput && !shortcut.global) {
             continue;
@@ -262,7 +288,7 @@ export function useKeyboardShortcuts(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [enabled, context, preventDefault]);
+  }, [enabled, context, preventDefault, allowInDialog]);
 
   const updateShortcut = useCallback((id: string, newKeys: string) => {
     const customShortcuts = { ...getCachedCustomShortcuts(), [id]: newKeys };

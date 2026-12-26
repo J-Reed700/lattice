@@ -192,6 +192,43 @@ describe('WebPageSnapshotView states', () => {
     await frame();
     expect(screen.queryByText(/✓ Verified/)).toBeNull();
   });
+
+  it('writes a finished capture to its requested citation key when the user switches citations mid-capture', async () => {
+    const urlA = 'https://www.example.com/citation-a';
+    const urlB = 'https://www.example.com/citation-b';
+    let resolveCaptureA!: (value: ReturnType<typeof ok<WebPageSnapshotDto>>) => void;
+    mocks.getWebPageSnapshot.mockResolvedValue(ok(null));
+    mocks.captureWebPageSnapshot.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveCaptureA = resolve; }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <WebPageSnapshotView conversationId={CONVERSATION} url={urlA} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('No frozen copy of this page yet.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Capture now' }));
+    await waitFor(() => expect(mocks.captureWebPageSnapshot).toHaveBeenCalledWith(CONVERSATION, urlA));
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <WebPageSnapshotView conversationId={CONVERSATION} url={urlB} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('No frozen copy of this page yet.')).toBeTruthy();
+
+    await act(async () => {
+      resolveCaptureA(ok(dto({ id: 'snap-a', requestedUrl: urlA, normalizedUrl: urlA, title: 'Citation A' })));
+      await Promise.resolve();
+    });
+
+    // Citation B must still show empty state (not Citation A's snapshot!).
+    expect(screen.getByText('No frozen copy of this page yet.')).toBeTruthy();
+    expect(screen.queryByTitle('Frozen copy of example.com')).toBeNull();
+  });
 });
 
 describe('WebPageSnapshotView controls', () => {
@@ -301,5 +338,33 @@ describe('WebPageSnapshotView link bar', () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('clears a link banner from the previous snapshot when switching to another snapshot', async () => {
+    const urlTwo = 'https://www.example.com/2026/10/other';
+    mocks.getWebPageSnapshot.mockImplementation(async (_conv: string, url: string) =>
+      ok(
+        url === urlTwo
+          ? dto({ id: 'snap-2', requestedUrl: urlTwo, normalizedUrl: urlTwo, title: 'Other' })
+          : dto({ id: 'snap-1' }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <WebPageSnapshotView conversationId={CONVERSATION} url={URL_CITED} />
+      </QueryClientProvider>,
+    );
+    await frame();
+
+    fire('web-page-snapshot:link', { snapshotId: 'snap-1', url: 'https://example.org/path' });
+    expect(await screen.findByRole('status')).toBeTruthy();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <WebPageSnapshotView conversationId={CONVERSATION} url={urlTwo} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   });
 });

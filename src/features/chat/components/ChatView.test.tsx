@@ -336,6 +336,16 @@ describe('ChatView', () => {
       view.rerender(<ChatView createFlashcards={createFlashcards} />);
       await waitFor(() => expect(h.linkDocumentToSpace).toHaveBeenCalledTimes(1));
     });
+
+    it('falls back to the cached conversation detail spaceId when the list does not include the active conversation', async () => {
+      h.store = makeStore({ activeConversationId: 'c-hidden', conversations: [] });
+      queryClient.setQueryData(conversationKeys.detail('c-hidden'), { id: 'c-hidden', spaceId: 's-physics' });
+      h.linkDocumentToSpace.mockResolvedValueOnce({ ok: true, data: null });
+      h.fetchDocumentFileName.mockResolvedValueOnce('optics.pdf');
+      renderView('/chat?documentId=d9');
+      await waitFor(() => expect(h.linkDocumentToSpace).toHaveBeenCalledWith({ documentId: 'd9', spaceId: 's-physics' }));
+      expect(h.toast.success).toHaveBeenCalledWith('Scoped to optics.pdf.');
+    });
   });
 
   describe('?conversationId=', () => {
@@ -368,6 +378,16 @@ describe('ChatView', () => {
       expect(search()).toBe('?conversationId=c2&messageId=m9&keep=1');
       act(() => h.scrollToMessage.mock.calls[0][1].onSettled());
       await waitFor(() => expect(search()).toBe('?keep=1'));
+    });
+
+    it('strips a bound-chat deep link instead of looping selectConversation', async () => {
+      h.store = makeStore({
+        activeConversationId: 'c1',
+        conversations: [{ id: 'x1', explorerRoot: '/notes' }, { id: 'c1' }],
+      });
+      renderView('/chat?conversationId=x1&messageId=m1&keep=1');
+      await waitFor(() => expect(search()).toBe('?keep=1'));
+      expect(h.store.selectConversation).not.toHaveBeenCalledWith('x1');
     });
   });
 

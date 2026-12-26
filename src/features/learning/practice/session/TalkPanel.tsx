@@ -2,7 +2,7 @@ import { HelpCircle } from 'lucide-react';
 
 import type * as Wire from '@/lib/bindings';
 
-import { PracticeThread, type ThreadMessage } from '../shared/PracticeThread';
+import { PracticeThread, type PracticeThreadSendResult, type ThreadMessage } from '../shared/PracticeThread';
 
 import type { Failure } from './kind';
 
@@ -13,7 +13,7 @@ export interface TalkPanelProps {
   busy: string | null;
   error: Failure | null;
   asking: boolean;
-  onSend: (content: string, spoken: boolean) => Promise<void>;
+  onSend: (content: string, spoken: boolean) => Promise<PracticeThreadSendResult>;
   onAsk: () => void;
 }
 
