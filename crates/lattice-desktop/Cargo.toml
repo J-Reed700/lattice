@@ -43,7 +43,9 @@ sha2 = "0.10"
 
 [dependencies]
 lattice-audio = { path = "../lattice-audio" }
+lattice-backup = { workspace = true }
 lattice-core = { path = "../lattice-core" }
+lattice-explorer = { workspace = true }
 lattice-git = { path = "../lattice-git" }
 lattice-forge = { path = "../lattice-forge" }
 lattice-hub = { path = "../lattice-hub" }
@@ -104,8 +106,7 @@ rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "
 urlencoding = { workspace = true }  # URL decoding for path validation (CWE-22)
 dirs = { workspace = true }
 opener = "0.7"
-# Native persistent stores must be explicitly enabled; keyring otherwise uses a mock.
-keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+keyring = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = "0.2"
@@ -129,20 +130,7 @@ url = { workspace = true }
 # HDBSCAN over per-document embeddings for `features/corpus_shape`.
 petal-clustering = "0.12"
 petal-neighbors = "0.13"
-chacha20poly1305 = "0.11"
-aead-stream = "0.6"
-argon2 = "0.6"
-hkdf = "0.13"
-# `hkdf` 0.13 is on the `digest` 0.11 track, which the root `sha2 = "0.10"`
-# (digest 0.10, used by the rest of the app) does not satisfy. The backup
-# archive crypto imports this renamed copy; nothing else should.
-sha2_v011 = { package = "sha2", version = "0.11" }
 zeroize = "1.9"
-bip39 = "2.2"
-tar = "0.4"
-zstd = "0.14"
-walkdir = "2.5"
-ignore = "0.4"
 base64 = "0.23"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -161,7 +149,9 @@ webview2-com = "0.38"
 
 [dev-dependencies]
 lattice-audio = { path = "../lattice-audio", features = ["test-support"] }
+lattice-backup = { workspace = true, features = ["test-support"] }
 lattice-core = { path = "../lattice-core", features = ["test-support"] }
+lattice-explorer = { workspace = true, features = ["test-support"] }
 lattice-index = { path = "../lattice-index", features = ["test-support"] }
 lattice-indexing = { path = "../lattice-indexing", features = ["test-support"] }
 lattice-learning = { path = "../lattice-learning", default-features = false, features = ["test-support"] }

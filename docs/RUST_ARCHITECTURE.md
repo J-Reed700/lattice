@@ -7,42 +7,45 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Eleven library, adapter, and transport crates sit alongside `lattice-core` and
-`lattice-desktop` in the 13-crate workspace: `lattice-index` (the passage and
-vector indexes), `lattice-store` (SQLite repositories and row
-mappers for documents, chunks, embeddings, file intents, mentions, watched
-files and workspace notes), `lattice-indexing` (the document indexing pipeline,
-content extractors, chunking, watched folders, library GC and vision OCR, on
-core and store), `lattice-learning`
-(Learning Studio's engine, on core, index and store), `lattice-llm` (model
-inference, on core: the LLM clients, scheduler and instance pool, the bundled
-`llama-server` sidecars, embedding generation and model downloads),
-`lattice-audio` (the on-device Whisper and Kokoro speech engines on Candle, on
-core),
-`lattice-git` (read-only
-pure-Rust git and diff adapters over `gix` and `imara-diff`), `lattice-forge`
-(GitHub and GitLab HTTPS adapters), `lattice-hub` (headless memory hub domain,
-authorization policy, ports and use cases), `lattice-mcp` (stateless Streamable
-HTTP MCP transport and auth guard over `lattice-hub`), and `lattice-mcp-stdio`
-(standalone stdio-to-Streamable-HTTP bridge for the memory hub). None depends
-on the desktop crate; `lattice-git` and `lattice-forge` are named only by the
-desktop crate's composition root (`interfaces/di`). `lattice-llm` does not
-depend on the `tauri` runtime, only on `tauri-utils`, to find the running
-executable. The desktop crate keeps the
-learning plugin, its commands, the live evals, and the `lattice-hub` binary
-entry point, reaching the learning engine through `features::learning`, which
-re-exports `lattice_learning`. It likewise keeps the speech and transcription
-commands and plugins, and reaches those engines through `features::speech` and
-`features::transcription`, which re-export `lattice_audio`. The
-indexing commands, their DI wiring, the vault note sink and the integration
-tests that need desktop adapters stay there too, and reach `lattice_indexing`
-through `features::indexing` and `features::ocr`.
+Sixteen Tauri-free library, engine, adapter, and transport crates sit alongside
+`lattice-core` and `lattice-desktop` in the 18-crate workspace:
+
+| Crate | Responsibility | Workspace dependencies |
+| --- | --- | --- |
+| `lattice-core` | Domain types, application ports/contracts, shared runtime/persistence/fs primitives | — |
+| `lattice-index` | Per-directory passage indexes and USearch vector indexes | `lattice-core` |
+| `lattice-store` | Shared SQLite repositories (`documents`, `chunks`, `embeddings`, `file_intents`, `memory_ledger`, `mentions`, `watched_files`, `workspace_notes`) | `lattice-core` |
+| `lattice-audio` | On-device Whisper and Kokoro speech engines on Candle | `lattice-core` |
+| `lattice-backup` | Local SQLite backups, encrypted `.lattice-backup` archives, key store, cloud-placeholder detection, restore, export, and scheduler | `lattice-core`, `lattice-store` |
+| `lattice-chat` | Conversation persistence, memory/compaction, RAG turns, hybrid search, and function-calling engine | `lattice-core`, `lattice-index`, `lattice-store` |
+| `lattice-explorer` | Confined folder browsing, search, edits, file-ref resolution, per-folder semantic indexes, and Explorer corpus adapter | `lattice-core`, `lattice-index` |
+| `lattice-indexing` | Document indexing pipeline, content extractors, chunking, watched folders, library GC, and vision OCR | `lattice-core`, `lattice-store` |
+| `lattice-learning` | Learning Studio engine (curriculum, lessons, practice, labs, Recall, portability) | `lattice-core`, `lattice-index`, `lattice-store` |
+| `lattice-llm` | LLM clients, scheduler, `llama-server` sidecar management, embeddings, and model downloads (`tauri-utils` only for `current_exe()`) | `lattice-core` |
+| `lattice-review` | Review engine (git/document/folder snapshots, discussions, interdiffs, forge sync/publish, AI passes) | `lattice-core` |
+| `lattice-web` | Web search, SSRF-guarded fetch, Readability extraction, frozen web snapshots, source provenance, and chat image pipelines | `lattice-core`, `lattice-store` |
+| `lattice-git` | Read-only pure-Rust git and diff adapters over `gix` and `imara-diff` (named only by `interfaces/di`) | `lattice-core` |
+| `lattice-forge` | GitHub and GitLab HTTPS adapters (named only by `interfaces/di`) | `lattice-core` |
+| `lattice-hub` | Headless memory hub domain, authorization policy, ports, and use cases | — |
+| `lattice-mcp` | Stateless Streamable HTTP MCP transport and auth guard | `lattice-hub` |
+| `lattice-mcp-stdio` | Standalone stdio-to-Streamable-HTTP bridge for the memory hub | — |
+| `lattice-desktop` | Tauri v2 shell, plugins, IPC commands, DI composition root, migrations, and `lattice-hub` / `export_bindings` binaries | All workspace library crates |
+
+None of the library crates depends on `lattice-desktop`, and none except `lattice-llm`
+(which uses `tauri-utils` only to locate the running executable) depends on any
+`tauri*` crate; `scripts/rust-architecture-check` enforces these boundaries on both
+manifests and source imports. The desktop crate keeps thin Tauri plugins, commands,
+DI wiring, and desktop-coupled integration tests, reaching extracted engines through
+their owning `features::<name>` facade modules (`features::backup` -> `lattice_backup`,
+`features::explorer` -> `lattice_explorer`, `features::learning` -> `lattice_learning`,
+`features::speech`/`transcription` -> `lattice_audio`, `features::indexing`/`ocr` ->
+`lattice_indexing`, `features::conversation`/`search`/`function_calling` -> `lattice_chat`,
+`features::git_review` -> `lattice_review`, `features::web` -> `lattice_web`).
 Test doubles that the other crates' tests use sit behind core's
 `test-support` feature, which only their dev-dependencies enable;
-lattice-learning's own `test-support` feature holds the fixtures that the
-desktop crate's learning evals call, lattice-llm's holds the mocks and test
-constructors that the desktop crate's tests use, and lattice-audio's holds the
-Whisper port that the desktop crate's ignored ingest test loads.
+`lattice-learning`, `lattice-llm`, `lattice-audio`, `lattice-explorer`,
+`lattice-chat`, `lattice-review`, `lattice-web`, and `lattice-indexing` expose
+their own `test-support` features for desktop tests and live evals.
 Shared dependency pins, lints and build profiles live in the workspace
 manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
 and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
@@ -428,8 +431,10 @@ Design and as-built notes: `docs/design/2026-09-19-conversation-memory.md`.
 
 ## Backup archives
 
-- `features/backup/archive` writes encrypted `.lattice-backup` files to a
-  user-chosen folder. Design and as-built notes:
+- `crates/lattice-backup` (`archive/`, re-exported at `features/backup/archive`)
+  writes encrypted `.lattice-backup` files to a user-chosen folder, with the
+  Tauri plugin, native file/folder pickers, commands, and DI wiring kept in
+  `crates/lattice-desktop/src/features/backup/`. Design and as-built notes:
   `docs/design/2026-09-16-encrypted-backup-archive.md`.
 - Paths for archive destinations and restore sources come from Rust-side
   native dialogs, never from the webview.
@@ -465,8 +470,8 @@ Design and as-built notes: `docs/design/2026-09-19-conversation-memory.md`.
 
 ## Explorer and folder indexes
 
-- `features/explorer` is the `explorer` plugin: a folder on disk beside a
-  chat. The folder is read live and never imported into the library. Every
+- `crates/lattice-explorer` (re-exported through the `features/explorer` Tauri
+  plugin facade) provides a folder on disk beside a chat. The folder is read live and never imported into the library. Every
   path resolves through `scope::Scope`, which confines it to the chosen root;
   `fs` lists, reads, searches and finds with size bounds and `.gitignore`
   awareness. Design: `docs/design/2026-10-02-explorer.md`.

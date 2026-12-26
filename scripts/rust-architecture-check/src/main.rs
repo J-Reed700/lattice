@@ -954,7 +954,11 @@ mod tests {
             "--core",
             "crates/lattice-core/src",
             "--library",
+            "crates/lattice-backup/src",
+            "--library",
             "crates/lattice-chat/src",
+            "--library",
+            "crates/lattice-explorer/src",
             "--library",
             "crates/lattice-review/src",
         ]);
@@ -962,7 +966,9 @@ mod tests {
             crate_boundary_roots(&options),
             vec![
                 PathBuf::from("crates/lattice-core/src"),
+                PathBuf::from("crates/lattice-backup/src"),
                 PathBuf::from("crates/lattice-chat/src"),
+                PathBuf::from("crates/lattice-explorer/src"),
                 PathBuf::from("crates/lattice-review/src"),
             ]
         );

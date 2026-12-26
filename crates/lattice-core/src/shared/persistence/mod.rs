@@ -13,7 +13,7 @@ pub mod sql_like;
 pub mod timestamps;
 pub mod transactions;
 mod write_turns;
-pub use database::Database;
+pub use database::{open_to_change, open_to_read, Database};
 pub use error::{PersistenceError, PersistenceErrorKind};
 pub use page::Page;
 pub use transactions::{ReadTx, Reading, WriteTx};

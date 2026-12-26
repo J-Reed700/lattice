@@ -5335,6 +5335,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-backup"
+version = "1.0.0"
+dependencies = [
+ "aead-stream",
+ "argon2",
+ "async-trait",
+ "base64 0.23.1",
+ "bip39",
+ "chacha20poly1305",
+ "chrono",
+ "dirs",
+ "hkdf 0.13.0",
+ "keyring",
+ "lattice-core",
+ "lattice-indexing",
+ "lattice-store",
+ "rand 0.8.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "specta",
+ "sqlx",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
 name = "lattice-chat"
 version = "1.0.0"
 dependencies = [
@@ -5422,26 +5456,22 @@ dependencies = [
 name = "lattice-desktop"
 version = "1.0.0"
 dependencies = [
- "aead-stream",
  "anyhow",
- "argon2",
  "async-trait",
  "axum",
  "base64 0.23.1",
- "bip39",
- "chacha20poly1305",
  "chrono",
  "criterion",
  "dirs",
  "futures",
  "hex",
- "hkdf 0.13.0",
- "ignore",
  "insta",
  "keyring",
  "lattice-audio",
+ "lattice-backup",
  "lattice-chat",
  "lattice-core",
+ "lattice-explorer",
  "lattice-forge",
  "lattice-git",
  "lattice-hub",
@@ -5477,12 +5507,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sha2 0.11.0",
  "specta",
  "specta-typescript",
  "sqlx",
  "sysinfo",
- "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -5503,13 +5531,37 @@ dependencies = [
  "urlencoding",
  "usearch",
  "uuid",
- "walkdir",
  "webview2-com",
  "windows 0.52.0",
  "wiremock",
  "zeroize",
  "zip",
- "zstd",
+]
+
+[[package]]
+name = "lattice-explorer"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dirs",
+ "hex",
+ "ignore",
+ "lattice-chat",
+ "lattice-core",
+ "lattice-index",
+ "parking_lot 0.12.5",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
