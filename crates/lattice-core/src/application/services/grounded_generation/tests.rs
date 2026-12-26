@@ -2,6 +2,7 @@ use super::*;
 use crate::application::ports::llm_port::CompletionRequest;
 use crate::application::ports::llm_port::CompletionResponse;
 use crate::application::ports::llm_port::InferencePriority;
+use crate::application::services::model_contract::ask::Says;
 use crate::application::services::model_contract::legacy;
 use async_trait::async_trait;
 use std::sync::Mutex;
@@ -423,4 +424,57 @@ async fn a_count_that_fails_measures_by_the_estimate_and_is_no_error() {
         measure(&llm, &crowded).await,
         Err(GroundedGenerationError::Budget(_))
     ));
+}
+
+fn picture(tokens: u32) -> ImagePart {
+    ImagePart {
+        mime: "image/png".into(),
+        data_base64: "QUJD".into(),
+        width: 28,
+        height: 28,
+        tokens,
+        alt: "heron.png".into(),
+    }
+}
+
+fn showing(tokens: &[u32]) -> GroundedRequest {
+    Says {
+        images: tokens.iter().copied().map(picture).collect(),
+        ..Says::new("Be exact.", "Fill the row.")
+    }
+    .in_prose(CallOptions::default())
+}
+
+#[tokio::test]
+async fn pictures_go_before_the_task_and_cost_what_they_declare() {
+    for fails in [false, true] {
+        let llm = Counting::new(fails);
+        let bare = measure(&llm, &showing(&[])).await.unwrap();
+        let both = measure(&llm, &showing(&[300, 45])).await.unwrap();
+        assert_eq!(both.prompt_tokens, bare.prompt_tokens + 345);
+        assert_eq!(both.estimated, bare.estimated + 345);
+    }
+
+    let llm = Counting::new(false);
+    generate(&llm, showing(&[300, 45])).await.unwrap();
+    let sent = llm.sent.lock().unwrap().first().cloned().unwrap();
+    let Some(CompletionInput::Multimodal { role, parts }) = sent.input().last() else {
+        panic!("the pictures ride in the user message: {:?}", sent.input());
+    };
+    assert_eq!(role, "user");
+    assert!(matches!(
+        parts.as_slice(),
+        [ContentPart::Image(first), ContentPart::Image(second), ContentPart::Text { text }]
+            if first.tokens == 300 && second.tokens == 45 && text.starts_with("Fill the row.")
+    ));
+}
+
+#[tokio::test]
+async fn pictures_the_window_cannot_hold_are_refused_and_never_sent() {
+    let llm = Scripted::new(8192, "answer");
+    assert!(matches!(
+        generate(&llm, showing(&[9000])).await,
+        Err(GroundedGenerationError::Budget(_))
+    ));
+    assert!(llm.sent.lock().unwrap().is_empty());
 }

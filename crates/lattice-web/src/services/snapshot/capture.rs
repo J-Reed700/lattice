@@ -121,14 +121,33 @@ impl HttpPageCapture {
                 let dom_outcome = browser.read_dom(url.as_str(), remaining).await;
                 match dom_outcome {
                     Ok(dom_page) => {
-                        if let Ok(final_url) = Url::parse(&dom_page.final_url) {
-                            (
-                                dom_page.html,
-                                final_url,
-                                CaptureMethod::Browser,
-                                dom_page.title,
-                            )
+                        let resolved_ok = validate_url_resolved(&dom_page.final_url).await.is_ok();
+                        if resolved_ok {
+                            if let Ok(final_url) = Url::parse(&dom_page.final_url) {
+                                (
+                                    dom_page.html,
+                                    final_url,
+                                    CaptureMethod::Browser,
+                                    dom_page.title,
+                                )
+                            } else {
+                                match doc_result {
+                                    Ok(doc) => {
+                                        if doc.html.trim().is_empty() {
+                                            return Err(CaptureError::Blocked {
+                                                status: doc.status,
+                                            });
+                                        }
+                                        (doc.html, doc.final_url, CaptureMethod::Http, None)
+                                    }
+                                    Err(err) => return Err(err),
+                                }
+                            }
                         } else {
+                            tracing::warn!(
+                                final_url = dom_page.final_url.as_str(),
+                                "Browser snapshot ended at a disallowed address; discarded"
+                            );
                             match doc_result {
                                 Ok(doc) => {
                                     if doc.html.trim().is_empty() {

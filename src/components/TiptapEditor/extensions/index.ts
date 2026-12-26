@@ -45,8 +45,9 @@ export interface ExtensionConfig {
   fileLinks?: () => boolean;
 }
 
-/** The scheme of a local file, as a browser reads it: whitespace inside an address is dropped before it is looked at. */
-const isFileUrl = (url: string): boolean => /^file:/i.test(url.replace(/\s/g, ''));
+/** The scheme of a local file, as a browser reads it: ASCII controls and whitespace inside an address are dropped before it is looked at. */
+// eslint-disable-next-line no-control-regex
+const isFileUrl = (url: string): boolean => /^file:/i.test(url.replace(/[\u0000-\u001F\u007F\s]/g, ''));
 
 export function createExtensions(config: ExtensionConfig = {}): AnyExtension[] {
   return [

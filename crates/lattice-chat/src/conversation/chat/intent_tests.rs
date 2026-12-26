@@ -183,10 +183,7 @@ async fn the_schema_travels_with_the_request_and_the_prompt_demands_no_format() 
     let sent = llm.sent.lock().unwrap();
     assert_eq!(sent.len(), 1);
     let request = sent.first().unwrap();
-    assert_eq!(
-        request.schema().map(|schema| schema.as_json()),
-        Some(&intent_schema())
-    );
+    assert!(request.schema().is_some());
     assert!(request.no_time_limit, "no clock cuts the classifier off");
     let prompt = request.user_text();
     for demand in ["JSON", "strict", "Respond with", "no other text", "bool"] {
@@ -202,33 +199,6 @@ async fn the_schema_travels_with_the_request_and_the_prompt_demands_no_format() 
         assert!(prompt.contains(field), "prompt no longer explains {field}");
     }
     assert_eq!(request.sampling, Some(SamplingOverride::deterministic()));
-}
-
-#[test]
-fn the_schema_requires_every_field_the_parser_reads() {
-    let schema = intent_schema();
-    let required: Vec<&str> = schema["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .collect();
-    let parsed: TurnIntent = serde_json::from_value(serde_json::json!({
-        "needsKnowledgeBase": true, "needsWeb": false, "isFollowup": false, "confidence": 0.5
-    }))
-    .unwrap();
-    assert!(parsed.needs_knowledge_base);
-    assert_eq!(
-        required,
-        [
-            "needsKnowledgeBase",
-            "needsWeb",
-            "isFollowup",
-            "standaloneQuestion",
-            "confidence"
-        ]
-    );
-    assert_eq!(schema["additionalProperties"], false);
 }
 
 async fn standalone_question_of(reply: &str) -> Option<String> {
@@ -442,26 +412,7 @@ fn a_newest_turn_too_long_for_the_room_goes_in_partially_and_marked() {
 }
 
 #[test]
-fn unified_triage_schema_and_prompt_have_expected_contract() {
-    let schema = unified_triage_schema();
-    assert_eq!(schema["additionalProperties"], false);
-    assert_eq!(
-        schema["required"],
-        serde_json::json!([
-            "needsKnowledgeBase",
-            "needsWeb",
-            "isFollowup",
-            "standaloneQuestion",
-            "documentAction",
-            "clarifyQuestion",
-            "rationale",
-            "confidence"
-        ])
-    );
-    assert_eq!(
-        schema["properties"]["documentAction"]["enum"],
-        serde_json::json!(["none", "use_last_document", "new_search", "clarify"])
-    );
+fn the_triage_prompt_names_the_recent_document_once_and_demands_no_format() {
     let prompt =
         render_unified_triage_prompt(DEFAULT_UNIFIED_TRIAGE_PROMPT_TEMPLATE, &input(), "Q4.md");
     assert!(prompt.contains("Recent document title: Q4.md"));
@@ -535,8 +486,8 @@ async fn unified_triage_parses_all_actions_and_fallbacks() {
     let clarify = run_unified_triage(
         true,
         false,
-        None,
-        r#""document_action":"clarify","clarify_question":" Q4.md? ","#,
+        Some("clarify"),
+        r#""clarifyQuestion":" Q4.md? ","#,
     )
     .await;
     assert_eq!(clarify.document_action, A::Clarify);
@@ -580,62 +531,55 @@ fn both_prompts_define_what_a_turn_needs_in_the_same_words() {
     );
 }
 
-/// The two answer shapes share the intent fields, in the order the models
-/// were measured with: llama.cpp writes the fields in the schema's order.
-#[test]
-fn the_two_schemas_share_the_intent_fields_in_the_measured_order() {
-    let keys = |schema: &serde_json::Value| -> Vec<String> {
-        schema["properties"]
+/// The schemas the models were measured with, field by field and in order:
+/// llama.cpp writes the fields in the schema's order.
+#[tokio::test]
+async fn both_schemas_are_the_measured_ones() {
+    let llm = Arc::new(RecordingLLM::default());
+    let classifier = IntentClassifier::new(llm.clone());
+    classifier.classify(&input()).await;
+    classifier
+        .triage_with_recent_document(&input(), "Q4.md")
+        .await;
+    let sent = llm.sent.lock().unwrap();
+    let flag = serde_json::json!({ "type": "boolean" });
+    let text = serde_json::json!({ "type": "string" });
+    let number = serde_json::json!({ "type": "number" });
+    let action = serde_json::json!({
+        "type": "string",
+        "enum": ["none", "use_last_document", "new_search", "clarify"]
+    });
+    let needs = [
+        ("needsKnowledgeBase", &flag),
+        ("needsWeb", &flag),
+        ("isFollowup", &flag),
+        ("standaloneQuestion", &text),
+    ];
+    let intent = [&needs[..], &[("confidence", &number)]].concat();
+    let triage = [
+        &needs[..],
+        &[
+            ("documentAction", &action),
+            ("clarifyQuestion", &text),
+            ("rationale", &text),
+            ("confidence", &number),
+        ],
+    ]
+    .concat();
+    assert_eq!(sent.len(), 2);
+    for (request, expected) in sent.iter().zip([intent, triage]) {
+        let schema = request.schema().expect("a schema").as_json();
+        let properties: Vec<_> = schema["properties"]
             .as_object()
             .expect("properties")
-            .keys()
-            .cloned()
-            .collect()
-    };
-    let required = |schema: &serde_json::Value| -> Vec<String> {
-        schema["required"]
-            .as_array()
-            .expect("required")
             .iter()
-            .map(|key| key.as_str().expect("a key").to_string())
-            .collect()
-    };
-    let intent = intent_schema();
-    let triage = unified_triage_schema();
-
-    assert_eq!(
-        keys(&intent),
-        [
-            "needsKnowledgeBase",
-            "needsWeb",
-            "isFollowup",
-            "standaloneQuestion",
-            "confidence"
-        ]
-    );
-    assert_eq!(
-        keys(&triage),
-        [
-            "needsKnowledgeBase",
-            "needsWeb",
-            "isFollowup",
-            "standaloneQuestion",
-            "documentAction",
-            "clarifyQuestion",
-            "rationale",
-            "confidence"
-        ]
-    );
-    assert_eq!(required(&intent), keys(&intent));
-    assert_eq!(required(&triage), keys(&triage));
-    for key in keys(&intent) {
-        assert_eq!(
-            intent["properties"][&key], triage["properties"][&key],
-            "{key}"
-        );
+            .map(|(name, field)| (name.as_str(), field))
+            .collect();
+        assert_eq!(properties, expected);
+        let names: Vec<_> = expected.iter().map(|(name, _)| *name).collect();
+        assert_eq!(schema["required"], serde_json::json!(names));
+        assert_eq!(schema["additionalProperties"], false);
     }
-    assert_eq!(intent["additionalProperties"], false);
-    assert_eq!(triage["additionalProperties"], false);
 }
 
 #[test]

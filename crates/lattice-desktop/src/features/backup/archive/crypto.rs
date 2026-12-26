@@ -188,6 +188,7 @@ fn argon2_key(
     salt: &[u8],
     params: Argon2Params,
 ) -> Result<Zeroizing<[u8; 32]>, ArchiveError> {
+    super::format::validate_argon2_cost(params.m_cost_kib, params.t_cost, params.p_cost)?;
     let cost = argon2::Params::new(params.m_cost_kib, params.t_cost, params.p_cost, Some(32))
         .map_err(|e| ArchiveError::Other(format!("invalid argon2 parameters: {e}")))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, cost);

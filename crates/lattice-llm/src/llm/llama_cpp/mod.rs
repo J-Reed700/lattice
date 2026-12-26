@@ -437,7 +437,11 @@ impl ModelBackend for LlamaCppLlm {
             .await
             .map_err(network_error)?;
         let response = check_status(response).await?;
-        let value: Value = response.json().await.map_err(network_error)?;
+        let value: Value = lattice_core::shared::http::read_json_bounded(
+            response,
+            lattice_core::shared::http::MAX_METADATA_BODY_BYTES,
+        )
+        .await?;
         Ok(value
             .get("data")
             .and_then(Value::as_array)

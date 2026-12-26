@@ -148,6 +148,7 @@ mod apply_tests {
             &Written {
                 text: &text,
                 ended: Ended::Complete,
+                first_token_logprobs: None,
             },
             &showing,
         );

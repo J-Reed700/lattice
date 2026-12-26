@@ -332,3 +332,28 @@ async fn not_now_content_opens_and_refuses_preview_and_apply_and_apply_in_passes
     assert!(listed.is_ok(), "{listed:?}");
     assert_eq!(listed.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn list_handles_more_than_1000_content_filters_without_expression_depth_error() {
+    let h = Harness::new().await.unwrap();
+    h.seed_note("n1", "Quillet", "Initial text.").await.unwrap();
+    let rev = h.edits.open(&note_ref("n1")).await.unwrap().revision;
+    h.edits
+        .apply(&replace_body("e1", "n1", &rev, "Updated."))
+        .await
+        .unwrap();
+
+    // More than SQLite's default 1,000-level expression tree limit (which the old
+    // chained `OR` builder exceeded). `json_each(?)` handles this in one bound parameter.
+    let contents = (0..1200).map(|i| note_ref(&format!("n{i}"))).collect();
+    let listed = h
+        .edits
+        .list(&ContentEditQuery {
+            scope: None,
+            contents,
+            since: None,
+        })
+        .await
+        .expect("query_edits with 1200 content refs must not hit SQLite expression depth limit");
+    assert_eq!(listed.len(), 1);
+}

@@ -12,8 +12,7 @@ use std::path::{Component, Path, PathBuf};
 /// The reader is consumed only as far as the zstd frame buffering requires,
 /// which is why callers reopen the file before extracting.
 pub fn read_manifest<R: Read>(input: R) -> Result<Manifest, ArchiveError> {
-    let decoder = zstd::Decoder::new(input)?;
-    let mut archive = tar::Archive::new(decoder);
+    let mut archive = tar::Archive::new(guarded_decoder(input)?);
     let mut entries = archive.entries()?;
     let mut first = entries
         .next()
@@ -155,8 +154,7 @@ pub fn extract_payload<R: Read>(
     }
     std::fs::create_dir_all(dest_dir)?;
 
-    let decoder = zstd::Decoder::new(input)?;
-    let mut archive = tar::Archive::new(decoder);
+    let mut archive = tar::Archive::new(guarded_decoder(input)?);
     archive.set_preserve_permissions(false);
     archive.set_unpack_xattrs(false);
     archive.set_overwrite(false);
@@ -175,6 +173,8 @@ pub fn extract_payload<R: Read>(
     }
     let manifest: Manifest = serde_json::from_reader(first.by_ref().take(MAX_MANIFEST_BYTES))?;
 
+    // Measured before packing, so a file that grew while the backup ran takes
+    // the payload past it. It is for progress only, never a reason to refuse.
     let bytes_total = manifest.total_plaintext_bytes;
     let mut bytes_done = 0u64;
     let mut saw_db = false;
@@ -251,4 +251,70 @@ pub fn extract_payload<R: Read>(
         chat_images_dir: saw_chat_images.then(|| under(dest_dir, CHAT_IMAGES_ENTRY_PREFIX)),
         settings_file: saw_settings.then(|| under(dest_dir, SETTINGS_ENTRY)),
     })
+}
+
+/// Output below which the expansion ratio is not judged: a small payload can
+/// be very repetitive and still harm nothing.
+const BOMB_FLOOR_BYTES: u64 = 64 * 1024 * 1024;
+/// How many bytes one compressed byte may become. A crafted zstd frame expands
+/// tens of thousands of times and would fill the disk.
+const MAX_EXPANSION_RATIO: u64 = 100;
+
+/// A zstd decoder that fails once its output outgrows its input beyond
+/// [`MAX_EXPANSION_RATIO`].
+fn guarded_decoder<R: Read>(input: R) -> io::Result<impl Read> {
+    let compressed = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let decoder = zstd::Decoder::new(CountingReader {
+        inner: input,
+        count: std::sync::Arc::clone(&compressed),
+    })?;
+    Ok(RatioGuardReader {
+        inner: decoder,
+        compressed,
+        decompressed: 0,
+        floor_bytes: BOMB_FLOOR_BYTES,
+        max_ratio: MAX_EXPANSION_RATIO,
+    })
+}
+
+struct CountingReader<R> {
+    inner: R,
+    count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count
+            .fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+struct RatioGuardReader<R> {
+    inner: R,
+    compressed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    decompressed: u64,
+    floor_bytes: u64,
+    max_ratio: u64,
+}
+
+impl<R: Read> Read for RatioGuardReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.decompressed = self.decompressed.saturating_add(n as u64);
+        if self.decompressed > self.floor_bytes {
+            let compressed = self
+                .compressed
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .max(1);
+            if self.decompressed / compressed > self.max_ratio {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "backup archive decompression ratio exceeds safe limit",
+                ));
+            }
+        }
+        Ok(n)
+    }
 }

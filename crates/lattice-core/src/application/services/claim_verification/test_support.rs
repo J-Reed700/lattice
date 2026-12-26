@@ -1,5 +1,6 @@
 //! What a scripted model that knows exactly some facts answers every judge.
 use super::*;
+use crate::application::ports::llm_port::CompletionResponse;
 use crate::application::services::model_contract::test_support::{Reply, ScriptedModel, Sent};
 use crate::shared::text::segmentation::flowed_sentences;
 use std::collections::HashMap;

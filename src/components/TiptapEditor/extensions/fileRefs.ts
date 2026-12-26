@@ -32,6 +32,10 @@ function normalizePath(raw: string): string {
 
 /** A link's address, when it points into the folder rather than at the web. */
 export function fileRefFromHref(href: string): FileRef | null {
+  // Strip ASCII C0 controls / DEL and whitespace before scheme inspection to match WHATWG URL parsing.
+  // eslint-disable-next-line no-control-regex
+  const schemeProbe = href.replace(/[\u0000-\u001F\u007F\s]/g, '');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(schemeProbe) && !/^file:\/\//i.test(schemeProbe)) return null;
   let address = href.trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(address) && !/^file:\/\//i.test(address)) return null;
   try {

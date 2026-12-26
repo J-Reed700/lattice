@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import type { PaletteCommand } from '@/shared/commands/paletteCommandsStore';
 import { useRegisterPaletteCommands } from '@/shared/commands/useRegisterPaletteCommands';
 import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
+import { openExternalUrl } from '@/utils/openExternalUrl';
 
 import { SWITCH_CLASS } from './settingsStyles';
 import {
@@ -203,12 +204,22 @@ export function DisplayTab() {
         </SettingsRow>
         <SettingsRow label="Updates" hint={updateHint}>
           <div className="flex items-center gap-3">
-            {update?.available && update.downloadUrl ? (
+            {update?.available && update.downloadUrl && /^https?:\/\//i.test(update.downloadUrl) ? (
               <a
                 href={update.downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-sm text-accent hover:underline"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl(update.downloadUrl!);
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    void openExternalUrl(update.downloadUrl!);
+                  }
+                }}
               >
                 Download
               </a>

@@ -34,23 +34,43 @@ async fn blocking<T: Send + 'static>(
         .map_err(ApiError::from)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn explorer_resolve_root(path: String) -> Result<ExplorerRootDto, ApiError> {
+async fn open_safe_explorer_scope(
+    root: String,
+    data_dir: std::path::PathBuf,
+) -> Result<Scope, ApiError> {
     blocking(move || {
-        let scope = Scope::open(&path)?;
-        Ok(ExplorerRootDto {
-            root: scope.root_string(),
-            name: scope.name(),
-        })
+        let scope = Scope::open(&root)?;
+        lattice_core::shared::fs::confinement::reject_sensitive_root(
+            scope.root(),
+            Some(&data_dir),
+        )?;
+        Ok(scope)
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn explorer_list_dir(root: String, path: String) -> Result<ExplorerListingDto, ApiError> {
-    blocking(move || fs::list_dir(&Scope::open(&root)?, &path)).await
+pub async fn explorer_resolve_root(
+    path: String,
+    container: State<'_, Container>,
+) -> Result<ExplorerRootDto, ApiError> {
+    let scope = open_safe_explorer_scope(path, container.core.data_dir().to_path_buf()).await?;
+    Ok(ExplorerRootDto {
+        root: scope.root_string(),
+        name: scope.name(),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn explorer_list_dir(
+    root: String,
+    path: String,
+    container: State<'_, Container>,
+) -> Result<ExplorerListingDto, ApiError> {
+    let scope = open_safe_explorer_scope(root, container.core.data_dir().to_path_buf()).await?;
+    blocking(move || fs::list_dir(&scope, &path)).await
 }
 
 /// Raw binary IPC payload for Explorer file previews, exposed to Specta as
@@ -77,8 +97,13 @@ impl specta::Type for ExplorerBinaryResponse {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn explorer_read_file(root: String, path: String) -> Result<ExplorerFileDto, ApiError> {
-    blocking(move || fs::read_file(&Scope::open(&root)?, &path)).await
+pub async fn explorer_read_file(
+    root: String,
+    path: String,
+    container: State<'_, Container>,
+) -> Result<ExplorerFileDto, ApiError> {
+    let scope = open_safe_explorer_scope(root, container.core.data_dir().to_path_buf()).await?;
+    blocking(move || fs::read_file(&scope, &path)).await
 }
 
 /// Reads raw binary bytes for a file inside an opened Explorer folder root
@@ -91,6 +116,7 @@ pub async fn explorer_read_file_bytes(
     path: String,
     container: State<'_, Container>,
 ) -> Result<ExplorerBinaryResponse, ApiError> {
+    let _ = open_safe_explorer_scope(root.clone(), container.core.data_dir().to_path_buf()).await?;
     let bytes = read_known_folder_file_bytes(container.database(), root, path).await?;
     Ok(ExplorerBinaryResponse::new(bytes))
 }
@@ -100,7 +126,12 @@ pub(super) async fn read_known_folder_file_bytes(
     root: String,
     path: String,
 ) -> Result<Vec<u8>, ApiError> {
-    let scope = blocking(move || Scope::open(&root)).await?;
+    let scope = blocking(move || {
+        let scope = Scope::open(&root)?;
+        lattice_core::shared::fs::confinement::reject_sensitive_root(scope.root(), None)?;
+        Ok(scope)
+    })
+    .await?;
     let known = folders::is_known(database, &scope.root_string())
         .await
         .map_err(ApiError::from)?;
@@ -126,7 +157,7 @@ pub async fn explorer_save_file(
     text: String,
     container: State<'_, Container>,
 ) -> Result<SaveOutcomeDto, ApiError> {
-    let scope = blocking(move || Scope::open(&root)).await?;
+    let scope = open_safe_explorer_scope(root, container.core.data_dir().to_path_buf()).await?;
     let known = folders::is_known(container.database(), &scope.root_string())
         .await
         .map_err(ApiError::from)?;
@@ -138,8 +169,13 @@ pub async fn explorer_save_file(
 /// the same name. Empty when none match.
 #[tauri::command]
 #[specta::specta]
-pub async fn explorer_locate_file(root: String, path: String) -> Result<Vec<String>, ApiError> {
-    blocking(move || fs::locate_file(&Scope::open(&root)?, &path)).await
+pub async fn explorer_locate_file(
+    root: String,
+    path: String,
+    container: State<'_, Container>,
+) -> Result<Vec<String>, ApiError> {
+    let scope = open_safe_explorer_scope(root, container.core.data_dir().to_path_buf()).await?;
+    blocking(move || fs::locate_file(&scope, &path)).await
 }
 
 #[tauri::command]
@@ -150,9 +186,10 @@ pub async fn explorer_search(
     regex: bool,
     path_prefix: Option<String>,
     max_results: Option<u32>,
+    container: State<'_, Container>,
 ) -> Result<ExplorerSearchResultDto, ApiError> {
+    let scope = open_safe_explorer_scope(root, container.core.data_dir().to_path_buf()).await?;
     blocking(move || {
-        let scope = Scope::open(&root)?;
         fs::search(
             &scope,
             &fs::SearchRequest {
@@ -176,7 +213,11 @@ pub async fn set_conversation_explorer_root(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let canonical = match root {
-        Some(root) => Some(blocking(move || Scope::open(&root).map(|s| s.root_string())).await?),
+        Some(root) => Some(
+            open_safe_explorer_scope(root, container.core.data_dir().to_path_buf())
+                .await?
+                .root_string(),
+        ),
         None => None,
     };
     folders::bind_thread(container.database(), &conversation_id, canonical.as_deref())
@@ -208,8 +249,8 @@ pub async fn explorer_index_open(
     root: String,
     container: State<'_, Container>,
 ) -> Result<FolderIndexStatusDto, ApiError> {
-    let wanted = root.clone();
-    let scope = blocking(move || Scope::open(&wanted)).await?;
+    let scope =
+        open_safe_explorer_scope(root.clone(), container.core.data_dir().to_path_buf()).await?;
     if let Err(error) = folders::record_open(container.database(), &scope.root_string()).await {
         tracing::warn!(%error, "Could not record the Explorer folder");
     }
@@ -233,6 +274,7 @@ pub async fn explorer_index_status(
     root: String,
     container: State<'_, Container>,
 ) -> Result<FolderIndexStatusDto, ApiError> {
+    let _ = open_safe_explorer_scope(root.clone(), container.core.data_dir().to_path_buf()).await?;
     index_manager(&container)?
         .status(&root)
         .await
@@ -246,6 +288,7 @@ pub async fn explorer_index_rebuild(
     root: String,
     container: State<'_, Container>,
 ) -> Result<FolderIndexStatusDto, ApiError> {
+    let _ = open_safe_explorer_scope(root.clone(), container.core.data_dir().to_path_buf()).await?;
     index_manager(&container)?
         .rebuild(&root)
         .await

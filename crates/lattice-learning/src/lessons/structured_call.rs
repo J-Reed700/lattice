@@ -10,14 +10,12 @@ use serde_json::{json, Value};
 use crate::model_call::ErrorClass;
 use crate::outline_progress::OutlineProgress;
 use crate::{lesson_drafts, lesson_progress, model_call};
-use lattice_core::application::ports::llm_port::{CompletionResponse, Finish, ThinkingMode};
+use lattice_core::application::ports::llm_port::{Finish, ThinkingMode};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::{
     self, GroundedOutput, GroundedRequest, Streaming,
 };
-use lattice_core::application::services::model_contract::{
-    answer, ask, tagged, ContractCall, CutOffRemedy, Transport, CORRECTION_LEAD,
-};
+use lattice_core::application::services::model_contract::ask;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::protocol::Protocol;
 
@@ -43,21 +41,17 @@ const DRAFT_CLOSE: &str = "Write out everything the final answer needs, in full.
 /// with the request and the server holds the answer to it.
 const ANSWER_STEP_LEAD: &str = "Step 2: give the final answer from your draft. Keep its content, wording, numbers, citations and answers.";
 
-/// The sentence only the `answer()` path adds to the answer step.
+/// Keeps the answer step from paraphrasing what the task supplied.
 const COPY_EXACTLY: &str = "Copy quotations and identifiers exactly as the task supplies them.";
 
 /// Closes the answer step's request.
 const ANSWER_STEP_CLOSE: &str =
     "Where the draft left something out or stopped early, complete it from the task.";
 
-/// The answer step's request as the `answer()` path sends it.
+/// The answer step's request.
 fn answer_step_task() -> String {
     format!("{ANSWER_STEP_LEAD} {COPY_EXACTLY} {ANSWER_STEP_CLOSE}")
 }
-
-/// Closes a task sent again without the answer it refused, for a window too
-/// full to carry that answer. Like [`ANSWER_STEP_LEAD`] it names no format.
-const RESTATE: &str = "An earlier answer to this task could not be used, so avoid this:";
 
 /// What a learning call's window refusal says does not fit.
 pub(crate) const MATERIAL_DOES_NOT_FIT: &str = "The requested learning material does not fit";
@@ -99,7 +93,7 @@ enum Step {
     Draft,
     /// The schema-constrained step that answers from the draft.
     Answer,
-    /// A request the driver derived from a reply: more room, or a correction.
+    /// A request the answer layer derived from a reply: more room, or a correction.
     Followup,
 }
 
@@ -114,106 +108,7 @@ impl Step {
     }
 }
 
-pub(crate) async fn complete_json(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    system: &str,
-    prompt: String,
-    schema: Value,
-    output_tokens: usize,
-) -> Result<String> {
-    complete_json_with_progress(llm, call, system, prompt, schema, output_tokens, None).await
-}
-
-pub(crate) async fn complete_json_with_progress(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    system: &str,
-    prompt: String,
-    schema: Value,
-    output_tokens: usize,
-    progress: Option<&OutlineProgress>,
-) -> Result<String> {
-    complete_checked(
-        llm,
-        call,
-        system,
-        prompt,
-        schema,
-        output_tokens,
-        progress,
-        None,
-        |text| Ok(text.to_owned()),
-    )
-    .await
-}
-
-/// Work through the task in prose, then answer it under `schema` from that
-/// draft. A call whose knob is off, or whose window cannot hold the prompt, a
-/// draft as long as the answer and the answer itself, is made in one step.
-///
-/// Inside a lesson job the draft is checkpointed, so a job interrupted
-/// between the steps resumes at the answer.
-#[cfg(test)]
-pub(crate) async fn complete_reasoned_json(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    system: &str,
-    prompt: String,
-    schema: Value,
-    output_tokens: usize,
-    progress: Option<&OutlineProgress>,
-    reasoning: ReasonFirst<'_>,
-) -> Result<String> {
-    complete_checked(
-        llm,
-        call,
-        system,
-        prompt,
-        schema,
-        output_tokens,
-        progress,
-        Some(reasoning),
-        |text| Ok(text.to_owned()),
-    )
-    .await
-}
-
-/// Make a learning call, in one step or, with `reasoning`, in two as
-/// [`complete_reasoned_json`] describes, and turn its answer into data with
-/// `accept`. An answer `accept` refuses (see [`refusal`]) is asked for once
-/// more in the same conversation, saying what was wrong; only the answer step
-/// is asked again, so a two-step call keeps its draft. A second refusal fails
-/// the call with [`AppError::ModelAnswerUnusable`] and the second reason.
-pub(crate) async fn complete_checked<T>(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    system: &str,
-    prompt: String,
-    schema: Value,
-    output_tokens: usize,
-    progress: Option<&OutlineProgress>,
-    reasoning: Option<ReasonFirst<'_>>,
-    accept: impl Fn(&str) -> Result<T> + Send + Sync,
-) -> Result<T> {
-    complete_checked_request(
-        llm,
-        call,
-        model_call::structured(system, prompt, schema, output_tokens),
-        progress,
-        reasoning,
-        accept,
-    )
-    .await
-}
-
-/// [`complete_checked`] for a request built whole, as a site that packs its
-/// own material builds it at the room [`model_call::send_fitted`] settled.
-/// The answer's reservation is the request's `output_tokens`.
-///
-/// The two-step form continues the request's user message, which a learning
-/// request carries in its task. One that also carries evidence passages,
-/// which the planner selects, is made in one step.
+/// Forgets the draft of an answer step that failed, when the draft may be the cause.
 async fn discard_draft_on(key: &str, error: &AppError) -> Result<()> {
     // An unusable or oversized answer may stem from a flawed draft, so retry from a fresh draft.
     if matches!(
@@ -225,71 +120,7 @@ async fn discard_draft_on(key: &str, error: &AppError) -> Result<()> {
     Ok(())
 }
 
-async fn one_step_call<T>(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    mut request: GroundedRequest,
-    progress: Option<&OutlineProgress>,
-    native: bool,
-    accept: impl Fn(&str) -> Result<T> + Send + Sync,
-) -> Result<T> {
-    if native {
-        enable_native_thinking(&mut request);
-    }
-    let direct = Learning {
-        call,
-        progress,
-        step: Step::Direct,
-    };
-    answer(llm, call, &direct, request, &accept).await
-}
-
-pub(crate) async fn complete_checked_request<T>(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    request: GroundedRequest,
-    progress: Option<&OutlineProgress>,
-    reasoning: Option<ReasonFirst<'_>>,
-    accept: impl Fn(&str) -> Result<T> + Send + Sync,
-) -> Result<T> {
-    let drafted = match reasoning_for(llm, &request, reasoning) {
-        Reasoning::Draft(plan) => {
-            match run_draft(llm, &request, *plan, progress, DraftBy::Call(call)).await? {
-                Some(drafted) => drafted,
-                None => return one_step_call(llm, call, request, progress, false, accept).await,
-            }
-        }
-        Reasoning::Native => {
-            return one_step_call(llm, call, request, progress, true, accept).await
-        }
-        Reasoning::Direct => {
-            return one_step_call(llm, call, request, progress, false, accept).await;
-        }
-    };
-    lesson_progress::stage(structuring(drafted.subject, drafted.tokens));
-    let answering = Learning {
-        call,
-        progress,
-        step: Step::Answer,
-    };
-    let value = match answer(llm, call, &answering, drafted.answer_step, &accept).await {
-        Ok(value) => value,
-        Err(error) => {
-            discard_draft_on(&drafted.key, &error).await?;
-            return Err(error);
-        }
-    };
-    two_step_completed(drafted.subject, drafted.reused, drafted.tokens);
-    Ok(value)
-}
-
-/// Who sends a draft: the old driver under a contract's call, or the layer's transport as plain steps.
-enum DraftBy<'a> {
-    Call(&'a ContractCall),
-    Steps,
-}
-
-/// How `complete_checked_request` or `Asking::send` runs a request.
+/// How [`Asking`] runs a request.
 enum Reasoning<'a> {
     Draft(Box<DraftPlan<'a>>),
     Native,
@@ -320,6 +151,10 @@ fn enable_native_thinking(request: &mut GroundedRequest) {
 
 /// Decides once whether `request` runs a two-step prose draft, native thinking,
 /// or a direct one-step call.
+///
+/// The two-step form continues the request's user message, which a learning
+/// request carries in its task. One that also carries evidence passages,
+/// which the planner selects, is made in one step.
 fn reasoning_for<'a>(
     llm: &dyn LLMPort,
     request: &GroundedRequest,
@@ -410,7 +245,6 @@ async fn run_draft<'a>(
     request: &GroundedRequest,
     plan: DraftPlan<'a>,
     progress: Option<&OutlineProgress>,
-    by: DraftBy<'_>,
 ) -> Result<Option<Drafted<'a>>> {
     let subject = plan.subject;
     let saved = lesson_drafts::checkpoint(&plan.key)
@@ -431,7 +265,7 @@ async fn run_draft<'a>(
         }
         None => {
             lesson_progress::stage(format!("Working through {subject} in prose (step 1 of 2)"));
-            let Some(text) = write_draft(llm, &plan, progress, by).await? else {
+            let Some(text) = write_draft(llm, &plan, progress).await? else {
                 return Ok(None);
             };
             lesson_drafts::record_checkpoint(&plan.key, json!({ "draft": text })).await?;
@@ -469,26 +303,11 @@ async fn write_draft(
     llm: &dyn LLMPort,
     plan: &DraftPlan<'_>,
     progress: Option<&OutlineProgress>,
-    by: DraftBy<'_>,
 ) -> Result<Option<String>> {
     let subject = plan.subject;
-    // A declined or cut-off draft is no draft: the one-step request
-    // asks for no prose of its own and may still be answered.
-    let written = match by {
-        DraftBy::Call(call) => {
-            let draft_call = call.draft();
-            let writing = Learning {
-                call: &draft_call,
-                progress,
-                step: Step::Draft,
-            };
-            answer(llm, &draft_call, &writing, plan.request.clone(), |text| {
-                Ok(text.to_owned())
-            })
-            .await
-        }
-        DraftBy::Steps => written_in_steps(llm, plan, progress).await,
-    };
+    // A declined draft, or one cut off before any text, is no draft: the
+    // one-step request asks for no prose of its own and may still be answered.
+    let written = written_in_steps(llm, plan, progress).await;
     match written {
         Ok(text) if !text.trim().is_empty() => Ok(Some(text)),
         Ok(_) => {
@@ -506,9 +325,9 @@ async fn write_draft(
     }
 }
 
-/// A draft sent as plain steps, once more with twice the room after a cut-off
-/// when not already filling the Step-2-fitting window; keeps non-empty
-/// cut-off drafts so Step 2 can complete them from the task.
+/// The draft step, sent once more with twice the room after a cut-off when not
+/// already filling the Step-2-fitting window; keeps non-empty cut-off drafts
+/// so Step 2 can complete them from the task.
 async fn written_in_steps(
     llm: &dyn LLMPort,
     plan: &DraftPlan<'_>,
@@ -570,12 +389,10 @@ impl Asking<'_> {
 impl ask::Transport for Asking<'_> {
     async fn send(&self, llm: &dyn LLMPort, mut request: GroundedRequest) -> Result<ask::Sent> {
         let drafted = match reasoning_for(llm, &request, self.reasoning) {
-            Reasoning::Draft(plan) => {
-                match run_draft(llm, &request, *plan, self.progress, DraftBy::Steps).await? {
-                    Some(drafted) => drafted,
-                    None => return self.step(llm, request, Step::Direct).await,
-                }
-            }
+            Reasoning::Draft(plan) => match run_draft(llm, &request, *plan, self.progress).await? {
+                Some(drafted) => drafted,
+                None => return self.step(llm, request, Step::Direct).await,
+            },
             Reasoning::Native => {
                 enable_native_thinking(&mut request);
                 return self.step(llm, request, Step::Direct).await;
@@ -607,145 +424,6 @@ impl ask::Transport for Asking<'_> {
         }
         Ok(())
     }
-}
-
-/// The learning side of one model call: sends a grounded request, streams its
-/// text to the running progress, and builds the request that asks again.
-struct Learning<'a> {
-    call: &'a ContractCall,
-    progress: Option<&'a OutlineProgress>,
-    step: Step,
-}
-
-impl Learning<'_> {
-    /// The refusal for a correction `restated` that the window cannot hold: for
-    /// a packer's call, with the size the planner measured; otherwise the
-    /// answer's own refusal.
-    async fn too_large(
-        &self,
-        llm: &dyn LLMPort,
-        restated: &GroundedRequest,
-        reason: &str,
-    ) -> AppError {
-        let size = match grounded_generation::measure(llm, restated).await {
-            Ok(measured) => Some((measured.prompt_tokens, measured.exact)),
-            Err(error) => error.overflow().map(|overflow| (overflow.required, false)),
-        };
-        let window = llm.max_context_tokens();
-        tracing::warn!(
-            step = self.step.name(),
-            reason,
-            prompt_tokens = size.map(|(tokens, _)| tokens),
-            counted_exactly = size.map(|(_, exact)| exact),
-            window,
-            "A refused answer cannot be asked for again within the window"
-        );
-        let Some((prompt_tokens, counted_exactly)) = size.filter(|_| model_call::sent_by_packer())
-        else {
-            return AppError::ModelAnswerUnusable(reason.to_owned());
-        };
-        let counted = if counted_exactly {
-            "counted exactly"
-        } else {
-            "estimated"
-        };
-        AppError::PromptExceedsWindow {
-            prompt_tokens,
-            window,
-            counted_exactly,
-            message: format!(
-                "The model's answer could not be used: {reason} Asking again with that reason needs a prompt of {prompt_tokens} tokens ({counted}), which does not fit the configured context window of {window}."
-            ),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl Transport for Learning<'_> {
-    type Request = GroundedRequest;
-
-    async fn send(
-        &self,
-        llm: &dyn LLMPort,
-        request: &GroundedRequest,
-    ) -> Result<CompletionResponse> {
-        let request = request.filling_window(fills_window(self.progress, request));
-        let output = send_step(&tagged(llm, self.call), request, self.progress, self.step).await?;
-        Ok(CompletionResponse {
-            text: output.text,
-            input_tokens: output.input_tokens,
-            output_tokens: output.output_tokens,
-            finish_reason: output.finish_reason,
-            ..Default::default()
-        })
-    }
-
-    /// The refused answer continues the request, so the server reads the
-    /// opening it has just read; a task that nearly fills the window is sent
-    /// again with the reason instead.
-    async fn correction(
-        &self,
-        llm: &dyn LLMPort,
-        request: &GroundedRequest,
-        previous: &CompletionResponse,
-        refusal: &str,
-    ) -> Result<GroundedRequest> {
-        let continued = reask(request.clone(), &previous.text, refusal);
-        let restated = restate(request.clone(), refusal);
-        let again = if model_call::fits(llm, &continued).await {
-            continued
-        } else if model_call::fits(llm, &restated).await {
-            restated
-        } else {
-            return Err(self.too_large(llm, &restated, refusal).await);
-        };
-        tracing::warn!(
-            step = self.step.name(),
-            refusal,
-            "The model's answer could not be used; asking once more"
-        );
-        lesson_progress::stage("The model's answer could not be used; asking once more.");
-        Ok(again)
-    }
-
-    /// An answer cut off at its output reservation is asked for once more with
-    /// the reservation doubled; when it already had the whole window or the
-    /// doubled request does not fit, the call ends cut off.
-    async fn cut_off(
-        &self,
-        llm: &dyn LLMPort,
-        request: &GroundedRequest,
-    ) -> CutOffRemedy<GroundedRequest> {
-        if fills_window(self.progress, request) {
-            return CutOffRemedy::Stop;
-        }
-        let larger = request.larger(2);
-        if !model_call::fits(llm, &larger).await {
-            return CutOffRemedy::Stop;
-        }
-        tracing::warn!(
-            step = self.step.name(),
-            output_tokens = request.output_tokens(),
-            "An answer reached its output limit; asking once more with twice the room"
-        );
-        CutOffRemedy::Larger(larger)
-    }
-}
-
-/// `request` continued with the answer it drew and a request to answer again.
-/// Learning requests carry their whole user message in `task`, so moving it
-/// into the history keeps every message the first request sent.
-pub(crate) fn reask(request: GroundedRequest, rejected: &str, reason: &str) -> GroundedRequest {
-    request.corrected(
-        rejected,
-        &format!("{CORRECTION_LEAD} {reason} Answer the same task again, fixing that."),
-    )
-}
-
-/// `request` sent again with `reason` added to its task, for a window too
-/// full to carry the refused answer as well.
-fn restate(request: GroundedRequest, reason: &str) -> GroundedRequest {
-    request.restated(&format!("{RESTATE} {reason}"))
 }
 
 /// Whether a step's answer may take the whole room the window leaves (minus any
@@ -800,7 +478,7 @@ async fn send_step(
         llm,
         request,
         unbounded.then_some(&streaming),
-        model_call::TooLarge::Window(MATERIAL_DOES_NOT_FIT),
+        MATERIAL_DOES_NOT_FIT,
     )
     .await?;
     tracing::info!(
@@ -843,7 +521,7 @@ pub(crate) fn task_messages(
         .map_or(system, |(task, _)| task);
     let answer_step = answer_step_task();
     let user = messages(request, "user")
-        .filter(|content| *content != answer_step && !content.starts_with(CORRECTION_LEAD))
+        .filter(|content| *content != answer_step)
         .last();
     (system, user.unwrap_or(""))
 }
@@ -855,7 +533,7 @@ pub(crate) fn latest_ask(
 ) -> &str {
     let answer_step = answer_step_task();
     messages(request, "user")
-        .find(|content| *content != answer_step && !content.starts_with(CORRECTION_LEAD))
+        .find(|content| *content != answer_step)
         .unwrap_or("")
 }
 

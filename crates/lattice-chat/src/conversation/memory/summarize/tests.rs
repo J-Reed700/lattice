@@ -70,7 +70,7 @@ fn the_target_follows_what_is_folded_and_the_pool_is_its_ceiling() {
     );
 }
 
-struct Window;
+struct Window(usize);
 
 #[async_trait::async_trait]
 impl LLMPort for Window {
@@ -86,7 +86,7 @@ impl LLMPort for Window {
         "window"
     }
     fn max_context_tokens(&self) -> usize {
-        32_768
+        self.0
     }
     async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
         Ok(true)
@@ -99,20 +99,22 @@ impl LLMPort for Window {
     }
 }
 
-/// The answer room and the running summary in the prompt are two
-/// different things, each counted once: the summary at its target.
+/// A step filled with as much new text as it is given room for, beside a
+/// running summary at its target, still fits the window it is sent to.
 #[test]
-fn a_fold_step_counts_the_answer_room_once() {
-    let target = 1_000;
-    let template = fold_task(&FoldInput::of(None, &[], &[], &[], target, false), None);
-    let fixed = Window.count_tokens(&editor_system("previous_summary"))
-        + Window.count_tokens(&template)
-        + target;
-    let room_tokens = 32_768 - summary_output_tokens(target) - 32_768 / 20 - fixed;
-    assert_eq!(
-        fold_room_chars(&Window, &[], &[], target),
-        chars_within_tokens(room_tokens, Window.chars_per_token())
-    );
+fn a_full_fold_step_fits_the_window() {
+    let target = 512;
+    let passages = [message(1, &"The ferry leaves at noon. ".repeat(40_000))];
+    for window in [8_192, 16_384, 32_768, 131_072] {
+        let model = Window(window);
+        let chars = fold_room_chars(&model, &[], &[], target);
+        let steps = plan_fold(&passages, chars);
+        let summary = "The ferry timetable is settled. ".repeat(80);
+        assert!(model.count_tokens(&summary) >= target);
+        let input = FoldInput::of(Some(&summary), &steps[0], &[], &[], target, false);
+        let left = room::<MemoryFold>(&model, &input, &CallOptions::default()).unwrap();
+        assert!(left > 0, "a window of {window}");
+    }
 }
 
 /// Passages that fit one step are folded in one call, unmarked.

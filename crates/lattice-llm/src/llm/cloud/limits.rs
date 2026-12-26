@@ -89,7 +89,12 @@ async fn report_from(
     if !status.is_success() {
         return Err(super::refusal(protocol, response).await);
     }
-    let reply: serde_json::Value = response.json().await.map_err(|_| failed())?;
+    let reply: serde_json::Value = lattice_core::shared::http::read_json_bounded(
+        response,
+        lattice_core::shared::http::MAX_METADATA_BODY_BYTES,
+    )
+    .await
+    .map_err(|_| failed())?;
     (api.parse)(reply).ok_or_else(failed)
 }
 

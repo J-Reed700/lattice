@@ -1,18 +1,9 @@
 //! The writer's excerpts in the requests that carry its prompt beside the
 //! lesson it wrote: the teaching review and the teaching repair.
 
-use crate::lessons::structured_call::{
-    complete_checked_request, ReasonFirst, MATERIAL_DOES_NOT_FIT,
-};
-use crate::{generation, model_call, outline_progress::OutlineProgress};
-use lattice_core::{
-    application::{
-        ports::LLMPort,
-        services::{grounded_generation::GroundedRequest, model_contract::ContractCall},
-    },
-    shared::error::Result,
-};
-use serde_json::{Map, Value};
+use lattice_core::application::ports::LLMPort;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// The writer's excerpts, taken out of its prompt. The writer packed them into
@@ -21,6 +12,7 @@ use std::collections::BTreeSet;
 /// the ones the lesson cites first. They are a partial selection already
 /// (`LESSON_REVIEW_EVIDENCE_SCOPE`), and quotations and claims are checked
 /// against the saved sources, not this copy.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WriterExcerpts {
     excerpts: Vec<Value>,
     /// Each excerpt's position and tokens, the cited first.
@@ -82,7 +74,7 @@ impl WriterExcerpts {
 
     /// Those that fit in `room`, in the planner's estimate tokens, in the
     /// writer's order.
-    fn within(&self, mut room: usize) -> Vec<Value> {
+    pub(super) fn within(&self, mut room: usize) -> Vec<Value> {
         let mut kept = Vec::new();
         for &(position, tokens) in &self.order {
             if tokens <= room {
@@ -119,74 +111,4 @@ pub(in crate::lessons) fn cited_sources(candidate: &Value) -> BTreeSet<u64> {
         }
     }
     cited
-}
-
-/// A strict-JSON request whose prompt holds the writer's prompt, its excerpts
-/// taken out, under `context`.
-pub(super) struct Request<'a> {
-    /// What the call produces, for logs: "the teaching review".
-    pub subject: &'a str,
-    pub system: &'a str,
-    pub prompt: &'a Map<String, Value>,
-    pub context: &'a str,
-    pub schema: Value,
-    pub output_tokens: usize,
-}
-
-impl Request<'_> {
-    fn with(&self, excerpts: Option<Vec<Value>>) -> GroundedRequest {
-        let mut prompt = self.prompt.clone();
-        if let (Some(excerpts), Some(Value::Object(context))) =
-            (excerpts, prompt.get_mut(self.context))
-        {
-            context.insert("sources".into(), Value::Array(excerpts));
-        }
-        model_call::structured(
-            self.system,
-            Value::Object(prompt).to_string(),
-            self.schema.clone(),
-            self.output_tokens,
-        )
-    }
-}
-
-/// [`complete_checked_request`] for `request` with as many of `excerpts` as
-/// fit beside it ([`generation::send_packed`]): fewer after a size refusal,
-/// none when none fits. Only a request that does not fit without any fails,
-/// as the Learning model's window being too small.
-pub(super) async fn complete<T>(
-    llm: &dyn LLMPort,
-    call: &ContractCall,
-    request: &Request<'_>,
-    excerpts: Option<&WriterExcerpts>,
-    progress: Option<&OutlineProgress>,
-    reasoning: Option<ReasonFirst<'_>>,
-    accept: impl Fn(&str) -> Result<T> + Send + Sync,
-) -> Result<T> {
-    let Some(excerpts) = excerpts else {
-        return complete_checked_request(
-            llm,
-            call,
-            request.with(None),
-            progress,
-            reasoning,
-            accept,
-        )
-        .await;
-    };
-    let build = |room: usize| request.with(Some(excerpts.within(room)));
-    let room = model_call::source_room(llm, &build(0), generation::MAX_EVIDENCE_CEILING);
-    let accept = &accept;
-    generation::send_packed(
-        llm,
-        call,
-        room,
-        build,
-        |sent| async move {
-            complete_checked_request(llm, call, sent, progress, reasoning, accept).await
-        },
-        request.subject,
-        MATERIAL_DOES_NOT_FIT,
-    )
-    .await
 }

@@ -46,6 +46,9 @@ pub fn is_syntax_error_message(message: &str) -> bool {
         // `The`. That is as much the query's fault as a syntax error, and
         // without the retry the keyword half of the search was lost.
         || message.contains("no such column")
+        // A leading `*` (e.g. `*.rs`, `*config`) is parsed by FTS5 as a
+        // special query and rejected with `unknown special query: <token>`.
+        || message.contains("unknown special query")
 }
 
 fn looks_like_explicit_fts_syntax(query: &str) -> bool {
@@ -206,6 +209,9 @@ mod tests {
     fn syntax_errors_are_recognized_from_the_message() {
         assert!(is_syntax_error_message(
             "error returned from database: (code: 1) fts5: syntax error near \"Operations\""
+        ));
+        assert!(is_syntax_error_message(
+            "error returned from database: (code: 1) unknown special query: rs"
         ));
         assert!(!is_syntax_error_message("database is locked"));
     }

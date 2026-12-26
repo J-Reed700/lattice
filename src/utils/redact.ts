@@ -2,10 +2,12 @@
 
 export function redactSecrets(text: string): string {
   return text
-    .replace(/("(?:api[_-]?key|token|password|secret|authorization|content|prompt|query|body)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
+    .replace(/("(?:api[_-]?key|token|password|passphrase|recovery[_a-z]*|secret|authorization|auth[_-]?header[_a-z]*|credential|pat|content|prompt|query|body)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"')
     .replace(/\b(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]')
-    .replace(/((?:api[_-]?key|token|password|secret|authorization)\s*[=:]\s*)[^\s,;"']+/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|key|api_key|secret|password)=)[^&#\s]+/gi, '$1[REDACTED]');
+    .replace(/\b(Basic\s+)[A-Za-z0-9+/]{8,}={0,2}\b/g, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|token|password|passphrase|recovery[_a-z]*|secret|authorization|auth[_-]?header[_a-z]*|credential)\s*[=:]\s*)[^\s,;"']+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|key|api_key|secret|password|passphrase)=)[^&#\s]+/gi, '$1[REDACTED]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED]');
 }
 
 export function redact(text: string): string {

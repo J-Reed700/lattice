@@ -387,12 +387,6 @@
       "description": "Permission identifier",
       "oneOf": [
         {
-          "description": "Allow IPC gateway command for routing all requests",
-          "type": "string",
-          "const": "gateway-access",
-          "markdownDescription": "Allow IPC gateway command for routing all requests"
-        },
-        {
           "description": "Enables the activity_snapshot command without any pre-configured scope.",
           "type": "string",
           "const": "activity:allow-activity-snapshot",

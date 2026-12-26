@@ -14,13 +14,14 @@ use lattice_core::{
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Choice {
     id: String,
     citation: LearningPracticeCitationDto,
     view: Value,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EvidenceBank {
     choices: Vec<Choice>,
 }

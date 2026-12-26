@@ -34,7 +34,6 @@ use tokio_util::sync::CancellationToken;
 
 use lattice_core::application::ports::conversation_memory::{MemoryCommitError, SourceReadLimits};
 use lattice_core::application::ports::llm_port::{InferencePriority, SamplingOverride};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::domain::conversation::memory::{
     MemoryCommit, MemorySnapshot, MemoryValidationError, SummaryRefold,
@@ -82,20 +81,6 @@ const MIN_CALL_SLICE: Duration = Duration::from_millis(500);
 /// response; the deterministic parsers apply the real bounds after it.
 const EXTRACTOR_OUTPUT_TOKENS: usize = 8_192;
 const VERIFIER_OUTPUT_TOKENS: usize = 4_096;
-
-/// Characters a utility call has for its material in the utility model's own
-/// window: what is left after the answer room (`output_tokens`, never more
-/// than a quarter of the window), a 5% margin, the system prompt and
-/// `framing`, the request text the material is set into.
-fn call_room_chars(llm: &dyn LLMPort, system: &str, output_tokens: usize, framing: &str) -> usize {
-    let window = llm.max_context_tokens();
-    let room = window
-        .saturating_sub(output_tokens.min(window / 4))
-        .saturating_sub(window / 20)
-        .saturating_sub(llm.count_tokens(system))
-        .saturating_sub(llm.count_tokens(framing));
-    lattice_core::application::ports::llm_port::chars_within_tokens(room, llm.chars_per_token())
-}
 
 // ---------------------------------------------------------------------------
 // Errors

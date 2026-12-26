@@ -91,6 +91,7 @@ pub(super) fn read_items<B: Body>(passages: &[&MaterialPassage], answer: &str) -
     let written = Written {
         text: answer,
         ended: Ended::Complete,
+        first_token_logprobs: None,
     };
     <New<Item<B, Fresh>> as Listed>::read(&written, &showing)
         .items

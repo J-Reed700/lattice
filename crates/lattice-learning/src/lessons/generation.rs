@@ -5,13 +5,10 @@
 //! snapshot before output crosses into persistence.
 
 use crate::dto::{GenerateLearningProgramRequestDto, LearningSourceDto};
-pub(crate) use crate::lessons::structured_call::complete_checked;
-pub(crate) use crate::lessons::structured_call::complete_json;
 use crate::model_call;
 use lattice_core::application::ports::LLMPort;
-use lattice_core::application::services::grounded_generation::{CallOptions, GroundedRequest};
+use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::application::services::model_contract::ask::Says;
-use lattice_core::application::services::model_contract::ContractCall;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::text::same_text;
 use serde::Deserialize;
@@ -26,9 +23,7 @@ mod recall;
 
 #[cfg(test)]
 pub(crate) use lesson::scripted_lesson;
-pub(crate) use lesson::{
-    depth_layers, lesson_schema_counting, reads_as_lesson, reads_as_part, MAX_EVIDENCE_CEILING,
-};
+pub(crate) use lesson::{depth_layers, lesson_schema_counting, reads_as_lesson, reads_as_part};
 pub use lesson::{lesson_schema, prepare_lesson, prepare_lesson_with_references};
 pub use lesson_rules::lesson_rule_notes;
 pub(crate) use lesson_rules::{
@@ -218,41 +213,6 @@ async fn fits(llm: &dyn LLMPort, system: &str, prompt: &str, output_tokens: usiz
         .with_output_tokens(output_tokens)
         .in_prose(CallOptions::default());
     model_call::fits(llm, &request).await
-}
-
-/// [`model_call::send_fitted`] for a call whose material helps but is not
-/// required: when none fits beside the request, `call` gets the request
-/// built without any, and `subject` is made from what the prompt itself
-/// holds. Only a request that does not fit even bare is
-/// [`model_call::window_too_small`], `what` saying what does not fit.
-pub(crate) async fn send_packed<T, F>(
-    llm: &dyn LLMPort,
-    contract: &ContractCall,
-    room: usize,
-    mut build: impl FnMut(usize) -> GroundedRequest,
-    mut call: impl FnMut(GroundedRequest) -> F,
-    subject: &str,
-    what: &str,
-) -> Result<T>
-where
-    F: std::future::Future<Output = Result<T>>,
-{
-    if let Some(sent) = model_call::send_fitted(llm, room, &mut build, &mut call).await? {
-        return Ok(sent);
-    }
-    let bare = build(0);
-    if !model_call::fits(llm, &bare).await {
-        return Err(model_call::window_too_small(llm, what));
-    }
-    tracing::warn!(
-        subject,
-        contract = contract.id.as_str(),
-        "No source material fits beside the request; sending it without"
-    );
-    call(bare).await.map_err(|error| match error {
-        AppError::PromptExceedsWindow { .. } => model_call::window_too_small(llm, what),
-        error => error,
-    })
 }
 
 #[cfg(test)]

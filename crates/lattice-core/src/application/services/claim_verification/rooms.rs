@@ -32,22 +32,17 @@ impl ClaimChecker<'_> {
         original_prompt
     }
 
-    /// The tokens a durable located check of `claim` leaves for its passages
-    /// once its instructions, the claim and the answer are paid.
-    pub fn located_evidence_room(&self, claim: &str) -> usize {
-        self.llm
-            .max_context_tokens()
-            .saturating_sub(self.located_prompt_tokens(claim, &[]))
-            .saturating_sub(ANSWER_ROOM_TOKENS)
-    }
-
     /// Whether a durable located check of `claim` against `passages` fits the
-    /// window beside its answer.
+    /// window: the request as it is sent, with [`ANSWER_ROOM_TOKENS`] left for
+    /// an answer that may take the whole room the prompt leaves.
     pub fn located_fits(&self, claim: &str, passages: &[String]) -> bool {
-        self.llm
-            .max_context_tokens()
-            .saturating_sub(self.located_prompt_tokens(claim, passages))
-            >= ANSWER_ROOM_TOKENS
+        let (input, call) = self.single_check(claim, &located(passages), Some(passages), None);
+        ask::room::<ClaimCheck>(self.llm, &input, &call).is_ok_and(|room| room > 0)
+            && self
+                .llm
+                .max_context_tokens()
+                .saturating_sub(self.located_prompt_tokens(claim, passages))
+                >= ANSWER_ROOM_TOKENS
     }
 
     /// The estimated tokens of a durable located check of `claim` against

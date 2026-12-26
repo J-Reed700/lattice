@@ -33,12 +33,17 @@ async function loadDocxHtml(
   const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const mammoth = await import('mammoth');
   const result = await mammoth.convertToHtml({ arrayBuffer });
-  const sanitized = DOMPurify.sanitize(result.value, { USE_PROFILES: { html: true } });
+  const sanitized = DOMPurify.sanitize(result.value, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['style', 'link', 'meta', 'form', 'base'],
+    FORBID_ATTR: ['style', 'color', 'bgcolor', 'background', 'href', 'xlink:href', 'formaction'],
+  });
 
   const wrapped = `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 20px; line-height: 1.6; color: CanvasText; background: Canvas; }
@@ -105,7 +110,8 @@ export function DocxViewer({ filePath, corpusRef, title, loadBytes }: DocxViewer
       <iframe
         srcDoc={htmlContent.replace('<style>', `<style>:root { color-scheme: ${theme}; }`)}
         className="flex-1 w-full border-0"
-        sandbox="allow-same-origin"
+        sandbox=""
+        referrerPolicy="no-referrer"
         title={title || 'DOCX Document'}
       />
     </div>

@@ -161,11 +161,19 @@ impl UpdateCheckerPort for UpdateCheckerAdapter {
             info!("Already on latest version");
         }
 
+        let download_url = url::Url::parse(&release.html_url)
+            .ok()
+            .filter(|parsed| {
+                parsed.scheme() == "https"
+                    && matches!(parsed.host_str(), Some("github.com" | "www.github.com"))
+            })
+            .map(|parsed| parsed.to_string());
+
         Ok(UpdateInfoData {
             available,
             current_version: self.current_version.clone(),
             latest_version: Some(latest_version),
-            download_url: Some(release.html_url),
+            download_url,
             release_notes: release.body,
         })
     }

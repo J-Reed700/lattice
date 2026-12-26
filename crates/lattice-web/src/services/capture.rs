@@ -4,7 +4,10 @@
 
 use crate::services::identity;
 use crate::services::status_error::status_error;
-use crate::services::web::{build_public_client, public_web_client, validate_url_resolved};
+use crate::services::web::{
+    build_public_client, public_web_client, read_text_bounded, validate_url_resolved,
+    MAX_PAGE_BODY_BYTES,
+};
 use crate::WebCaptureServiceTrait;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -338,9 +341,7 @@ impl WebCaptureServiceTrait for WebCaptureService {
             debug!("URL redirected to: {}", final_url);
         }
 
-        let html = response.text().await.map_err(|e| {
-            AppError::Network(format!("Failed to read response body: {}", WithCauses(&e)))
-        })?;
+        let html = read_text_bounded(response, MAX_PAGE_BODY_BYTES).await?;
 
         let preview = self.extract_metadata(&html, &final_url);
 

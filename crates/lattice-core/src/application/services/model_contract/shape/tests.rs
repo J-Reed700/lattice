@@ -292,7 +292,11 @@ fn with_showing<R>(sheets: usize, own: usize, body: impl FnOnce(&Showing<'_>) ->
 }
 
 fn written(text: &str, ended: Ended) -> Written<'_> {
-    Written { text, ended }
+    Written {
+        text,
+        ended,
+        first_token_logprobs: None,
+    }
 }
 
 /// Every strict prefix of `text`, cut at a character boundary, with its length.
@@ -868,18 +872,22 @@ fn one_of_accepts_unwrapped_tagged_union_when_wrapper_key_is_absent() {
         let wrapped = Written {
             text: r#"{"items":[{"choice":{"kind":"plain","note":"wrapped"}},{"choice":{"kind":"pointing","at":"s1"}}]}"#,
             ended: Ended::Complete,
+            first_token_logprobs: None,
         };
         let unwrapped = Written {
             text: r#"{"items":[{"kind":"plain","note":"unwrapped"},{"kind":"pointing","at":"s2"}]}"#,
             ended: Ended::Complete,
+            first_token_logprobs: None,
         };
         let invalid_wrapper = Written {
             text: r#"{"items":[{"choice":null,"kind":"plain","note":"bad"}]}"#,
             ended: Ended::Complete,
+            first_token_logprobs: None,
         };
         let unknown_kind = Written {
             text: r#"{"items":[{"kind":"other","note":"nope"}]}"#,
             ended: Ended::Complete,
+            first_token_logprobs: None,
         };
 
         let found_wrapped = <New<Chosen> as Listed>::read(&wrapped, showing);

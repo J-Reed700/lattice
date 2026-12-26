@@ -2,6 +2,8 @@ import Image, { type ImageOptions } from '@tiptap/extension-image';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
+import { openExternalUrl } from '@/utils/openExternalUrl';
+
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { NodeView } from '@tiptap/pm/view';
 
@@ -165,11 +167,22 @@ class ChatImageView implements NodeView {
       chip.tabIndex = 0;
       chip.setAttribute('aria-label', `Citation ${figure.citationNumber}`);
       caption.append(' ', chip);
-    } else if (figure.sourceUrl) {
-      const link = element('a', 'chat-figure-source', figure.sourceTitle ?? hostOf(figure.sourceUrl));
-      link.href = figure.sourceUrl;
+    } else if (figure.sourceUrl && /^https?:\/\//i.test(figure.sourceUrl)) {
+      const sourceUrl = figure.sourceUrl;
+      const link = element('a', 'chat-figure-source', figure.sourceTitle ?? hostOf(sourceUrl));
+      link.href = sourceUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        void openExternalUrl(sourceUrl);
+      });
+      link.addEventListener('auxclick', (event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          void openExternalUrl(sourceUrl);
+        }
+      });
       caption.append(' ', link);
     }
     const credit = figureCredit(figure);

@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::classes::{Consistency, Knowledge};
 use super::*;
-use crate::application::ports::llm_port::CompletionResponse;
+use crate::application::ports::llm_port::{CompletionInput, CompletionResponse};
 use crate::application::services::model_contract::test_support::assert_round_trip;
-use crate::application::services::model_contract::CORRECTION_LEAD;
 use crate::domain::learning::acceptance::KNOWLEDGE_SAMPLES;
 use crate::shared::error::AppError;
 use async_trait::async_trait;
@@ -178,15 +177,15 @@ async fn an_unreadable_answer_is_asked_for_once_more_and_then_left_unchecked() {
     let sent = llm.sent();
     assert_eq!(sent.len(), 2);
     let again = conversation(&sent[1]);
-    assert!(again.contains(CORRECTION_LEAD) && again.contains("not json"));
+    assert!(again.contains("Your answer could not be read.") && again.contains("not json"));
 
     let unreadable = || Reply::Text("{}".into());
     let unknown = || answer("maybe");
-    let cut = || Reply::Cut(r#"{"verdict": "consistent", "reason": "Fine."}"#.into());
+    let cut = || Reply::Cut(r#"{"verdict": "consistent", "reason": "Fi"#.into());
     for (replies, sends) in [
         (vec![unreadable(), unreadable()], 2),
         (vec![unknown(), unknown()], 2),
-        (vec![cut(), cut()], 2),
+        (vec![cut(), cut(), cut()], 3),
     ] {
         let llm = Scripted::new(replies);
         let judgment = checker(&llm, CheckPolicy::Consistency)

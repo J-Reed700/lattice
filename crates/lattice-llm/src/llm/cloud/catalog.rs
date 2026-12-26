@@ -118,10 +118,12 @@ async fn fetch_models(
                 "{label} {reason} (HTTP {status})"
             )));
         }
-        let value = response
-            .json::<serde_json::Value>()
-            .await
-            .map_err(|_| AppError::Network(format!("{label} returned an invalid model list")))?;
+        let value = lattice_core::shared::http::read_json_bounded::<serde_json::Value>(
+            response,
+            lattice_core::shared::http::MAX_METADATA_BODY_BYTES,
+        )
+        .await
+        .map_err(|_| AppError::Network(format!("{label} returned an invalid model list")))?;
         let page = protocol.parse_model_page(value)?;
         models.extend(
             page.models

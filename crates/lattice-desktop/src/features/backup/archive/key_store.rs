@@ -189,25 +189,44 @@ impl MasterKeyStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, encoded.as_bytes())?;
-        restrict_permissions(&path)?;
+        write_secret_file_atomic(&path, encoded.as_bytes())?;
         Ok(())
     }
 }
 
-/// Owner read/write only. A backup key readable by every process on a shared
-/// box is not a backup key.
+/// Atomically writes secret key bytes with owner-only (`0o600`) permissions
+/// from creation on Unix, eliminating any world-readable race window.
 #[cfg(unix)]
-fn restrict_permissions(path: &Path) -> Result<(), ArchiveError> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+fn write_secret_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| ArchiveError::Other("key store path has no parent directory".to_string()))?;
+    let tmp_name = format!(".master.key.{}.tmp", uuid::Uuid::new_v4());
+    let tmp_path = parent.join(tmp_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp_path)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(ArchiveError::Io(err));
+    }
+    drop(file);
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(ArchiveError::Io(err));
+    }
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) -> Result<(), ArchiveError> {
-    // Windows inherits the app data directory's ACL, which is already
-    // per-user. There is no portable mode bit to set.
+fn write_secret_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
+    // Windows inherits the app data directory's per-user ACL.
+    std::fs::write(path, bytes)?;
     Ok(())
 }
 
