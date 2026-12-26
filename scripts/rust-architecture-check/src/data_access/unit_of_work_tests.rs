@@ -504,7 +504,10 @@ fn the_library_owner_exception_is_honored() {
 "#;
     let ast = syn::parse_file(source).unwrap();
     let awaits_exempt = [(OWNER, "adopt", Exempt::Awaits, "a reason")];
-    assert_eq!(file_violations_with(OWNER, &ast, &awaits_exempt), Vec::new());
+    assert_eq!(
+        file_violations_with(OWNER, &ast, &awaits_exempt),
+        Vec::new()
+    );
     assert_eq!(
         found(SERVICE, source),
         vec![awaits(SERVICE, 5, "adopt", "tokio::fs::File::create_new()")]

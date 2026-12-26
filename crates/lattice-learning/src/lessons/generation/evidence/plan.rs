@@ -101,7 +101,7 @@ pub(in crate::lessons::generation) async fn plan(
         system: PLAN_SYSTEM.to_owned(),
         prompt,
     };
-    let planned = match ask::ask::<EvidencePlan>(
+    let planned = match ask::ask_once::<EvidencePlan>(
         llm,
         &Asking {
             progress: None,

@@ -5,6 +5,8 @@
 //! snapshot before output crosses into persistence.
 
 use crate::dto::{GenerateLearningProgramRequestDto, LearningSourceDto};
+#[cfg(test)]
+pub(crate) use crate::lessons::structured_call::complete_json;
 use crate::model_call;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::CallOptions;

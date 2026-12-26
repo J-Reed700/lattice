@@ -146,8 +146,7 @@ async fn an_unusable_plan_falls_back_to_one_topic_from_the_lesson() -> Result<()
     let program = crate::tests::fixture();
     let lesson = &program.modules[0].lessons[0];
     let references = ReferenceCollection::lexical(&program.sources)?;
-    // The first answer, and the one its correction draws.
-    let llm = scripted(vec!["Here are some topics: aggregates, CQRS.".into(); 2]);
+    let llm = scripted(vec!["Here are some topics: aggregates, CQRS.".into()]);
 
     let topics = plan(
         &llm,

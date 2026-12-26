@@ -80,21 +80,11 @@ pub(super) fn told(why: &Why, handle: &str) -> Option<Correction> {
             is_refusal: false,
         }),
         Why::Refused(reason) => Some(Correction {
-            told: format!("{} Answer again.", sentence(reason)),
+            told: format!("{reason} Answer again."),
             restate_schema: false,
             is_refusal: true,
         }),
         Why::Declined | Why::NoRoom => None,
-    }
-}
-
-/// `reason` ended with a full stop where it has no end of its own, so what follows it reads as a new sentence.
-fn sentence(reason: &str) -> String {
-    let reason = reason.trim_end();
-    if reason.ends_with(['.', '!', '?']) {
-        reason.to_owned()
-    } else {
-        format!("{reason}.")
     }
 }
 

@@ -192,6 +192,18 @@ pub enum ConsistencyVerdict {
     UnfoundedSpecific,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl ConsistencyVerdict {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "consistent" => Some(Self::Consistent),
+            "contradicted" => Some(Self::Contradicted),
+            "unfounded_specific" => Some(Self::UnfoundedSpecific),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsistencyOutcome {
     pub verdict: ConsistencyVerdict,
@@ -220,6 +232,18 @@ pub enum KnowledgeVerdict {
     /// It may be true, but states a specific a textbook would cite, or
     /// cannot be trusted without a source.
     NeedsSource,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl KnowledgeVerdict {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "true_common" => Some(Self::TrueCommon),
+            "false" => Some(Self::False),
+            "needs_source" => Some(Self::NeedsSource),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,22 +440,12 @@ fn read_reply(text: &str) -> Option<(String, String)> {
     (!reason.is_empty()).then(|| (reply.verdict.trim().to_ascii_lowercase(), reason))
 }
 
-/// The verdict a reply's word names, from the table the schema and the typed
-/// reader use.
-#[cfg(any(test, feature = "test-support"))]
-fn verdict_of<V: Vocabulary>(word: &str) -> Option<V> {
-    V::WORDS
-        .iter()
-        .find(|(candidate, _)| *candidate == word)
-        .map(|(_, verdict)| *verdict)
-}
-
 /// The consistency verdict a reply holds.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
     let (word, reason) = read_reply(text)?;
     Some(ConsistencyOutcome {
-        verdict: verdict_of(&word)?,
+        verdict: ConsistencyVerdict::from_word(&word)?,
         reason,
     })
 }
@@ -441,19 +455,9 @@ pub(super) fn read_consistency(text: &str) -> Option<ConsistencyOutcome> {
 pub(super) fn read_sample(text: &str) -> Option<KnowledgeSample> {
     let (word, reason) = read_reply(text)?;
     Some(KnowledgeSample {
-        verdict: verdict_of(&word)?,
+        verdict: KnowledgeVerdict::from_word(&word)?,
         reason,
     })
-}
-
-/// How a class judge's call is sent.
-fn class_call(sampling: SamplingOverride) -> CallOptions {
-    CallOptions {
-        priority: InferencePriority::Verification,
-        sampling: Some(sampling),
-        no_time_limit: true,
-        ..CallOptions::default()
-    }
 }
 
 /// The consistency judge's user message: the passages, then the statement.
@@ -477,7 +481,11 @@ impl ClaimChecker<'_> {
         if !matches!(self.policy, CheckPolicy::Consistency) {
             return ClassJudgment::Unusable;
         }
-        let input = self.consistency_input(statement, passages);
+        let input = ConsistencyInput {
+            statement: statement.to_owned(),
+            passages: passages.to_vec(),
+            room: self.max_output_tokens,
+        };
         self.ask_class::<Consistency>(&input, self.sampling).await
     }
 
@@ -520,17 +528,16 @@ impl ClaimChecker<'_> {
     /// Whether a consistency check of `statement` against `passages` fits the
     /// window beside its answer.
     pub fn consistency_fits(&self, statement: &str, passages: &[String]) -> bool {
-        let input = self.consistency_input(statement, passages);
-        ask::room::<Consistency>(self.llm, &input, &class_call(self.sampling))
-            .is_ok_and(|room| room > 0)
+        self.consistency_tokens(statement, passages)
+            .saturating_add(self.max_output_tokens as usize)
+            <= self.llm.max_context_tokens()
     }
 
-    fn consistency_input(&self, statement: &str, passages: &[String]) -> ConsistencyInput {
-        ConsistencyInput {
-            statement: statement.to_owned(),
-            passages: passages.to_vec(),
-            room: self.max_output_tokens,
-        }
+    fn consistency_tokens(&self, statement: &str, passages: &[String]) -> usize {
+        self.llm.count_tokens(CONSISTENCY_SYSTEM).saturating_add(
+            self.llm
+                .count_tokens(&consistency_prompt(statement, passages)),
+        )
     }
 
     /// Asks a class-judge contract through [`ask::ask`]: one correction on an
@@ -544,7 +551,12 @@ impl ClaimChecker<'_> {
         C: Asked,
         C::Answer: Single,
     {
-        let call = class_call(sampling);
+        let call = CallOptions {
+            priority: InferencePriority::Verification,
+            sampling: Some(sampling),
+            no_time_limit: true,
+            ..CallOptions::default()
+        };
         match ask::ask::<C>(self.llm, &Plain, &mut Scope::for_question(), input, &call).await {
             Ok(Settled::Answered(value)) => Judgment::Judged(value),
             Ok(Settled::Unanswered(why)) => Judgment::of_error(ask::failed(&why)),

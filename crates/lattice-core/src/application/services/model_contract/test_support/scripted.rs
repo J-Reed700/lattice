@@ -354,7 +354,7 @@ impl LLMPort for ScriptedModel {
 mod tests {
     use super::*;
     use crate::application::ports::llm_port::Finish;
-    use crate::application::services::model_contract::{legacy, tagged, PromptInput};
+    use crate::application::services::model_contract::{legacy, tagged, PromptInput, Step};
 
     struct Number;
 
@@ -488,7 +488,9 @@ mod tests {
         let model = ScriptedModel::new().on::<Number>(|_| 1);
         let call = ContractCall {
             id: Number::ID,
+            step: Step::Answer,
             input: serde_json::json!(5),
+            splits: false,
         };
         let request = legacy::completion(legacy::Completion {
             contract: Some(call),

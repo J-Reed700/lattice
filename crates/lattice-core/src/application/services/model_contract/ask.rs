@@ -107,12 +107,6 @@ pub trait Answered: Contract {
         None
     }
 
-    /// Optional schema computed dynamically from `input` when the contract's
-    /// shape is [`RawJson`](super::shape::RawJson).
-    fn dynamic_schema(_input: &Self::Input) -> Option<Schema> {
-        None
-    }
-
     /// The tokens of room, by the planner's own count, that the request must
     /// leave for the material [`within`](Self::within) cuts: the least that is
     /// worth asking with. A request that finds less is not sent. [`ask`], and
@@ -121,6 +115,12 @@ pub trait Answered: Contract {
     /// [`ask_new`] fails so only while nothing it asked stands, and after that
     /// ends with what stands; [`ask_each`] asks a batch in halves. Zero asks
     /// with whatever room there is, none included.
+    /// Optional schema computed dynamically from `input` when the contract's
+    /// shape is [`RawJson`](super::shape::RawJson).
+    fn dynamic_schema(_input: &Self::Input) -> Option<Schema> {
+        None
+    }
+
     fn least_room(_llm: &dyn LLMPort, _input: &Self::Input) -> usize {
         0
     }

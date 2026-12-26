@@ -10,11 +10,10 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::application::ports::llm_port::{
-    CompletionInput, ContentPart, ImagePart, InferencePriority, SamplingOverride, ThinkingMode,
-    TEMPLATE_TOKENS_FOR_ANSWER, TEMPLATE_TOKENS_PER_MESSAGE,
+    CompletionInput, InferencePriority, SamplingOverride, ThinkingMode, TEMPLATE_TOKENS_FOR_ANSWER,
+    TEMPLATE_TOKENS_PER_MESSAGE,
 };
 use crate::application::ports::LLMPort;
-use crate::application::services::completion_input::attach_images_to_last_user;
 use crate::application::services::context_assembler::{
     BudgetAllocation, BudgetError, BudgetRequest, ContextAccounting, EvidenceBudget, HistoryCharge,
     ModelCapacity, PromptBudgetExceeded, TokenAccounting, MESSAGE_FRAMING_TOKENS,
@@ -249,17 +248,17 @@ fn message_tokens(llm: &dyn LLMPort, role: &str, content: &str) -> usize {
     llm.count_tokens(role) + llm.count_tokens(content) + MESSAGE_FRAMING_TOKENS
 }
 
-/// What the model charges for `images`, by the geometry each was fitted to.
-fn image_tokens(images: &[ImagePart]) -> usize {
-    images.iter().map(|image| image.tokens as usize).sum()
-}
-
 fn plan(llm: &dyn LLMPort, request: &GroundedRequest) -> Result<Planned, GroundedGenerationError> {
     let instruction_tokens = if request.instructions().trim().is_empty() {
         0
     } else {
         message_tokens(llm, "system", request.instructions())
     };
+    let image_tokens: usize = request
+        .images()
+        .iter()
+        .map(|image| image.tokens as usize)
+        .sum();
     let task_tokens = message_tokens(
         llm,
         "user",
@@ -269,7 +268,8 @@ fn plan(llm: &dyn LLMPort, request: &GroundedRequest) -> Result<Planned, Grounde
             request.closing(),
         ]
         .join("\n\n"),
-    ) + image_tokens(request.images());
+    )
+    .saturating_add(image_tokens);
     let history_tokens: usize = request
         .history()
         .iter()
@@ -492,7 +492,7 @@ pub async fn measure(
     let framing = TEMPLATE_TOKENS_PER_MESSAGE * input.len() + TEMPLATE_TOKENS_FOR_ANSWER;
     match llm.count_tokens_exact(&prompt_text(&input)).await {
         Ok(tokens) => Ok(Measured {
-            prompt_tokens: tokens + framing + image_tokens(request.images()),
+            prompt_tokens: tokens + framing,
             exact: true,
             ..estimated
         }),
@@ -617,32 +617,37 @@ fn assemble(request: &GroundedRequest, carried: &[&EvidencePassage]) -> Vec<Comp
         role: "user".into(),
         content: render_user_message(request, carried),
     });
-    attach_images_to_last_user(&mut input, request.images().to_vec());
+    if !request.images().is_empty() {
+        crate::application::services::completion_input::attach_images_to_last_user(
+            &mut input,
+            request.images().to_vec(),
+        );
+    }
     input
 }
 
 /// The text a tokenizer reads in `input`: each message's role and content,
 /// joined by newlines, as the scheduler renders a request to count it.
-/// An image is no text: it is charged by [`image_tokens`]. [`assemble`]
-/// writes nothing but messages.
 fn prompt_text(input: &[CompletionInput]) -> String {
-    let mut read = Vec::new();
-    for item in input {
-        match item {
-            CompletionInput::Message { role, content } => {
-                read.extend([role.as_str(), content.as_str()]);
-            }
+    input
+        .iter()
+        .flat_map(|item| match item {
+            CompletionInput::Message { role, content } => vec![role.as_str(), content.as_str()],
             CompletionInput::Multimodal { role, parts } => {
-                read.push(role.as_str());
-                read.extend(parts.iter().filter_map(|part| match part {
-                    ContentPart::Text { text } => Some(text.as_str()),
-                    ContentPart::Image(_) => None,
-                }));
+                let mut text = vec![role.as_str()];
+                for part in parts {
+                    if let crate::application::ports::llm_port::ContentPart::Text { text: body } =
+                        part
+                    {
+                        text.push(body.as_str());
+                    }
+                }
+                text
             }
-            _ => {}
-        }
-    }
-    read.join("\n")
+            _ => Vec::new(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 async fn run(

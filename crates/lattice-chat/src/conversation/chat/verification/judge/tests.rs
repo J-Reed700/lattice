@@ -743,12 +743,12 @@ impl LLMPort for LargeWindow {
 
 /// A part is what the judge's window holds beside the claim and the answer.
 /// No reading-speed estimate shrinks it and no time budget is divided among
-/// the claims waiting: on a 128K window a part carries over 110K tokens.
+/// the claims waiting: on a 128K window a part carries over 120K tokens.
 #[test]
 fn a_part_is_sized_from_the_judges_window() {
     let judge = ClaimJudge::new(Arc::new(LargeWindow) as Arc<dyn LLMPort>);
     let window_room = judge.checker().evidence_room_tokens("claim");
-    assert!(window_room > 110_000, "{window_room}");
+    assert!(window_room > 120_000, "{window_room}");
     assert_eq!(
         judge.evidence_room_chars("claim"),
         chars_within_tokens(window_room, LargeWindow.chars_per_token())

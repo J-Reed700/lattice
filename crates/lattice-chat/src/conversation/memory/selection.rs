@@ -146,6 +146,22 @@ pub(super) fn quotable_messages(
     out
 }
 
+/// Characters each context message may show beside `batch`: the extraction
+/// call's room once the batch itself is in, shared among `context_count`.
+pub(super) fn context_room_chars(
+    llm: &dyn lattice_core::application::ports::LLMPort,
+    batch: &[SourceSegment],
+    context_count: usize,
+) -> usize {
+    let batch_text: String = batch.iter().map(|segment| segment.text.as_str()).collect();
+    super::call_room_chars(
+        llm,
+        super::prompts::EXTRACTOR_SYSTEM,
+        super::EXTRACTOR_OUTPUT_TOKENS,
+        &batch_text,
+    ) / context_count.max(1)
+}
+
 /// Render context messages for the prompt, each whole when `max_chars` holds
 /// it and otherwise cut to it and flagged as clipped.
 pub(super) fn render_context<'a>(

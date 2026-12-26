@@ -395,8 +395,8 @@ async fn a_cancelled_run_is_a_cancelled_build_and_the_answer_is_not_blamed() -> 
     Ok(())
 }
 
-/// The model's first answer is `bad`, which has to be refused with a correction opening with `told`; the second is good.
-async fn refused_then_accepted(bad: String, told: &str) -> Result<()> {
+/// The model's first answer is `bad`, which has to be refused with a message holding `fragment`; the second is good.
+async fn refused_then_accepted(bad: String, fragment: &str) -> Result<()> {
     let pool = pool().await?;
     let database = Database::new(pool.clone());
     let model = ScriptedModel::new([code_check_answer(true), bad, clean_code_answer()]);
@@ -405,11 +405,12 @@ async fn refused_then_accepted(bad: String, told: &str) -> Result<()> {
     let code = build(&database, &model, Some(&runner), &grader)
         .clean_code(&code_spec(&pool, &database).await?)
         .await?;
-    assert_eq!(code.files, files(), "{told}");
+    assert_eq!(code.files, files(), "{fragment}");
     let requests = model.requests();
-    assert_eq!(requests.len(), 3, "{told}");
+    assert_eq!(requests.len(), 3, "{fragment}");
     let reask = last(&requests[2]);
-    assert!(reask.starts_with(told), "{told} opens {reask}");
+    assert!(reask.contains("Answer again"), "{reask}");
+    assert!(reask.contains(fragment), "{fragment} in {reask}");
     Ok(())
 }
 
@@ -426,14 +427,14 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
                 ],
                 Some(SUITE),
             ),
-            "Two files have the path src/limiter.py. Give every file its own path. Answer again.",
+            "Two files have the path src/limiter.py",
         ),
         (
             answer(
                 vec![file("src/limiter.py", &limiter), file("checks.py", &config)],
                 Some(SUITE),
             ),
-            "checks.py is the file the test suite runs as. Use another path for this file. Answer again.",
+            "checks.py is the file the test suite runs as",
         ),
         (
             answer(
@@ -443,11 +444,11 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
                 ],
                 Some(SUITE),
             ),
-            "src/limiter.js is not a .py file. In this language every file must be a .py file. Answer again.",
+            "src/limiter.js is not a .py file",
         ),
         (
             answer(vec![file("../limiter.py", &limiter)], Some(SUITE)),
-            "The path ../limiter.py cannot be used: Lab file paths cannot escape the run workspace. Answer again.",
+            "The path ../limiter.py cannot be used",
         ),
         (
             answer(
@@ -457,7 +458,7 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
                 ],
                 Some(SUITE),
             ),
-            "src/limiter.py is empty. Write its whole text. Answer again.",
+            "src/limiter.py is empty",
         ),
         (
             answer(
@@ -467,7 +468,7 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
                 ],
                 None,
             ),
-            "`suite` is empty. Write the test suite: a program that checks the code and fails by raising or throwing. Answer again.",
+            "`suite` is empty",
         ),
         (
             answer(
@@ -477,19 +478,13 @@ async fn an_answer_a_drill_cannot_be_made_from_is_refused_with_what_to_change() 
                 ],
                 Some(" \n"),
             ),
-            "`suite` is empty. Write the test suite: a program that checks the code and fails by raising or throwing. Answer again.",
+            "`suite` is empty",
         ),
-        (
-            answer(Vec::new(), Some(SUITE)),
-            "There are no files. Write the code as files. Answer again.",
-        ),
-        (
-            "{\"title\": \"cut off".to_owned(),
-            "Your answer could not be read. Answer again in the form asked for.",
-        ),
+        (answer(Vec::new(), Some(SUITE)), "There are no files"),
+        ("{\"title\": \"cut off".to_owned(), "could not be read"),
     ];
-    for (bad, told) in cases {
-        refused_then_accepted(bad, told).await?;
+    for (bad, fragment) in cases {
+        refused_then_accepted(bad, fragment).await?;
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! The helpers every stage of a drill build uses the same way.
 
 use crate::drills::runner::RunOutcome;
-use lattice_core::domain::learning::drills::{DrillFile, Edit, EditFault};
+use lattice_core::domain::learning::drills::{Edit, EditFault};
 use lattice_core::shared::error::{AppError, Result};
 
 /// What to tell the model about a suite run that did not pass; `None` when it passed. A runtime that is not
@@ -38,13 +38,19 @@ pub(crate) fn cancelled() -> AppError {
     AppError::Cancelled("The drill build was cancelled.".into())
 }
 
+/// A refusal the model is asked again with.
+#[allow(dead_code)]
+pub(crate) fn refuse(message: impl Into<String>) -> AppError {
+    AppError::InvalidInput(message.into())
+}
+
 /// `text` with every line ending turned into `\n`.
 pub(crate) fn normalise(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// The files as a prompt shows them, each between its own tags.
-pub(crate) fn render_files(files: &[DrillFile]) -> String {
+pub(crate) fn render_files(files: &[lattice_core::domain::learning::drills::DrillFile]) -> String {
     files
         .iter()
         .map(|file| format!("<file path=\"{}\">\n{}\n</file>", file.path, file.text))

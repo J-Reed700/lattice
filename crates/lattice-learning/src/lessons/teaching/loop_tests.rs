@@ -1173,10 +1173,7 @@ async fn a_lesson_whose_structure_no_repair_fixes_still_has_its_content_reviewed
     Ok(())
 }
 
-/// `asks` is how many requests one repair makes of `answer`: an answer that is
-/// not JSON is asked for once more before the repair is charged.
 async fn a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(
-    asks: usize,
     answer: fn(&Value) -> Result<String>,
 ) -> Result<()> {
     let schema = json!({"type": "object", "required": ["blocks", "questions", "title"]});
@@ -1192,8 +1189,8 @@ async fn a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(
         Some(parts_lesson(2))
     );
     let requests = model.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2 * asks);
-    assert!(requests[asks]["issuesToFix"][0]["lastAttempt"]
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1]["issuesToFix"][0]["lastAttempt"]
         .as_str()
         .is_some_and(|attempt| attempt.starts_with("The last repair's answer could not be used")));
     assert_eq!(reviewed.set_aside.len(), 1);
@@ -1202,7 +1199,7 @@ async fn a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(
 
 #[tokio::test]
 async fn a_rewrite_that_is_not_json_is_an_unusable_repair() -> Result<()> {
-    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(2, |_| {
+    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(|_| {
         Ok("Here is the lesson, rewritten.".to_owned())
     })
     .await
@@ -1210,7 +1207,7 @@ async fn a_rewrite_that_is_not_json_is_an_unusable_repair() -> Result<()> {
 
 #[tokio::test]
 async fn a_rewrite_without_a_required_field_is_an_unusable_repair() -> Result<()> {
-    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(1, |_| {
+    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(|_| {
         Ok(json!({"blocks": []}).to_string())
     })
     .await
@@ -1218,7 +1215,7 @@ async fn a_rewrite_without_a_required_field_is_an_unusable_repair() -> Result<()
 
 #[tokio::test]
 async fn a_rewrite_with_no_sections_is_an_unusable_repair() -> Result<()> {
-    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(1, |_| {
+    a_rewrite_that_is_no_lesson_is_charged_and_leaves_the_lesson_as_it_was(|_| {
         Ok(json!({"blocks": [], "questions": []}).to_string())
     })
     .await

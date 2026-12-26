@@ -2,7 +2,7 @@
 //! never permits one claim's evidence or verdict to approve another claim.
 use super::*;
 #[cfg(any(test, feature = "test-support"))]
-use crate::application::ports::llm_port::{CompletionInput, CompletionRequest};
+use crate::application::ports::llm_port::CompletionInput;
 use crate::application::services::grounded_generation::{self, CallOptions, Streaming};
 use crate::application::services::model_contract::ask::{
     ask_each, room, send_error, Alone, Answered as Asked, Followup, Refusal, Says, Sent, Settled,

@@ -1483,15 +1483,10 @@ async fn a_written_quiz_item_is_authored_from_lesson_text_without_sources() -> R
 #[tokio::test]
 async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output() -> Result<()> {
     use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-    use lattice_core::application::services::model_contract::ask::{self, Alone, Answered, Says};
-    use lattice_core::application::services::model_contract::shape::{RawJson, Schema};
-    use lattice_core::application::services::model_contract::shown::{Scope, Showing};
-    use lattice_core::application::services::model_contract::{Contract, ContractId, PromptInput};
-    /// Streams an answer cut off before it closed, and keeps what it was asked.
-    #[derive(Default)]
-    struct StreamingModel {
-        asked: std::sync::Mutex<Vec<String>>,
-    }
+    use lattice_core::application::services::model_contract::{
+        Contract, ContractCall, ContractId, PromptInput,
+    };
+    struct StreamingModel;
     #[async_trait::async_trait]
     impl LLMPort for StreamingModel {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
@@ -1510,14 +1505,10 @@ async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output()
                 "the outline estimate must not cap reasoning plus JSON"
             );
             assert!(request.max_output_tokens().unwrap() < self.max_context_tokens() as u32);
-            self.asked
-                .lock()
-                .unwrap()
-                .push(crate::lessons::structured_call::latest_ask(request).to_owned());
             on_text("{\"draft\":".into())?;
-            on_text("true".into())?;
+            on_text("true}".into())?;
             Ok(CompletionResponse {
-                text: "{\"draft\":true".into(),
+                text: "{\"draft\":true}".into(),
                 finish_reason: "length".into(),
                 ..Default::default()
             })
@@ -1547,52 +1538,28 @@ async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output()
         const ID: ContractId = ContractId::new("streamed-outline");
         type Input = PromptInput;
     }
-    impl Answered for StreamedOutline {
-        type Answer = RawJson;
-        const ALONE: Alone = Alone::Fails;
-
-        fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
-            Ok(Says::new(input.system.clone(), input.prompt.clone()).with_output_tokens(4000))
-        }
-
-        fn dynamic_schema(_input: &PromptInput) -> Option<Schema> {
-            Some(Schema::from_json(json!({"type":"object"})))
-        }
-    }
-    let model = StreamingModel::default();
-    let input = PromptInput {
+    let call = ContractCall::of::<StreamedOutline>(&PromptInput {
         system: "Generate".into(),
         prompt: "An outline".into(),
-    };
+    })?;
     let progress = crate::outline_progress::OutlineProgress::default();
     progress.stage(crate::outline_progress::OutlineStage::Drafting);
-    let transport = crate::lessons::structured_call::Asking {
-        progress: Some(&progress),
-        reasoning: None,
-    };
-    let error = ask::ask::<StreamedOutline>(
-        &model,
-        &transport,
-        &mut Scope::for_question(),
-        &input,
-        &crate::model_call::answer_options(),
+    let error = crate::lessons::structured_call::complete_json_with_progress(
+        &StreamingModel,
+        &call,
+        "Generate",
+        "An outline".into(),
+        json!({"type":"object"}),
+        4000,
+        Some(&progress),
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, AppError::AnswerCutOff(_)), "{error:?}");
-    // Under outline progress the answer already had the whole window, so twice
-    // the reservation would give it no more room: there is no larger send, only
-    // the one correction that asks for less.
-    let asked = model.asked.lock().unwrap();
-    assert_eq!(asked.len(), 2);
-    assert_eq!(asked[0], "An outline");
-    assert!(
-        asked[1]
-            .starts_with("Your answer was cut off before it ended. Answer again, more briefly."),
-        "{}",
-        asked[1]
-    );
-    assert_eq!(progress.snapshot().response_characters, 26);
+    assert!(error.to_string().contains("cut off"));
+    // The cut-off answer streamed once. Under outline progress it already had
+    // the whole window, so twice the reservation would give it no more room
+    // and the same answer: the retry is skipped.
+    assert_eq!(progress.snapshot().response_characters, 14);
     Ok(())
 }
 

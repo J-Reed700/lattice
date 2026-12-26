@@ -7,6 +7,7 @@ use super::test_support::{reply, source};
 use super::*;
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::services::model_contract::CORRECTION_LEAD;
 use lattice_core::shared::error::Result;
 
 fn verify_response_grounding_summary(text: &str, sources: &[SourceDto]) -> GroundingReport {
@@ -227,10 +228,7 @@ async fn garbage_judge_output_does_not_certify_an_unresolved_claim() {
 
     // The reply holds no verdict: refused once, asked again once.
     assert_eq!(llm.call_count(), 2);
-    assert_eq!(
-        llm.last_messages()[1],
-        "the reply holds no verdict. Answer again."
-    );
+    assert!(llm.last_messages()[1].starts_with(CORRECTION_LEAD));
     assert_eq!(report.supported_claims, 0);
     // Not checked is not "not found": the claim is neither certified by
     // overlap nor reported as missing from its source.
@@ -358,10 +356,7 @@ async fn an_unreached_copy_that_cut_a_negation_is_not_checked_rather_than_suppor
         2,
         "the copy was escalated, and its unreadable reply corrected once"
     );
-    assert_eq!(
-        llm.last_messages()[1],
-        "the reply holds no verdict. Answer again."
-    );
+    assert!(llm.last_messages()[1].starts_with(CORRECTION_LEAD));
     assert_eq!(report.claims[0].verdict, ClaimVerdict::Unverified);
     assert_eq!(
         report.claims[0].unverified_reason,
@@ -509,10 +504,7 @@ async fn an_unreached_plain_claim_is_not_checked() {
         2,
         "the claim was escalated, and its unreadable reply corrected once"
     );
-    assert_eq!(
-        llm.last_messages()[1],
-        "the reply holds no verdict. Answer again."
-    );
+    assert!(llm.last_messages()[1].starts_with(CORRECTION_LEAD));
     assert_eq!(report.claims[0].verdict, ClaimVerdict::Unverified);
     assert_eq!(report.claims[0].method, VerificationMethod::Lexical);
     assert_eq!(

@@ -67,9 +67,9 @@
 #                                                         write `legacy::...`
 #   adapter-crate-import <file> <crate>                   gix or imara_diff named outside
 #                                                         crates/lattice-git; reqwest named in
-#                                                         Review's forge code (features/git_review,
-#                                                         core's git_review modules and ports)
-#                                                         outside crates/lattice-forge; lattice_git
-#                                                         or lattice_forge named outside
-#                                                         interfaces/di; held at zero, so never
-#                                                         listed here
+#                                                         Review's forge code (crates/lattice-review,
+#                                                         features/git_review, core's git_review
+#                                                         modules and ports) outside
+#                                                         crates/lattice-forge; lattice_git or
+#                                                         lattice_forge named outside interfaces/di;
+#                                                         held at zero, so never listed here
