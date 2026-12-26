@@ -153,21 +153,7 @@ impl Problem {
     }
 }
 
-/// How one case ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum CaseStatus {
-    Passed,
-    Failed,
-    /// The call raised.
-    Error,
-    /// The case had no expected value; the call finished.
-    Ran,
-    /// The run stopped while this case was running.
-    TimedOut,
-    /// The run stopped before this case started.
-    NotRun,
-}
+pub use lattice_core::domain::learning::practice::work::CaseStatus;
 
 /// One case's result, as the harness reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

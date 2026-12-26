@@ -293,10 +293,7 @@ pub(crate) async fn run(
 /// This executable as a runner: no inherited environment, the run's scratch
 /// directory as working directory and temporary directory, piped stdio.
 fn runner_command(runner: Runner, scratch: &Path) -> Result<BoundCommand> {
-    // In an AppImage this is the binary inside the mount, which stays while the
-    // app runs. `APPIMAGE` is not read: any program started from inside another
-    // AppImage inherits that one's value.
-    let executable = std::env::current_exe().map_err(|error| {
+    let executable = lattice_core::shared::process::current_exe_path().map_err(|error| {
         AppError::InternalError(format!("Cannot locate this executable: {error}"))
     })?;
     let command = BoundCommand::new(executable)

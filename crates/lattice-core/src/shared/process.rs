@@ -9,7 +9,7 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
@@ -146,6 +146,16 @@ pub async fn terminate_gracefully(child: &mut Child, grace: Duration) -> io::Res
     }
     let _ = child.start_kill();
     child.wait().await
+}
+
+/// Path to the currently running executable.
+///
+/// Uses [`std::env::current_exe`] directly. In an AppImage this resolves to
+/// the binary inside the mount (which stays available while the app runs and
+/// sits beside bundled sidecars); `APPIMAGE` is deliberately not read because
+/// a child started from inside another AppImage inherits that parent's value.
+pub fn current_exe_path() -> io::Result<PathBuf> {
+    std::env::current_exe()
 }
 
 #[cfg(test)]

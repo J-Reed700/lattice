@@ -34,7 +34,6 @@ sha2 = { workspace = true }
 specta = { workspace = true }
 sqlx = { workspace = true }
 sysinfo = "0.30"
-tauri-utils = "2.9.3"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
 tokio-util = { workspace = true }

@@ -202,28 +202,6 @@ pub fn problem_case_of(case: &Case) -> Result<ProblemCase> {
     })
 }
 
-fn status_of(status: coding::CaseStatus) -> work::CaseStatus {
-    match status {
-        coding::CaseStatus::Passed => work::CaseStatus::Passed,
-        coding::CaseStatus::Failed => work::CaseStatus::Failed,
-        coding::CaseStatus::Error => work::CaseStatus::Error,
-        coding::CaseStatus::Ran => work::CaseStatus::Ran,
-        coding::CaseStatus::TimedOut => work::CaseStatus::TimedOut,
-        coding::CaseStatus::NotRun => work::CaseStatus::NotRun,
-    }
-}
-
-fn run_status_of(status: work::CaseStatus) -> coding::CaseStatus {
-    match status {
-        work::CaseStatus::Passed => coding::CaseStatus::Passed,
-        work::CaseStatus::Failed => coding::CaseStatus::Failed,
-        work::CaseStatus::Error => coding::CaseStatus::Error,
-        work::CaseStatus::Ran => coding::CaseStatus::Ran,
-        work::CaseStatus::TimedOut => coding::CaseStatus::TimedOut,
-        work::CaseStatus::NotRun => coding::CaseStatus::NotRun,
-    }
-}
-
 pub fn result_of(result: &coding::CaseResult) -> Result<work::CaseResult> {
     let detail = ResultDetail {
         actual: result.actual.clone(),
@@ -233,7 +211,7 @@ pub fn result_of(result: &coding::CaseResult) -> Result<work::CaseResult> {
     };
     Ok(work::CaseResult {
         case_id: result.case_id.clone(),
-        status: status_of(result.status),
+        status: result.status,
         detail: serde_json::to_value(detail)
             .map_err(|error| invalid("The result could not be written", error))?,
     })
@@ -251,7 +229,7 @@ pub fn run_result_of(result: &work::CaseResult) -> Result<coding::CaseResult> {
     })?;
     Ok(coding::CaseResult {
         case_id: result.case_id.clone(),
-        status: run_status_of(result.status),
+        status: result.status,
         actual: detail.actual,
         printed: detail.printed,
         error: detail.error,
