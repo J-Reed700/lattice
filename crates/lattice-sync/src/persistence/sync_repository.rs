@@ -107,6 +107,54 @@ VALUES ($1, $2, $3, $4::sync_action, $5, $6, $7, $8, $9, $10)
 RETURNING seq
 "#;
 
+/// Tombstones a document head on `SyncAction::Delete`, clearing `title`,
+/// `content`, and `content_hash` on both `INSERT` and `ON CONFLICT DO UPDATE`
+/// so deleted rows never retain stale content.
+const DELETE_HEAD_SQL: &str = r#"
+INSERT INTO document_heads (
+  user_id,
+  path,
+  title,
+  content,
+  content_hash,
+  version,
+  last_modified_device_id,
+  updated_at,
+  deleted_at,
+  deleted_by_device_id
+)
+VALUES ($1, $2, NULL, NULL, NULL, 1, $3, now(), now(), $3)
+ON CONFLICT (user_id, path)
+DO UPDATE SET
+  title = NULL,
+  content = NULL,
+  content_hash = NULL,
+  version = document_heads.version + 1,
+  last_modified_device_id = EXCLUDED.last_modified_device_id,
+  updated_at = now(),
+  deleted_at = now(),
+  deleted_by_device_id = EXCLUDED.deleted_by_device_id
+RETURNING version
+"#;
+
+/// Resolves the optimistic-concurrency base version required for `action`.
+///
+/// `Create` treats `None` as version `0` (expecting no existing head), while
+/// `Update` and `Delete` require an explicit `base_version` so clients cannot
+/// bypass conflict detection and clobber live documents.
+fn resolve_effective_base_version(
+    action: &SyncAction,
+    base_version: Option<i64>,
+) -> AppResult<i64> {
+    match (action, base_version) {
+        (SyncAction::Create, None) => Ok(0),
+        (SyncAction::Update | SyncAction::Delete, None) => Err(AppError::Validation(
+            "base_version is required for update and delete changes".to_string(),
+        )),
+        (_, Some(version)) => Ok(version),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PgSyncRepository {
     pool: PgPool,
@@ -167,6 +215,63 @@ impl PgSyncRepository {
             )));
         }
         Ok(head)
+    }
+
+    /// Marks the given outbox rows as published so downstream retention sweeps
+    /// can reclaim them without dropping undelivered events.
+    pub async fn mark_outbox_published(&self, ids: &[i64]) -> AppResult<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let result = sqlx::query(
+            r#"
+            UPDATE outbox
+            SET published_at = COALESCE(published_at, now())
+            WHERE id = ANY($1)
+            "#,
+        )
+        .bind(ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Prunes aged rows from `outbox` to prevent unbounded table growth.
+    ///
+    /// When `include_unpublished` is `false`, only rows already marked
+    /// `published_at < older_than` are removed; when `true`, any row with
+    /// `created_at < older_than` is removed (for deployments without an
+    /// external outbox consumer).
+    pub async fn prune_outbox(
+        &self,
+        older_than: DateTime<Utc>,
+        include_unpublished: bool,
+    ) -> AppResult<u64> {
+        let mut tx = self.pool.begin().await?;
+        let result = if include_unpublished {
+            sqlx::query(
+                r#"
+                DELETE FROM outbox
+                WHERE created_at < $1
+                "#,
+            )
+            .bind(older_than)
+            .execute(tx.as_mut())
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                DELETE FROM outbox
+                WHERE published_at IS NOT NULL
+                  AND published_at < $1
+                "#,
+            )
+            .bind(older_than)
+            .execute(tx.as_mut())
+            .await?
+        };
+        tx.commit().await?;
+        Ok(result.rows_affected())
     }
 
     async fn get_device_tx(
@@ -442,6 +547,9 @@ impl SyncRepository for PgSyncRepository {
         let mut max_seq = Self::high_watermark_tx(&mut tx, user_id).await?;
 
         for change in changes {
+            let effective_base_version =
+                resolve_effective_base_version(&change.action, change.base_version)?;
+
             let inserted_seq = sqlx::query_scalar::<_, i64>(
                 r#"
                 INSERT INTO document_ops (
@@ -545,9 +653,7 @@ impl SyncRepository for PgSyncRepository {
 
             let server_version = head.map(|item| item.version).unwrap_or(0);
 
-            if let Some(base_version) = change.base_version
-                && base_version != server_version
-            {
+            if effective_base_version != server_version {
                 let conflict_row = sqlx::query_as::<_, ConflictRow>(
                     r#"
                         INSERT INTO conflicts (
@@ -577,7 +683,7 @@ impl SyncRepository for PgSyncRepository {
                 .bind(device.id)
                 .bind(change.client_op_id)
                 .bind(server_version)
-                .bind(base_version)
+                .bind(effective_base_version)
                 .fetch_one(tx.as_mut())
                 .await?;
 
@@ -598,36 +704,12 @@ impl SyncRepository for PgSyncRepository {
 
             let applied_version = match change.action {
                 SyncAction::Delete => {
-                    sqlx::query_scalar::<_, i64>(
-                        r#"
-                        INSERT INTO document_heads (
-                          user_id,
-                          path,
-                          title,
-                          content,
-                          content_hash,
-                          version,
-                          last_modified_device_id,
-                          updated_at,
-                          deleted_at,
-                          deleted_by_device_id
-                        )
-                        VALUES ($1, $2, NULL, NULL, NULL, 1, $3, now(), now(), $3)
-                        ON CONFLICT (user_id, path)
-                        DO UPDATE SET
-                          version = document_heads.version + 1,
-                          last_modified_device_id = EXCLUDED.last_modified_device_id,
-                          updated_at = now(),
-                          deleted_at = now(),
-                          deleted_by_device_id = EXCLUDED.deleted_by_device_id
-                        RETURNING version
-                        "#,
-                    )
-                    .bind(user_id)
-                    .bind(&change.path)
-                    .bind(device.id)
-                    .fetch_one(tx.as_mut())
-                    .await?
+                    sqlx::query_scalar::<_, i64>(DELETE_HEAD_SQL)
+                        .bind(user_id)
+                        .bind(&change.path)
+                        .bind(device.id)
+                        .fetch_one(tx.as_mut())
+                        .await?
                 }
                 SyncAction::Create | SyncAction::Update => {
                     sqlx::query_scalar::<_, i64>(
@@ -879,36 +961,12 @@ impl SyncRepository for PgSyncRepository {
                 let (applied_version, op_action, op_title, op_content, op_hash) =
                     match incoming_action {
                         SyncAction::Delete => {
-                            let version = sqlx::query_scalar::<_, i64>(
-                                r#"
-                                INSERT INTO document_heads (
-                                  user_id,
-                                  path,
-                                  title,
-                                  content,
-                                  content_hash,
-                                  version,
-                                  last_modified_device_id,
-                                  updated_at,
-                                  deleted_at,
-                                  deleted_by_device_id
-                                )
-                                VALUES ($1, $2, NULL, NULL, NULL, 1, $3, now(), now(), $3)
-                                ON CONFLICT (user_id, path)
-                                DO UPDATE SET
-                                  version = document_heads.version + 1,
-                                  last_modified_device_id = EXCLUDED.last_modified_device_id,
-                                  updated_at = now(),
-                                  deleted_at = now(),
-                                  deleted_by_device_id = EXCLUDED.deleted_by_device_id
-                                RETURNING version
-                                "#,
-                            )
-                            .bind(user_id)
-                            .bind(&conflict.path)
-                            .bind(device.id)
-                            .fetch_one(tx.as_mut())
-                            .await?;
+                            let version = sqlx::query_scalar::<_, i64>(DELETE_HEAD_SQL)
+                                .bind(user_id)
+                                .bind(&conflict.path)
+                                .bind(device.id)
+                                .fetch_one(tx.as_mut())
+                                .await?;
                             (version, SyncAction::Delete, None, None, None)
                         }
                         SyncAction::Create | SyncAction::Update => {
@@ -1193,9 +1251,12 @@ impl SyncRepository for PgSyncRepository {
 #[cfg(test)]
 mod tests {
     use super::{
-        INSERT_RESOLVED_OP_SQL, LOCK_CONFLICT_FOR_RESOLVE_SQL, PENDING_CONFLICTS_SQL,
-        PULL_CHANGES_SQL, RESOLVE_CONFLICT_UPDATE_SQL,
+        DELETE_HEAD_SQL, INSERT_RESOLVED_OP_SQL, LOCK_CONFLICT_FOR_RESOLVE_SQL,
+        PENDING_CONFLICTS_SQL, PULL_CHANGES_SQL, RESOLVE_CONFLICT_UPDATE_SQL,
+        resolve_effective_base_version,
     };
+    use crate::error::AppError;
+    use crate::sync::types::SyncAction;
 
     #[test]
     fn pending_conflicts_query_bounds_per_pull_payload_and_orders_oldest_first() {
@@ -1228,5 +1289,44 @@ mod tests {
         assert!(op_upper.contains("INSERT INTO DOCUMENT_OPS"));
         assert!(op_upper.contains("APPLIED_VERSION"));
         assert!(op_upper.contains("RETURNING SEQ"));
+    }
+
+    #[test]
+    fn effective_base_version_prevents_conflict_bypass() {
+        assert_eq!(
+            resolve_effective_base_version(&SyncAction::Create, None).ok(),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_effective_base_version(&SyncAction::Create, Some(0)).ok(),
+            Some(0)
+        );
+        assert!(matches!(
+            resolve_effective_base_version(&SyncAction::Update, None),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            resolve_effective_base_version(&SyncAction::Delete, None),
+            Err(AppError::Validation(_))
+        ));
+        assert_eq!(
+            resolve_effective_base_version(&SyncAction::Update, Some(3)).ok(),
+            Some(3)
+        );
+        assert_eq!(
+            resolve_effective_base_version(&SyncAction::Delete, Some(3)).ok(),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn delete_head_sql_clears_content_fields_on_conflict_update() {
+        let update_part = DELETE_HEAD_SQL
+            .split("DO UPDATE SET")
+            .nth(1)
+            .unwrap_or_default();
+        assert!(update_part.contains("title = NULL"));
+        assert!(update_part.contains("content = NULL"));
+        assert!(update_part.contains("content_hash = NULL"));
     }
 }

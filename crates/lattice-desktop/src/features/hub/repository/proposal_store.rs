@@ -8,7 +8,9 @@
 //! 2. Shared typed [`apply_knowledge_command_tx`] applies the remember/revise
 //!    operation inside the exact same transaction.
 
-use super::ledger_apply::{apply_knowledge_command_tx, record_memory_origin_tx};
+use super::ledger_apply::{
+    apply_knowledge_command_tx, load_applied_memory_by_operation_on, record_memory_origin_tx,
+};
 use crate::features::hub::dto::{HubProposalDecisionDto, HubProposalDto, HubProposalPageDto};
 use crate::features::hub::scope::{
     decode_recall_cursor, encode_recall_cursor, now_utc_millis, parse_trust,
@@ -18,8 +20,8 @@ use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeKind, K
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
     AcceptedChange, ClientId, EvidenceRef, FactKind, FactScope, HubError, HubResult, InstanceId,
-    MemoryFact, MemoryId, Proposal, ProposalId, ProposalPayload, ProposalState, Provenance,
-    QueueReceipt, RevisionAction, WithdrawReceipt,
+    MemoryFact, MemoryId, OperationId, Proposal, ProposalId, ProposalPayload, ProposalState,
+    Provenance, QueueReceipt, RevisionAction, WithdrawReceipt,
 };
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
@@ -52,6 +54,60 @@ fn fact_scope_to_knowledge_scope(scope: &FactScope) -> KnowledgeScope {
     }
 }
 
+/// Length-prefixes `client_id` so pairs like `("a", "b:c")` and `("a:b", "c")`
+/// can never collide on `conversation_memory_events(conversation_id, operation_id)`.
+fn format_hub_event_op_id(client_id: &str, operation_id: &str) -> String {
+    format!("hub:{}:{client_id}:{operation_id}", client_id.len())
+}
+
+/// Looks up an existing proposal by `(client_id, operation_id)` for cross-path
+/// idempotency verification before auto-applying or enqueueing.
+pub async fn lookup_proposal_by_operation(
+    db: &Database,
+    client_id: &ClientId,
+    operation_id: &OperationId,
+) -> HubResult<Option<(QueueReceipt, ProposalPayload)>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    let row = sqlx::query(
+        "SELECT id, state, payload_json \
+         FROM hub_proposals \
+         WHERE client_id = ? AND operation_id = ?",
+    )
+    .bind(client_id.as_str())
+    .bind(operation_id.as_str())
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to lookup proposal by operation: {err}")))?;
+    read.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let id_raw: String = row.get("id");
+    let state_raw: String = row.get("state");
+    let payload_json: String = row.get("payload_json");
+    let proposal_id = ProposalId::new(id_raw)
+        .map_err(|err| HubError::Internal(format!("invalid proposal id in db: {err}")))?;
+    let state = ProposalState::from_str(&state_raw)
+        .map_err(|err| HubError::Internal(format!("invalid proposal state in db: {err}")))?;
+    let payload: ProposalPayload = serde_json::from_str(&payload_json).map_err(|err| {
+        HubError::Internal(format!("corrupt proposal payload in database: {err}"))
+    })?;
+    Ok(Some((
+        QueueReceipt {
+            proposal_id,
+            state,
+            already_existed: true,
+        },
+        payload,
+    )))
+}
+
 /// Inserts a proposal idempotently keyed on `UNIQUE(client_id, operation_id)`.
 pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<QueueReceipt> {
     let payload_json = serde_json::to_string(&proposal.payload).map_err(|err| {
@@ -69,41 +125,32 @@ pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<Q
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
 
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO hub_proposals \
-            (id, client_id, operation_id, payload_json, provenance_json, \
-             evidence_trust, state, created_at, decided_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+    // Check `hub_proposals` first so replaying an already-accepted proposal
+    // (which also exists in `hub_memory_origins`) returns its idempotent
+    // `QueueReceipt { state: Accepted, already_existed: true }` instead of
+    // tripping the cross-path `hub_memory_origins` guard.
+    let existing = sqlx::query(
+        "SELECT id, state, payload_json FROM hub_proposals WHERE client_id = ? AND operation_id = ?",
     )
-    .bind(proposal.id.as_str())
     .bind(proposal.client_id.as_str())
     .bind(proposal.operation_id.as_str())
-    .bind(&payload_json)
-    .bind(&provenance_json)
-    .bind(proposal.evidence_trust.as_str())
-    .bind(proposal.state.as_str())
-    .bind(&created_at)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|err| HubError::Internal(format!("failed to insert hub proposal: {err}")))?;
+    .map_err(|err| HubError::Internal(format!("failed to check existing proposal: {err}")))?;
 
-    let receipt = if inserted.rows_affected() > 0 {
-        QueueReceipt {
-            proposal_id: proposal.id.clone(),
-            state: proposal.state,
-            already_existed: false,
-        }
-    } else {
-        let row = sqlx::query(
-            "SELECT id, state FROM hub_proposals WHERE client_id = ? AND operation_id = ?",
-        )
-        .bind(proposal.client_id.as_str())
-        .bind(proposal.operation_id.as_str())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to reload existing proposal: {err}")))?;
+    let receipt = if let Some(row) = existing {
         let id_raw: String = row.get("id");
         let state_raw: String = row.get("state");
+        let existing_payload_json: String = row.get("payload_json");
+        let existing_payload: ProposalPayload = serde_json::from_str(&existing_payload_json)
+            .map_err(|err| {
+                HubError::Internal(format!("corrupt proposal payload in database: {err}"))
+            })?;
+        if existing_payload != proposal.payload {
+            return Err(HubError::InvalidQuery(
+                "operation_id was already used with a different payload".into(),
+            ));
+        }
         let proposal_id = ProposalId::new(id_raw)
             .map_err(|err| HubError::Internal(format!("invalid proposal id in db: {err}")))?;
         let state = ProposalState::from_str(&state_raw)
@@ -112,6 +159,44 @@ pub async fn enqueue_proposal(db: &Database, proposal: &Proposal) -> HubResult<Q
             proposal_id,
             state,
             already_existed: true,
+        }
+    } else {
+        let applied_exists: Option<String> = sqlx::query_scalar(
+            "SELECT item_id FROM hub_memory_origins WHERE client_id = ? AND operation_id = ?",
+        )
+        .bind(proposal.client_id.as_str())
+        .bind(proposal.operation_id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to check memory origins: {err}")))?;
+        if applied_exists.is_some() {
+            return Err(HubError::InvalidQuery(
+                "operation_id was already applied to the memory ledger".into(),
+            ));
+        }
+
+        sqlx::query(
+            "INSERT INTO hub_proposals \
+                (id, client_id, operation_id, payload_json, provenance_json, \
+                 evidence_trust, state, created_at, decided_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(proposal.id.as_str())
+        .bind(proposal.client_id.as_str())
+        .bind(proposal.operation_id.as_str())
+        .bind(&payload_json)
+        .bind(&provenance_json)
+        .bind(proposal.evidence_trust.as_str())
+        .bind(proposal.state.as_str())
+        .bind(&created_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to insert hub proposal: {err}")))?;
+
+        QueueReceipt {
+            proposal_id: proposal.id.clone(),
+            state: proposal.state,
+            already_existed: false,
         }
     };
 
@@ -137,18 +222,50 @@ pub async fn apply_accepted_change(
         valid_until: change.validity.valid_until.map(|d| d.to_rfc3339()),
     };
 
-    // Length-prefix `client_id` so pairs like `("a", "b:c")` and `("a:b", "c")`
-    // can never collide on `conversation_memory_events(conversation_id, operation_id)`.
-    let client_str = change.client_id.as_str();
-    let event_op_id = format!(
-        "hub:{}:{client_str}:{}",
-        client_str.len(),
-        change.operation_id.as_str()
-    );
+    let event_op_id =
+        format_hub_event_op_id(change.client_id.as_str(), change.operation_id.as_str());
     let mut tx = db
         .begin_write()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+    let queued_exists: Option<String> =
+        sqlx::query_scalar("SELECT id FROM hub_proposals WHERE client_id = ? AND operation_id = ?")
+            .bind(change.client_id.as_str())
+            .bind(change.operation_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to check hub proposals: {err}")))?;
+    if queued_exists.is_some() {
+        return Err(HubError::InvalidQuery(
+            "operation_id is already recorded in hub_proposals".into(),
+        ));
+    }
+
+    if let Some(existing) = load_applied_memory_by_operation_on(
+        &mut tx,
+        &change.client_id,
+        &change.operation_id,
+        fallback_instance,
+    )
+    .await?
+    {
+        if existing.statement.trim() != change.statement.trim()
+            || existing.kind != change.kind
+            || existing.scope != change.scope
+            || existing.validity.valid_from != change.validity.valid_from
+            || existing.validity.valid_until != change.validity.valid_until
+        {
+            return Err(HubError::InvalidQuery(
+                "operation_id was already used with a different payload".into(),
+            ));
+        }
+        tx.commit()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to commit replay tx: {err}")))?;
+        return Ok(existing);
+    }
+
     // Capture timestamp AFTER acquiring SQLite's write lock so committed rows
     // never carry an `updated_at` earlier than a concurrent spoke sync cursor.
     let now = Utc::now();
@@ -261,7 +378,8 @@ pub async fn accept_proposal(
     );
 
     let cmd = payload_to_knowledge_command(payload)?;
-    let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now, None).await?;
+    let event_op_id = format_hub_event_op_id(&client_id, &operation_id);
+    let memory_id = apply_knowledge_command_tx(&mut tx, &cmd, &now, Some(&event_op_id)).await?;
     if records_origin {
         record_memory_origin_tx(&mut tx, &memory_id, &client_id, &operation_id, &now).await?;
     }

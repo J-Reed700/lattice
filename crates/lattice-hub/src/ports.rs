@@ -13,9 +13,9 @@ use uuid::Uuid;
 use crate::domain::{
     AcceptedChange, AuditEntry, Audited, BlobPresence, ClientId, ContentDigest, Cursor,
     EvidenceRef, Grant, HubResult, ImportReceipt, ImportRequest, InstanceId, ListPage,
-    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncPage, MemorySyncQuery, Passage,
-    PassageQuery, Proposal, ProposalId, QueueReceipt, RecallQuery, SearchPage, SourceRef,
-    SourceText, StagedBlob, TokenDigest, Trust,
+    ManifestEntry, ManifestQuery, MemoryFact, MemoryId, MemorySyncPage, MemorySyncQuery,
+    OperationId, Passage, PassageQuery, Proposal, ProposalId, ProposalPayload, QueueReceipt,
+    RecallQuery, SearchPage, SourceRef, SourceText, StagedBlob, TokenDigest, Trust,
 };
 use crate::policy::{EffectiveScope, WriteScope};
 
@@ -179,6 +179,16 @@ pub trait ReviewQueue: Send + Sync {
     /// Persists `proposal` idempotently on `(client_id, operation_id)`.
     async fn enqueue(&self, proposal: Proposal) -> HubResult<QueueReceipt>;
 
+    /// Looks up an existing proposal by `(client_id, operation_id)` for
+    /// cross-path idempotency verification before auto-applying or enqueueing.
+    async fn lookup_by_operation(
+        &self,
+        _client: &ClientId,
+        _operation_id: &OperationId,
+    ) -> HubResult<Option<(QueueReceipt, ProposalPayload)>> {
+        Ok(None)
+    }
+
     /// Atomically withdraws a caller-owned `pending` proposal (`WHERE id = ?
     /// AND client_id = ?`).
     ///
@@ -201,6 +211,16 @@ pub trait ReviewQueue: Send + Sync {
 pub trait MemoryWriter: Send + Sync {
     /// Atomically writes `change` into the memory ledger and returns the stored fact.
     async fn apply(&self, change: AcceptedChange) -> HubResult<MemoryFact>;
+
+    /// Looks up an already-applied memory fact by `(client_id, operation_id)`
+    /// for cross-path idempotency verification before auto-applying or enqueueing.
+    async fn lookup_by_operation(
+        &self,
+        _client: &ClientId,
+        _operation_id: &OperationId,
+    ) -> HubResult<Option<MemoryFact>> {
+        Ok(None)
+    }
 }
 
 /// Backing store for per-request bearer-token authentication and grant lookup.

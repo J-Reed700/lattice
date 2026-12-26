@@ -4,7 +4,8 @@ use crate::features::hub::repository::proposal_store;
 use async_trait::async_trait;
 use lattice_core::shared::persistence::Database;
 use lattice_hub::domain::{
-    ClientId, HubResult, Proposal, ProposalId, QueueReceipt, WithdrawReceipt,
+    ClientId, HubResult, OperationId, Proposal, ProposalId, ProposalPayload, QueueReceipt,
+    WithdrawReceipt,
 };
 use lattice_hub::ports::ReviewQueue;
 
@@ -23,6 +24,14 @@ impl SqlReviewQueue {
 impl ReviewQueue for SqlReviewQueue {
     async fn enqueue(&self, proposal: Proposal) -> HubResult<QueueReceipt> {
         proposal_store::enqueue_proposal(&self.database, &proposal).await
+    }
+
+    async fn lookup_by_operation(
+        &self,
+        client: &ClientId,
+        operation_id: &OperationId,
+    ) -> HubResult<Option<(QueueReceipt, ProposalPayload)>> {
+        proposal_store::lookup_proposal_by_operation(&self.database, client, operation_id).await
     }
 
     async fn withdraw(

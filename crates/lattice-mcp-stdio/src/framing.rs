@@ -6,11 +6,14 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
-/// Maximum single JSON-RPC frame size read from stdin (4 MiB).
+/// Maximum single JSON-RPC frame size read from stdin (1 MiB).
 ///
-/// Memory-safety bound: prevents unbounded allocation if a stdio client sends
-/// malformed or runaway data without a newline delimiter.
-pub const MAX_STDIN_FRAME_BYTES: usize = 4 * 1024 * 1024;
+/// Protocol & memory-safety bound: aligned with `lattice-mcp`'s
+/// `MAX_JSONRPC_BODY_BYTES` (1 MiB) so oversized frames fail fast locally at
+/// the stdio boundary instead of round-tripping to the hub and failing with a
+/// generic HTTP 413 (`-32000`), while preventing unbounded allocation if a stdio
+/// client sends malformed or runaway data without a newline delimiter.
+pub const MAX_STDIN_FRAME_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum FrameError {
@@ -194,5 +197,10 @@ mod tests {
             extract_negotiated_protocol_version(resp),
             Some("2025-06-18".to_owned())
         );
+    }
+
+    #[test]
+    fn max_stdin_frame_bytes_matches_hub_jsonrpc_body_limit() {
+        assert_eq!(MAX_STDIN_FRAME_BYTES, 1024 * 1024);
     }
 }

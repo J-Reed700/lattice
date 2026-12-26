@@ -220,6 +220,55 @@ impl ProposeMemory {
             self.writer.is_some(),
         );
 
+        let expected_payload = ProposalPayload::Remember {
+            statement: req.statement.clone(),
+            kind: req.kind,
+            scope: req.scope.clone(),
+            validity: req.validity.clone(),
+            evidence: req.evidence.clone(),
+        };
+
+        // Cross-path idempotency: check both the review queue (`hub_proposals`)
+        // and the applied-memory origin table (`hub_memory_origins`) on
+        // `(client_id, operation_id)` so a retry after grant/trust changes
+        // never crosses paths and creates a duplicate.
+        if let Some((existing_receipt, existing_payload)) = self
+            .queue
+            .lookup_by_operation(permit.client(), &req.operation_id)
+            .await?
+        {
+            if existing_payload != expected_payload {
+                return Err(HubError::InvalidQuery(
+                    "operation_id was already used with a different payload".into(),
+                ));
+            }
+            return Ok(match decision {
+                AcceptanceDecision::Queue(reason) => {
+                    ProposalReceipt::queued(existing_receipt, reason)
+                }
+                AcceptanceDecision::AutoApply => ProposalReceipt::queued_replay(existing_receipt),
+            });
+        }
+
+        if let Some(writer) = self.writer.as_ref() {
+            if let Some(existing_fact) = writer
+                .lookup_by_operation(permit.client(), &req.operation_id)
+                .await?
+            {
+                if existing_fact.statement.trim() != req.statement.trim()
+                    || existing_fact.kind != req.kind
+                    || existing_fact.scope != req.scope
+                    || existing_fact.validity.valid_from != req.validity.valid_from
+                    || existing_fact.validity.valid_until != req.validity.valid_until
+                {
+                    return Err(HubError::InvalidQuery(
+                        "operation_id was already used with a different payload".into(),
+                    ));
+                }
+                return Ok(ProposalReceipt::applied(existing_fact));
+            }
+        }
+
         let queue_reason = match (decision, self.writer.as_ref()) {
             (AcceptanceDecision::AutoApply, Some(writer)) => {
                 let change = AcceptedChange {
@@ -245,13 +294,7 @@ impl ProposeMemory {
                 id: self.id_gen.next_proposal_id(),
                 client_id: permit.client().clone(),
                 operation_id: req.operation_id,
-                payload: ProposalPayload::Remember {
-                    statement: req.statement,
-                    kind: req.kind,
-                    scope: req.scope,
-                    validity: req.validity,
-                    evidence: req.evidence,
-                },
+                payload: expected_payload,
                 provenance,
                 evidence_trust,
                 state: ProposalState::Pending,

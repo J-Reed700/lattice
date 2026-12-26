@@ -47,6 +47,29 @@ pub async fn insert_audit_batch(
     Ok(())
 }
 
+/// Retention sweep deleting `hub_audit` rows strictly older than
+/// `older_than_rfc3339` (uses `idx_hub_audit_at`) so the audit log cannot grow
+/// without bound.
+pub async fn prune_audit_before(
+    db: &Database,
+    older_than_rfc3339: &str,
+) -> std::result::Result<u64, String> {
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| format!("failed to begin audit prune tx: {err}"))?;
+    let deleted = sqlx::query("DELETE FROM hub_audit WHERE at < ?")
+        .bind(older_than_rfc3339)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| format!("failed to prune hub_audit rows: {err}"))?
+        .rows_affected();
+    tx.commit()
+        .await
+        .map_err(|err| format!("failed to commit audit prune tx: {err}"))?;
+    Ok(deleted)
+}
+
 fn format_outcome(outcome: &AuditOutcome) -> String {
     match outcome {
         AuditOutcome::Ok => "ok".to_owned(),

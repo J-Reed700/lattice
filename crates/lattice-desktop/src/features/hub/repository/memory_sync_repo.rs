@@ -43,6 +43,85 @@ use std::str::FromStr;
 /// always returned so a single large memory never stalls cursor pagination.
 const MAX_MEMORY_SYNC_PAGE_STATEMENT_BYTES: usize = 2 * 1024 * 1024;
 
+/// Result of a `hub_memory_tombstones` retention sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrunedTombstones {
+    /// Number of tombstone rows deleted.
+    pub deleted: u64,
+    /// Updated `hub_scope_state.min_retained_sync_seq` floor.
+    pub min_retained_sync_seq: i64,
+}
+
+/// Prunes `hub_memory_tombstones` rows strictly older than `older_than_rfc3339`
+/// and advances `hub_scope_state.min_retained_sync_seq` atomically in one write
+/// transaction so any spoke whose incremental cursor predates the retained
+/// floor receives [`HubError::InvalidCursor`] and performs a safe full resync.
+pub async fn prune_memory_tombstones(
+    db: &Database,
+    older_than_rfc3339: &str,
+) -> HubResult<PrunedTombstones> {
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin tombstone prune tx: {err}")))?;
+
+    let max_pruned_seq: Option<i64> = sqlx::query_scalar(
+        "SELECT MAX(sync_seq) FROM hub_memory_tombstones WHERE tombstoned_at < ?",
+    )
+    .bind(older_than_rfc3339)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to scan tombstones for pruning: {err}")))?;
+
+    let deleted = if let Some(max_seq) = max_pruned_seq {
+        let deleted = sqlx::query(
+            "DELETE FROM hub_memory_tombstones WHERE tombstoned_at < ? AND sync_seq <= ?",
+        )
+        .bind(older_than_rfc3339)
+        .bind(max_seq)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to delete expired tombstones: {err}")))?
+        .rows_affected();
+
+        // Advance floor to `max_seq + 1` (the lowest `sync_seq` with zero pruned
+        // tombstones at or above it) so a spoke cursor mid-way through a shared
+        // `max_seq` batch cannot silently miss a pruned tombstone sharing `max_seq`.
+        let next_floor = max_seq.saturating_add(1);
+        sqlx::query(
+            "UPDATE hub_scope_state \
+             SET min_retained_sync_seq = MAX(min_retained_sync_seq, ?) \
+             WHERE id = 1",
+        )
+        .bind(next_floor)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!("failed to advance min_retained_sync_seq: {err}"))
+        })?;
+        deleted
+    } else {
+        0
+    };
+
+    let min_retained_sync_seq: i64 =
+        sqlx::query_scalar("SELECT min_retained_sync_seq FROM hub_scope_state WHERE id = 1")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to read min_retained_sync_seq: {err}"))
+            })?;
+
+    tx.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit tombstone prune tx: {err}")))?;
+
+    Ok(PrunedTombstones {
+        deleted,
+        min_retained_sync_seq,
+    })
+}
+
 /// Lists in-scope memory sync entries ordered deterministically by
 /// `(sync_seq ASC, id ASC)`, along with the caller's current scope summary
 /// for spoke-side scope-revocation pruning.
@@ -64,6 +143,8 @@ pub async fn list_memory_sync_entries(
             },
         });
     };
+
+    let decoded_cursor = q.cursor.as_ref().map(decode_sync_seq_cursor).transpose()?;
 
     let include_personal =
         scope.include_personal_memory() && ceiling >= GrantableSensitivity::PERSONAL;
@@ -96,6 +177,10 @@ pub async fn list_memory_sync_entries(
     qb.push(" AND ");
     qb.push(MEMORY_STATE_READY_FILTER_SQL);
     push_memory_scope(&mut qb, scope, ceiling)?;
+    if let Some((after_sync_seq, _)) = decoded_cursor {
+        qb.push(" AND i.sync_seq >= ");
+        qb.push_bind(after_sync_seq);
+    }
 
     // Arm 2: standalone tombstones (forgotten, hard-deleted, conversation-deleted,
     // or un-shared). Deduplicated per `item_id` (most recent visible tombstone)
@@ -125,9 +210,17 @@ pub async fn list_memory_sync_entries(
                  ON t.scope_kind = 'space' AND cs_ht.id = t.scope_key \
              LEFT JOIN conversation_spaces cs_src \
                  ON t.scope_kind = 'personal' AND cs_src.id = t.source_space_id \
-             WHERE 1 = 1 AND ( \
-                 (t.scope_kind = 'space' AND cs_ht.id IS NOT NULL AND (",
+             WHERE 1 = 1",
     );
+    // Safe pushdown: `ROW_NUMBER()` selects the maximum `t.sync_seq` per
+    // `item_id`. Any `item_id` whose max tombstone `sync_seq` is `< after_sync_seq`
+    // is excluded by the outer cursor predicate anyway, while any `item_id` with
+    // at least one tombstone `>= after_sync_seq` retains its true maximum row.
+    if let Some((after_sync_seq, _)) = decoded_cursor {
+        qb.push(" AND t.sync_seq >= ");
+        qb.push_bind(after_sync_seq);
+    }
+    qb.push(" AND ( (t.scope_kind = 'space' AND cs_ht.id IS NOT NULL AND (");
     qb.push(sensitivity_rank_sql(SensitivityAlias::TombstoneSpace));
     qb.push(") <= ");
     qb.push_bind(ceiling_rank);
@@ -163,8 +256,7 @@ pub async fn list_memory_sync_entries(
     push_memory_scope(&mut qb, scope, ceiling)?;
     qb.push(") ) AS feed WHERE 1 = 1");
 
-    if let Some(ref cursor) = q.cursor {
-        let (after_sync_seq, after_id) = decode_sync_seq_cursor(cursor)?;
+    if let Some((after_sync_seq, ref after_id)) = decoded_cursor {
         qb.push(" AND (feed.sync_seq > ");
         qb.push_bind(after_sync_seq);
         qb.push(" OR (feed.sync_seq = ");
@@ -182,6 +274,18 @@ pub async fn list_memory_sync_entries(
         .begin_read()
         .await
         .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    if let Some((after_sync_seq, _)) = decoded_cursor {
+        let min_retained_sync_seq: i64 =
+            sqlx::query_scalar("SELECT min_retained_sync_seq FROM hub_scope_state WHERE id = 1")
+                .fetch_one(&mut *read)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to read min_retained_sync_seq: {err}"))
+                })?;
+        if min_retained_sync_seq > 0 && after_sync_seq < min_retained_sync_seq {
+            return Err(HubError::InvalidCursor);
+        }
+    }
     let mut rows =
         qb.build().fetch_all(&mut *read).await.map_err(|err| {
             HubError::Internal(format!("failed to list memory sync entries: {err}"))

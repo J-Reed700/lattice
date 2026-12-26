@@ -28,6 +28,8 @@ pub mod uplink;
 mod upload_progress;
 
 #[cfg(test)]
+mod data_integrity_tests;
+#[cfg(test)]
 mod proposal_tests;
 #[cfg(test)]
 mod pull_sync_tests;
