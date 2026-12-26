@@ -135,10 +135,11 @@ pub fn check_read_content_admission(
 
 /// Admission check for indexing or reindexing a file at `path`.
 ///
-/// Audio files stream decoded PCM in bounded duration windows rather than
-/// scaling RAM with compressed file size, so their file-size-proportional
-/// footprint is zero. All other supported document types are checked with
-/// [`INDEXING_MEMORY_MULTIPLIER`].
+/// Audio files stream decoded mono 16 kHz PCM incrementally in bounded
+/// 30-second Whisper windows (`480_000` `f32` samples ≈ 1.92 MiB per window)
+/// rather than buffering the entire recording or scaling RAM with compressed
+/// file size, so their file-size-proportional footprint is zero. All other
+/// supported document types are checked with [`INDEXING_MEMORY_MULTIPLIER`].
 pub fn check_indexing_admission(
     path: &Path,
     file_size_bytes: u64,

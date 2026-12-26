@@ -77,9 +77,8 @@ impl From<&AppError> for ErrorCode {
                 ErrorCode::ModelAnswerUnusable
             }
             AppError::AnswerCutOff(_) => ErrorCode::AnswerCutOff,
-            AppError::AiModelsNotInstalled(_) | AppError::ModelLoadFailed(_) => {
-                ErrorCode::ModelNotLoaded
-            }
+            AppError::AiModelsNotInstalled(_) => ErrorCode::ModelNotLoaded,
+            AppError::ModelLoadFailed(_) => ErrorCode::ModelLoadError,
             AppError::EmbeddingFailed { .. } => ErrorCode::EmbeddingError,
             AppError::ContentExtraction { .. } => ErrorCode::ExtractionError,
             AppError::TokenizationError { .. } => ErrorCode::TokenizationError,
@@ -372,17 +371,24 @@ impl From<AppError> for ApiError {
                 message: "The model's answer could not be used".to_string(),
                 details: Some(msg.clone()),
             },
-            AppError::AiModelsNotInstalled(ref msg) | AppError::ModelLoadFailed(ref msg) => {
-                ApiError {
-                    code,
-                    message: if msg.trim().is_empty() {
-                        "AI model not available".to_string()
-                    } else {
-                        msg.clone()
-                    },
-                    details: Some(msg.clone()),
-                }
-            }
+            AppError::AiModelsNotInstalled(ref msg) => ApiError {
+                code,
+                message: if msg.trim().is_empty() {
+                    "AI model not available".to_string()
+                } else {
+                    msg.clone()
+                },
+                details: Some(msg.clone()),
+            },
+            AppError::ModelLoadFailed(ref msg) => ApiError {
+                code,
+                message: if msg.trim().is_empty() {
+                    "Failed to load AI model".to_string()
+                } else {
+                    msg.clone()
+                },
+                details: Some(msg.clone()),
+            },
 
             // Processing errors
             AppError::EmbeddingFailed { ref reason } => ApiError {
@@ -608,7 +614,8 @@ impl From<crate::shared::persistence::PersistenceError> for ApiError {
 
         let (code, message) = match err.kind() {
             Kind::NotFound => (ErrorCode::NotFound, "Record not found"),
-            Kind::Busy | Kind::Closed => (
+            Kind::Busy => (ErrorCode::DatabaseBusy, "Database busy"),
+            Kind::Closed => (
                 ErrorCode::DatabaseConnectionError,
                 "Database connection error",
             ),

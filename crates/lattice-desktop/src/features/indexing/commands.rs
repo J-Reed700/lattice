@@ -181,7 +181,7 @@ pub async fn index_file_impl(
             }
             ApiResult::success(response)
         }
-        Err(failure) => ApiResult::error(failure.code, failure.error.to_string()),
+        Err(failure) => failure.into_api_result(),
     }
 }
 
@@ -205,19 +205,33 @@ pub(crate) struct SpaceTarget<'a> {
     pub scope: &'a dyn DocumentScopePort,
 }
 
-/// Why the single-file index path stopped: the IPC code the command reports,
-/// and the typed cause the vault note sink returns. The cause displays as
-/// exactly the message the command has always sent.
+/// Why the single-file index path stopped: carries the typed [`AppError`] so
+/// the IPC boundary preserves [`ErrorCode`] and `sanitize_database_error` while
+/// the vault note sink receives the exact underlying error.
 pub(crate) struct IndexFileFailure {
-    pub code: ErrorCode,
+    code_override: Option<ErrorCode>,
     pub error: AppError,
 }
 
 impl IndexFileFailure {
-    fn new(code: ErrorCode, error: impl Into<AppError>) -> Self {
+    fn from_app_error(error: AppError) -> Self {
         Self {
-            code,
-            error: error.into(),
+            code_override: None,
+            error,
+        }
+    }
+
+    fn path_validation(message: String) -> Self {
+        Self {
+            code_override: Some(ErrorCode::InvalidInput),
+            error: AppError::Other(message),
+        }
+    }
+
+    fn into_api_result<T>(self) -> ApiResult<T> {
+        match self.code_override {
+            Some(code) => ApiResult::error(code, self.error.to_string()),
+            None => ApiResult::from_result::<AppError>(Err(self.error)),
         }
     }
 }
@@ -234,21 +248,21 @@ pub(crate) async fn index_single_file(
 
     // 1. Input validation (path safety)
     if let Err(e) = indexing.file_access.validate_path(&request.path) {
-        return Err(IndexFileFailure::new(
-            ErrorCode::InvalidInput,
-            format!("Path validation failed: {}", e),
-        ));
+        return Err(IndexFileFailure::path_validation(format!(
+            "Path validation failed: {}",
+            e
+        )));
     }
 
     // 2. Ensure embedding service is loaded before indexing starts.
     // Indexing use cases read from the shared embedding cache.
     if let Err(e) = indexing.embedding.ensure_ready().await {
-        return Err(IndexFileFailure::new(ErrorCode::ServiceNotAvailable, e));
+        return Err(IndexFileFailure::from_app_error(e));
     }
 
     if let Some(space) = &space {
         if let Err(e) = ensure_space_exists(space.scope, space.id).await {
-            return Err(IndexFileFailure::new(ErrorCode::InvalidInput, e));
+            return Err(IndexFileFailure::from_app_error(e));
         }
     }
 
@@ -286,7 +300,7 @@ pub(crate) async fn index_single_file(
                         state.error(e.to_string());
                     }
                     tracing::error!(error = %e, space_id = %space.id, document_id = %response.document_id, "Command: index_file - SPACE_ASSIGNMENT_ERROR");
-                    return Err(IndexFileFailure::new(ErrorCode::ProcessingError, e));
+                    return Err(IndexFileFailure::from_app_error(e));
                 }
             }
 
@@ -307,7 +321,7 @@ pub(crate) async fn index_single_file(
                 state.error(e.to_string());
             }
             tracing::error!(error = %e, "Command: index_file - ERROR");
-            Err(IndexFileFailure::new(ErrorCode::ProcessingError, e))
+            Err(IndexFileFailure::from_app_error(e))
         }
     }
 }
@@ -332,13 +346,13 @@ pub async fn index_directory_impl(
 
     // 2. Ensure embedding service is loaded before indexing starts.
     if let Err(e) = ensure_embedding_ready(container).await {
-        return ApiResult::error(ErrorCode::ServiceNotAvailable, e.to_string());
+        return ApiResult::from_result::<AppError>(Err(e));
     }
 
     let document_scope = container.document_scope();
     if let Some(space_id) = requested_space_id.as_deref() {
         if let Err(e) = ensure_space_exists(document_scope.as_ref(), space_id).await {
-            return ApiResult::error(ErrorCode::InvalidInput, e.to_string());
+            return ApiResult::from_result::<AppError>(Err(e));
         }
     }
 
@@ -346,7 +360,7 @@ pub async fn index_directory_impl(
     // Indexing without them would read files the user asked to leave out.
     let exclude_patterns = match container.settings_repository().get_all().await {
         Ok(settings) => settings.indexing.exclude_patterns,
-        Err(e) => return ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
     let use_case = container.index_directory_use_case();
     match use_case.execute(request, exclude_patterns).await {
@@ -360,7 +374,7 @@ pub async fn index_directory_impl(
                 .await
                 {
                     tracing::error!(error = %e, space_id = %space_id, "Command: index_directory - SPACE_ASSIGNMENT_ERROR");
-                    return ApiResult::error(ErrorCode::ProcessingError, e.to_string());
+                    return ApiResult::from_result::<AppError>(Err(e));
                 }
                 if !response.document_ids.is_empty() {
                     container
@@ -372,7 +386,7 @@ pub async fn index_directory_impl(
 
             ApiResult::success(response)
         }
-        Err(e) => ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
+        Err(e) => ApiResult::from_result::<AppError>(Err(e)),
     }
 }
 
@@ -388,7 +402,7 @@ pub async fn reindex_document_impl(
 
     // 1. Ensure embedding service is loaded before reindexing starts.
     if let Err(e) = ensure_embedding_ready(container).await {
-        return ApiResult::error(ErrorCode::ServiceNotAvailable, e.to_string());
+        return ApiResult::from_result::<AppError>(Err(e));
     }
 
     // 2. Execute use case
@@ -403,7 +417,7 @@ pub async fn reindex_document_impl(
         }
         Err(e) => {
             tracing::error!(document_id = %document_id, error = %e, "Command: reindex_document - ERROR");
-            ApiResult::error(ErrorCode::ProcessingError, e.to_string())
+            ApiResult::from_result::<AppError>(Err(e))
         }
     }
 }
@@ -411,10 +425,7 @@ pub async fn reindex_document_impl(
 /// Core implementation - Deletes a document and all associated data (DDD use case)
 pub async fn delete_document_impl(container: &Container, document_id: String) -> ApiResult<()> {
     let use_case = container.delete_document_use_case();
-    match delete_indexed_document(use_case.as_ref(), document_id).await {
-        Ok(()) => ApiResult::success(()),
-        Err(e) => ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
-    }
+    ApiResult::from_result(delete_indexed_document(use_case.as_ref(), document_id).await)
 }
 
 /// The delete path shared by the `delete_document` command and the vault
@@ -445,12 +456,12 @@ pub async fn get_indexing_stats_impl(container: &Container) -> ApiResult<Indexin
     // Query actual counts from database
     let indexed_documents = match repo.count_documents().await {
         Ok(count) => count,
-        Err(e) => return ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     let total_chunks = match repo.count_chunks().await {
         Ok(count) => count,
-        Err(e) => return ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
+        Err(e) => return ApiResult::from_result::<AppError>(Err(e)),
     };
 
     ApiResult::success(IndexingStatsDto {
@@ -467,13 +478,11 @@ pub async fn rename_document_impl(
 ) -> ApiResult<crate::features::indexing::use_cases::rename_document::RenameDocumentResponseDto> {
     // 1. Execute use case (validation happens inside use case)
     let use_case = container.rename_document_use_case();
-    match use_case
-        .execute(document_id.clone(), new_name.clone())
-        .await
-    {
-        Ok(response) => ApiResult::success(response),
-        Err(e) => ApiResult::error(ErrorCode::ProcessingError, e.to_string()),
-    }
+    ApiResult::from_result(
+        use_case
+            .execute(document_id.clone(), new_name.clone())
+            .await,
+    )
 }
 
 /// IndexProgress structure for progress reporting
@@ -561,4 +570,38 @@ pub async fn resume_indexing_impl(container: &Container) -> ApiResult<()> {
 pub async fn clear_indexing_failure_impl(container: &Container, path: String) -> ApiResult<()> {
     container.indexing.indexing_state().clear_failure(&path);
     ApiResult::success(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_file_failure_preserves_error_codes_and_sanitizes_database_errors() {
+        let db_err = IndexFileFailure::from_app_error(AppError::Database(
+            "UNIQUE constraint failed: documents.checksum".to_string(),
+        ))
+        .into_api_result::<()>()
+        .into_result()
+        .unwrap_err();
+        assert_eq!(db_err.code, ErrorCode::DatabaseError);
+        assert_eq!(db_err.details.as_deref(), Some("UNIQUE constraint failed"));
+
+        let busy_err = IndexFileFailure::from_app_error(AppError::DatabaseBusy(
+            "database is locked".to_string(),
+        ))
+        .into_api_result::<()>()
+        .into_result()
+        .unwrap_err();
+        assert_eq!(busy_err.code, ErrorCode::DatabaseBusy);
+
+        let path_err =
+            IndexFileFailure::path_validation("Path validation failed: outside root".to_string());
+        assert!(path_err
+            .error
+            .to_string()
+            .starts_with("Path validation failed: "));
+        let api_path_err = path_err.into_api_result::<()>().into_result().unwrap_err();
+        assert_eq!(api_path_err.code, ErrorCode::InvalidInput);
+    }
 }

@@ -98,8 +98,8 @@ fn test_persistence_error_conversion() {
         ),
         (
             sqlx::Error::PoolTimedOut,
-            ErrorCode::DatabaseConnectionError,
-            "Database connection error",
+            ErrorCode::DatabaseBusy,
+            "Database busy",
         ),
         (
             sqlx::Error::PoolClosed,
@@ -361,6 +361,14 @@ fn each_model_and_lesson_error_has_a_code_of_its_own() {
         ),
         (AppError::Cancelled("x".into()), ErrorCode::Cancelled),
         (AppError::LessonHeld("x".into()), ErrorCode::LessonHeld),
+        (
+            AppError::ModelLoadFailed("weights corrupt".into()),
+            ErrorCode::ModelLoadError,
+        ),
+        (
+            AppError::AiModelsNotInstalled("download a model".into()),
+            ErrorCode::ModelNotLoaded,
+        ),
     ] {
         assert_eq!(ErrorCode::from(&error), code, "{error}");
         assert_eq!(ApiError::from(error.clone()).code, code, "{error}");

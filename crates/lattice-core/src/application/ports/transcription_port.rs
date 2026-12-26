@@ -14,6 +14,7 @@
 use crate::shared::error::AppError;
 use async_trait::async_trait;
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 /// One contiguous run of transcribed speech.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,12 +50,31 @@ pub struct ActiveTranscriptionModel {
 /// Port for transcribing audio on-device.
 #[async_trait]
 pub trait TranscriptionPort: Send + Sync {
-    /// Transcribe `audio`.
+    /// Transcribe `audio` by streaming bounded PCM windows.
     ///
     /// Errors with [`AppError::ServiceNotAvailable`] when no transcription model
-    /// is downloaded, and with [`AppError::InvalidInput`] when the recording is
-    /// longer than the supported cap.
+    /// is downloaded.
     async fn transcribe(&self, audio: &Path) -> Result<Transcript, AppError>;
+
+    /// Transcribe `audio` cooperatively respecting `cancel` between windows.
+    ///
+    /// Errors with [`AppError::Cancelled`] when `cancel` is triggered before
+    /// completion. Implementations that perform multi-window inference should
+    /// override this to check `cancel` between windows on the blocking worker.
+    async fn transcribe_cancellable(
+        &self,
+        audio: &Path,
+        cancel: CancellationToken,
+    ) -> Result<Transcript, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled("Transcription cancelled".to_string()));
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(AppError::Cancelled("Transcription cancelled".to_string())),
+            result = self.transcribe(audio) => result,
+        }
+    }
 
     /// Transcribe mono 16 kHz samples in [-1.0, 1.0].
     ///

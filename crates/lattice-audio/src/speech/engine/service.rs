@@ -279,13 +279,13 @@ impl KokoroSpeech {
                     }
                     _ = tokio::time::sleep_until(deadline.into()) => {}
                 }
-                let _permit = tokio::select! {
+                let permit = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => {
                         idle_timer_active.store(false, Ordering::Release);
                         return;
                     }
-                    permit = speaking.acquire() => match permit {
+                    permit = Arc::clone(&speaking).acquire_owned() => match permit {
                         Ok(permit) => permit,
                         Err(_) => {
                             idle_timer_active.store(false, Ordering::Release);
@@ -295,13 +295,19 @@ impl KokoroSpeech {
                 };
                 let mut guard = loaded.lock().await;
                 if last_used.lock().elapsed() < SPEECH_IDLE_TTL {
+                    drop(guard);
+                    drop(permit);
                     continue;
                 }
                 let model = guard.take();
                 idle_timer_active.store(false, Ordering::Release);
                 drop(guard);
                 if let Some(model) = model {
-                    let _ = tokio::task::spawn_blocking(move || drop(model)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        drop(model);
+                    })
+                    .await;
                     info!("read-aloud voice unloaded after idle");
                 }
                 return;
@@ -312,6 +318,37 @@ impl KokoroSpeech {
         }
     }
 
+    async fn acquire_turn(&self) -> Result<tokio::sync::OwnedSemaphorePermit, AppError> {
+        Arc::clone(&self.speaking)
+            .acquire_owned()
+            .await
+            .map_err(|e| AppError::InternalError(format!("read-aloud queue closed: {e}")))
+    }
+
+    async fn run_blocking_with_permit<T, F>(
+        &self,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        work: F,
+    ) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, AppError> + Send + 'static,
+    {
+        let last_used = Arc::clone(&self.last_used);
+        *last_used.lock() = Instant::now();
+        tokio::task::spawn_blocking(move || -> Result<T, AppError> {
+            // The blocking task owns the single-flight permit so dropping or
+            // cancelling the async caller cannot release exclusivity while
+            // `model.speak` is still executing or race `unload_when_idle`.
+            let _permit = permit;
+            let result = work();
+            *last_used.lock() = Instant::now();
+            result
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("reading aloud failed: {e}")))?
+    }
+
     /// `text` read in `voice` at `speed` (1.0 is natural pace).
     pub async fn synthesize(
         &self,
@@ -319,33 +356,27 @@ impl KokoroSpeech {
         voice: &'static CuratedVoice,
         speed: f32,
     ) -> Result<Clip, AppError> {
-        let _turn = self
-            .speaking
-            .acquire()
-            .await
-            .map_err(|e| AppError::InternalError(format!("read-aloud queue closed: {e}")))?;
+        let permit = self.acquire_turn().await?;
         let dirs = self.dirs_for(voice).await?;
         let model = self.model().await?;
         let synthesis_pool = Arc::clone(&self.synthesis_pool);
-        *self.last_used.lock() = Instant::now();
-        let samples = tokio::task::spawn_blocking(move || -> Result<Vec<f32>, AppError> {
-            let threads = if let Some(pool) = synthesis_pool.get() {
-                pool
-            } else {
-                let built = rayon::ThreadPoolBuilder::new()
-                    .num_threads(SYNTHESIS_THREADS)
-                    .build()
-                    .map_err(|e| AppError::Other(format!("read-aloud threads failed: {e}")))?;
-                let _ = synthesis_pool.set(built);
-                synthesis_pool.get().ok_or_else(|| {
-                    AppError::Other("read-aloud thread pool failed to initialize".into())
-                })?
-            };
-            threads.install(|| model.speak(&text, voice, &dirs, speed))
-        })
-        .await
-        .map_err(|e| AppError::InternalError(format!("reading aloud failed: {e}")))??;
-        *self.last_used.lock() = Instant::now();
+        let samples = self
+            .run_blocking_with_permit(permit, move || {
+                let threads = if let Some(pool) = synthesis_pool.get() {
+                    pool
+                } else {
+                    let built = rayon::ThreadPoolBuilder::new()
+                        .num_threads(SYNTHESIS_THREADS)
+                        .build()
+                        .map_err(|e| AppError::Other(format!("read-aloud threads failed: {e}")))?;
+                    let _ = synthesis_pool.set(built);
+                    synthesis_pool.get().ok_or_else(|| {
+                        AppError::Other("read-aloud thread pool failed to initialize".into())
+                    })?
+                };
+                threads.install(|| model.speak(&text, voice, &dirs, speed))
+            })
+            .await?;
         Ok(Clip {
             samples,
             sample_rate: SAMPLE_RATE,

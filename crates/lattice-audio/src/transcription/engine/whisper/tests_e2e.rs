@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
+use crate::transcription::engine::audio_decode::decode_to_mono_16k;
 use lattice_core::application::services::transcript::{
     format_timestamp, group_segments_into_windows, render_transcript, TRANSCRIPT_WINDOW_SECS,
 };
@@ -56,7 +57,7 @@ fn transcribes_a_real_recording() {
     println!("model loaded in {load_ms} ms on {:?}", loaded.device);
 
     let decode_started = Instant::now();
-    let decoded = decode_to_mono_16k(&audio_path, MAX_AUDIO_SECS).expect("audio failed to decode");
+    let decoded = decode_to_mono_16k(&audio_path).expect("audio failed to decode");
     let decode_ms = decode_started.elapsed().as_millis();
     println!(
         "decoded {} samples ({} ms of audio, source {} Hz / {} ch) in {decode_ms} ms",
@@ -148,7 +149,7 @@ fn transcribes_a_real_recording() {
 fn a_short_clip_costs_one_encoder_pass() {
     let mut loaded = load_from_dir(env_path("LATTICE_WHISPER_E2E_DIR"));
     let audio = env_path("LATTICE_WHISPER_E2E_AUDIO");
-    let decoded = decode_to_mono_16k(&audio, MAX_AUDIO_SECS).expect("audio failed to decode");
+    let decoded = decode_to_mono_16k(&audio).expect("audio failed to decode");
 
     transcribe_pcm(&mut loaded, &decoded.samples).expect("transcription failed");
 

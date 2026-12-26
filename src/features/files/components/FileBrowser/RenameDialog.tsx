@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useRenameDocument } from '@/features/files/hooks/useRenameDocument';
+import { describeFailure } from '@/lib/errorHandling';
 import { toast } from '@/stores/toastStore';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
@@ -81,9 +82,10 @@ export function RenameDialog({ document, onClose, onSuccess }: RenameDialogProps
         onSuccess();
         onClose();
       } else {
-        setError(result.error || 'Failed to rename document');
+        const reason = describeFailure(result);
+        setError(reason || 'Failed to rename document');
         toast.error('Failed to rename document', {
-          message: result.error,
+          message: reason,
         });
       }
     } catch (err) {

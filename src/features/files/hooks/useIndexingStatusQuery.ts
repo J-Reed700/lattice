@@ -6,9 +6,11 @@ import { listen } from '@tauri-apps/api/event';
 import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import VaultAPI, { type ApiClient } from '@/lib/api';
+import { failureToError } from '@/lib/errorHandling';
 import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { IndexStatus } from '@/types';
+import { ErrorCode } from '@/types/api/errorCodes';
 import type { IndexingActivity } from '@/types/api/files';
 import type { IndexingSnapshot } from '@/types/api/indexing';
 
@@ -231,7 +233,10 @@ export function useRetryIndexedFileMutation() {
       }
       const reindexed = await api.reindexFile(path);
       if (!reindexed.ok) {
-        throw new Error(reindexed.error || indexed.error);
+        // Without a document there was nothing to reindex: the file failed for
+        // the reason indexing gave.
+        const neverIndexed = reindexed.details?.code === ErrorCode.NOT_FOUND;
+        throw failureToError(neverIndexed || !reindexed.error ? indexed : reindexed);
       }
       await clearFailureQuietly(path, api);
     },
@@ -260,7 +265,7 @@ export function useRemoveIndexedFileMutation() {
     mutationFn: async (path) => {
       const result = await api.removeIndexedFile(path);
       if (!result.ok) {
-        throw new Error(result.error);
+        throw failureToError(result);
       }
       await clearFailureQuietly(path, api);
     },
