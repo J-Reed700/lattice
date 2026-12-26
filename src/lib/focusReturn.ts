@@ -10,15 +10,16 @@
  */
 const PRESSABLE = 'button, a[href], summary, input, select';
 
-let lastPressed: HTMLElement | null = null;
+let lastPressed: WeakRef<HTMLElement> | null = null;
 
 if (typeof window !== 'undefined') {
   // Bubble phase, so a control whose mousedown is default-prevented (it keeps
   // focus where it was on purpose) is not recorded.
   window.addEventListener('mousedown', (event) => {
-    lastPressed = !event.defaultPrevented && event.target instanceof Element
+    const target = !event.defaultPrevented && event.target instanceof Element
       ? event.target.closest<HTMLElement>(PRESSABLE)
       : null;
+    lastPressed = target ? new WeakRef(target) : null;
   });
   // Any later keyboard use or real focus move supersedes the press.
   window.addEventListener('keydown', () => { lastPressed = null; }, true);
@@ -28,5 +29,10 @@ if (typeof window !== 'undefined') {
 export function focusReturnTarget(): HTMLElement | null {
   const active = document.activeElement;
   if (active instanceof HTMLElement && active !== document.body) return active;
-  return lastPressed?.isConnected ? lastPressed : null;
+  const pressed = lastPressed?.deref() ?? null;
+  if (!pressed?.isConnected) {
+    lastPressed = null;
+    return null;
+  }
+  return pressed;
 }

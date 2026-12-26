@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, type ReactNode } from 'react';
 
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   differenceInCalendarDays,
   format,
@@ -24,6 +25,7 @@ import type { InboxItem } from '@/features/references/model/inboxItems';
 import type { ConversationMessageBookmarkDto } from '@/types';
 import type { PassageReferenceDto } from '@/types/api/references';
 import { chatReferenceKey } from '@/utils/chatReferenceIndex';
+import { createObserveElementRect } from '@/utils/virtualizerRect';
 
 
 interface ReferenceListProps {
@@ -109,6 +111,15 @@ function groupByDate(items: InboxItem[]): Group[] {
   ];
 }
 
+type VirtualRow =
+  | { kind: 'header'; key: string; label: string; isFirst: boolean }
+  | { kind: 'item'; key: string; item: InboxItem };
+
+const HEADER_ESTIMATE = 32;
+const ITEM_ESTIMATE = 84;
+const INITIAL_REFERENCE_RECT = { width: 280, height: 800 };
+const OBSERVE_REFERENCE_RECT = createObserveElementRect(INITIAL_REFERENCE_RECT);
+
 const FILTER_OPTIONS: Array<{ id: StatusChip; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'recent', label: 'Recent' },
@@ -148,7 +159,40 @@ export function ReferenceList({
     setSelectedId,
   } = state;
 
+  const scrollRef = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => groupByDate(filteredItems), [filteredItems]);
+  const rows = useMemo<VirtualRow[]>(() => {
+    const flattened: VirtualRow[] = [];
+    groups.forEach((group, groupIndex) => {
+      flattened.push({ kind: 'header', key: `header:${group.key}`, label: group.label, isFirst: groupIndex === 0 });
+      for (const item of group.items) {
+        const key = item.kind === 'passage' ? `passage:${item.passage.id}` : `bookmark:${item.bookmark.id}`;
+        flattened.push({ kind: 'item', key, item });
+      }
+    });
+    return flattened;
+  }, [groups]);
+
+  const estimateRowSize = (index: number) => (
+    rows[index]?.kind === 'header' ? HEADER_ESTIMATE : ITEM_ESTIMATE
+  );
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: estimateRowSize,
+    getItemKey: (index) => rows[index]?.key ?? index,
+    measureElement: (element) => {
+      const measured = element.getBoundingClientRect().height;
+      if (measured > 0) return measured;
+      const index = Number(element.getAttribute('data-index') ?? '0');
+      return estimateRowSize(Number.isNaN(index) ? 0 : index);
+    },
+    observeElementRect: OBSERVE_REFERENCE_RECT,
+    initialRect: INITIAL_REFERENCE_RECT,
+    overscan: 8,
+    useAnimationFrameWithResizeObserver: true,
+  });
 
   const isEmpty = !isLoading && filteredItems.length === 0;
   // A list still loading, or one that failed with nothing to show, has no count yet.
@@ -176,7 +220,7 @@ export function ReferenceList({
       </div>
 
       {/* List body */}
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {isLoading ? (
           <p className="flex items-center gap-2 px-4 py-6 text-sm text-text-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -196,38 +240,42 @@ export function ReferenceList({
             {listLoadFailed && (
               <LoadFailure message="Couldn't load all references." onRetry={retryLoad} isRetrying={isRetryingLoad} />
             )}
-            {groups.map((group, groupIndex) => (
-              <div key={group.key}>
-                <h3
-                  className={`px-4 py-1.5 font-sans text-xxs font-semibold tracking-[0.01em] text-text-muted ${
-                    groupIndex > 0 ? 'mt-3' : ''
-                  }`}
-                >
-                  {group.label}
-                </h3>
-                <div className="space-y-1 px-2">
-                  {group.items.map((item) => {
-                    if (item.kind === 'passage') {
-                      const { passage } = item;
-                      return (
-                        <PassageListItem
-                          key={passage.id}
-                          passage={passage}
-                          isActive={selectedId === passage.id}
-                          onSelect={() => setSelectedId(passage.id)}
-                          onOpenSource={() => onOpenPassageSource(passage)}
-                          onCopy={() => onCopyPassage(passage)}
-                          onDelete={() => onDeletePassage(passage)}
-                        />
-                      );
-                    }
-                    const { bookmark } = item;
-                    const key = chatReferenceKey(bookmark.conversationId, bookmark.messageId);
-                    const isCaptured = capturedIndex.has(key);
-                    const isJournalOrigin = journalsById.has(bookmark.spaceId);
-                    return (
+            <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index]!;
+                let content: ReactNode;
+                if (row.kind === 'header') {
+                  content = (
+                    <h3
+                      className={`px-4 py-1.5 font-sans text-xxs font-semibold tracking-[0.01em] text-text-muted ${
+                        row.isFirst ? '' : 'pt-4'
+                      }`}
+                    >
+                      {row.label}
+                    </h3>
+                  );
+                } else if (row.item.kind === 'passage') {
+                  const { passage } = row.item;
+                  content = (
+                    <div className="px-2 pb-1">
+                      <PassageListItem
+                        passage={passage}
+                        isActive={selectedId === passage.id}
+                        onSelect={() => setSelectedId(passage.id)}
+                        onOpenSource={() => onOpenPassageSource(passage)}
+                        onCopy={() => onCopyPassage(passage)}
+                        onDelete={() => onDeletePassage(passage)}
+                      />
+                    </div>
+                  );
+                } else {
+                  const { bookmark } = row.item;
+                  const key = chatReferenceKey(bookmark.conversationId, bookmark.messageId);
+                  const isCaptured = capturedIndex.has(key);
+                  const isJournalOrigin = journalsById.has(bookmark.spaceId);
+                  content = (
+                    <div className="px-2 pb-1">
                       <ReferenceListItem
-                        key={bookmark.id}
                         bookmark={bookmark}
                         isActive={selectedId === bookmark.id}
                         isCaptured={isCaptured}
@@ -237,11 +285,27 @@ export function ReferenceList({
                         onCopy={() => onCopy(bookmark)}
                         onDelete={() => onDelete(bookmark)}
                       />
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={row.key}
+                    data-index={virtualRow.index}
+                    ref={virtualizer.measureElement}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                  >
+                    {content}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

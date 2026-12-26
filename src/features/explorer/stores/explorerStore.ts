@@ -161,6 +161,7 @@ function leaving(state: ExplorerState): Pick<ExplorerState, 'back' | 'forward'> 
 }
 
 let nonce = 0;
+let navToken = 0;
 
 let flushEdit: (() => void) | null = null;
 
@@ -212,6 +213,7 @@ export function registerUnsavedWork(work: UnsavedWork): () => void {
  */
 function afterUnsaved(state: ExplorerState, change: () => void, leaves: 'file' | 'folder' = 'file'): Promise<boolean> {
   flushPendingEdit();
+  const token = ++navToken;
   const { root, openPath } = state;
   const work = unsavedWork;
   const dirty = work && root ? work.paths(root.root) : [];
@@ -220,10 +222,19 @@ function afterUnsaved(state: ExplorerState, change: () => void, leaves: 'file' |
     change();
     return Promise.resolve(true);
   }
-  return work.confirm(root.root, unsaved).then((proceed) => {
-    if (proceed) change();
-    return proceed;
-  });
+  return work.confirm(root.root, unsaved).then(
+    (proceed) => {
+      if (token !== navToken) return false;
+      if (proceed) change();
+      return proceed;
+    },
+    (error: unknown) => {
+      if (import.meta.env.DEV) {
+        console.error('[explorerStore] Unsaved-changes confirmation failed:', error);
+      }
+      return false;
+    },
+  );
 }
 
 export const useExplorerStore = create<ExplorerState>((set, get) => ({
@@ -361,8 +372,12 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       });
     };
     // Lines of the file already open light up in place; another file replaces it.
-    if (get().openPath === path) apply();
-    else void afterUnsaved(get(), apply);
+    if (get().openPath === path) {
+      navToken += 1;
+      apply();
+    } else {
+      void afterUnsaved(get(), apply);
+    }
   },
 }));
 

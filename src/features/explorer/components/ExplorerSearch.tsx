@@ -1,14 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Search, X } from 'lucide-react';
 
 import { useExplorerSearchQuery } from '@/features/explorer/api/queries';
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { createObserveElementRect } from '@/utils/virtualizerRect';
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 250;
 const INITIAL_MAX_RESULTS = 200;
 const MAX_RESULTS_STEP = 500;
+const MATCH_ROW_HEIGHT = 44;
+const INITIAL_SEARCH_RECT = { width: 260, height: 600 };
+const OBSERVE_SEARCH_RECT = createObserveElementRect(INITIAL_SEARCH_RECT);
 
 /**
  * Search the folder's text. While there is a query its matches replace the
@@ -35,7 +40,22 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
   const active = query.length >= MIN_QUERY;
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
   const results = useExplorerSearchQuery(root, query, active, maxResults);
+  const matches = results.data?.matches ?? [];
+
+  const virtualizer = useVirtualizer({
+    count: matches.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => MATCH_ROW_HEIGHT,
+    getItemKey: (index) => {
+      const match = matches[index];
+      return match ? `${match.path}:${match.line}:${match.column}` : index;
+    },
+    observeElementRect: OBSERVE_SEARCH_RECT,
+    initialRect: INITIAL_SEARCH_RECT,
+    overscan: 10,
+  });
 
   return (
     <>
@@ -62,26 +82,35 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
         )}
       </div>
       {active && (
-        <div className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="Search results">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="Search results">
           {results.isPending ? (
             <p className="px-4 py-2 text-xs text-text-muted">Searching…</p>
           ) : results.isError ? (
             <p role="alert" className="px-4 py-2 text-xs text-danger-fg">{results.error.message}</p>
-          ) : results.data.matches.length === 0 ? (
+          ) : matches.length === 0 ? (
             <p className="px-4 py-2 text-xs text-text-muted">No matches in {results.data.filesScanned.toLocaleString()} files.</p>
           ) : (
             <>
-              {results.data.matches.map((match) => (
-                <button
-                  key={`${match.path}:${match.line}:${match.column}`}
-                  type="button"
-                  onClick={() => reveal(match.path, { startLine: match.line, endLine: match.line })}
-                  className="row-hover flex w-full flex-col px-3 py-1 text-left"
-                >
-                  <span className="truncate text-xs text-text-muted">{match.path}:{match.line}</span>
-                  <span className="truncate font-mono text-xs text-text-primary">{match.preview.trim()}</span>
-                </button>
-              ))}
+              <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+                {virtualizer.getVirtualItems().map((virtualRow) => {
+                  const match = matches[virtualRow.index]!;
+                  return (
+                    <button
+                      key={`${match.path}:${match.line}:${match.column}`}
+                      type="button"
+                      onClick={() => reveal(match.path, { startLine: match.line, endLine: match.line })}
+                      className="row-hover absolute left-0 right-0 top-0 flex w-full flex-col px-3 py-1 text-left"
+                      style={{
+                        height: MATCH_ROW_HEIGHT,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                    >
+                      <span className="truncate text-xs text-text-muted">{match.path}:{match.line}</span>
+                      <span className="truncate font-mono text-xs text-text-primary">{match.preview.trim()}</span>
+                    </button>
+                  );
+                })}
+              </div>
               {results.data.truncated && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xxs text-text-muted">
                   <span>More matches than shown. Narrow the search.</span>

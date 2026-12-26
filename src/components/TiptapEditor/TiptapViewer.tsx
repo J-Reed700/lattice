@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import { Markdown } from 'tiptap-markdown';
@@ -16,6 +16,7 @@ import { Diagrams, diagramsKey } from './extensions/codeBlockView';
 import { CodeRefMarks, codeRefMarksKey } from './extensions/codeRefMarks';
 import { ViewerMath } from './extensions/math';
 import { SourceLines } from './extensions/sourceLines';
+import { splitStreamingMarkdown } from './streamingMarkdownSplit';
 
 import './tiptap.css';
 
@@ -56,12 +57,21 @@ const NO_MARKS: readonly number[] = [];
 const NO_FILES: readonly FileTarget[] = [];
 const NO_FIGURES: readonly ChatFigure[] = [];
 
-/**
- * Read-only Tiptap renderer for displaying markdown content.
- * html is disabled — Tiptap's ProseMirror schema only renders known node types,
- * and tiptap-markdown with html:false strips raw HTML from input.
- */
-export function TiptapViewer({
+interface TiptapViewerCoreProps extends TiptapViewerProps {
+  onOpenFigure: (_figure: ChatFigure) => void;
+}
+
+function sameNumberList(a?: readonly number[], b?: readonly number[]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function TiptapViewerCore({
   content,
   className = '',
   onWikilinkClick,
@@ -76,7 +86,8 @@ export function TiptapViewer({
   diagrams = true,
   sourceLines = false,
   images,
-}: TiptapViewerProps) {
+  onOpenFigure,
+}: TiptapViewerCoreProps) {
   // Read through a ref so sources that arrive after the text still light up.
   const citationNumbersRef = useRef<readonly number[]>(citationNumbers ?? []);
   const marksRef = useRef<readonly number[]>(marks ?? NO_MARKS);
@@ -95,12 +106,13 @@ export function TiptapViewer({
   const suspendLastBlockRef = useRef(suspendLastBlock);
   const figuresRef = useRef<readonly ChatFigure[]>(images ?? NO_FIGURES);
   const streamingRef = useRef(streaming);
-  const [openFigure, setOpenFigure] = useState<ChatFigure | null>(null);
+  const onOpenFigureRef = useRef(onOpenFigure);
+  onOpenFigureRef.current = onOpenFigure;
   const [chatImages] = useState<ChatImageHost | undefined>(() => images === undefined ? undefined : {
     figures: () => figuresRef.current,
     pending: () => streamingRef.current,
     citationsVisible: () => evidenceVisibleRef.current,
-    onOpen: setOpenFigure,
+    onOpen: (figure) => onOpenFigureRef.current(figure),
   });
 
   const editor = useEditor({
@@ -208,11 +220,135 @@ export function TiptapViewer({
     editor.view.dispatch(editor.state.tr.setMeta(codeRefMarksKey, codeRefs));
   }, [editor, codeRefs]);
 
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.classList.toggle('tiptap-viewer-mid-top', className.includes('tiptap-viewer-mid-top'));
+    editor.view.dom.classList.toggle('tiptap-viewer-mid-bottom', className.includes('tiptap-viewer-mid-bottom'));
+  }, [editor, className]);
+
   if (!editor) return null;
+
+  return <EditorContent editor={editor} />;
+}
+
+/**
+ * Memoized viewer for a completed top-level Markdown block during streaming.
+ * Once a block has settled, new marks/files appended to later blocks do not
+ * change indices inside this block, so skipping re-renders avoids O(N^2)
+ * ProseMirror/highlight.js/KaTeX re-parsing on every streamed chunk.
+ */
+const SettledTiptapBlock = memo(TiptapViewerCore, (prev, next) => (
+  prev.content === next.content &&
+  prev.className === next.className &&
+  prev.claimsActivatable === next.claimsActivatable &&
+  prev.showEvidence === next.showEvidence &&
+  prev.codeRefs === next.codeRefs &&
+  prev.streaming === next.streaming &&
+  prev.diagrams === next.diagrams &&
+  prev.images === next.images &&
+  prev.onWikilinkClick === next.onWikilinkClick &&
+  sameNumberList(prev.citationNumbers, next.citationNumbers)
+));
+
+/**
+ * Read-only Tiptap renderer for displaying markdown content.
+ * html is disabled — Tiptap's ProseMirror schema only renders known node types,
+ * and tiptap-markdown with html:false strips raw HTML from input.
+ */
+export function TiptapViewer(props: TiptapViewerProps) {
+  const {
+    content,
+    className = '',
+    onWikilinkClick,
+    citationNumbers,
+    marks,
+    claims,
+    claimsActivatable = false,
+    showEvidence = true,
+    codeRefs = false,
+    files,
+    streaming = false,
+    diagrams = true,
+    sourceLines = false,
+    images,
+  } = props;
+  const [openFigure, setOpenFigure] = useState<ChatFigure | null>(null);
+  const streamingBlocks = useMemo(
+    () => (streaming && !sourceLines ? splitStreamingMarkdown(content) : null),
+    [content, sourceLines, streaming],
+  );
+  const useSplitStreaming = Boolean(streamingBlocks && streamingBlocks.settled.length > 0);
 
   return (
     <>
-      <EditorContent editor={editor} />
+      {useSplitStreaming && streamingBlocks ? (
+        <div className="tiptap-viewer-stream">
+          {streamingBlocks.settled.map((block, index) => {
+            const hasTail = Boolean(streamingBlocks.tail);
+            const isFirst = index === 0;
+            const isLast = !hasTail && index === streamingBlocks.settled.length - 1;
+            const blockClassName = [
+              className,
+              !isFirst && 'tiptap-viewer-mid-top',
+              !isLast && 'tiptap-viewer-mid-bottom',
+            ].filter(Boolean).join(' ');
+            return (
+              <SettledTiptapBlock
+                key={index}
+                content={block}
+                className={blockClassName}
+                onWikilinkClick={onWikilinkClick}
+                citationNumbers={citationNumbers}
+                marks={marks}
+                claimsActivatable={claimsActivatable}
+                showEvidence={showEvidence}
+                codeRefs={codeRefs}
+                files={files}
+                streaming={streaming}
+                diagrams={diagrams}
+                images={images}
+                onOpenFigure={setOpenFigure}
+              />
+            );
+          })}
+          {streamingBlocks.tail && (
+            <TiptapViewerCore
+              content={streamingBlocks.tail}
+              className={[className, 'tiptap-viewer-mid-top'].filter(Boolean).join(' ')}
+              onWikilinkClick={onWikilinkClick}
+              citationNumbers={citationNumbers}
+              marks={marks}
+              claims={claims}
+              claimsActivatable={claimsActivatable}
+              showEvidence={showEvidence}
+              codeRefs={codeRefs}
+              files={files}
+              streaming
+              diagrams={diagrams}
+              images={images}
+              onOpenFigure={setOpenFigure}
+            />
+          )}
+        </div>
+      ) : (
+        <TiptapViewerCore
+          content={content}
+          className={className}
+          onWikilinkClick={onWikilinkClick}
+          citationNumbers={citationNumbers}
+          marks={marks}
+          claims={claims}
+          claimsActivatable={claimsActivatable}
+          showEvidence={showEvidence}
+          codeRefs={codeRefs}
+          files={files}
+          streaming={streaming}
+          diagrams={diagrams}
+          sourceLines={sourceLines}
+          images={images}
+          onOpenFigure={setOpenFigure}
+        />
+      )}
       {openFigure && (
         <MediaLightbox
           open

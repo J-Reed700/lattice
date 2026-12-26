@@ -8,6 +8,7 @@ import { useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { Pause, Volume2 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
@@ -132,7 +133,12 @@ function DownloadRow({
 }
 
 export function ReadAloudTab() {
-  const { voice, speed, setVoice, setSpeed } = useSpeechPrefsStore();
+  const { voice, speed, setVoice, setSpeed } = useSpeechPrefsStore(useShallow((state) => ({
+    voice: state.voice,
+    speed: state.speed,
+    setVoice: state.setVoice,
+    setSpeed: state.setSpeed,
+  })));
   const speak = useSpeaker();
   const playback = useSpeechPlayback();
   const { data: speech, isError, refetch, isFetchedAfterMount } = useSpeechStatusQuery({

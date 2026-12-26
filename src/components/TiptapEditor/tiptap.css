@@ -93,16 +93,16 @@
 }
 
 .tiptap-editor > p:first-child,
-.tiptap-viewer > p:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) > p:first-child,
 .tiptap-editor .ProseMirror > p:first-child,
-.tiptap-viewer .ProseMirror > p:first-child {
+.tiptap-viewer:not(.tiptap-viewer-mid-top) .ProseMirror > p:first-child {
   margin-top: 0;
 }
 
 .tiptap-editor > *:last-child,
-.tiptap-viewer > *:last-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-bottom) > *:last-child,
 .tiptap-editor .ProseMirror > *:last-child,
-.tiptap-viewer .ProseMirror > *:last-child {
+.tiptap-viewer:not(.tiptap-viewer-mid-bottom) .ProseMirror > *:last-child {
   margin-bottom: 0;
 }
 
@@ -159,21 +159,21 @@
 
 /* First heading sits flush — avoids double-spacing at the top of a message. */
 .tiptap-editor > h1:first-child,
-.tiptap-viewer > h1:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) > h1:first-child,
 .tiptap-editor > h2:first-child,
-.tiptap-viewer > h2:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) > h2:first-child,
 .tiptap-editor > h3:first-child,
-.tiptap-viewer > h3:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) > h3:first-child,
 .tiptap-editor > h4:first-child,
-.tiptap-viewer > h4:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) > h4:first-child,
 .tiptap-editor .ProseMirror > h1:first-child,
-.tiptap-viewer .ProseMirror > h1:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) .ProseMirror > h1:first-child,
 .tiptap-editor .ProseMirror > h2:first-child,
-.tiptap-viewer .ProseMirror > h2:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) .ProseMirror > h2:first-child,
 .tiptap-editor .ProseMirror > h3:first-child,
-.tiptap-viewer .ProseMirror > h3:first-child,
+.tiptap-viewer:not(.tiptap-viewer-mid-top) .ProseMirror > h3:first-child,
 .tiptap-editor .ProseMirror > h4:first-child,
-.tiptap-viewer .ProseMirror > h4:first-child {
+.tiptap-viewer:not(.tiptap-viewer-mid-top) .ProseMirror > h4:first-child {
   margin-top: 0;
 }
 

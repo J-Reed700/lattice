@@ -8,7 +8,7 @@ import type { Toast } from '../../../stores/toastStore';
 const toast = (overrides: Partial<Toast> = {}): Toast => ({
   id: 't1', type: 'success', title: 'Recipe saved', createdAt: Date.now(), dismissible: true, ...overrides,
 } as Toast);
-const remaining = () => Number(screen.getByRole('progressbar', { name: 'Time remaining' }).getAttribute('aria-valuenow'));
+const progressBar = () => screen.getByRole('progressbar', { name: 'Time remaining' });
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
 beforeEach(() => vi.useFakeTimers());
@@ -20,10 +20,10 @@ describe('ToastItem', () => {
     render(<ToastItem toast={toast({ message: 'Added to Desserts', duration: 1000 })} onDismiss={onDismiss} pauseOnHover index={0} />);
     expect(screen.getByRole('status')).toHaveTextContent('Recipe saved');
     expect(screen.getByText('Added to Desserts')).toBeInTheDocument();
-    advance(496);
-    expect(remaining()).toBeGreaterThan(45);
-    expect(remaining()).toBeLessThan(55);
-    advance(600);
+    expect(progressBar()).toHaveStyle({ animationDuration: '1000ms', animationPlayState: 'running' });
+    advance(999);
+    expect(screen.getByRole('status')).not.toHaveClass('opacity-0');
+    advance(1);
     expect(screen.getByRole('status')).toHaveClass('opacity-0');
     advance(300);
     expect(onDismiss).toHaveBeenCalledWith('t1');
@@ -48,16 +48,18 @@ describe('ToastItem', () => {
   it('pauses while hovered when asked to', () => {
     const onDismiss = vi.fn();
     render(<ToastItem toast={toast({ duration: 1000 })} onDismiss={onDismiss} pauseOnHover index={0} />);
-    advance(496);
+    advance(400);
     fireEvent.mouseEnter(screen.getByRole('status'));
-    const paused = remaining();
+    expect(progressBar()).toHaveStyle({ animationPlayState: 'paused' });
     advance(5000);
-    expect(remaining()).toBe(paused);
     expect(onDismiss).not.toHaveBeenCalled();
     fireEvent.mouseLeave(screen.getByRole('status'));
+    expect(progressBar()).toHaveStyle({ animationPlayState: 'running' });
+    advance(599);
+    expect(onDismiss).not.toHaveBeenCalled();
+    advance(1);
+    expect(screen.getByRole('status')).toHaveClass('opacity-0');
     advance(300);
-    expect(remaining()).toBeLessThan(paused);
-    advance(600);
     expect(onDismiss).toHaveBeenCalledWith('t1');
   });
 

@@ -60,6 +60,10 @@ export function ScopedConversationProvider({
     () => (detailQuery.data ? [{ ...detailQuery.data, messages: persisted.slice(inheritedCount) }] : []),
     [detailQuery.data, inheritedCount, persisted],
   );
+  const conversationsById = useMemo(
+    () => new Map(conversations.map((conversation) => [conversation.id, conversation] as const)),
+    [conversations],
+  );
   const scopedQueryError = messagesQuery.error ?? detailQuery.error ?? bookmarksQuery.error;
   const scopedActionError = useConversationUiStore((state) => state.scopedErrors.get(id) ?? null);
   const [dismissedQueryError, setDismissedQueryError] = useState<unknown>(null);
@@ -111,6 +115,7 @@ export function ScopedConversationProvider({
       optimisticMessages: scopedOptimisticMessages,
       activeConversationId: id,
       conversations,
+      conversationsById,
       lastMessageSources: metadata.sources,
       messageVerification: metadata.verification,
       messageRetrieval: metadata.retrieval,
@@ -154,6 +159,7 @@ export function ScopedConversationProvider({
     bookmarks,
     composerDraft,
     conversations,
+    conversationsById,
     handleClearScopedError,
     id,
     metadata,

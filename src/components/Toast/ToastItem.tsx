@@ -17,6 +17,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 import { SuccessIcon, ErrorIcon, WarningIcon, InfoIcon, CloseIcon } from './ToastIcons';
 import { useToastStore, type Toast } from '../../stores/toastStore';
+import './toast.css';
 
 interface ToastItemProps {
   toast: Toast;
@@ -33,8 +34,6 @@ export const ToastItem: React.FC<ToastItemProps> = ({
 }) => {
   const [isExiting, setIsExiting] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [progress, setProgress] = useState(100);
-  const progressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const remainingTimeRef = useRef<number>(toast.duration || 0);
   const isPausedRef = useRef(false);
@@ -77,10 +76,6 @@ export const ToastItem: React.FC<ToastItemProps> = ({
 
   const handleDismiss = useCallback(() => {
     if (dismissTimerRef.current !== null) return;
-    if (progressIntervalRef.current !== null) {
-      clearInterval(progressIntervalRef.current);
-      progressIntervalRef.current = null;
-    }
     useToastStore.getState().pauseToast?.(toast.id);
     setIsExiting(true);
     dismissTimerRef.current = setTimeout(() => {
@@ -109,38 +104,21 @@ export const ToastItem: React.FC<ToastItemProps> = ({
     }
   };
 
-  // Progress bar animation (throttled to 40ms with an exact expiry timer)
+  // Single expiry timer; the visual countdown runs on the compositor via CSS keyframes.
   useEffect(() => {
     if (!toast.duration || isPaused || isExiting) return;
     const startedAt = Date.now();
     const initialRemaining = remainingTimeRef.current;
-
-    const updateProgress = () => {
-      const elapsed = Date.now() - startedAt;
-      const remaining = Math.max(0, initialRemaining - elapsed);
-      const duration = toast.duration ?? 4000;
-      const progressValue = (remaining / duration) * 100;
-
-      setProgress(progressValue);
-
-      if (remaining <= 0) {
-        handleDismiss();
-      }
-    };
 
     if (initialRemaining <= 0) {
       handleDismiss();
       return;
     }
 
-    const interval = setInterval(updateProgress, 40);
-    const expiryTimer = setTimeout(updateProgress, initialRemaining);
-    progressIntervalRef.current = interval;
+    const expiryTimer = setTimeout(handleDismiss, initialRemaining);
 
     return () => {
-      clearInterval(interval);
       clearTimeout(expiryTimer);
-      progressIntervalRef.current = null;
       remainingTimeRef.current = Math.max(0, initialRemaining - (Date.now() - startedAt));
     };
   }, [isPaused, isExiting, toast.duration, handleDismiss]);
@@ -210,10 +188,13 @@ export const ToastItem: React.FC<ToastItemProps> = ({
 
       {toast.duration && toast.duration > 0 && (
         <div
-          className="absolute bottom-0 left-0 h-px transition-[width] duration-fast ease-linear"
-          style={{ width: `${progress}%`, backgroundColor: styles.border }}
+          className="toast-progress-bar absolute bottom-0 left-0 h-px w-full"
+          style={{
+            backgroundColor: styles.border,
+            animationDuration: `${toast.duration}ms`,
+            animationPlayState: isPaused || isExiting ? 'paused' : 'running',
+          }}
           role="progressbar"
-          aria-valuenow={progress}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-label="Time remaining"

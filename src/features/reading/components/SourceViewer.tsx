@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 
 import { AudioViewer, audioViewerPropsFromSource } from '@/features/reading/components/viewers/AudioViewer';
 import { DocxViewer } from '@/features/reading/components/viewers/DocxViewer';
@@ -6,7 +6,6 @@ import { HTMLViewer } from '@/features/reading/components/viewers/HTMLViewer';
 import { ImageViewer } from '@/features/reading/components/viewers/ImageViewer';
 import { MarkdownViewer } from '@/features/reading/components/viewers/MarkdownViewer';
 import { PDFViewer } from '@/features/reading/components/viewers/PDFViewer';
-import { TextViewer } from '@/features/reading/components/viewers/TextViewer';
 import type { SavedWebArticleDto } from '@/lib/bindings';
 import type {
   PassageLocator,
@@ -14,6 +13,18 @@ import type {
   SourceWithMetadata,
 } from '@/types/conversation';
 import { formatFileSize, getLanguageFromFileName } from '@/utils/files';
+
+const TextViewer = lazy(() =>
+  import('@/features/reading/components/viewers/TextViewer').then((module) => ({
+    default: module.TextViewer,
+  })),
+);
+
+const TEXT_VIEWER_FALLBACK = (
+  <div className="flex h-full items-center justify-center text-sm text-text-muted">
+    Loading viewer…
+  </div>
+);
 
 interface SourceViewerProps {
   source: SourceWithMetadata;
@@ -125,7 +136,9 @@ export const SourceViewer = ({
           <p role="status" className="mb-4 rounded-md border border-border-subtle bg-surface-raised px-4 py-3 text-sm text-[hsl(var(--text-secondary))]">
             The original file is unavailable. Showing saved citation text; this is not a full file snapshot.
           </p>
-          <TextViewer content={savedCitationText} language="text" />
+          <Suspense fallback={TEXT_VIEWER_FALLBACK}>
+            <TextViewer content={savedCitationText} language="text" />
+          </Suspense>
         </div>
       );
     }
@@ -216,7 +229,11 @@ export const SourceViewer = ({
     mimeType === 'text/xml'
   ) {
     const language = getLanguageFromFileName(source.fileName);
-    return <TextViewer content={content} language={language} />;
+    return (
+      <Suspense fallback={TEXT_VIEWER_FALLBACK}>
+        <TextViewer content={content} language={language} />
+      </Suspense>
+    );
   }
 
   if (mimeType === 'text/markdown' || source.fileName.endsWith('.md')) {
@@ -224,5 +241,9 @@ export const SourceViewer = ({
   }
 
   // Fallback: plain text
-  return <TextViewer content={content} language="text" />;
+  return (
+    <Suspense fallback={TEXT_VIEWER_FALLBACK}>
+      <TextViewer content={content} language="text" />
+    </Suspense>
+  );
 };

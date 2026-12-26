@@ -78,15 +78,17 @@ export function useConversationMessageActions({
   const deleteMessage = useCallback(async (conversationId: string, messageId: string) => {
     const startedAsScoped = isScopedConversation(conversationId);
     const key = conversationKeys.messages(conversationId);
-    const previous = queryClient.getQueryData<ConversationMessage[]>(key);
-    if (!previous?.some(message => message.id === messageId)) {
-      setUiError('Message not found in the selected conversation.', conversationId, { scopedAtStart: startedAsScoped });
-      return;
-    }
     let cancelled = false;
     const unregisterLifecycle = lifecycle.register(conversationId, () => { cancelled = true; });
-    queryClient.setQueryData(key, previous.filter(message => message.id !== messageId));
     try {
+      await queryClient.cancelQueries({ queryKey: key });
+      if (cancelled) return;
+      const previous = queryClient.getQueryData<ConversationMessage[]>(key);
+      if (!previous?.some(message => message.id === messageId)) {
+        setUiError('Message not found in the selected conversation.', conversationId, { scopedAtStart: startedAsScoped });
+        return;
+      }
+      queryClient.setQueryData(key, previous.filter(message => message.id !== messageId));
       const result = await api.deleteConversationMessage({ conversationId, messageId });
       if (cancelled) return;
       if (!result.ok) {

@@ -45,7 +45,6 @@ let unlisten: ReturnType<typeof vi.fn<() => void>>;
 
 const render = () => renderHook(() => useConversationTurnLifecycle({
   queryClient,
-  conversations: [],
   invalidateLists: () => Promise.resolve(),
   lifecycle,
   addRequestedId: vi.fn(),

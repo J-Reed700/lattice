@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useApi } from '@/contexts/ApiContext';
 import type { DownloadStatus, DownloadState } from '@/types/downloads';
@@ -93,7 +94,14 @@ export const useDownloadState = () => {
     openDrawer,
     closeDrawer,
     toggleDrawer,
-  } = useDownloadStore();
+  } = useDownloadStore(useShallow((state) => ({
+    isDrawerOpen: state.isDrawerOpen,
+    listenerError: state.listenerError,
+    setListenerError: state.setListenerError,
+    openDrawer: state.openDrawer,
+    closeDrawer: state.closeDrawer,
+    toggleDrawer: state.toggleDrawer,
+  })));
 
   const updateCache = useCallback((
     updater: (current: Map<string, DownloadStatus>) => Map<string, DownloadStatus>

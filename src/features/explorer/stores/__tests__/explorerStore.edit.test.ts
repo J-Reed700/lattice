@@ -207,6 +207,34 @@ describe('switching the folder', () => {
     expect(store.getState().root).toEqual(other);
     expect(h.confirm).not.toHaveBeenCalled();
   });
+
+  it('discards stale confirm outcomes when a newer navigation supersedes an earlier one', async () => {
+    h.dirty.add('src/a.rs');
+    let resolveFirst!: (proceed: boolean) => void;
+    let resolveSecond!: (proceed: boolean) => void;
+    h.confirm
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => { resolveSecond = resolve; }));
+
+    store.getState().openFile('src/first.rs');
+    store.getState().openFile('src/second.rs');
+
+    resolveSecond(true);
+    await settled();
+    expect(store.getState().openPath).toBe('src/second.rs');
+
+    resolveFirst(true);
+    await settled();
+    expect(store.getState().openPath).toBe('src/second.rs');
+  });
+
+  it('handles confirm rejections gracefully without overwriting state', async () => {
+    h.dirty.add('src/a.rs');
+    h.confirm.mockRejectedValueOnce(new Error('dialog closed'));
+
+    await expect(store.getState().switchRoot(other)).resolves.toBe(false);
+    expect(store.getState()).toMatchObject({ root, openPath: 'src/a.rs' });
+  });
 });
 
 describe('the editor\'s unreported text', () => {
