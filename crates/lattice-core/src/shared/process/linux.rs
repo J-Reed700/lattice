@@ -3,8 +3,7 @@
 //! as long as the process.
 
 use std::io;
-use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::{mpsc, Mutex, PoisonError};
 
 use tokio::process::{Child, Command};
 use tokio::runtime::Handle;
@@ -16,9 +15,19 @@ struct Job {
     reply: oneshot::Sender<io::Result<Child>>,
 }
 
+struct SpawnerState {
+    generation: u64,
+    sender: Option<mpsc::Sender<Job>>,
+}
+
 // global-state: PDEATHSIG fires when the forking thread ends, so every spawn forks on one
-// thread that lives as long as the process.
-static SPAWNER: OnceLock<Result<mpsc::Sender<Job>, String>> = OnceLock::new();
+// thread that lives as long as the process. Stored in a generation-tagged Mutex<SpawnerState>
+// rather than OnceLock<Result<_, _>> so transient thread-spawn failures recover and concurrent
+// callers observing a dead sender cannot drop a newer live spawner thread.
+static SPAWNER: Mutex<SpawnerState> = Mutex::new(SpawnerState {
+    generation: 0,
+    sender: None,
+});
 
 fn start_spawner() -> Result<mpsc::Sender<Job>, String> {
     let (sender, jobs) = mpsc::channel::<Job>();
@@ -35,24 +44,54 @@ fn start_spawner() -> Result<mpsc::Sender<Job>, String> {
     Ok(sender)
 }
 
+fn get_or_start_spawner<F>(
+    slot: &Mutex<SpawnerState>,
+    start: F,
+) -> io::Result<(u64, mpsc::Sender<Job>)>
+where
+    F: FnOnce() -> Result<mpsc::Sender<Job>, String>,
+{
+    let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(sender) = guard.sender.as_ref() {
+        return Ok((guard.generation, sender.clone()));
+    }
+    let sender = start().map_err(io::Error::other)?;
+    guard.generation = guard.generation.wrapping_add(1);
+    let generation = guard.generation;
+    guard.sender = Some(sender.clone());
+    Ok((generation, sender))
+}
+
+fn clear_spawner_if_generation(slot: &Mutex<SpawnerState>, generation: u64) {
+    let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.generation == generation {
+        guard.sender = None;
+    }
+}
+
 pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
-    let sender = SPAWNER
-        .get_or_init(start_spawner)
-        .as_ref()
-        .map_err(|message| io::Error::other(message.clone()))?;
+    let (generation, sender) = get_or_start_spawner(&SPAWNER, start_spawner)?;
     let runtime = Handle::try_current().map_err(io::Error::other)?;
     bind(&mut command, std::process::id() as libc::pid_t);
     let (reply, result) = oneshot::channel();
-    sender
+    if sender
         .send(Job {
             command,
             runtime,
             reply,
         })
-        .map_err(|_| io::Error::other("the process spawner thread ended"))?;
-    result
-        .await
-        .map_err(|_| io::Error::other("the process spawner thread ended"))?
+        .is_err()
+    {
+        clear_spawner_if_generation(&SPAWNER, generation);
+        return Err(io::Error::other("the process spawner thread ended"));
+    }
+    match result.await {
+        Ok(spawned) => spawned,
+        Err(_) => {
+            clear_spawner_if_generation(&SPAWNER, generation);
+            Err(io::Error::other("the process spawner thread ended"))
+        }
+    }
 }
 
 #[allow(unsafe_code)]
@@ -84,4 +123,52 @@ fn die_with_parent(parent: libc::pid_t) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(libc::ESRCH));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawner_recovers_after_transient_start_failure_and_preserves_newer_generation() {
+        let slot = Mutex::new(SpawnerState {
+            generation: 0,
+            sender: None,
+        });
+
+        let first = get_or_start_spawner(&slot, || Err("transient EAGAIN".to_string()));
+        assert!(first.is_err());
+
+        let (tx1, _rx1) = mpsc::channel();
+        let second = get_or_start_spawner(&slot, move || Ok(tx1));
+        assert!(second.is_ok());
+        let Ok((gen1, _)) = second else {
+            return;
+        };
+        assert_eq!(gen1, 1);
+
+        // Matching generation clears the slot.
+        clear_spawner_if_generation(&slot, gen1);
+        assert!(slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sender
+            .is_none());
+
+        // A newer spawner gets a new generation; stale clear must not drop it.
+        let (tx2, _rx2) = mpsc::channel();
+        let third = get_or_start_spawner(&slot, move || Ok(tx2));
+        assert!(third.is_ok());
+        let Ok((gen2, _)) = third else {
+            return;
+        };
+        assert_eq!(gen2, 2);
+
+        clear_spawner_if_generation(&slot, gen1);
+        assert!(slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sender
+            .is_some());
+    }
 }

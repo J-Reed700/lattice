@@ -568,10 +568,10 @@ mod tests {
     fn in_page_recovery_disarms_host_boot_timeout_without_masking_ready() {
         let start = Instant::now();
         let mut state = WatchdogState::new();
-        let gen = state.current_loading_generation().unwrap();
+        let generation = state.current_loading_generation().unwrap();
         state.on_in_page_recovery();
         assert_eq!(
-            state.on_boot_timeout(gen, start + BOOT_TIMEOUT),
+            state.on_boot_timeout(generation, start + BOOT_TIMEOUT),
             RecoveryAction::Ignore
         );
     }

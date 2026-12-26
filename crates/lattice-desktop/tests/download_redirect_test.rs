@@ -89,7 +89,7 @@ async fn test_download_follows_redirects() {
         .mount(&mock_server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
 
     // Download using original URL (which redirects)
     let result = engine
@@ -150,7 +150,7 @@ async fn test_get_file_size_returns_final_url() {
         .mount(&mock_server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
 
     let (size, final_url) = engine
         .get_file_size(&format!("{}/original", mock_server.uri()), None)

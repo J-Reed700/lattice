@@ -313,6 +313,29 @@ async fn test_create_backup_rejects_symlink_escape() {
     create_backup_rejects_a_link_escape(LinkKind::Symlink).await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn test_create_backup_rejects_dangling_symlink_escape() {
+    let (pool, db_path, _dir) = create_test_pool().await;
+    let adapter = BackupAdapter::new(Database::new(pool.clone()), db_path.clone());
+
+    let backup_dir = db_path.parent().unwrap().join("backups");
+    fs::create_dir_all(&backup_dir).unwrap();
+
+    let outside_target = db_path.parent().unwrap().join("escaped-dangling.db");
+    let dangling_link = backup_dir.join("dangling.db");
+    std::os::unix::fs::symlink(&outside_target, &dangling_link).unwrap();
+
+    let result = adapter.create_backup(Some(dangling_link)).await;
+    assert!(
+        matches!(result, Err(AppError::Security(_))),
+        "a dangling symlink pointing outside backups/ must be rejected, got: {result:?}"
+    );
+    assert!(!outside_target.exists());
+
+    pool.close().await;
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn test_create_backup_rejects_junction_escape() {

@@ -76,7 +76,7 @@ async fn complete_local_file_is_not_requested_again() {
 
     // Port 9 is the discard service: if the engine issued a request here
     // the test would fail with a connection error instead of completing.
-    let result = HttpDownloadEngine::new()
+    let result = HttpDownloadEngine::new_for_local_test()
         .expect("engine")
         .download_impl(
             "http://127.0.0.1:9/never-requested.bin",
@@ -109,7 +109,7 @@ async fn complete_local_file_with_wrong_length_is_rejected() {
         .await
         .expect("write fixture");
 
-    let result = HttpDownloadEngine::new()
+    let result = HttpDownloadEngine::new_for_local_test()
         .expect("engine")
         .complete_from_local_file("http://127.0.0.1:9/x.bin", &destination, 1_000, None)
         .await;
@@ -604,7 +604,7 @@ async fn a_complete_part_is_hashed_with_no_request_when_the_total_is_known() {
     let dir = tempfile::tempdir().unwrap();
     let destination = dir.path().join("x.bin.part");
     std::fs::write(&destination, vec![1u8; 100]).unwrap();
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
 
     // Nothing listens on this port: any request would fail.
     let result = engine
@@ -653,7 +653,7 @@ async fn get_file_size_sends_bearer_token_on_head_and_range_probe() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let url = format!("{}/gated.gguf", server.uri());
     let (size, final_url) = engine
         .get_file_size(&url, Some("hf_secret"))
@@ -683,7 +683,7 @@ async fn get_file_size_sends_bearer_token_on_redirect_with_linked_size() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let url = format!("{}/resolve/main/model.gguf", server.uri());
     let (size, final_url) = engine
         .get_file_size(&url, Some("hf_redirect_token"))
@@ -743,7 +743,7 @@ async fn get_file_size_strips_auth_on_untrusted_redirect_without_linked_size() {
         .mount(&untrusted)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let (size, final_url) = engine
         .get_file_size(
             &format!("{}/resolve/main/model.gguf", source.uri()),
@@ -792,7 +792,7 @@ async fn retry_sends_if_range_etag_and_restarts_clean_when_upstream_changes() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let result = engine
         .download_with_retry(&url, &part, None, None, None, Some(100))
         .await
@@ -828,7 +828,7 @@ async fn get_file_size_does_not_treat_206_content_length_1_as_total_size() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let url = format!("{}/unknown-total.gguf", server.uri());
     let (size, _) = engine.get_file_size(&url, None).await.unwrap();
     assert_eq!(
@@ -882,7 +882,7 @@ async fn resume_206_verifies_content_range_start_and_rejects_mismatch() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let err = engine
         .download_impl(
             &format!("{}/mismatch.gguf", server.uri()),
@@ -954,7 +954,7 @@ async fn http_416_restarts_from_byte_0_once() {
         .mount(&server)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let result = engine
         .download_with_retry(
             &format!("{}/shrunk.gguf", server.uri()),
@@ -997,7 +997,7 @@ async fn a_416_restart_takes_the_size_the_server_now_gives() {
         .mount(&server)
         .await;
 
-    let result = HttpDownloadEngine::new()
+    let result = HttpDownloadEngine::new_for_local_test()
         .unwrap()
         .download_with_retry(
             &format!("{}/replaced.gguf", server.uri()),
@@ -1045,7 +1045,7 @@ async fn a_changed_file_of_another_size_is_downloaded_whole() {
         .mount(&server)
         .await;
 
-    let result = HttpDownloadEngine::new()
+    let result = HttpDownloadEngine::new_for_local_test()
         .unwrap()
         .download_with_retry(
             &format!("{}/grown.gguf", server.uri()),
@@ -1127,7 +1127,7 @@ async fn stale_presigned_redirect_403_re_resolves_source_url_without_leaking_bea
         .mount(&cdn)
         .await;
 
-    let engine = HttpDownloadEngine::new().unwrap();
+    let engine = HttpDownloadEngine::new_for_local_test().unwrap();
     let result = engine
         .download(DownloadOptions {
             url: format!("{}/org/repo/resolve/main/model.gguf", hub.uri()),

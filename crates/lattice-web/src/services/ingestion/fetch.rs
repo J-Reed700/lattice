@@ -171,9 +171,34 @@ impl WebIngestionService {
             .join("\n")
     }
 
+    /// Security-hardening flags shared by every `yt-dlp` invocation:
+    /// - `--ignore-config`: ignore user/system config files that could re-enable
+    ///   unsafe extractors, proxies, or `--exec` hooks
+    /// - `--proto https,http`: block `file://`, `ftp://`, `rtsp://`, `data://`,
+    ///   and other local/non-HTTP protocols (CWE-918)
+    /// - `--no-playlist`: prevent arbitrary playlist expansion
+    /// - `--no-exec`: explicitly forbid post-processing command execution
+    /// - `--proxy ""`: bypass `HTTP_PROXY`/`HTTPS_PROXY` env vars so proxies
+    ///   cannot pivot requests into private networks
+    fn yt_dlp_security_args() -> &'static [&'static str] {
+        &[
+            "--ignore-config",
+            "--proto",
+            "https,http",
+            "--no-playlist",
+            "--no-exec",
+            "--proxy",
+            "",
+        ]
+    }
+
     async fn download_audio_for_asr(&self, url: &str, directory: &Path) -> Result<PathBuf> {
         validate_url_resolved(url).await?;
-        let command_future = BoundCommand::new(&self.config.yt_dlp_binary)
+        let mut command = BoundCommand::new(&self.config.yt_dlp_binary);
+        for arg in Self::yt_dlp_security_args() {
+            command = command.arg(arg);
+        }
+        let command_future = command
             .arg("-f")
             .arg("bestaudio/best")
             .arg("--extract-audio")
@@ -375,7 +400,11 @@ impl WebIngestionService {
         validate_url_resolved(url).await?;
         let temp_dir = TempDirectoryGuard::new("lattice-ytdlp")?;
 
-        let command_future = BoundCommand::new(&self.config.yt_dlp_binary)
+        let mut command = BoundCommand::new(&self.config.yt_dlp_binary);
+        for arg in Self::yt_dlp_security_args() {
+            command = command.arg(arg);
+        }
+        let command_future = command
             .arg("--dump-single-json")
             .arg("--skip-download")
             .arg("--write-sub")
@@ -508,5 +537,22 @@ impl WebIngestionService {
                 reason: "No web extraction strategy produced content".to_string(),
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yt_dlp_security_args_restrict_protocols_and_disable_proxy_and_config() {
+        let args = WebIngestionService::yt_dlp_security_args();
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--proto", "https,http"]));
+        assert!(args.windows(2).any(|pair| pair == ["--proxy", ""]));
+        assert!(args.contains(&"--ignore-config"));
+        assert!(args.contains(&"--no-playlist"));
+        assert!(args.contains(&"--no-exec"));
     }
 }
