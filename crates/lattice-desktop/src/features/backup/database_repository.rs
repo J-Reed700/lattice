@@ -79,19 +79,30 @@ pub async fn table_exists(connection: &mut SqliteConnection, table: &str) -> Res
     Ok(count > 0)
 }
 
+fn quote_sqlite_identifier(identifier: &str) -> Result<String> {
+    if identifier.is_empty() || identifier.contains('\0') {
+        return Err(sqlx::Error::Protocol(
+            "Invalid SQLite identifier: must be non-empty and free of NUL bytes".to_string(),
+        ));
+    }
+    let escaped = identifier.replace('"', "\"\"");
+    Ok(format!("\"{escaped}\""))
+}
+
 pub async fn column_exists(
     connection: &mut SqliteConnection,
     table: &str,
     column: &str,
 ) -> Result<bool> {
-    // `pragma_table_info` is a table-valued function, so its argument is a
-    // string literal rather than a bind parameter.
-    let escaped = table.replace('\'', "''");
-    let names: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT name FROM pragma_table_info('{escaped}')"
-    )))
-    .fetch_all(connection)
-    .await?;
+    if table.is_empty() || table.contains('\0') {
+        return Err(sqlx::Error::Protocol(
+            "Invalid SQLite table name: must be non-empty and free of NUL bytes".to_string(),
+        ));
+    }
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+        .bind(table)
+        .fetch_all(connection)
+        .await?;
     Ok(names.iter().any(|name| name == column))
 }
 
@@ -102,17 +113,17 @@ pub async fn table_count(connection: &mut SqliteConnection) -> Result<i64> {
 }
 
 pub async fn count_rows(connection: &mut SqliteConnection, table: &str) -> Result<i64> {
-    let escaped = table.replace('"', "\"\"");
+    let quoted = quote_sqlite_identifier(table)?;
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM \"{escaped}\""
+        "SELECT COUNT(*) FROM {quoted}"
     )))
     .fetch_one(connection)
     .await
 }
 
 pub async fn clear_table(tx: &mut WriteTx, table: &str) -> Result<()> {
-    let escaped = table.replace('"', "\"\"");
-    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{escaped}\"")))
+    let quoted = quote_sqlite_identifier(table)?;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {quoted}")))
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -131,9 +142,9 @@ pub async fn fts5_tables(
 }
 
 pub async fn rebuild_fts5_index(tx: &mut WriteTx, table: &str) -> Result<()> {
-    let escaped = table.replace('"', "\"\"");
+    let quoted = quote_sqlite_identifier(table)?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO \"{escaped}\"(\"{escaped}\") VALUES('rebuild')"
+        "INSERT INTO {quoted}({quoted}) VALUES('rebuild')"
     )))
     .execute(&mut **tx)
     .await?;
@@ -183,4 +194,53 @@ pub async fn latest_schema_version(connection: &mut SqliteConnection) -> Result<
     sqlx::query_scalar("SELECT version FROM schema_version ORDER BY version DESC LIMIT 1")
         .fetch_optional(connection)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::Connection;
+
+    #[test]
+    fn quote_sqlite_identifier_rejects_empty_and_nul() {
+        assert!(quote_sqlite_identifier("").is_err());
+        assert!(quote_sqlite_identifier("notes\0; DROP TABLE notes").is_err());
+        assert_eq!(
+            quote_sqlite_identifier("my\"table").ok().as_deref(),
+            Some("\"my\"\"table\"")
+        );
+    }
+
+    #[tokio::test]
+    async fn column_exists_uses_bound_parameter_and_rejects_nul() {
+        let mut conn = match SqliteConnection::connect("sqlite::memory:").await {
+            Ok(conn) => conn,
+            Err(err) => {
+                assert!(err.to_string().is_empty(), "connect failed: {err}");
+                return;
+            }
+        };
+        let created = sqlx::query("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")
+            .execute(&mut conn)
+            .await;
+        assert!(created.is_ok());
+
+        assert_eq!(
+            column_exists(&mut conn, "notes", "title").await.ok(),
+            Some(true)
+        );
+        assert_eq!(
+            column_exists(&mut conn, "notes", "missing").await.ok(),
+            Some(false)
+        );
+        // SQL-injection-like table name is treated strictly as data via `?` bind.
+        assert_eq!(
+            column_exists(&mut conn, "notes'); DROP TABLE notes; --", "title")
+                .await
+                .ok(),
+            Some(false)
+        );
+        assert_eq!(table_exists(&mut conn, "notes").await.ok(), Some(true));
+        assert!(column_exists(&mut conn, "notes\0", "title").await.is_err());
+    }
 }

@@ -223,6 +223,13 @@ impl ValidatedFile {
             return Err(ValidatedFileError::PostOpenVerificationFailed);
         }
 
+        // Verify the opened file handle's identity matches the canonical path's
+        // metadata on disk (guards against rename/symlink-swap TOCTOU races).
+        let path_metadata = std::fs::symlink_metadata(&verify_canonical)?;
+        if !same_file_identity(&metadata, &path_metadata) {
+            return Err(ValidatedFileError::PostOpenVerificationFailed);
+        }
+
         Ok(Self {
             handle,
             canonical_path,
@@ -269,6 +276,26 @@ impl ValidatedFile {
         self.handle.read_to_end(&mut buffer)?;
         Ok(buffer)
     }
+}
+
+/// Checks whether the opened file handle's metadata refers to the same
+/// underlying file object as `symlink_metadata(verify_canonical)`.
+#[cfg(unix)]
+fn same_file_identity(handle_meta: &Metadata, path_meta: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    !path_meta.file_type().is_symlink()
+        && handle_meta.dev() == path_meta.dev()
+        && handle_meta.ino() == path_meta.ino()
+}
+
+/// Checks whether the opened file handle's metadata matches the canonical path
+/// metadata on non-Unix platforms without requiring unstable handle-ID APIs.
+#[cfg(not(unix))]
+fn same_file_identity(handle_meta: &Metadata, path_meta: &Metadata) -> bool {
+    !path_meta.file_type().is_symlink()
+        && handle_meta.file_type() == path_meta.file_type()
+        && handle_meta.len() == path_meta.len()
+        && handle_meta.modified().ok() == path_meta.modified().ok()
 }
 
 #[cfg(test)]
@@ -580,5 +607,32 @@ mod tests {
             result,
             Err(ValidatedFileError::Validation(ValidationError::EmptyPath))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn same_file_identity_rejects_swapped_file_and_symlink() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_a = create_test_file(temp_dir.path(), "a.txt", "alpha");
+        let file_b = create_test_file(temp_dir.path(), "b.txt", "alpha");
+
+        let handle_a = File::open(&file_a).unwrap();
+        let meta_a = handle_a.metadata().unwrap();
+        let path_meta_a = fs::symlink_metadata(&file_a).unwrap();
+        let path_meta_b = fs::symlink_metadata(&file_b).unwrap();
+
+        assert!(same_file_identity(&meta_a, &path_meta_a));
+        assert!(
+            !same_file_identity(&meta_a, &path_meta_b),
+            "handle for file_a must not match a different inode"
+        );
+
+        let link_to_a = temp_dir.path().join("link_a.txt");
+        std::os::unix::fs::symlink(&file_a, &link_to_a).unwrap();
+        let link_meta = fs::symlink_metadata(&link_to_a).unwrap();
+        assert!(
+            !same_file_identity(&meta_a, &link_meta),
+            "symlink metadata must never pass handle identity verification"
+        );
     }
 }

@@ -1,12 +1,8 @@
-//! In a test binary of its own, because candle sizes this pool once, on first use.
-use std::sync::atomic::{AtomicUsize, Ordering};
+//! Verifies the recommended Candle thread configuration without mutating
+//! process-wide environment variables at runtime.
 
 #[test]
-fn candle_runs_its_elementwise_work_on_the_inference_threads() {
-    lattice_audio::transcription::engine::limit_candle_threads();
-    let threads = AtomicUsize::new(0);
-    candle_core::utils::barrier_pool().execute(|_| {
-        threads.fetch_add(1, Ordering::Relaxed);
-    });
-    assert_eq!(threads.into_inner(), 4);
+fn recommended_candle_env_specifies_inference_thread_limit() {
+    let vars = lattice_audio::transcription::engine::recommended_candle_env();
+    assert!(vars.contains(&("CANDLE_NUM_THREADS", "4")));
 }

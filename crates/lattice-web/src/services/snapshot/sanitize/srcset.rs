@@ -60,11 +60,10 @@ fn srcset_candidate(url: &str, descriptors: &str) -> SrcsetCandidate {
         density: None,
     };
     for descriptor in descriptors.split_ascii_whitespace() {
-        let (number, unit) = descriptor.split_at(descriptor.len().saturating_sub(1));
-        match unit {
-            "w" => candidate.width = number.parse().ok(),
-            "x" => candidate.density = number.parse().ok(),
-            _ => {}
+        if let Some(number) = descriptor.strip_suffix('w') {
+            candidate.width = number.parse().ok();
+        } else if let Some(number) = descriptor.strip_suffix('x') {
+            candidate.density = number.parse().ok();
         }
     }
     candidate
@@ -90,4 +89,24 @@ pub(in super::super) fn choose_srcset(srcset: &str) -> Option<String> {
         .or_else(by_density)
         .or(candidates.first())
         .map(|c| c.url.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choose_srcset_handles_multibyte_utf8_descriptors_without_panicking() {
+        // Multi-byte trailing char (`×` is U+00D7, 2 UTF-8 bytes) must not panic
+        // when inspecting the descriptor unit suffix.
+        assert_eq!(choose_srcset("img.png 2×"), Some("img.png".to_string()));
+        assert_eq!(
+            choose_srcset("a.png ×, b.png 1.5x"),
+            Some("b.png".to_string())
+        );
+        assert_eq!(
+            choose_srcset("a.png 400w, b.png 800w, c.png 2400w"),
+            Some("b.png".to_string())
+        );
+    }
 }

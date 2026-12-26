@@ -1,8 +1,7 @@
 //! The HTTP transfer: ranged requests, retries, resume, and the checksum check.
 use super::{
-    may_forward_authorization, parse_content_range, parse_unsatisfied_range_total,
-    resolve_redirect_location, DownloadEngine, DownloadResult, HttpDownloadEngine,
-    ProgressCallback, MAX_REDIRECTS,
+    may_forward_authorization, parse_content_range, parse_unsatisfied_range_total, DownloadEngine,
+    DownloadResult, HttpDownloadEngine, ProgressCallback, MAX_REDIRECTS,
 };
 use lattice_core::domain::download::DownloadError;
 use lattice_core::shared::error::WithCauses;
@@ -318,6 +317,7 @@ impl HttpDownloadEngine {
         auth_token: Option<&String>,
         if_range_etag: Option<&str>,
     ) -> Result<Response, DownloadError> {
+        self.validate_url(url)?;
         let mut current_url = url.to_string();
 
         for hop in 0..=MAX_REDIRECTS {
@@ -351,7 +351,7 @@ impl HttpDownloadEngine {
                             "Redirect Location is not valid text: {error}"
                         ))
                     })?;
-                    current_url = resolve_redirect_location(&current_url, location)?;
+                    current_url = self.resolve_redirect(&current_url, location)?;
                     continue;
                 }
             }

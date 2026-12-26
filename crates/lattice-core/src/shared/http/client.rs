@@ -34,6 +34,15 @@ pub fn loopback_client_builder() -> ClientBuilder {
     reqwest_client_builder().no_proxy()
 }
 
+/// The builder for clients that enforce [`super::public_only::PublicOnlyResolver`].
+///
+/// Always calls `.no_proxy()`: when a system proxy (`HTTP_PROXY`/`HTTPS_PROXY`)
+/// is configured, `reqwest` delegates target DNS resolution to the proxy and
+/// bypasses custom DNS resolvers (CWE-918).
+pub fn public_only_client_builder() -> ClientBuilder {
+    reqwest_client_builder().no_proxy()
+}
+
 fn should_disable_system_proxy() -> bool {
     std::env::var("LATTICE_DISABLE_SYSTEM_PROXY")
         .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))

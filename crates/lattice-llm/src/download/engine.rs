@@ -2,8 +2,12 @@ use async_trait::async_trait;
 use lattice_core::domain::download::DownloadError;
 use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::fs::plainly_spelled;
-use lattice_core::shared::http::{may_forward_authorization, reqwest_client_builder};
+use lattice_core::shared::http::public_only::{is_blocked_ip, PublicOnlyResolver};
+#[cfg(any(test, feature = "test-support"))]
+use lattice_core::shared::http::reqwest_client_builder;
+use lattice_core::shared::http::{may_forward_authorization, public_only_client_builder};
 use reqwest::{header, Client, StatusCode};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,15 +33,74 @@ const MAX_REDIRECTS: usize = 10;
 /// HTTP status codes that are typically transient and safe to retry.
 const RETRYABLE_HTTP_STATUSES: [u16; 8] = [408, 409, 425, 429, 500, 502, 503, 504];
 
+/// Validates that a model download URL uses `https://` and does not target
+/// loopback, link-local, private, or reserved IP addresses (CWE-918).
+pub(super) fn validate_download_url(url: &Url) -> Result<(), DownloadError> {
+    if url.scheme() != "https" {
+        return Err(DownloadError::InvalidUrl(format!(
+            "Model download URL must use https:// (got '{}://')",
+            url.scheme()
+        )));
+    }
+    let Some(host) = url.host() else {
+        return Err(DownloadError::InvalidUrl(
+            "Model download URL is missing a host".to_string(),
+        ));
+    };
+    match host {
+        url::Host::Ipv4(ip) if is_blocked_ip(IpAddr::V4(ip)) => {
+            return Err(DownloadError::InvalidUrl(format!(
+                "Model download URL targets blocked IP address {ip}"
+            )));
+        }
+        url::Host::Ipv6(ip) if is_blocked_ip(IpAddr::V6(ip)) => {
+            return Err(DownloadError::InvalidUrl(format!(
+                "Model download URL targets blocked IP address {ip}"
+            )));
+        }
+        url::Host::Domain(domain) => {
+            let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
+            if normalized == "localhost" || normalized.ends_with(".localhost") {
+                return Err(DownloadError::InvalidUrl(format!(
+                    "Model download URL targets blocked host '{domain}'"
+                )));
+            }
+            if let Ok(ip) = normalized.parse::<IpAddr>() {
+                if is_blocked_ip(ip) {
+                    return Err(DownloadError::InvalidUrl(format!(
+                        "Model download URL targets blocked IP address {ip}"
+                    )));
+                }
+            }
+        }
+        url::Host::Ipv4(_) | url::Host::Ipv6(_) => {}
+    }
+    Ok(())
+}
+
 pub(super) fn resolve_redirect_location(
     request_url: &str,
     location: &str,
 ) -> Result<String, DownloadError> {
     let base =
         Url::parse(request_url).map_err(|error| DownloadError::InvalidUrl(error.to_string()))?;
-    base.join(location)
-        .map(|url| url.to_string())
-        .map_err(|error| DownloadError::InvalidResponse(format!("Invalid redirect URL: {error}")))
+    let target = base.join(location).map_err(|error| {
+        DownloadError::InvalidResponse(format!("Invalid redirect URL: {error}"))
+    })?;
+    validate_download_url(&target)?;
+    Ok(target.to_string())
+}
+
+fn checked_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        if let Err(err) = validate_download_url(attempt.url()) {
+            return attempt.error(err);
+        }
+        attempt.follow()
+    })
 }
 
 /// Parses an RFC 9110 §14.4 `Content-Range: bytes <start>-<end>/<total|*>` header.
@@ -118,6 +181,7 @@ pub struct DownloadResult {
 pub struct HttpDownloadEngine {
     client: Client,
     no_redirect_client: Client,
+    enforce_public_https: bool,
     chunk_size: usize,
     progress_interval: Duration,
 }
@@ -125,16 +189,64 @@ pub struct HttpDownloadEngine {
 impl HttpDownloadEngine {
     pub fn new() -> Result<Self, DownloadError> {
         // No total request timeout so very large files can stream for hours.
-        let builder = reqwest_client_builder()
+        // Disable system proxies and enforce PublicOnlyResolver so redirects
+        // cannot pivot into loopback, LAN, or cloud metadata endpoints (CWE-918).
+        let client = public_only_client_builder()
             .connect_timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::limited(10)); // Explicit redirect policy
+            .dns_resolver(Arc::new(PublicOnlyResolver))
+            .redirect(checked_redirect_policy())
+            .build()
+            .map_err(|e| {
+                DownloadError::NetworkError(format!(
+                    "Failed to create HTTP client: {}",
+                    WithCauses(&e)
+                ))
+            })?;
 
-        let client = builder.build().map_err(|e| {
-            DownloadError::NetworkError(format!("Failed to create HTTP client: {}", WithCauses(&e)))
-        })?;
+        let no_redirect_client = public_only_client_builder()
+            .connect_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(60))
+            .dns_resolver(Arc::new(PublicOnlyResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| {
+                DownloadError::NetworkError(format!(
+                    "Failed to create HTTP client: {}",
+                    WithCauses(&e)
+                ))
+            })?;
+
+        Ok(Self {
+            client,
+            no_redirect_client,
+            enforce_public_https: true,
+            chunk_size: 8192, // 8KB chunks
+            // Avoid high-frequency DB/event churn during very large downloads.
+            progress_interval: Duration::from_millis(500),
+        })
+    }
+
+    /// Test-only constructor that permits local `http://127.0.0.1` mock servers
+    /// while keeping production `HttpDownloadEngine::new()` strictly locked to
+    /// public HTTPS destinations.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_local_test() -> Result<Self, DownloadError> {
+        let client = reqwest_client_builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+            .build()
+            .map_err(|e| {
+                DownloadError::NetworkError(format!(
+                    "Failed to create HTTP client: {}",
+                    WithCauses(&e)
+                ))
+            })?;
 
         let no_redirect_client = reqwest_client_builder()
+            .no_proxy()
             .connect_timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
@@ -149,10 +261,36 @@ impl HttpDownloadEngine {
         Ok(Self {
             client,
             no_redirect_client,
-            chunk_size: 8192, // 8KB chunks
-            // Avoid high-frequency DB/event churn during very large downloads.
+            enforce_public_https: false,
+            chunk_size: 8192,
             progress_interval: Duration::from_millis(500),
         })
+    }
+
+    pub(super) fn validate_url(&self, url: &str) -> Result<(), DownloadError> {
+        if self.enforce_public_https {
+            let parsed =
+                Url::parse(url).map_err(|error| DownloadError::InvalidUrl(error.to_string()))?;
+            validate_download_url(&parsed)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_redirect(
+        &self,
+        request_url: &str,
+        location: &str,
+    ) -> Result<String, DownloadError> {
+        if self.enforce_public_https {
+            return resolve_redirect_location(request_url, location);
+        }
+        let base = Url::parse(request_url)
+            .map_err(|error| DownloadError::InvalidUrl(error.to_string()))?;
+        base.join(location)
+            .map(|url| url.to_string())
+            .map_err(|error| {
+                DownloadError::InvalidResponse(format!("Invalid redirect URL: {error}"))
+            })
     }
 
     pub fn with_chunk_size(mut self, size: usize) -> Self {
@@ -355,6 +493,7 @@ impl DownloadEngine for HttpDownloadEngine {
         auth_token: Option<&str>,
     ) -> Result<(Option<u64>, String), DownloadError> {
         debug!(url = %url, "Getting file size via HEAD request");
+        self.validate_url(url)?;
 
         let no_redirect_client = &self.no_redirect_client;
 
@@ -386,7 +525,7 @@ impl DownloadEngine for HttpDownloadEngine {
                                             "Redirect Location is not valid text: {error}"
                                         ))
                                     })?;
-                                    resolve_redirect_location(&current_url, location)?
+                                    self.resolve_redirect(&current_url, location)?
                                 } else {
                                     current_url.clone()
                                 };
@@ -414,7 +553,7 @@ impl DownloadEngine for HttpDownloadEngine {
                             "Redirect Location is not valid text: {error}"
                         ))
                     })?;
-                    current_url = resolve_redirect_location(&current_url, location)?;
+                    current_url = self.resolve_redirect(&current_url, location)?;
                     continue;
                 }
             }
@@ -539,7 +678,7 @@ impl DownloadEngine for HttpDownloadEngine {
                                             "Redirect Location is not valid text: {error}"
                                         ))
                                     })?;
-                                    resolve_redirect_location(&range_url, location)?
+                                    self.resolve_redirect(&range_url, location)?
                                 } else {
                                     range_url.clone()
                                 };
@@ -557,7 +696,7 @@ impl DownloadEngine for HttpDownloadEngine {
                                 "Redirect Location is not valid text: {error}"
                             ))
                         })?;
-                        range_url = resolve_redirect_location(&range_url, location)?;
+                        range_url = self.resolve_redirect(&range_url, location)?;
                         continue;
                     }
                 }
@@ -634,6 +773,7 @@ impl DownloadEngine for HttpDownloadEngine {
 
     async fn supports_resume(&self, url: &str) -> Result<bool, DownloadError> {
         debug!(url = %url, "Checking resume support");
+        self.validate_url(url)?;
 
         let response = self.client.head(url).send().await.map_err(|e| {
             DownloadError::NetworkError(format!("HEAD request failed: {}", WithCauses(&e)))
@@ -674,3 +814,78 @@ pub mod mock;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod redirect_security_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_redirect_location_rejects_http_downgrade_and_private_targets() {
+        let origin = "https://huggingface.co/org/model/resolve/main/model.gguf";
+
+        // Valid relative and cross-host HTTPS redirects succeed.
+        assert_eq!(
+            resolve_redirect_location(origin, "https://cdn-lfs.huggingface.co/blobs/abc")
+                .ok()
+                .as_deref(),
+            Some("https://cdn-lfs.huggingface.co/blobs/abc")
+        );
+
+        // HTTPS -> HTTP downgrade must be rejected.
+        assert!(matches!(
+            resolve_redirect_location(origin, "http://cdn-lfs.huggingface.co/blobs/abc"),
+            Err(DownloadError::InvalidUrl(_))
+        ));
+
+        // Loopback, private, link-local metadata, and localhost targets must be rejected.
+        for blocked in [
+            "https://127.0.0.1/secret",
+            "https://[::1]/secret",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/internal",
+            "https://localhost/admin",
+            "https://sub.localhost/admin",
+        ] {
+            assert!(
+                matches!(
+                    resolve_redirect_location(origin, blocked),
+                    Err(DownloadError::InvalidUrl(_))
+                ),
+                "expected blocked redirect target to fail: {blocked}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn supports_resume_rejects_http_and_loopback_urls() {
+        let engine = HttpDownloadEngine::new();
+        assert!(engine.is_ok());
+        let Ok(engine) = engine else {
+            return;
+        };
+        assert!(matches!(
+            engine
+                .supports_resume("http://127.0.0.1:9/model.gguf")
+                .await,
+            Err(DownloadError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            engine
+                .supports_resume("https://169.254.169.254/latest/meta-data/")
+                .await,
+            Err(DownloadError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            engine
+                .get_file_size("http://example.com/model.gguf", None)
+                .await,
+            Err(DownloadError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            engine
+                .get_file_size("https://127.0.0.1/model.gguf", None)
+                .await,
+            Err(DownloadError::InvalidUrl(_))
+        ));
+    }
+}

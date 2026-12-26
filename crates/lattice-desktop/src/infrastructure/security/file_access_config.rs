@@ -53,15 +53,23 @@ impl FileAccessConfig {
     /// 3. Opens file atomically
     /// 4. Returns validated file handle
     pub fn open_file<P: AsRef<Path>>(&self, path: P) -> Result<ValidatedFile, AppError> {
-        let display_path = path.as_ref().display().to_string();
-        // This probe only preserves the public NotFound error contract. A
-        // positive result grants no access: ValidatedFile still performs the
-        // authoritative scope check and open below on its own handle.
-        match path.as_ref().try_exists() {
+        let path = path.as_ref();
+        let display_path = path.display().to_string();
+
+        // Validate path syntax and allowed-root scope BEFORE any filesystem
+        // existence probe: on Windows an unvalidated UNC path (`\\attacker\share`)
+        // would trigger an outbound SMB auth attempt leaking NTLMv2 hashes, and
+        // on all platforms probing existence first creates an out-of-scope
+        // existence oracle (`NotFound` vs `Security`).
+        let validated_path = self.validate_path(path)?;
+
+        // Only now that `validated_path` is proven in-scope, preserve the
+        // public `NotFound` contract for missing files within allowed roots.
+        match validated_path.try_exists() {
             Ok(false) => {
                 return Err(AppError::NotFound(format!(
                     "File not found: {display_path}"
-                )))
+                )));
             }
             Ok(true) => {}
             Err(error) => {
@@ -71,6 +79,7 @@ impl FileAccessConfig {
                 });
             }
         }
+
         let roots = self
             .allowed_roots
             .read()
@@ -78,7 +87,7 @@ impl FileAccessConfig {
 
         let roots_vec: Vec<PathBuf> = roots.iter().cloned().collect();
 
-        ValidatedFile::open(path, &roots_vec).map_err(|error| match error {
+        ValidatedFile::open(&validated_path, &roots_vec).map_err(|error| match error {
             ValidatedFileError::Io(io_error) if io_error.kind() == std::io::ErrorKind::NotFound => {
                 AppError::NotFound(format!("File not found: {display_path}"))
             }
@@ -359,6 +368,21 @@ mod tests {
 
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), AppError::Security(_)));
+
+        // Non-existent paths outside allowed roots must ALSO return Security
+        // (not NotFound), closing the filesystem existence oracle.
+        let missing_outside = outside.path().join("does-not-exist.txt");
+        assert!(matches!(
+            config.open_file(&missing_outside),
+            Err(AppError::Security(_))
+        ));
+
+        // Missing files strictly INSIDE an allowed root still report NotFound.
+        let missing_inside = temp.path().join("does-not-exist.txt");
+        assert!(matches!(
+            config.open_file(&missing_inside),
+            Err(AppError::NotFound(_))
+        ));
     }
 
     #[test]

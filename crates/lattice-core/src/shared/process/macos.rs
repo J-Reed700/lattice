@@ -31,6 +31,10 @@ const ACK_ERR: u8 = b'E';
 /// Fallback page size if `sysconf(_SC_PAGESIZE)` returns an unexpected value.
 const FALLBACK_PAGE_SIZE: usize = 16_384;
 
+/// Upper bound on parent <-> watcher socket read/write operations so a wedged
+/// watcher process cannot stall `BOUND_CHILDREN` indefinitely.
+const WATCHER_RPC_TIMEOUT_SECS: libc::time_t = 5;
+
 // global-state: one process-wide watcher process tracks every bound child over
 // a socketpair and terminates them if this process dies, avoiding fork() inside
 // pre_exec (and per-spawn fd-closing loops) on every child spawn.
@@ -47,10 +51,21 @@ fn bound_children() -> MutexGuard<'static, BoundChildren> {
 
 pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
     // Before the spawn, so a child is never started that cannot be bound.
-    bound_children().watcher()?;
+    // Offload blocking fork/socketpair/mutex work off Tokio async worker threads.
+    tokio::task::spawn_blocking(|| bound_children().watcher().map(|_| ()))
+        .await
+        .map_err(|error| {
+            io::Error::other(format!("macOS process watcher start task failed: {error}"))
+        })??;
     let mut child = command.spawn()?;
     if let Some(pid) = child.id().and_then(|id| libc::pid_t::try_from(id).ok()) {
-        if let Err(error) = bound_children().bind(pid) {
+        let bind_result = tokio::task::spawn_blocking(move || bound_children().bind(pid))
+            .await
+            .map_err(|error| {
+                io::Error::other(format!("macOS process watcher bind task failed: {error}"))
+            })
+            .and_then(|result| result);
+        if let Err(error) = bind_result {
             let _ = child.start_kill();
             return Err(error);
         }
@@ -204,8 +219,11 @@ impl Watcher {
         let [parent_fd, child_fd] = fds;
 
         // SAFETY: both descriptors were just opened by `socketpair`.
-        let configured =
-            unsafe { configure_socket(parent_fd).and_then(|()| configure_socket(child_fd)) };
+        let configured = unsafe {
+            configure_socket(parent_fd)
+                .and_then(|()| configure_parent_socket_timeouts(parent_fd))
+                .and_then(|()| configure_socket(child_fd))
+        };
         if let Err(error) = configured {
             // SAFETY: both descriptors are open and owned here.
             unsafe {
@@ -299,6 +317,30 @@ unsafe fn configure_socket(fd: libc::c_int) -> io::Result<()> {
     ) != 0
     {
         return Err(last_error("setsockopt(SO_NOSIGPIPE)"));
+    }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+unsafe fn configure_parent_socket_timeouts(fd: libc::c_int) -> io::Result<()> {
+    let timeout = libc::timeval {
+        tv_sec: WATCHER_RPC_TIMEOUT_SECS,
+        tv_usec: 0,
+    };
+    for (opt, name) in [
+        (libc::SO_RCVTIMEO, "setsockopt(SO_RCVTIMEO)"),
+        (libc::SO_SNDTIMEO, "setsockopt(SO_SNDTIMEO)"),
+    ] {
+        if libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            opt,
+            (&timeout as *const libc::timeval).cast::<libc::c_void>(),
+            size_of::<libc::timeval>() as libc::socklen_t,
+        ) != 0
+        {
+            return Err(last_error(name));
+        }
     }
     Ok(())
 }
@@ -732,5 +774,43 @@ mod tests {
             assert!(table.contains(501));
         }
         assert_eq!(table.len, 2097);
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn parent_socket_timeouts_are_bounded() {
+        let mut fds: [libc::c_int; 2] = [-1, -1];
+        // SAFETY: `fds` is a valid 2-element array for `socketpair`.
+        assert_eq!(
+            unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) },
+            0
+        );
+        let [parent_fd, child_fd] = fds;
+        // SAFETY: `parent_fd` is an open socketpair descriptor owned by this test.
+        let configured = unsafe { configure_parent_socket_timeouts(parent_fd) };
+        assert!(configured.is_ok());
+
+        for opt in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
+            let mut tv: libc::timeval = unsafe { zeroed() };
+            let mut len = size_of::<libc::timeval>() as libc::socklen_t;
+            // SAFETY: `tv` and `len` are valid buffers for `getsockopt`.
+            let rc = unsafe {
+                libc::getsockopt(
+                    parent_fd,
+                    libc::SOL_SOCKET,
+                    opt,
+                    (&mut tv as *mut libc::timeval).cast::<libc::c_void>(),
+                    &mut len,
+                )
+            };
+            assert_eq!(rc, 0);
+            assert_eq!(tv.tv_sec, WATCHER_RPC_TIMEOUT_SECS);
+        }
+
+        // SAFETY: both descriptors are open and owned by this test.
+        unsafe {
+            libc::close(parent_fd);
+            libc::close(child_fd);
+        }
     }
 }

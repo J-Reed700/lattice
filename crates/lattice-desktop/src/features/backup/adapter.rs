@@ -349,37 +349,6 @@ impl BackupPort for BackupAdapter {
         // Determine and validate the backup path
         let backup_path = match path {
             Some(p) => {
-                // SECURITY: Validate user-provided path to prevent directory traversal
-                // and ensure it is under the backup root
-                let canonical_path = if p.exists() {
-                    p.canonicalize().map_err(|e| {
-                        error!("Failed to canonicalize backup path: {}", e);
-                        AppError::InvalidInput(format!("Invalid backup path: {}", e))
-                    })?
-                } else {
-                    // For non-existent paths, canonicalize parent and append filename
-                    let parent = p
-                        .parent()
-                        .ok_or_else(|| AppError::InvalidInput("Invalid backup path".to_string()))?;
-                    let filename = p.file_name().ok_or_else(|| {
-                        AppError::InvalidInput("Invalid backup filename".to_string())
-                    })?;
-
-                    // SECURITY: Validate filename for directory traversal patterns
-                    let filename_str = filename.to_str().ok_or_else(|| {
-                        AppError::InvalidInput("Invalid filename encoding".to_string())
-                    })?;
-                    validate_safe_filename(filename_str)?;
-
-                    parent
-                        .canonicalize()
-                        .map_err(|e| {
-                            error!("Failed to canonicalize backup parent: {}", e);
-                            AppError::InvalidInput(format!("Invalid backup path: {}", e))
-                        })?
-                        .join(filename)
-                };
-
                 // Confinement to the backup root is deliberate and load-bearing:
                 // `plugin_create_backup` is a webview-callable Tauri command, so
                 // without this a hostile frontend could write a file anywhere the
@@ -390,21 +359,24 @@ impl BackupPort for BackupAdapter {
                 // validation, which now rejects an out-of-root `backupPath` at
                 // save time so the user sees an error immediately, instead of
                 // every scheduled backup failing silently forever.
-                if !canonical_path.starts_with(&canonical_backup_root) {
-                    error!(
-                        "Backup path outside allowed directory: {}",
-                        canonical_path.display()
-                    );
-                    return Err(AppError::PermissionDenied(format!(
-                        "Backup path outside allowed directory: {}",
-                        canonical_path.display()
-                    )));
-                }
+                //
+                // Using `confine_to_root` also rejects dangling symlinks inside
+                // `backups/` that point outside the backup root.
+                let canonical_path = lattice_core::shared::fs::confinement::confine_to_root(
+                    &canonical_backup_root,
+                    &p,
+                )?;
 
                 // If validated path is a directory, append generated filename
                 if canonical_path.is_dir() {
                     canonical_path.join(self.generate_backup_filename())
                 } else {
+                    if let Some(filename) = canonical_path.file_name() {
+                        let filename_str = filename.to_str().ok_or_else(|| {
+                            AppError::InvalidInput("Invalid filename encoding".to_string())
+                        })?;
+                        validate_safe_filename(filename_str)?;
+                    }
                     canonical_path
                 }
             }

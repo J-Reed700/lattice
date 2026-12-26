@@ -211,8 +211,11 @@ pub(super) fn suppress_loader_error_dialogs() {
         const SEM_FAILCRITICALERRORS: u32 = 0x0001;
         // The `windows` crate exposes these behind a feature Lattice does
         // not enable; both are plain kernel32 exports.
+        // SAFETY: `GetErrorMode` and `SetErrorMode` are standard kernel32
+        // exports with the exact `"system"` ABI signatures declared below.
+        #[allow(unsafe_code)]
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn GetErrorMode() -> u32;
             fn SetErrorMode(mode: u32) -> u32;
         }
