@@ -86,7 +86,7 @@ struct SlowPlanner {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for SlowPlanner {
+impl lattice_core::application::ports::CompletionPort for SlowPlanner {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         let Some(plan) = crate::lessons::course_plan::fixture_response(user) else {
@@ -104,18 +104,21 @@ impl LLMPort for SlowPlanner {
             &format!("the idea of call {call}"),
         )))
     }
-    fn model_name(&self) -> &str {
-        "slow-planner"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SlowPlanner {
+    fn model_name(&self) -> &str {
+        "slow-planner"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -123,6 +126,16 @@ impl LLMPort for SlowPlanner {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SlowPlanner {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SlowPlanner {}
+
+impl lattice_core::application::ports::PromptCacheControl for SlowPlanner {}
 
 fn loader(llm: Arc<dyn LLMPort>) -> crate::quiz_bank_jobs::ModelLoader {
     Arc::new(move || {

@@ -1,7 +1,7 @@
 //! Conversation feature dependency injection.
 
-use crate::features::conversation::context_repository::SqliteConversationContext;
 use crate::infrastructure::persistence::repositories::document_scope::SqliteDocumentScope;
+use lattice_chat::conversation::context_repository::SqliteConversationContext;
 use std::sync::Arc;
 
 use lattice_core::application::ports::ConversationHistoryPort;

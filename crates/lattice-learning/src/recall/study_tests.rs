@@ -1024,7 +1024,7 @@ fn exact(text: &str) -> usize {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for Notation {
+impl lattice_core::application::ports::CompletionPort for Notation {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1090,24 +1090,21 @@ impl lattice_core::application::ports::LLMPort for Notation {
         }
         Ok(CompletionResponse::from_text(reply.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "notation"
-    }
-    fn max_context_tokens(&self) -> usize {
-        NOTATION_WINDOW
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> lattice_core::shared::error::Result<usize> {
-        Ok(exact(text))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Notation {
+    fn model_name(&self) -> &str {
+        "notation"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        NOTATION_WINDOW
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1115,6 +1112,25 @@ impl lattice_core::application::ports::LLMPort for Notation {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Notation {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> lattice_core::shared::error::Result<usize> {
+        Ok(exact(text))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Notation {}
+
+impl lattice_core::application::ports::PromptCacheControl for Notation {}
 
 /// About 1,100 characters of reaction notation, `sentences` of them more.
 fn reaction_notes(i: usize, sentences: usize) -> String {
@@ -1310,7 +1326,7 @@ fn dense() -> Dense {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for Dense {
+impl lattice_core::application::ports::CompletionPort for Dense {
     async fn complete(
         &self,
         request: &CompletionRequest,
@@ -1320,15 +1336,35 @@ impl lattice_core::application::ports::LLMPort for Dense {
         }
         Ok(CompletionResponse::from_text("{\"items\":[]}"))
     }
+
+    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Dense {
     fn model_name(&self) -> &str {
         "dense"
     }
+
     fn max_context_tokens(&self) -> usize {
         NOTATION_WINDOW
     }
+
+    fn enforces(
+        &self,
+        _schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        false
+    }
+}
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Dense {
     fn count_tokens(&self, text: &str) -> usize {
         text.chars().count() / 4
     }
+
     async fn count_tokens_exact(&self, text: &str) -> lattice_core::shared::error::Result<usize> {
         let estimate = self.count_tokens(text);
         Ok(if text.contains(PASSAGE_MARK) {
@@ -1337,19 +1373,15 @@ impl lattice_core::application::ports::LLMPort for Dense {
             estimate
         })
     }
+
     fn counts_tokens_exactly(&self) -> bool {
         true
     }
-    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
-        Ok(true)
-    }
-    fn enforces(
-        &self,
-        _schema: &lattice_core::application::services::model_contract::shape::Schema,
-    ) -> bool {
-        false
-    }
 }
+
+impl lattice_core::application::ports::BackendTelemetry for Dense {}
+
+impl lattice_core::application::ports::PromptCacheControl for Dense {}
 
 #[tokio::test]
 async fn a_deck_whose_one_passage_fits_by_the_estimate_and_not_by_the_count_is_refused_unsent() {

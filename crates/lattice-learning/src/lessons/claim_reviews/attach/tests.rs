@@ -391,7 +391,7 @@ impl Judge {
 }
 
 #[async_trait]
-impl LLMPort for Judge {
+impl lattice_core::application::ports::CompletionPort for Judge {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let replies = fixture_prompts(request)
             .into_iter()
@@ -405,18 +405,21 @@ impl LLMPort for Judge {
             .collect();
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "fixture-judge"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Judge {
+    fn model_name(&self) -> &str {
+        "fixture-judge"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -424,6 +427,16 @@ impl LLMPort for Judge {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Judge {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Judge {}
+
+impl lattice_core::application::ports::PromptCacheControl for Judge {}
 
 struct World {
     db: lattice_core::shared::persistence::Database,
@@ -1223,22 +1236,25 @@ async fn a_lesson_with_no_open_claims_saves_the_source_and_checks_nothing() {
 struct Window(usize);
 
 #[async_trait]
-impl LLMPort for Window {
+impl lattice_core::application::ports::CompletionPort for Window {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Err(AppError::InvalidState("This model answers nothing.".into()))
     }
-    fn model_name(&self) -> &str {
-        "window-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.0
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Window {
+    fn model_name(&self) -> &str {
+        "window-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.0
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1246,6 +1262,16 @@ impl LLMPort for Window {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Window {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Window {}
+
+impl lattice_core::application::ports::PromptCacheControl for Window {}
 
 #[tokio::test]
 async fn an_attached_sources_passages_fill_the_single_claim_judges_window() {

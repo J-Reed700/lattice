@@ -1,6 +1,8 @@
 //! The loop end to end against a scripted model and fake tools: the last
 //! round's shape, calls run side by side, and condensing that lets a turn
 //! read past its window.
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use super::final_round::{OUT_OF_ROUNDS_INSTRUCTION, WINDOW_FULL_INSTRUCTION};
 use super::research_notes::{scripted_answer, shown_in, CONDENSE_INSTRUCTION, NOTES_HEADER};
 use super::*;
@@ -92,7 +94,7 @@ fn last_text(request: &CompletionRequest) -> &str {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Model {
+impl lattice_core::application::ports::CompletionPort for Model {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests.lock().unwrap().push(request.clone());
         if is_condense_request(request) {
@@ -120,15 +122,21 @@ impl LLMPort for Model {
             None => std::future::pending().await,
         }
     }
-    fn model_name(&self) -> &str {
-        "scripted"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window.load(Ordering::Relaxed)
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Model {
+    fn model_name(&self) -> &str {
+        "scripted"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window.load(Ordering::Relaxed)
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -136,6 +144,12 @@ impl LLMPort for Model {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Model {}
+
+impl lattice_core::application::ports::BackendTelemetry for Model {}
+
+impl lattice_core::application::ports::PromptCacheControl for Model {}
 
 /// A reply that calls tools.
 fn calls(calls: &[(&str, &str, Value)]) -> CompletionResponse {

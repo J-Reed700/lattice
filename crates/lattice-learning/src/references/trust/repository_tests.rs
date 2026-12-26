@@ -6,7 +6,7 @@ use super::test_support::{add_page, article, course, course_on, id, page_signals
 use crate::lessons::claim_reviews::repository::ClaimReviewRepository;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use lattice_core::application::ports::source_trust::{SourceTrustStore, StoredJudgement};
-use lattice_core::application::ports::{ClaimReviewStore, LLMPort};
+use lattice_core::application::ports::ClaimReviewStore;
 use lattice_core::domain::learning::claim_review::{
     Actor, ClaimEvent, ClaimId, ClaimLocation, EventProvenance, LessonReview, LessonReviewState,
     UnitKind,
@@ -604,23 +604,26 @@ async fn a_course_takes_its_trust_rows_with_it_and_leaves_shared_judgements() ->
 struct Asked(std::sync::Mutex<Vec<String>>);
 
 #[async_trait::async_trait]
-impl LLMPort for Asked {
+impl lattice_core::application::ports::CompletionPort for Asked {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.0.lock().unwrap().push(format!("{request:?}"));
         Err(AppError::InvalidState("This model answers nothing.".into()))
     }
-    fn model_name(&self) -> &str {
-        "asked-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Asked {
+    fn model_name(&self) -> &str {
+        "asked-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -628,6 +631,16 @@ impl LLMPort for Asked {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Asked {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Asked {}
+
+impl lattice_core::application::ports::PromptCacheControl for Asked {}
 
 #[tokio::test]
 async fn a_question_claim_is_reprofiled_under_its_question() -> Result<()> {

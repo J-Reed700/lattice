@@ -265,19 +265,25 @@ fn pictures_count_by_declared_tokens_and_fall_back_to_captions() {
 fn a_model_sees_nothing_unless_declared() {
     struct Plain;
     #[async_trait]
-    impl LLMPort for Plain {
+    impl crate::application::ports::CompletionPort for Plain {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
             Ok(CompletionResponse::default())
         }
-        fn model_name(&self) -> &str {
-            "plain"
-        }
-        fn max_context_tokens(&self) -> usize {
-            1
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl crate::application::ports::ModelCapabilities for Plain {
+        fn model_name(&self) -> &str {
+            "plain"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            1
+        }
+
         fn enforces(
             &self,
             _schema: &crate::application::services::model_contract::shape::Schema,
@@ -285,7 +291,48 @@ fn a_model_sees_nothing_unless_declared() {
             false
         }
     }
-    assert_eq!(Plain.vision(), None);
+
+    impl crate::application::ports::TokenCounting for Plain {}
+
+    impl crate::application::ports::BackendTelemetry for Plain {}
+
+    impl crate::application::ports::PromptCacheControl for Plain {}
+    let port: &dyn LLMPort = &Plain;
+    let caps: &dyn ModelCapabilities = port;
+    let tok: &dyn TokenCounting = port;
+    let tel: &dyn BackendTelemetry = port;
+    let cache: &dyn PromptCacheControl = port;
+    let comp: &dyn CompletionPort = port;
+    assert_eq!(caps.vision(), None);
+    assert_eq!(tok.count_tokens("abcd"), 1);
+    assert!(tel.is_alive());
+    assert!(tel.pace().is_none());
+    assert!(tel.requests().is_none());
+    assert!(cache.hold_cache("k").is_none());
+    assert!(!cache.keeps_read_prompts());
+    let _ = comp;
+}
+
+#[test]
+fn cache_hold_releases_typed_cache_lease_on_drop() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct FlagLease(Arc<AtomicBool>);
+    impl CacheLease for FlagLease {}
+    impl Drop for FlagLease {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let released = Arc::new(AtomicBool::new(false));
+    let hold = CacheHold::new(FlagLease(Arc::clone(&released)));
+    assert!(!released.load(Ordering::SeqCst));
+    drop(hold);
+    assert!(released.load(Ordering::SeqCst));
 }
 
 #[test]

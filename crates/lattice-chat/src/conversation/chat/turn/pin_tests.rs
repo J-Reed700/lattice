@@ -5,7 +5,7 @@ use super::*;
 use crate::conversation::chat::test_runtime::{default_model, FakeRuntime, Scripted};
 use crate::conversation::ConversationServiceTrait;
 use lattice_core::application::ports::llm_port::{ModelOrigin, ModelRequirements};
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{LLMPort, ModelCapabilities as _};
 use lattice_core::domain::conversation::ChatModelChoice;
 use lattice_core::domain::models::model_ref::ModelRef;
 use std::sync::Mutex;

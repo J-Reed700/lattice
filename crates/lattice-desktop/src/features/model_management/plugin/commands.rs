@@ -346,7 +346,7 @@ pub async fn list_loaded_models(
 pub async fn warmup_status(
     container: State<'_, Container>,
 ) -> Result<Vec<RoleWarmupDto>, ApiError> {
-    Ok(container.warmups.snapshot())
+    Ok(container.warmup_snapshot())
 }
 
 /// The last learning work refused because the Learning model's window was

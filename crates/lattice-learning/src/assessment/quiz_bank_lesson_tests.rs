@@ -315,7 +315,7 @@ async fn a_lessons_quiz_is_preparing_while_its_quiz_job_is_unfinished() -> Resul
 struct Unciting;
 
 #[async_trait::async_trait]
-impl LLMPort for Unciting {
+impl lattice_core::application::ports::CompletionPort for Unciting {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         let answer = if system.starts_with("Write quiz questions") {
@@ -342,18 +342,21 @@ impl LLMPort for Unciting {
         };
         Ok(CompletionResponse::from_text(answer))
     }
-    fn model_name(&self) -> &str {
-        "unciting-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Unciting {
+    fn model_name(&self) -> &str {
+        "unciting-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -361,6 +364,16 @@ impl LLMPort for Unciting {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Unciting {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Unciting {}
+
+impl lattice_core::application::ports::PromptCacheControl for Unciting {}
 
 #[tokio::test]
 async fn a_lesson_quiz_job_keeps_what_its_checks_left_out() -> Result<()> {
@@ -607,7 +620,7 @@ async fn a_lesson_edited_while_its_bank_stage_runs_is_read_again() -> Result<()>
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for EditOnce {
+    impl lattice_core::application::ports::CompletionPort for EditOnce {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             if !self.edited.swap(true, Ordering::SeqCst) {
                 let content = keys::section_ref(&self.lesson_id, 0);
@@ -630,18 +643,21 @@ async fn a_lesson_edited_while_its_bank_stage_runs_is_read_again() -> Result<()>
             }
             self.inner.complete(request).await
         }
-        fn model_name(&self) -> &str {
-            self.inner.model_name()
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            self.inner.count_tokens(text)
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.inner.max_context_tokens()
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             self.inner.is_ready().await
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for EditOnce {
+        fn model_name(&self) -> &str {
+            self.inner.model_name()
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.inner.max_context_tokens()
+        }
+
         fn enforces(
             &self,
             schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -649,6 +665,16 @@ async fn a_lesson_edited_while_its_bank_stage_runs_is_read_again() -> Result<()>
             self.inner.enforces(schema)
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for EditOnce {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.inner.count_tokens(text)
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for EditOnce {}
+
+    impl lattice_core::application::ports::PromptCacheControl for EditOnce {}
 
     let pool = crate::tests::pool().await?;
     let db = Database::new(pool);

@@ -3,11 +3,11 @@
 //! sends.
 
 use super::{args, parse_comments};
-use crate::features::git_review::handoff::HandoffScope;
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{FilterDto, HandoffDto, HandoffScopeDto};
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::shared::ipc::ApiError;
+use lattice_review::handoff::HandoffScope;
 use tauri::State;
 
 /// Makes the conversation a chat about the review. The conversation must

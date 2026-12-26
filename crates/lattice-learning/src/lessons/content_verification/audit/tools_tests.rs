@@ -7,6 +7,7 @@
 
 use std::sync::Mutex;
 
+use lattice_core::application::ports::TokenCounting as _;
 use lattice_core::application::services::model_contract::test_support::taint::{tool_holds, Marks};
 use lattice_core::domain::sourcing::NeedKind;
 use lattice_core::shared::error::AppError;

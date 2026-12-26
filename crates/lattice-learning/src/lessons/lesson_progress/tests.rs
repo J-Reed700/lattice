@@ -99,19 +99,17 @@ async fn retry_discards_partial_response_progress_and_keeps_the_stage() {
 
 #[tokio::test(start_paused = true)]
 async fn lesson_model_can_run_past_old_deadlines_and_reports_stream_activity() -> Result<()> {
-    use lattice_core::application::ports::{
-        llm_port::{CompletionRequest, CompletionResponse},
-        LLMPort,
-    };
+    use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
     struct SlowModel;
     #[async_trait::async_trait]
-    impl LLMPort for SlowModel {
+    impl lattice_core::application::ports::CompletionPort for SlowModel {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             assert!(request.no_time_limit);
             assert!(request.wall_clock_budget().is_none());
             tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
             Ok(CompletionResponse { text: "Reason: The source explicitly states this.\nSource passage: passage-0\nVerdict: supported".into(), finish_reason: "stop".into(), ..Default::default() })
         }
+
         async fn complete_with_progress(
             &self,
             request: &CompletionRequest,
@@ -122,18 +120,20 @@ async fn lesson_model_can_run_past_old_deadlines_and_reports_stream_activity() -
             Ok(response)
         }
 
-        fn model_name(&self) -> &str {
-            "slow-lesson-fixture"
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for SlowModel {
+        fn model_name(&self) -> &str {
+            "slow-lesson-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -141,6 +141,16 @@ async fn lesson_model_can_run_past_old_deadlines_and_reports_stream_activity() -
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for SlowModel {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for SlowModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for SlowModel {}
     let progress = Progress::default();
     CURRENT.scope(progress.clone(), async {
         stage("Writing lesson");

@@ -93,7 +93,7 @@ impl FakeModel {
 }
 
 #[async_trait]
-impl LLMPort for FakeModel {
+impl lattice_core::application::ports::CompletionPort for FakeModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut ask = Asked {
             system: String::new(),
@@ -118,6 +118,12 @@ impl LLMPort for FakeModel {
         reply.map(CompletionResponse::from_text)
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for FakeModel {
     fn model_name(&self) -> &str {
         "fake"
     }
@@ -126,14 +132,16 @@ impl LLMPort for FakeModel {
         8_192
     }
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-
     fn enforces(&self, _schema: &Schema) -> bool {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for FakeModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for FakeModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for FakeModel {}
 
 fn pinned(llm: Arc<dyn LLMPort>) -> PinnedModel {
     PinnedModel {

@@ -102,7 +102,7 @@ impl<'a> Routed<'a> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Routed<'_> {
+impl lattice_core::application::ports::CompletionPort for Routed<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         let ask = ask_of(system, user);
@@ -157,18 +157,21 @@ impl LLMPort for Routed<'_> {
         let reply = self.script.reply(kind, user);
         Ok(fixture_completion(request, vec![reply]))
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Routed<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -176,6 +179,16 @@ impl LLMPort for Routed<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Routed<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Routed<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Routed<'_> {}
 
 fn protected_sentence(unit: usize, quote: &str) -> Protected {
     serde_json::from_value(json!({"unit": unit, "field": "body", "quote": quote})).unwrap()
@@ -2069,7 +2082,7 @@ async fn contract_asks_run_concurrently_regardless_of_keeps_read_prompts() -> Re
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for Probe {
+    impl lattice_core::application::ports::CompletionPort for Probe {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_in_flight.fetch_max(active, Ordering::SeqCst);
@@ -2097,24 +2110,38 @@ async fn contract_asks_run_concurrently_regardless_of_keeps_read_prompts() -> Re
             };
             Ok(CompletionResponse::from_text(reply.as_str()))
         }
-        fn model_name(&self) -> &str {
-            "contract-probe"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            32_768
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Probe {
+        fn model_name(&self) -> &str {
+            "contract-probe"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            32_768
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             false
         }
+    }
+
+    impl lattice_core::application::ports::TokenCounting for Probe {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for Probe {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Probe {
         fn keeps_read_prompts(&self) -> bool {
             self.keeps_prompts
         }

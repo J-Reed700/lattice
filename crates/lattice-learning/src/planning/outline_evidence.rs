@@ -1,7 +1,10 @@
 //! Select outline evidence from whole captured sources, not library previews.
 use crate::reference_collection::ReferenceCollection;
 use crate::teaching::quotes::QuoteCheck;
-use lattice_core::{application::ports::LLMPort, shared::error::Result};
+use lattice_core::{
+    application::ports::{ModelCapabilities, TokenCounting},
+    shared::error::Result,
+};
 use serde_json::{json, Value};
 
 pub(crate) fn lesson_queries(candidate: &Value) -> Vec<String> {
@@ -81,7 +84,7 @@ const PAGE: usize = 8;
 /// The budget is for evidence in one request, not a deadline or a truncation of
 /// the captured source. Retrieval always searches each source's complete text.
 pub(crate) async fn select(
-    llm: &dyn LLMPort,
+    llm: &(impl ModelCapabilities + TokenCounting + ?Sized),
     collection: &ReferenceCollection<'_>,
     queries: &[String],
 ) -> Result<Vec<Value>> {
@@ -149,34 +152,27 @@ pub(crate) async fn select(
 mod tests {
     use super::*;
     use crate::dto::LearningSourceDto;
-    use async_trait::async_trait;
 
     struct TokenCounter(usize);
-    #[async_trait]
-    impl LLMPort for TokenCounter {
-        async fn complete(
-            &self,
-            _: &lattice_core::application::ports::llm_port::CompletionRequest,
-        ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
-            unreachable!()
-        }
+
+    impl ModelCapabilities for TokenCounter {
         fn model_name(&self) -> &str {
             "test"
         }
         fn max_context_tokens(&self) -> usize {
             self.0
         }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len().div_ceil(4)
-        }
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             false
+        }
+    }
+
+    impl TokenCounting for TokenCounter {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len().div_ceil(4)
         }
     }
 

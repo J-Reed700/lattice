@@ -201,7 +201,7 @@ impl RecordingLlm {
 }
 
 #[async_trait]
-impl LLMPort for RecordingLlm {
+impl lattice_core::application::ports::CompletionPort for RecordingLlm {
     async fn complete(
         &self,
         request: &CompletionRequest,
@@ -243,24 +243,18 @@ impl LLMPort for RecordingLlm {
         result
     }
 
+    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
+        self.inner.is_ready().await
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RecordingLlm {
     fn model_name(&self) -> &str {
         self.inner.model_name()
     }
 
     fn max_context_tokens(&self) -> usize {
         self.inner.max_context_tokens()
-    }
-
-    fn chars_per_token(&self) -> f64 {
-        self.inner.chars_per_token()
-    }
-
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        self.inner.pace()
-    }
-
-    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
-        self.inner.is_ready().await
     }
 
     fn provider_name(&self) -> &str {
@@ -274,6 +268,20 @@ impl LLMPort for RecordingLlm {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RecordingLlm {
+    fn chars_per_token(&self) -> f64 {
+        self.inner.chars_per_token()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for RecordingLlm {
+    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
+        self.inner.pace()
+    }
+}
+
+impl lattice_core::application::ports::PromptCacheControl for RecordingLlm {}
 
 /// The claim as a one-paragraph answer citing source 1.
 ///

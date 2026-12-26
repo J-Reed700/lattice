@@ -7,7 +7,7 @@ use super::claim_profile::{Claim, Input as ProfileInput, ProfileCall};
 use super::ownership_judgement::{hostname_for_tests, OwnershipReason};
 use super::standing_judgement::{Flag, Input as StandingInput, SourceStanding, StandingReason};
 use super::*;
-use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse, LLMPort};
+use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use crate::application::services::model_contract::shape::Vocabulary;
 use crate::application::services::model_contract::test_support::taint::{holds, Marks};
 use crate::domain::provenance::{
@@ -51,7 +51,7 @@ impl Scripted {
 }
 
 #[async_trait]
-impl LLMPort for Scripted {
+impl crate::application::ports::CompletionPort for Scripted {
     async fn complete(
         &self,
         request: &CompletionRequest,
@@ -78,15 +78,21 @@ impl LLMPort for Scripted {
             ..CompletionResponse::from_text(answer)
         })
     }
-    fn model_name(&self) -> &str {
-        "scripted-9b"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> crate::shared::error::Result<bool> {
         Ok(true)
     }
+}
+
+impl crate::application::ports::ModelCapabilities for Scripted {
+    fn model_name(&self) -> &str {
+        "scripted-9b"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &crate::application::services::model_contract::shape::Schema,
@@ -94,6 +100,12 @@ impl LLMPort for Scripted {
         self.holds
     }
 }
+
+impl crate::application::ports::TokenCounting for Scripted {}
+
+impl crate::application::ports::BackendTelemetry for Scripted {}
+
+impl crate::application::ports::PromptCacheControl for Scripted {}
 
 const WINDOW: usize = 32_768;
 

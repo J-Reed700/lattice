@@ -8,7 +8,7 @@
 
 #[cfg(test)]
 mod di_integration_tests {
-    use crate::interfaces::di::MockAppContainer;
+    use crate::interfaces::di::{save_test_document, MockAppContainer};
     use lattice_core::application::ports::EmbeddingPort;
     use lattice_core::domain::models::embedding_defaults::DEFAULT_EMBEDDING_DIM;
 
@@ -20,18 +20,15 @@ mod di_integration_tests {
     {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/docs/example.txt",
-                "example.txt",
-                "text/plain",
-                2048,
-                "2024-01-01T12:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .expect("Failed to create document");
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/docs/example.txt",
+            "example.txt",
+            "text/plain",
+            2048,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         assert_eq!(doc.file_name(), "example.txt");
         use lattice_core::domain::entities::document::DocumentStatus;
@@ -153,44 +150,35 @@ mod di_integration_tests {
     async fn test_tag_workflow_with_di() {
         let container = MockAppContainer::new();
 
-        let doc1 = container
-            .documents()
-            .create(
-                "/docs/ml.txt",
-                "ml.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"1".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc1 = save_test_document(
+            container.documents().as_ref(),
+            "/docs/ml.txt",
+            "ml.txt",
+            "text/plain",
+            1024,
+            &"1".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
-        let doc2 = container
-            .documents()
-            .create(
-                "/docs/ai.txt",
-                "ai.txt",
-                "text/plain",
-                2048,
-                "2024-01-02T00:00:00Z",
-                &"2".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc2 = save_test_document(
+            container.documents().as_ref(),
+            "/docs/ai.txt",
+            "ai.txt",
+            "text/plain",
+            2048,
+            &"2".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
-        let doc3 = container
-            .documents()
-            .create(
-                "/docs/nlp.txt",
-                "nlp.txt",
-                "text/plain",
-                1536,
-                "2024-01-03T00:00:00Z",
-                &"3".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc3 = save_test_document(
+            container.documents().as_ref(),
+            "/docs/nlp.txt",
+            "nlp.txt",
+            "text/plain",
+            1536,
+            &"3".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
         let tag_ml = container
             .tags()
@@ -297,31 +285,25 @@ mod di_integration_tests {
     async fn test_mention_workflow_with_di() {
         let container = MockAppContainer::new();
 
-        let doc1 = container
-            .documents()
-            .create(
-                "/notes/meeting1.md",
-                "meeting1.md",
-                "text/markdown",
-                512,
-                "2024-01-15T10:00:00Z",
-                &"1".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc1 = save_test_document(
+            container.documents().as_ref(),
+            "/notes/meeting1.md",
+            "meeting1.md",
+            "text/markdown",
+            512,
+            &"1".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
-        let doc2 = container
-            .documents()
-            .create(
-                "/notes/meeting2.md",
-                "meeting2.md",
-                "text/markdown",
-                DEFAULT_EMBEDDING_DIM as i64,
-                "2024-01-16T14:00:00Z",
-                &"2".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc2 = save_test_document(
+            container.documents().as_ref(),
+            "/notes/meeting2.md",
+            "meeting2.md",
+            "text/markdown",
+            DEFAULT_EMBEDDING_DIM as i64,
+            &"2".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
         let text1 = "Meeting with @[Alice Johnson] to discuss [[Project Alpha]] and [[Q1 Goals]].";
         let mentions1 = container
@@ -442,18 +424,15 @@ mod di_integration_tests {
         // Index documents
         let mut doc_ids = Vec::new();
         for (i, (_title, content)) in knowledge_base.iter().enumerate() {
-            let doc = container
-                .documents()
-                .create(
-                    &format!("/kb/doc{}.txt", i),
-                    &format!("doc{}.txt", i),
-                    "text/plain",
-                    content.len() as i64,
-                    "2024-01-01T00:00:00Z",
-                    &format!("{:0>64}", i), // Valid SHA-256 checksum (64 chars, zero-padded)
-                )
-                .await
-                .unwrap();
+            let doc = save_test_document(
+                container.documents().as_ref(),
+                &format!("/kb/doc{}.txt", i),
+                &format!("doc{}.txt", i),
+                "text/plain",
+                content.len() as i64,
+                &format!("{:0>64}", i), // Valid SHA-256 checksum (64 chars, zero-padded)
+            )
+            .await;
 
             doc_ids.push(doc.id().clone());
 
@@ -484,7 +463,7 @@ mod di_integration_tests {
         // For this test, verify the pipeline components work
         assert_eq!(query_embedding.len(), DEFAULT_EMBEDDING_DIM);
 
-        let all_docs = container.documents().list_all().await.unwrap();
+        let all_docs = container.documents().find_all().await.unwrap();
         assert_eq!(all_docs.len(), 3);
 
         let doc0_chunks = container
@@ -504,18 +483,15 @@ mod di_integration_tests {
     async fn test_container_cleanup_and_isolation() {
         let container = MockAppContainer::new();
 
-        container
-            .documents()
-            .create(
-                "/test1.txt",
-                "test1.txt",
-                "text/plain",
-                100,
-                "2024-01-01T00:00:00Z",
-                &"1".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        save_test_document(
+            container.documents().as_ref(),
+            "/test1.txt",
+            "test1.txt",
+            "text/plain",
+            100,
+            &"1".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
         container
             .tags()
@@ -525,18 +501,15 @@ mod di_integration_tests {
             .unwrap();
 
         let text = "Mention @[TestPerson] here";
-        let doc = container
-            .documents()
-            .create(
-                "/test2.txt",
-                "test2.txt",
-                "text/plain",
-                100,
-                "2024-01-01T00:00:00Z",
-                &"2".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test2.txt",
+            "test2.txt",
+            "text/plain",
+            100,
+            &"2".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
         container
             .mentions()
@@ -544,14 +517,14 @@ mod di_integration_tests {
             .await
             .unwrap();
 
-        assert_eq!(container.documents().count().await.unwrap(), 2);
+        assert_eq!(container.documents().count_documents().await.unwrap(), 2);
         assert_eq!(container.tags().get_all().await.unwrap().len(), 1);
         assert_eq!(container.embeddings().count().await.unwrap(), 0);
 
         // Clear all
         container.clear_all();
 
-        assert_eq!(container.documents().count().await.unwrap(), 0);
+        assert_eq!(container.documents().count_documents().await.unwrap(), 0);
         assert_eq!(container.tags().get_all().await.unwrap().len(), 0);
         assert_eq!(container.embeddings().count().await.unwrap(), 0);
     }
@@ -563,18 +536,15 @@ mod di_integration_tests {
     async fn test_batch_operations_with_di() -> Result<(), Box<dyn std::error::Error>> {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/large.txt",
-                "large.txt",
-                "text/plain",
-                10000,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/large.txt",
+            "large.txt",
+            "text/plain",
+            10000,
+            &"a".repeat(64), // Valid SHA-256 checksum
+        )
+        .await;
 
         use lattice_core::domain::entities::chunk::Chunk;
         let chunks_data: Vec<_> = (0..100)

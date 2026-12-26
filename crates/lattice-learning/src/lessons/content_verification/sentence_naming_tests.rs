@@ -35,7 +35,7 @@ impl Naming {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Naming {
+impl lattice_core::application::ports::CompletionPort for Naming {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -51,25 +51,38 @@ impl LLMPort for Naming {
         }
         Ok(fixture_completion(request, replies))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Naming {
     fn model_name(&self) -> &str {
         "naming-fixture"
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
         true
     }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     fn max_context_tokens(&self) -> usize {
         128_000
     }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
+}
+
+impl lattice_core::application::ports::TokenCounting for Naming {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
     }
 }
+
+impl lattice_core::application::ports::BackendTelemetry for Naming {}
+
+impl lattice_core::application::ports::PromptCacheControl for Naming {}
 
 fn candidate() -> Value {
     json!({"blocks":[{"kind":"explanation","title":"Sample","body":BODY,"rubric":[]}],"questions":[]})

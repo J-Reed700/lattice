@@ -34,7 +34,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionRequest, CompletionResponse, SamplingOverride,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::claim_verification::{
     ClaimJudgment, ClaimVerdict, JudgeOutcome,
 };
@@ -2375,19 +2374,25 @@ async fn a_check_with_no_verdict_is_a_finding_of_nothing_and_not_an_error() -> R
 struct Down;
 
 #[async_trait]
-impl LLMPort for Down {
+impl lattice_core::application::ports::CompletionPort for Down {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Err(AppError::ServiceNotAvailable("The model is down.".into()))
     }
-    fn model_name(&self) -> &str {
-        "down"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(false)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Down {
+    fn model_name(&self) -> &str {
+        "down"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -2395,6 +2400,12 @@ impl LLMPort for Down {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Down {}
+
+impl lattice_core::application::ports::BackendTelemetry for Down {}
+
+impl lattice_core::application::ports::PromptCacheControl for Down {}
 
 #[tokio::test]
 async fn a_check_whose_model_is_not_there_is_an_outage() {

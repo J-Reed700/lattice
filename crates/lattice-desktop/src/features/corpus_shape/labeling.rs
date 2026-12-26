@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use lattice_core::application::ports::llm_port::InferencePriority;
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{LLMPort, ModelCapabilities, TokenCounting};
 use lattice_core::application::services::completion_input::{complete_text, TextCall};
 use lattice_core::shared::error::Result;
 
@@ -23,7 +23,10 @@ const LABEL_OUTPUT_TOKENS: usize = 256;
 /// call: the labelling model's window after its answer room, a 5% margin and
 /// the instructions, shared equally. A larger window sees more of each
 /// document.
-pub fn preview_chars(llm: &dyn LLMPort, representatives: usize) -> usize {
+pub fn preview_chars(
+    llm: &(impl ModelCapabilities + TokenCounting + ?Sized),
+    representatives: usize,
+) -> usize {
     let window = llm.max_context_tokens();
     let fixed = llm.count_tokens(&build_system_prompt())
         + llm.count_tokens(&build_prompt(&[]))
@@ -44,7 +47,10 @@ const MIN_PREVIEW_CHARS: usize = 1_200;
 /// call shows: as many as its room gives at least [`MIN_PREVIEW_CHARS`] each,
 /// and always one. The room, not a fixed sample of five, decides how much of
 /// a cluster the label is drawn from.
-pub fn representatives_that_fit(llm: &dyn LLMPort, members: usize) -> usize {
+pub fn representatives_that_fit(
+    llm: &(impl ModelCapabilities + TokenCounting + ?Sized),
+    members: usize,
+) -> usize {
     let (mut fits, mut over) = (1usize, members.max(1) + 1);
     while over - fits > 1 {
         let mid = fits + (over - fits) / 2;
@@ -346,22 +352,12 @@ mod tests {
 
     struct Window(usize);
 
-    #[async_trait::async_trait]
-    impl LLMPort for Window {
-        async fn complete(
-            &self,
-            _request: &lattice_core::application::ports::llm_port::CompletionRequest,
-        ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
-            Ok(lattice_core::application::ports::llm_port::CompletionResponse::from_text("{}"))
-        }
+    impl ModelCapabilities for Window {
         fn model_name(&self) -> &str {
             "window"
         }
         fn max_context_tokens(&self) -> usize {
             self.0
-        }
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
         }
         fn enforces(
             &self,
@@ -370,6 +366,8 @@ mod tests {
             false
         }
     }
+
+    impl TokenCounting for Window {}
 
     /// A label was drawn from five members whatever the window. The room
     /// decides now: as many members as get a passage-sized look each, the

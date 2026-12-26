@@ -11,7 +11,7 @@ struct IncrementalModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for IncrementalModel {
+impl lattice_core::application::ports::CompletionPort for IncrementalModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -19,18 +19,21 @@ impl LLMPort for IncrementalModel {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "incremental-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for IncrementalModel {
+    fn model_name(&self) -> &str {
+        "incremental-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -38,6 +41,16 @@ impl LLMPort for IncrementalModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for IncrementalModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for IncrementalModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for IncrementalModel {}
 impl IncrementalModel {
     async fn respond(&self, prompt: &str) -> Result<String> {
         if let Some(response) = fixture_response(prompt) {
@@ -121,7 +134,7 @@ async fn one_fact_edit_in_175_claims_rechecks_only_that_fact_and_resume_reuses_a
         let content: Vec<Value> = serde_json::from_value(revised["blocks"].clone())?;
         struct DeltaModel;
         #[async_trait::async_trait]
-        impl LLMPort for DeltaModel {
+        impl lattice_core::application::ports::CompletionPort for DeltaModel {
             async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
                 let mut replies = Vec::new();
                 for prompt in fixture_prompts(request) {
@@ -129,14 +142,27 @@ async fn one_fact_edit_in_175_claims_rechecks_only_that_fact_and_resume_reuses_a
                 }
                 Ok(fixture_completion(request, replies))
             }
-            fn model_name(&self) -> &str { "incremental-fixture" }
-            fn max_context_tokens(&self) -> usize { 128000 }
-            fn count_tokens(&self, text: &str) -> usize { text.len()/4 }
+
             async fn is_ready(&self) -> Result<bool> { Ok(true) }
+        }
+
+        impl lattice_core::application::ports::ModelCapabilities for DeltaModel {
+            fn model_name(&self) -> &str { "incremental-fixture" }
+
+            fn max_context_tokens(&self) -> usize { 128000 }
+
             fn enforces(&self, _schema: &lattice_core::application::services::model_contract::shape::Schema) -> bool {
                 false
             }
         }
+
+        impl lattice_core::application::ports::TokenCounting for DeltaModel {
+            fn count_tokens(&self, text: &str) -> usize { text.len()/4 }
+        }
+
+        impl lattice_core::application::ports::BackendTelemetry for DeltaModel {}
+
+        impl lattice_core::application::ports::PromptCacheControl for DeltaModel {}
         impl DeltaModel {
             async fn respond(&self, prompt: &str) -> Result<String> {
                 assert!(prompt.starts_with("Extract lesson claims."));
@@ -539,7 +565,7 @@ async fn teaching_review_survives_added_sources_but_not_changed_content_or_sourc
         // Keep the model name identical but make any new request fail.
         struct NoRequests;
         #[async_trait::async_trait]
-        impl LLMPort for NoRequests {
+        impl lattice_core::application::ports::CompletionPort for NoRequests {
             async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
                 let mut replies = Vec::new();
                 for prompt in fixture_prompts(request) {
@@ -547,18 +573,21 @@ async fn teaching_review_survives_added_sources_but_not_changed_content_or_sourc
                 }
                 Ok(fixture_completion(request, replies))
             }
-            fn model_name(&self) -> &str {
-                "scripted-evidence-checker"
-            }
-            fn count_tokens(&self, text: &str) -> usize {
-                text.len() / 4
-            }
-            fn max_context_tokens(&self) -> usize {
-                128000
-            }
+
             async fn is_ready(&self) -> Result<bool> {
                 Ok(true)
             }
+        }
+
+        impl lattice_core::application::ports::ModelCapabilities for NoRequests {
+            fn model_name(&self) -> &str {
+                "scripted-evidence-checker"
+            }
+
+            fn max_context_tokens(&self) -> usize {
+                128000
+            }
+
             fn enforces(
                 &self,
                 _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -566,6 +595,16 @@ async fn teaching_review_survives_added_sources_but_not_changed_content_or_sourc
                 false
             }
         }
+
+        impl lattice_core::application::ports::TokenCounting for NoRequests {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.len() / 4
+            }
+        }
+
+        impl lattice_core::application::ports::BackendTelemetry for NoRequests {}
+
+        impl lattice_core::application::ports::PromptCacheControl for NoRequests {}
         impl NoRequests {
             async fn respond(&self, _prompt: &str) -> Result<String> {
                 Err(invalid("Unexpected repeated teaching review"))

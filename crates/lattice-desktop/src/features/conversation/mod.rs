@@ -5,15 +5,10 @@
 //! stream adapters (`chat::desktop`, `branching`).
 
 pub use lattice_chat::conversation::{
-    activity, branching_dto, code_tangent, compaction, context_repository, dto, handoff,
-    knowledge_dto, mapper, memory, memory_details, memory_dto, message_bookmark_dto,
-    model_availability, queries, repository, service, space_dto, space_repository, starters,
-    starters_dto, starters_repository, synthesis, tangent_dto, trait_def, use_cases, workspace_dto,
-    ConversationServiceTrait,
+    branching_dto, compaction, dto, handoff, knowledge_dto, memory, memory_dto,
+    message_bookmark_dto, repository, service, space_dto, synthesis, tangent_dto, use_cases,
+    workspace_dto, ConversationServiceTrait,
 };
-
-#[cfg(test)]
-pub use lattice_chat::conversation::mocks;
 
 pub mod branching;
 pub mod chat;

@@ -205,7 +205,7 @@ impl Script {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Script {
+impl lattice_core::application::ports::CompletionPort for Script {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -213,21 +213,24 @@ impl LLMPort for Script {
         }
         Ok(fixture_completion(request, replies))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Script {
     fn model_name(&self) -> &str {
         if self.renamed_after_repair && !self.requests.lock().unwrap().is_empty() {
             return "script-fixture-after-repair";
         }
         "script-fixture"
     }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     fn max_context_tokens(&self) -> usize {
         128_000
     }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -235,6 +238,16 @@ impl LLMPort for Script {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Script {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Script {}
+
+impl lattice_core::application::ports::PromptCacheControl for Script {}
 
 /// How preparing a lesson of one section ended, the claims its ledger holds
 /// after, and the section's body in the draft the run saved last.

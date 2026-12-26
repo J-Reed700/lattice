@@ -7,7 +7,7 @@
 //! quickly. Turns go in whole, newest first, and what does not fit is
 //! counted, never cut mid-message.
 
-use crate::application::ports::LLMPort;
+use crate::application::ports::{ModelCapabilities, TokenCounting};
 use crate::application::services::context_assembler::{
     BudgetAllocation, BudgetRequest, ModelCapacity,
 };
@@ -19,7 +19,10 @@ const HISTORY_SHARE: f64 = 0.25;
 /// Tokens of history an auxiliary call on `llm` may carry once `fixed` (its
 /// instructions, message and material) is paid for. Zero when the window
 /// cannot hold the fixed prompt at all.
-pub fn auxiliary_history_room(llm: &dyn LLMPort, fixed: &str) -> usize {
+pub fn auxiliary_history_room(
+    llm: &(impl ModelCapabilities + TokenCounting + ?Sized),
+    fixed: &str,
+) -> usize {
     let capacity = ModelCapacity::new(llm.model_name(), llm.max_context_tokens());
     BudgetAllocation::plan(
         &capacity,

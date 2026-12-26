@@ -7,7 +7,6 @@
 //! `lattice-llm` crate, re-exported here where the desktop uses them.
 //! `LLMPort` itself lives in `application/ports/`.
 
-pub(crate) use lattice_llm::llm::activity;
 pub mod commands;
 pub mod di;
 pub use lattice_llm::llm::dto;

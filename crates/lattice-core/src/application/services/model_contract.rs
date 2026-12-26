@@ -4,7 +4,8 @@
 
 use self::shape::Schema;
 use crate::application::ports::llm_port::{
-    CacheHold, CompletionRequest, CompletionResponse, LLMPort, Pace, RequestLoad,
+    BackendTelemetry, CacheHold, CompletionPort, CompletionRequest, CompletionResponse, LLMPort,
+    ModelCapabilities, Pace, PromptCacheControl, RequestLoad, TokenCounting,
 };
 use crate::domain::models::vision::VisionGeometry;
 use crate::shared::error::{AppError, Result};
@@ -101,7 +102,7 @@ impl Tagged<'_> {
 }
 
 #[async_trait]
-impl LLMPort for Tagged<'_> {
+impl CompletionPort for Tagged<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.llm.complete(&self.attach(request)).await
     }
@@ -144,32 +145,18 @@ impl LLMPort for Tagged<'_> {
             .await
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.llm.is_ready().await
+    }
+}
+
+impl ModelCapabilities for Tagged<'_> {
     fn model_name(&self) -> &str {
         self.llm.model_name()
     }
 
     fn max_context_tokens(&self) -> usize {
         self.llm.max_context_tokens()
-    }
-
-    fn chars_per_token(&self) -> f64 {
-        self.llm.chars_per_token()
-    }
-
-    fn count_tokens(&self, text: &str) -> usize {
-        self.llm.count_tokens(text)
-    }
-
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        self.llm.count_tokens_exact(text).await
-    }
-
-    fn counts_tokens_exactly(&self) -> bool {
-        self.llm.counts_tokens_exactly()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        self.llm.is_ready().await
     }
 
     fn supports_tool_calling(&self) -> bool {
@@ -199,7 +186,28 @@ impl LLMPort for Tagged<'_> {
     fn provider_name(&self) -> &str {
         self.llm.provider_name()
     }
+}
 
+#[async_trait]
+impl TokenCounting for Tagged<'_> {
+    fn chars_per_token(&self) -> f64 {
+        self.llm.chars_per_token()
+    }
+
+    fn count_tokens(&self, text: &str) -> usize {
+        self.llm.count_tokens(text)
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        self.llm.count_tokens_exact(text).await
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.llm.counts_tokens_exactly()
+    }
+}
+
+impl BackendTelemetry for Tagged<'_> {
     fn is_alive(&self) -> bool {
         self.llm.is_alive()
     }
@@ -211,7 +219,9 @@ impl LLMPort for Tagged<'_> {
     fn requests(&self) -> Option<RequestLoad> {
         self.llm.requests()
     }
+}
 
+impl PromptCacheControl for Tagged<'_> {
     fn hold_cache(&self, key: &str) -> Option<CacheHold> {
         self.llm.hold_cache(key)
     }

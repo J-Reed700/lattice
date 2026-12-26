@@ -131,7 +131,7 @@ impl ReferencePassage {
 
 /// What `item` adds to a JSON list in a prompt: its tokens and one separator.
 pub(crate) fn item_tokens(
-    llm: &dyn lattice_core::application::ports::LLMPort,
+    llm: &(impl lattice_core::application::ports::TokenCounting + ?Sized),
     item: &serde_json::Value,
 ) -> usize {
     llm.count_tokens(&item.to_string()) + 1
@@ -661,7 +661,9 @@ impl<'a> ReferenceCollection<'a> {
     /// can see which books/sections exist without treating it as factual evidence.
     pub fn catalog(
         &self,
-        llm: &dyn lattice_core::application::ports::LLMPort,
+        llm: &(impl lattice_core::application::ports::ModelCapabilities
+              + lattice_core::application::ports::TokenCounting
+              + ?Sized),
     ) -> serde_json::Value {
         let budget = llm.max_context_tokens() / 16;
         let mut entries = Vec::new();

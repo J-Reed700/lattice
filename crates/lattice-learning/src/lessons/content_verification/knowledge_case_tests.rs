@@ -48,23 +48,26 @@ impl Recording {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recording {
+impl lattice_core::application::ports::CompletionPort for Recording {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.sent.lock().unwrap().push(request.clone());
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recording {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -72,6 +75,16 @@ impl LLMPort for Recording {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recording {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recording {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recording {}
 
 fn worked_example(body: &str) -> Value {
     json!({"blocks":[{"kind":"worked_example","title":"Rope","body":body,"rubric":[]}],"questions":[]})

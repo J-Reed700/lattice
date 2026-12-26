@@ -730,7 +730,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl LLMPort for Scripted {
+    impl lattice_core::application::ports::CompletionPort for Scripted {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             if let Ok(mut requests) = self.requests.lock() {
                 requests.push(request.clone());
@@ -739,15 +739,21 @@ mod tests {
             next.map(CompletionResponse::from_text)
                 .ok_or_else(|| AppError::InternalError("Unexpected extra model call".into()))
         }
-        fn model_name(&self) -> &str {
-            "scripted"
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Scripted {
+        fn model_name(&self) -> &str {
+            "scripted"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -755,6 +761,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Scripted {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Scripted {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Scripted {}
 
     fn answer(text: &str) -> String {
         serde_json::json!({

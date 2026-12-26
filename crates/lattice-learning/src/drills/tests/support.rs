@@ -24,7 +24,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 #[cfg(test)]
 use lattice_core::domain::learning::drills::patterns_for;
 use lattice_core::domain::learning::drills::{
@@ -179,7 +178,7 @@ impl ScriptedModel {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedModel {
+impl lattice_core::application::ports::CompletionPort for ScriptedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if is_draft_request(request) {
             return Ok(CompletionResponse::from_text(
@@ -197,15 +196,21 @@ impl LLMPort for ScriptedModel {
         next.map(CompletionResponse::from_text)
             .ok_or_else(|| AppError::InternalError("Unexpected extra model call".into()))
     }
-    fn model_name(&self) -> &str {
-        MODEL
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedModel {
+    fn model_name(&self) -> &str {
+        MODEL
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -213,6 +218,12 @@ impl LLMPort for ScriptedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedModel {}
 
 type Decide = Box<dyn Fn(&[DrillFile], &str) -> RunOutcome + Send + Sync>;
 

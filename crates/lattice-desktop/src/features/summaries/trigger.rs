@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl LLMPort for GatedLlm {
+    impl lattice_core::application::ports::CompletionPort for GatedLlm {
         async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
             self.started.notify_one();
             self.release.notified().await;
@@ -245,20 +245,18 @@ mod tests {
             ))
         }
 
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for GatedLlm {
         fn model_name(&self) -> &str {
             "gated"
         }
 
         fn max_context_tokens(&self) -> usize {
             8192
-        }
-
-        fn count_tokens(&self, text: &str) -> usize {
-            text.split_whitespace().count()
-        }
-
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
         }
 
         fn enforces(
@@ -268,6 +266,16 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for GatedLlm {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.split_whitespace().count()
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for GatedLlm {}
+
+    impl lattice_core::application::ports::PromptCacheControl for GatedLlm {}
 
     struct UnitEmbedder;
 

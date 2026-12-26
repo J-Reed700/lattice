@@ -1,3 +1,5 @@
+use lattice_core::application::ports::TokenCounting as _;
+
 use super::test_support::{plan, source, standard};
 use super::*;
 use crate::{
@@ -28,7 +30,7 @@ impl std::ops::Deref for AnswerModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for AnswerModel {
+impl lattice_core::application::ports::CompletionPort for AnswerModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests
             .lock()
@@ -68,18 +70,21 @@ impl LLMPort for AnswerModel {
         }
         self.scripted.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.scripted.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.scripted.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.scripted.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for AnswerModel {
+    fn model_name(&self) -> &str {
+        self.scripted.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.scripted.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -87,6 +92,16 @@ impl LLMPort for AnswerModel {
         self.scripted.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for AnswerModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.scripted.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for AnswerModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for AnswerModel {}
 
 fn model(outputs: Vec<Value>) -> AnswerModel {
     AnswerModel {

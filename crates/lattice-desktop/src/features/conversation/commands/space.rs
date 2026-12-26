@@ -26,7 +26,7 @@ pub async fn create_conversation_space_impl(
         ..request
     };
 
-    crate::features::conversation::space_repository::ConversationSpaceRepository::new(
+    lattice_chat::conversation::space_repository::ConversationSpaceRepository::new(
         container.database().clone(),
     )
     .create(request)

@@ -176,7 +176,7 @@ impl ChatTools for RecordingWeb {
 struct Rewriter;
 
 #[async_trait::async_trait]
-impl LLMPort for Rewriter {
+impl lattice_core::application::ports::CompletionPort for Rewriter {
     async fn complete(
         &self,
         _request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -187,15 +187,21 @@ impl LLMPort for Rewriter {
             ),
         )
     }
-    fn model_name(&self) -> &str {
-        "rewriter"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Rewriter {
+    fn model_name(&self) -> &str {
+        "rewriter"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -203,6 +209,12 @@ impl LLMPort for Rewriter {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Rewriter {}
+
+impl lattice_core::application::ports::BackendTelemetry for Rewriter {}
+
+impl lattice_core::application::ports::PromptCacheControl for Rewriter {}
 
 /// The flags of an unflagged turn the intent step read as needing the web.
 fn intent_wants_the_web() -> SearchFlags {

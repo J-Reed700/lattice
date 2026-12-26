@@ -6,7 +6,6 @@ use crate::dto::{LearningOutcomeDefinitionDto, LearningProgramDto, LearningSourc
 use crate::lessons::course_generation_tests::Model;
 use futures::future::BoxFuture;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::packed::Packed;
 use lattice_core::application::services::model_contract::shape::Held;
 use lattice_core::application::services::model_contract::shown::Told;
@@ -54,7 +53,10 @@ impl<F: Fn(&str, usize) -> String + Send + Sync> Writer<F> {
 }
 
 #[async_trait::async_trait]
-impl<F: Fn(&str, usize) -> String + Send + Sync> LLMPort for Writer<F> {
+impl<F> lattice_core::application::ports::CompletionPort for Writer<F>
+where
+    F: Fn(&str, usize) -> String + Send + Sync,
+{
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if !request
             .contract()
@@ -72,24 +74,49 @@ impl<F: Fn(&str, usize) -> String + Send + Sync> LLMPort for Writer<F> {
             &prompt, earlier,
         )))
     }
-    fn model_name(&self) -> &str {
-        self.rest.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.rest.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.rest.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.rest.is_ready().await
     }
+}
+
+impl<F> lattice_core::application::ports::ModelCapabilities for Writer<F>
+where
+    F: Fn(&str, usize) -> String + Send + Sync,
+{
+    fn model_name(&self) -> &str {
+        self.rest.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.rest.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
         self.rest.enforces(schema)
     }
+}
+
+impl<F> lattice_core::application::ports::TokenCounting for Writer<F>
+where
+    F: Fn(&str, usize) -> String + Send + Sync,
+{
+    fn count_tokens(&self, text: &str) -> usize {
+        self.rest.count_tokens(text)
+    }
+}
+
+impl<F> lattice_core::application::ports::BackendTelemetry for Writer<F> where
+    F: Fn(&str, usize) -> String + Send + Sync
+{
+}
+
+impl<F> lattice_core::application::ports::PromptCacheControl for Writer<F> where
+    F: Fn(&str, usize) -> String + Send + Sync
+{
 }
 
 fn program_and_outcomes() -> (LearningProgramDto, Vec<LearningOutcomeDefinitionDto>) {

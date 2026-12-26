@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::ports::llm_port::{
+    BackendTelemetry, CacheHold, CompletionPort, CompletionRequest, CompletionResponse,
+    ModelCapabilities, Pace, PromptCacheControl, RequestLoad, TokenCounting,
+};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::shape::Schema;
 use lattice_core::shared::error::Result;
@@ -37,7 +40,7 @@ impl PinnedLlm {
 /// Every method forwards, provided ones included: a method left to its default
 /// here would bypass the loaded client's own version of it.
 #[async_trait]
-impl LLMPort for PinnedLlm {
+impl CompletionPort for PinnedLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.inner().complete(request).await
     }
@@ -73,6 +76,12 @@ impl LLMPort for PinnedLlm {
             .await
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.inner().is_ready().await
+    }
+}
+
+impl ModelCapabilities for PinnedLlm {
     fn model_name(&self) -> &str {
         self.inner().model_name()
     }
@@ -81,47 +90,8 @@ impl LLMPort for PinnedLlm {
         self.inner().max_context_tokens()
     }
 
-    fn chars_per_token(&self) -> f64 {
-        self.inner().chars_per_token()
-    }
-
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        self.inner().pace()
-    }
-
-    fn requests(&self) -> Option<lattice_core::application::ports::llm_port::RequestLoad> {
-        self.inner().requests()
-    }
-
-    fn hold_cache(
-        &self,
-        key: &str,
-    ) -> Option<lattice_core::application::ports::llm_port::CacheHold> {
-        self.inner().hold_cache(key)
-    }
-
-    fn keeps_read_prompts(&self) -> bool {
-        self.inner().keeps_read_prompts()
-    }
-
     fn enforces(&self, schema: &Schema) -> bool {
         self.inner().enforces(schema)
-    }
-
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner().count_tokens(text)
-    }
-
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        self.inner().count_tokens_exact(text).await
-    }
-
-    fn counts_tokens_exactly(&self) -> bool {
-        self.inner().counts_tokens_exactly()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        self.inner().is_ready().await
     }
 
     fn supports_tool_calling(&self) -> bool {
@@ -147,8 +117,47 @@ impl LLMPort for PinnedLlm {
     fn provider_name(&self) -> &str {
         self.inner().provider_name()
     }
+}
 
+#[async_trait]
+impl TokenCounting for PinnedLlm {
+    fn chars_per_token(&self) -> f64 {
+        self.inner().chars_per_token()
+    }
+
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner().count_tokens(text)
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        self.inner().count_tokens_exact(text).await
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.inner().counts_tokens_exactly()
+    }
+}
+
+impl BackendTelemetry for PinnedLlm {
     fn is_alive(&self) -> bool {
         self.inner().is_alive()
+    }
+
+    fn pace(&self) -> Option<Pace> {
+        self.inner().pace()
+    }
+
+    fn requests(&self) -> Option<RequestLoad> {
+        self.inner().requests()
+    }
+}
+
+impl PromptCacheControl for PinnedLlm {
+    fn hold_cache(&self, key: &str) -> Option<CacheHold> {
+        self.inner().hold_cache(key)
+    }
+
+    fn keeps_read_prompts(&self) -> bool {
+        self.inner().keeps_read_prompts()
     }
 }

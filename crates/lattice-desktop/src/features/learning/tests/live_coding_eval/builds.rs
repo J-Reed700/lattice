@@ -3,12 +3,13 @@
 //! a person to read. The code checks are the design's: no statement or title names its pattern, and at least
 //! `MIN_KILLED_MISREADINGS` misreadings are killed. Statement clarity, Easy, and the pattern tags are read by hand.
 
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use lattice_core::domain::learning::practice::work::Form;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::learning::practice::problem_patterns::{
     named_in, problem_pattern, PROBLEM_PATTERNS,
 };

@@ -1,9 +1,9 @@
 //! Telling the page that a review moved (design §6.7).
 //!
-//! Re-exports the Tauri-free [`ReviewEvents`] port from [`lattice_review`] and
-//! provides the Tauri window-broadcast adapter [`app_events`].
+//! Provides the Tauri window-broadcast adapter [`app_events`] for
+//! [`lattice_review::events::ReviewEvents`].
 
-pub use lattice_review::events::{NoEvents, ReviewEvents};
+use lattice_review::events::ReviewEvents;
 
 use lattice_core::application::contracts::git_review::{ReviewChangedDto, REVIEW_CHANGED_EVENT};
 use std::sync::Arc;

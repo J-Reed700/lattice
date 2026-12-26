@@ -37,7 +37,7 @@ impl Sweep {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Sweep {
+impl lattice_core::application::ports::CompletionPort for Sweep {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         if crate::lessons::structured_call::is_draft_request(request) {
@@ -58,18 +58,21 @@ impl LLMPort for Sweep {
         };
         Ok(fixture_completion(request, vec![reply]))
     }
-    fn model_name(&self) -> &str {
-        "scripted-review"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Sweep {
+    fn model_name(&self) -> &str {
+        "scripted-review"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -77,6 +80,16 @@ impl LLMPort for Sweep {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Sweep {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Sweep {}
+
+impl lattice_core::application::ports::PromptCacheControl for Sweep {}
 
 fn kettle() -> Value {
     json!({"blocks":[
@@ -315,7 +328,7 @@ async fn pure_deletion_checks_for_contradictions_introduced_by_removing_a_qualif
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for DeletionSweep {
+    impl lattice_core::application::ports::CompletionPort for DeletionSweep {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let (system, user) = crate::lessons::structured_call::task_messages(request);
             self.systems.lock().unwrap().push(system.to_owned());
@@ -331,18 +344,21 @@ async fn pure_deletion_checks_for_contradictions_introduced_by_removing_a_qualif
             };
             Ok(fixture_completion(request, vec![reply]))
         }
-        fn model_name(&self) -> &str {
-            "deletion-sweep"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for DeletionSweep {
+        fn model_name(&self) -> &str {
+            "deletion-sweep"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -350,6 +366,16 @@ async fn pure_deletion_checks_for_contradictions_introduced_by_removing_a_qualif
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for DeletionSweep {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for DeletionSweep {}
+
+    impl lattice_core::application::ports::PromptCacheControl for DeletionSweep {}
 
     let qualifier = "Only cold water fills the kettle before heating.";
     let before = json!({"blocks":[

@@ -23,7 +23,6 @@ use lattice_core::application::ports::conversation_memory::{
 use lattice_core::application::ports::llm_port::{
     CompletionRequest, CompletionResponse, SamplingOverride,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::conversation::memory::{
     compute_digest, ConversationMemoryState, EvidencePurpose, EvidenceSpan, MemoryId, MemoryItem,
     MemoryKind, MemoryReview, MemorySnapshot, MemoryState, MemoryValidity, SourceMessage,
@@ -1112,7 +1111,7 @@ impl FakeLlm {
 }
 
 #[async_trait]
-impl LLMPort for FakeLlm {
+impl lattice_core::application::ports::CompletionPort for FakeLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.request_limits.lock().push((
             request.reasoning_effort.clone(),
@@ -1147,6 +1146,12 @@ impl LLMPort for FakeLlm {
         })
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for FakeLlm {
     fn model_name(&self) -> &str {
         "fake-utility"
     }
@@ -1155,13 +1160,6 @@ impl LLMPort for FakeLlm {
         8_192
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1169,6 +1167,16 @@ impl LLMPort for FakeLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for FakeLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for FakeLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for FakeLlm {}
 
 /// Words, so a test can set a token budget it can reason about.
 fn word_counter() -> super::TokenCounter {

@@ -11,10 +11,10 @@ use crate::interfaces::di::Container;
 /// Function calling's registrar surface on `Container`.
 impl Container {
     pub fn function_registry(&self) -> &Arc<dyn FunctionRegistryTrait> {
-        &self.function_registry
+        &self.engines().function_registry
     }
 
     pub fn function_executor(&self) -> &Arc<dyn FunctionExecutorTrait> {
-        &self.function_executor
+        &self.engines().function_executor
     }
 }

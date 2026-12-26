@@ -11,7 +11,7 @@ use crate::outline_review::FINDINGS_ANSWER_TOKENS;
 use crate::planning::course_depth::DepthPolicy;
 use crate::recall::deck_output_tokens;
 use lattice_core::application::ports::llm_port::ModelRequirements;
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::ModelCapabilities;
 use lattice_core::shared::error::{AppError, Result};
 
 /// The smallest window in which the planner reserves `output_tokens` for the
@@ -102,7 +102,7 @@ pub fn lesson_critique() -> ModelRequirements {
 /// naming the model, its window, the window needed and the fix. `work` reads
 /// as the subject of a sentence: "Preparing 'Transformers from scratch'".
 pub fn ensure_window(
-    llm: &dyn LLMPort,
+    llm: &dyn ModelCapabilities,
     requirements: &ModelRequirements,
     work: &str,
 ) -> Result<()> {

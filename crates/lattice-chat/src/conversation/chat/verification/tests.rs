@@ -70,7 +70,7 @@ impl ScriptedLlm {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedLlm {
+impl lattice_core::application::ports::CompletionPort for ScriptedLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut sent) = self.last_messages.lock() {
@@ -94,6 +94,12 @@ impl LLMPort for ScriptedLlm {
         })
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedLlm {
     fn model_name(&self) -> &str {
         "scripted-judge"
     }
@@ -102,13 +108,6 @@ impl LLMPort for ScriptedLlm {
         8192
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -116,6 +115,16 @@ impl LLMPort for ScriptedLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedLlm {}
 
 const CONTRADICTION_SOURCE: &str =
     "Across both seasons, salicylic acid treatment reduced measured cold tolerance in \

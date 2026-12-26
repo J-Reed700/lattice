@@ -64,7 +64,7 @@ pub async fn create_conversation(
 ///
 /// * `AppError::InvalidInput` - `limit` below 1 or `offset` below 0
 /// * `AppError::Other` - Database query failed
-pub use super::queries::{get_conversation_impl, list_conversations_impl};
+pub use lattice_chat::conversation::queries::{get_conversation_impl, list_conversations_impl};
 
 /// Tauri command wrapper
 #[tracing::instrument(skip(container))]

@@ -18,20 +18,26 @@ struct Unanswering {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Unanswering {
+impl lattice_core::application::ports::CompletionPort for Unanswering {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         self.asked.notify_one();
         std::future::pending().await
     }
-    fn model_name(&self) -> &str {
-        "unanswering"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8192
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Unanswering {
+    fn model_name(&self) -> &str {
+        "unanswering"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8192
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -39,6 +45,12 @@ impl LLMPort for Unanswering {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Unanswering {}
+
+impl lattice_core::application::ports::BackendTelemetry for Unanswering {}
+
+impl lattice_core::application::ports::PromptCacheControl for Unanswering {}
 
 fn prompt() -> RenderedPrompt {
     RenderedPrompt {
@@ -693,22 +705,29 @@ impl crate::conversation::chat::ports::ChatTools for LibraryTools {
 struct ToolCalling;
 
 #[async_trait::async_trait]
-impl LLMPort for ToolCalling {
+impl lattice_core::application::ports::CompletionPort for ToolCalling {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         unreachable!("only offered tools")
     }
-    fn model_name(&self) -> &str {
-        "tool-calling"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ToolCalling {
+    fn model_name(&self) -> &str {
+        "tool-calling"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn supports_tool_calling(&self) -> bool {
         true
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -716,6 +735,12 @@ impl LLMPort for ToolCalling {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ToolCalling {}
+
+impl lattice_core::application::ports::BackendTelemetry for ToolCalling {}
+
+impl lattice_core::application::ports::PromptCacheControl for ToolCalling {}
 
 /// A folder that offers one tool of its own.
 #[derive(Debug)]
@@ -1424,22 +1449,29 @@ fn zero_claim_turns_skip_background_verification_with_immediate_metadata() {
 struct WithoutTools;
 
 #[async_trait::async_trait]
-impl LLMPort for WithoutTools {
+impl lattice_core::application::ports::CompletionPort for WithoutTools {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         unreachable!("only prompt rendering")
     }
-    fn model_name(&self) -> &str {
-        "no-tools"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for WithoutTools {
+    fn model_name(&self) -> &str {
+        "no-tools"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn supports_tool_calling(&self) -> bool {
         false
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1447,6 +1479,12 @@ impl LLMPort for WithoutTools {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for WithoutTools {}
+
+impl lattice_core::application::ports::BackendTelemetry for WithoutTools {}
+
+impl lattice_core::application::ports::PromptCacheControl for WithoutTools {}
 
 #[test]
 fn render_prompt_omits_tool_call_orders_when_no_document_tools_are_offered() {

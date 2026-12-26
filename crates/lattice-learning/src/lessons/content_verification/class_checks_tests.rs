@@ -176,7 +176,7 @@ impl Classes {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Classes {
+impl lattice_core::application::ports::CompletionPort for Classes {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -184,18 +184,21 @@ impl LLMPort for Classes {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "classes-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Classes {
+    fn model_name(&self) -> &str {
+        "classes-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -203,6 +206,16 @@ impl LLMPort for Classes {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Classes {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Classes {}
+
+impl lattice_core::application::ports::PromptCacheControl for Classes {}
 
 fn lesson(body: &str) -> Value {
     json!({"blocks":[{"kind":"explanation","title":"CSV header names","body":body,"rubric":[]}],"questions":[]})
@@ -724,7 +737,7 @@ impl Reads {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Reads {
+impl lattice_core::application::ports::CompletionPort for Reads {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = fixture_messages(request);
         if system == BRIDGE_SYSTEM {
@@ -746,18 +759,21 @@ impl LLMPort for Reads {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Reads {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -765,6 +781,16 @@ impl LLMPort for Reads {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Reads {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Reads {}
+
+impl lattice_core::application::ports::PromptCacheControl for Reads {}
 
 /// A lesson of two sections: the first states `first` and cites `quote` for
 /// the section, and for the sentence itself when `of_sentence`; the second

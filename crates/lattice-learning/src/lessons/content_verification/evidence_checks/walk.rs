@@ -29,7 +29,7 @@ impl PageBudget {
     /// before the job has measured an answer, there is none: the window
     /// alone bounds the page, and the log and the report say why.
     pub(in crate::lessons::content_verification) fn of(
-        llm: &dyn LLMPort,
+        llm: &dyn lattice_core::application::ports::BackendTelemetry,
         answers: AnswerSize,
     ) -> Self {
         let pace = llm.pace();

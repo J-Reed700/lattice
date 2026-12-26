@@ -8,7 +8,9 @@ use std::sync::Arc;
 use crate::features::search::use_cases::{HybridSearchUseCase, SemanticSearchUseCase};
 
 // Application Ports
-use lattice_core::application::ports::{DocumentRepository, VectorSearchPort};
+use lattice_core::application::ports::{
+    DocumentMetadataMutationPort, DocumentRepository, VectorSearchPort,
+};
 
 // Service Traits
 use crate::features::search::trait_def::SearchEnrichmentServiceTrait;
@@ -141,6 +143,10 @@ impl SearchModule {
 
     pub fn document_repo(&self) -> &Arc<dyn DocumentRepository> {
         &self.search.document_repo
+    }
+
+    pub fn document_metadata_mutator(&self) -> &Arc<dyn DocumentMetadataMutationPort> {
+        &self.search.document_metadata_mutator
     }
 }
 

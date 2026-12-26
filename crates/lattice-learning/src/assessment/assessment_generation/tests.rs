@@ -29,7 +29,7 @@ fn exact(text: &str) -> usize {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Notation {
+impl lattice_core::application::ports::CompletionPort for Notation {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let rendered = request
             .input()
@@ -55,24 +55,21 @@ impl LLMPort for Notation {
         }
         Ok(CompletionResponse::from_text("{\"items\":[]}"))
     }
-    fn model_name(&self) -> &str {
-        "notation"
-    }
-    fn max_context_tokens(&self) -> usize {
-        WINDOW
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok(exact(text))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Notation {
+    fn model_name(&self) -> &str {
+        "notation"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        WINDOW
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -80,6 +77,25 @@ impl LLMPort for Notation {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Notation {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok(exact(text))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Notation {}
+
+impl lattice_core::application::ports::PromptCacheControl for Notation {}
 
 /// About 1,100 characters of reaction notation.
 fn reaction_notes(i: usize) -> String {
@@ -197,7 +213,7 @@ struct Dense {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Dense {
+impl lattice_core::application::ports::CompletionPort for Dense {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         if let Ok(mut requests) = self.requests.lock() {
@@ -205,15 +221,35 @@ impl LLMPort for Dense {
         }
         Ok(CompletionResponse::from_text("{\"items\":[]}"))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Dense {
     fn model_name(&self) -> &str {
         "dense"
     }
+
     fn max_context_tokens(&self) -> usize {
         WINDOW
     }
+
+    fn enforces(
+        &self,
+        _schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        false
+    }
+}
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Dense {
     fn count_tokens(&self, text: &str) -> usize {
         text.chars().count() / 4
     }
+
     async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
         let estimate = self.count_tokens(text);
         Ok(if text.contains(PASSAGE_MARK) {
@@ -222,19 +258,15 @@ impl LLMPort for Dense {
             estimate
         })
     }
+
     fn counts_tokens_exactly(&self) -> bool {
         true
     }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-    fn enforces(
-        &self,
-        _schema: &lattice_core::application::services::model_contract::shape::Schema,
-    ) -> bool {
-        false
-    }
 }
+
+impl lattice_core::application::ports::BackendTelemetry for Dense {}
+
+impl lattice_core::application::ports::PromptCacheControl for Dense {}
 
 #[tokio::test]
 async fn a_passage_that_fits_by_the_estimate_and_not_by_the_count_is_never_asked_without(
@@ -305,22 +337,28 @@ async fn a_rewrite_whose_passage_fits_by_the_estimate_and_not_by_the_count_is_ne
 struct CutOff;
 
 #[async_trait::async_trait]
-impl LLMPort for CutOff {
+impl lattice_core::application::ports::CompletionPort for CutOff {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse {
             finish_reason: "length".into(),
             ..CompletionResponse::from_text("{\"items\":[{\"prompt\":")
         })
     }
-    fn model_name(&self) -> &str {
-        "cut-off"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CutOff {
+    fn model_name(&self) -> &str {
+        "cut-off"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -328,6 +366,12 @@ impl LLMPort for CutOff {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CutOff {}
+
+impl lattice_core::application::ports::BackendTelemetry for CutOff {}
+
+impl lattice_core::application::ports::PromptCacheControl for CutOff {}
 
 #[tokio::test]
 async fn a_batch_cut_off_asks_for_fewer_and_a_single_item_cut_off_is_refused() -> Result<()> {
@@ -352,7 +396,7 @@ async fn a_batch_cut_off_asks_for_fewer_and_a_single_item_cut_off_is_refused() -
 struct CutOnce(Mutex<Vec<Option<u32>>>);
 
 #[async_trait::async_trait]
-impl LLMPort for CutOnce {
+impl lattice_core::application::ports::CompletionPort for CutOnce {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         let prompt: Value = serde_json::from_str(user).unwrap_or(Value::Null);
@@ -377,15 +421,21 @@ impl LLMPort for CutOnce {
             serde_json::json!({ "items": items }).to_string(),
         ))
     }
-    fn model_name(&self) -> &str {
-        "cut-once"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CutOnce {
+    fn model_name(&self) -> &str {
+        "cut-once"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -393,6 +443,12 @@ impl LLMPort for CutOnce {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CutOnce {}
+
+impl lattice_core::application::ports::BackendTelemetry for CutOnce {}
+
+impl lattice_core::application::ports::PromptCacheControl for CutOnce {}
 
 fn doubled(budgets: &Mutex<Vec<Option<u32>>>) -> bool {
     let budgets = budgets.lock().unwrap().clone();
@@ -450,21 +506,27 @@ fn a_long_distractor_rationale_is_kept_whole() {
 struct InstructionRecorder(Mutex<Vec<String>>);
 
 #[async_trait::async_trait]
-impl LLMPort for InstructionRecorder {
+impl lattice_core::application::ports::CompletionPort for InstructionRecorder {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, _) = crate::lessons::structured_call::task_messages(request);
         self.0.lock().unwrap().push(system.to_owned());
         Ok(CompletionResponse::from_text("{\"items\":[]}"))
     }
-    fn model_name(&self) -> &str {
-        "instruction-recorder"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for InstructionRecorder {
+    fn model_name(&self) -> &str {
+        "instruction-recorder"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -472,6 +534,12 @@ impl LLMPort for InstructionRecorder {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for InstructionRecorder {}
+
+impl lattice_core::application::ports::BackendTelemetry for InstructionRecorder {}
+
+impl lattice_core::application::ports::PromptCacheControl for InstructionRecorder {}
 
 async fn writer_instructions() -> Result<String> {
     let need = need("Explain iron oxide reduction.".into(), 2);
@@ -646,7 +714,7 @@ struct Rewriter {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Rewriter {
+impl lattice_core::application::ports::CompletionPort for Rewriter {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         let context: Value = serde_json::from_str(user).unwrap_or(Value::Null);
@@ -685,15 +753,21 @@ impl LLMPort for Rewriter {
         };
         Ok(CompletionResponse::from_text(reply.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "rewriter"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Rewriter {
+    fn model_name(&self) -> &str {
+        "rewriter"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -701,6 +775,12 @@ impl LLMPort for Rewriter {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Rewriter {}
+
+impl lattice_core::application::ports::BackendTelemetry for Rewriter {}
+
+impl lattice_core::application::ports::PromptCacheControl for Rewriter {}
 
 fn rewriter(writes: Vec<Value>, flag: &'static str) -> Rewriter {
     Rewriter {
@@ -783,7 +863,7 @@ struct Incomplete {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Incomplete {
+impl lattice_core::application::ports::CompletionPort for Incomplete {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let rendered = request
             .input()
@@ -811,15 +891,21 @@ impl LLMPort for Incomplete {
         };
         Ok(CompletionResponse::from_text(reply.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "incomplete"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Incomplete {
+    fn model_name(&self) -> &str {
+        "incomplete"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -827,6 +913,12 @@ impl LLMPort for Incomplete {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Incomplete {}
+
+impl lattice_core::application::ports::BackendTelemetry for Incomplete {}
+
+impl lattice_core::application::ports::PromptCacheControl for Incomplete {}
 
 #[tokio::test]
 async fn an_incomplete_item_review_is_asked_again_for_the_item() -> Result<()> {

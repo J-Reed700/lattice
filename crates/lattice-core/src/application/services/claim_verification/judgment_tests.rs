@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+use crate::application::ports::TokenCounting as _;
+
 use super::classes_tests::{checker, Reply, Scripted};
 use super::*;
 use crate::application::ports::llm_port::CompletionResponse;
@@ -16,19 +18,25 @@ fn evidence() -> ClaimEvidence {
 struct Failing(fn() -> AppError);
 
 #[async_trait]
-impl LLMPort for Failing {
+impl crate::application::ports::CompletionPort for Failing {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Err((self.0)())
     }
-    fn model_name(&self) -> &str {
-        "failing"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8_192
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl crate::application::ports::ModelCapabilities for Failing {
+    fn model_name(&self) -> &str {
+        "failing"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8_192
+    }
+
     fn enforces(
         &self,
         _schema: &crate::application::services::model_contract::shape::Schema,
@@ -36,6 +44,12 @@ impl LLMPort for Failing {
         false
     }
 }
+
+impl crate::application::ports::TokenCounting for Failing {}
+
+impl crate::application::ports::BackendTelemetry for Failing {}
+
+impl crate::application::ports::PromptCacheControl for Failing {}
 
 #[tokio::test]
 async fn a_chat_judge_reply_that_cannot_be_read_gets_one_correction() {

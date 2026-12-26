@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use lattice_core::application::ports::DocumentRepositoryPort;
+use lattice_core::application::ports::DocumentMetadataRepository;
 use lattice_core::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -72,12 +72,12 @@ pub struct RenameDocumentResponseDto {
 /// - Length is between 1 and 255 characters
 /// - Does not contain null bytes or other control characters
 pub struct RenameDocumentUseCase {
-    document_repo: Arc<dyn DocumentRepositoryPort>,
+    document_repo: Arc<dyn DocumentMetadataRepository>,
 }
 
 impl RenameDocumentUseCase {
     /// Create a new rename document use case.
-    pub fn new(document_repo: Arc<dyn DocumentRepositoryPort>) -> Self {
+    pub fn new(document_repo: Arc<dyn DocumentMetadataRepository>) -> Self {
         Self { document_repo }
     }
 

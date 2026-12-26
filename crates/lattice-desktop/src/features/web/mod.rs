@@ -7,7 +7,6 @@
 
 pub mod commands;
 pub mod di;
-pub use lattice_web::domain;
 pub use lattice_web::dto;
 pub mod images;
 pub mod plugin;
@@ -21,6 +20,5 @@ pub use lattice_web::use_cases;
 pub use lattice_web::mocks;
 
 pub use lattice_web::{
-    ArticleExtractorServiceTrait, WebArchiveServiceTrait, WebCaptureServiceTrait,
-    WebIngestionResult, WebIngestionServiceTrait,
+    WebArchiveServiceTrait, WebCaptureServiceTrait, WebIngestionResult, WebIngestionServiceTrait,
 };

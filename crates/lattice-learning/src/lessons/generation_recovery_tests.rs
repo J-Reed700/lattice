@@ -6,7 +6,6 @@ use crate::{
     lesson_drafts,
     plan_dto::LearningGenerationJobActionRequestDto,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::ErrorClass;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobStore, RecoveryPolicy};
@@ -270,25 +269,28 @@ async fn outage_schedule_and_checkpoints_survive_reopen_and_cancellation_wins() 
 
 struct OfflineModel;
 #[async_trait::async_trait]
-impl LLMPort for OfflineModel {
+impl lattice_core::application::ports::CompletionPort for OfflineModel {
     async fn is_ready(&self) -> Result<bool> {
         Ok(false)
     }
+
     async fn complete(
         &self,
         _: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         Err(AppError::Network("fixture connection interrupted".into()))
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for OfflineModel {
     fn model_name(&self) -> &str {
         "offline-fixture"
     }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     fn max_context_tokens(&self) -> usize {
         32000
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -296,6 +298,16 @@ impl LLMPort for OfflineModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for OfflineModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for OfflineModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for OfflineModel {}
 
 #[tokio::test]
 async fn fidelity_propagates_connection_loss_without_creating_a_factual_finding() {
@@ -453,22 +465,28 @@ async fn source_limit_failure_retries_after_restart_without_losing_saved_checks(
 struct Window(usize);
 
 #[async_trait::async_trait]
-impl LLMPort for Window {
+impl lattice_core::application::ports::CompletionPort for Window {
     async fn complete(
         &self,
         _request: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         unreachable!("a refused job makes no model call")
     }
-    fn model_name(&self) -> &str {
-        "Ornith-1.5-9B"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.0
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Window {
+    fn model_name(&self) -> &str {
+        "Ornith-1.5-9B"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.0
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -476,6 +494,12 @@ impl LLMPort for Window {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Window {}
+
+impl lattice_core::application::ports::BackendTelemetry for Window {}
+
+impl lattice_core::application::ports::PromptCacheControl for Window {}
 
 /// Runs the queued lesson job once with `load_llm`, and returns it settled.
 async fn run_with_model(load_llm: super::ModelLoader) -> crate::curriculum::LearningGenerationJob {

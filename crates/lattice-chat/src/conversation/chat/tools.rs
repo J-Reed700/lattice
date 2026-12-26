@@ -147,7 +147,7 @@ pub(super) fn offerable_custom_tools(
 
 pub(super) fn build_llm_tool_definitions(
     container: &dyn ChatRetrieval,
-    llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
+    llm: &dyn lattice_core::application::ports::ModelCapabilities,
     tool_preferences: Option<&ToolPreferences>,
     custom_tools: &[CustomToolSettingsDto],
     allow_url_fetch: bool,

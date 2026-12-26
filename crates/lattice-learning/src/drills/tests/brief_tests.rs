@@ -1,13 +1,14 @@
 //! The evidence a lesson brief carries: a prepared lesson's own teaching, what the course's sources say of an outline
 //! lesson, and how much of either the request's room and the lesson's minutes allow.
 
+use lattice_core::application::ports::TokenCounting as _;
+
 use super::support::{
     course, course_of, lesson_titled, prepare_lesson, ScriptedModel, SLEEP, SPACING, SPACING_LESSON,
 };
 use crate::drills::brief::lesson_brief;
 use crate::drills::lesson::LessonContext;
 use crate::tests::pool;
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::learning::drills::{evidence_units, LessonSentence};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;

@@ -4,6 +4,8 @@
     clippy::indexing_slicing,
     clippy::panic
 )]
+use lattice_core::application::ports::{ModelCapabilities as _, TokenCounting as _};
+
 use super::*;
 use crate::lessons::teaching::repair_script::{
     finding_labels, key_item, quote_label, sentence_label, task_of,
@@ -851,7 +853,7 @@ pub(crate) fn fixture_response(prompt: &str) -> Option<String> {
     None
 }
 #[async_trait::async_trait]
-impl LLMPort for Model {
+impl lattice_core::application::ports::CompletionPort for Model {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompts = fixture_prompts(request);
         if self.batch_unavailable && prompts.len() > 1 {
@@ -865,18 +867,21 @@ impl LLMPort for Model {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        self.name
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Model {
+    fn model_name(&self) -> &str {
+        self.name
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -884,6 +889,16 @@ impl LLMPort for Model {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Model {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Model {}
+
+impl lattice_core::application::ports::PromptCacheControl for Model {}
 impl Model {
     async fn respond(&self, prompt: &str) -> Result<String> {
         if prompt.starts_with("Extract lesson claims.") {
@@ -1514,7 +1529,7 @@ async fn failed_rewrite_resumes_its_checkpoint_and_checks_the_new_candidate() ->
         good_checks: AtomicUsize,
     }
     #[async_trait::async_trait]
-    impl LLMPort for InterruptedRepair {
+    impl lattice_core::application::ports::CompletionPort for InterruptedRepair {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -1522,18 +1537,21 @@ async fn failed_rewrite_resumes_its_checkpoint_and_checks_the_new_candidate() ->
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            self.model.model_name()
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            self.model.count_tokens(text)
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.model.max_context_tokens()
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for InterruptedRepair {
+        fn model_name(&self) -> &str {
+            self.model.model_name()
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.model.max_context_tokens()
+        }
+
         fn enforces(
             &self,
             schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1541,6 +1559,16 @@ async fn failed_rewrite_resumes_its_checkpoint_and_checks_the_new_candidate() ->
             self.model.enforces(schema)
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for InterruptedRepair {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.model.count_tokens(text)
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for InterruptedRepair {}
+
+    impl lattice_core::application::ports::PromptCacheControl for InterruptedRepair {}
     impl InterruptedRepair {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if prompt.starts_with("Repair verified lesson defects.") {
@@ -1673,7 +1701,7 @@ async fn a_contradicted_claim_gets_a_correction_then_is_taken_out() -> Result<()
         sections: Mutex<Vec<String>>,
     }
     #[async_trait::async_trait]
-    impl LLMPort for GradualRepair {
+    impl lattice_core::application::ports::CompletionPort for GradualRepair {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -1681,18 +1709,21 @@ async fn a_contradicted_claim_gets_a_correction_then_is_taken_out() -> Result<()
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            "gradual-repair-fixture"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for GradualRepair {
+        fn model_name(&self) -> &str {
+            "gradual-repair-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1700,6 +1731,16 @@ async fn a_contradicted_claim_gets_a_correction_then_is_taken_out() -> Result<()
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for GradualRepair {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for GradualRepair {}
+
+    impl lattice_core::application::ports::PromptCacheControl for GradualRepair {}
     impl GradualRepair {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if prompt.starts_with("Extract lesson claims.") {
@@ -2414,7 +2455,7 @@ struct TypedModel {
 async fn durable_judge_recovers_truncated_output_without_using_it_as_approval() {
     struct TruncatedJudge(std::sync::atomic::AtomicUsize);
     #[async_trait::async_trait]
-    impl LLMPort for TruncatedJudge {
+    impl lattice_core::application::ports::CompletionPort for TruncatedJudge {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             assert!(request.no_time_limit);
             assert!(request.max_output_tokens().unwrap() > 512);
@@ -2438,18 +2479,20 @@ async fn durable_judge_recovers_truncated_output_without_using_it_as_approval() 
             })
         }
 
-        fn model_name(&self) -> &str {
-            "truncated-judge"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for TruncatedJudge {
+        fn model_name(&self) -> &str {
+            "truncated-judge"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -2457,6 +2500,16 @@ async fn durable_judge_recovers_truncated_output_without_using_it_as_approval() 
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for TruncatedJudge {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for TruncatedJudge {}
+
+    impl lattice_core::application::ports::PromptCacheControl for TruncatedJudge {}
     let model = TruncatedJudge(Default::default());
     let result = ClaimChecker::new(
         &model,
@@ -2476,22 +2529,25 @@ async fn durable_judge_recovers_truncated_output_without_using_it_as_approval() 
 }
 
 #[async_trait::async_trait]
-impl LLMPort for TypedModel {
+impl lattice_core::application::ports::CompletionPort for TypedModel {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(self.response.clone())
     }
-    fn model_name(&self) -> &str {
-        "typed-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TypedModel {
+    fn model_name(&self) -> &str {
+        "typed-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -2499,6 +2555,16 @@ impl LLMPort for TypedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TypedModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for TypedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for TypedModel {}
 #[tokio::test]
 async fn located_evidence_preserves_source_bytes_and_rejects_invented_locations() {
     let source = "A wrapped factual\nstatement.\n```text\na  b\n```".to_string();

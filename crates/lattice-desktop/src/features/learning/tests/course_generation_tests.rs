@@ -1,7 +1,7 @@
 //! Stands in for `lattice_learning::lessons::course_generation_tests`, which declared this eval.
 
 use super::pool;
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{LLMPort, ModelCapabilities as _};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_learning::dto::GenerateLearningProgramRequestDto;
 use lattice_learning::repository::LearningRepository;
@@ -34,7 +34,7 @@ async fn live_outline_generation_and_save() -> Result<()> {
         replay_draft: Option<String>,
     }
     #[async_trait::async_trait]
-    impl LLMPort for ObservedModel {
+    impl lattice_core::application::ports::CompletionPort for ObservedModel {
         async fn complete(
             &self,
             request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -82,18 +82,20 @@ async fn live_outline_generation_and_save() -> Result<()> {
             Ok(response)
         }
 
-        fn model_name(&self) -> &str {
-            self.inner.model_name()
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.inner.max_context_tokens()
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            self.inner.count_tokens(text)
-        }
         async fn is_ready(&self) -> Result<bool> {
             self.inner.is_ready().await
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for ObservedModel {
+        fn model_name(&self) -> &str {
+            self.inner.model_name()
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.inner.max_context_tokens()
+        }
+
         fn enforces(
             &self,
             schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -101,6 +103,16 @@ async fn live_outline_generation_and_save() -> Result<()> {
             self.inner.enforces(schema)
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for ObservedModel {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.inner.count_tokens(text)
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for ObservedModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for ObservedModel {}
     let client = ObservedModel {
         inner: LlamaCppLlm::new(&config, header)?.into_port().await,
         call: std::sync::atomic::AtomicUsize::new(0),

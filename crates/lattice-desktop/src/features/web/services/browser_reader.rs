@@ -15,9 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-pub use lattice_web::traits::browser_reader::{
-    unavailable, BrowserDomPage, BrowserPage, BrowserPageReader, DEFAULT_READ_TIMEOUT,
-};
+use lattice_web::traits::browser_reader::{BrowserDomPage, BrowserPage, BrowserPageReader};
 use serde::Deserialize;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder, Wry};
 use tokio::sync::{oneshot, Semaphore};

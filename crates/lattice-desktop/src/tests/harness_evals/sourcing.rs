@@ -7,10 +7,10 @@ use crate::features::conversation::chat::ports::{ChatTools, PageReader};
 use crate::features::conversation::chat::test_runtime::{EmptyRecords, FakeRuntime};
 use crate::features::conversation::chat::{run_eval_turn, ToolPreferences};
 use crate::features::function_calling::registry::init_function_registry;
-use crate::features::function_calling::trait_def::FunctionRegistryTrait;
 use crate::features::web::services::web::read_chat_html;
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
+use lattice_chat::function_calling::FunctionRegistryTrait;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
 use lattice_core::application::contracts::web::{
     FetchUrlContentOutput, WebSearchOutput, WebSearchResult,
@@ -264,7 +264,7 @@ struct RecordingScriptedModel {
 }
 
 #[async_trait]
-impl LLMPort for RecordingScriptedModel {
+impl lattice_core::application::ports::CompletionPort for RecordingScriptedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests.lock().unwrap().push(request.clone());
         // Distinguish grounded generation turns (which include the fetched page
@@ -285,18 +285,25 @@ impl LLMPort for RecordingScriptedModel {
             .pop_front()
             .unwrap_or_else(|| CompletionResponse::from_text("Done.")))
     }
-    fn model_name(&self) -> &str {
-        "scripted-sourcing"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RecordingScriptedModel {
+    fn model_name(&self) -> &str {
+        "scripted-sourcing"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn supports_tool_calling(&self) -> bool {
         true
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -304,6 +311,12 @@ impl LLMPort for RecordingScriptedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RecordingScriptedModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for RecordingScriptedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for RecordingScriptedModel {}
 
 #[tokio::test]
 async fn web_sourcing_production_harness_strips_hidden_injection_before_llm() -> Result<()> {

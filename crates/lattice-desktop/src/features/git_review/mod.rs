@@ -5,10 +5,7 @@
 //! (`events::app_events`).
 
 pub mod di;
-pub use lattice_review::discussions;
 pub mod events;
-pub use lattice_review::forge;
-pub use lattice_review::handoff;
 pub use lattice_review::pass;
 pub mod plugin;
 pub use lattice_review::service;

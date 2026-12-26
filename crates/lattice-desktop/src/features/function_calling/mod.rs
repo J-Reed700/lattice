@@ -4,11 +4,8 @@
 //! handlers (`commands`, `plugin`) and DI wiring (`di`).
 
 pub use lattice_chat::function_calling::{
-    executor, registry, trait_def, use_cases, FunctionExecutorTrait, FunctionRegistryTrait,
+    executor, registry, FunctionExecutorTrait, FunctionRegistryTrait,
 };
-
-#[cfg(test)]
-pub use lattice_chat::function_calling::mocks;
 
 pub mod commands;
 pub mod di;

@@ -79,7 +79,7 @@ impl Supporting {
 }
 
 #[async_trait]
-impl LLMPort for Supporting {
+impl lattice_core::application::ports::CompletionPort for Supporting {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -87,18 +87,21 @@ impl LLMPort for Supporting {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        self.figures.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.figures.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.figures.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Supporting {
+    fn model_name(&self) -> &str {
+        self.figures.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.figures.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -106,6 +109,16 @@ impl LLMPort for Supporting {
         self.figures.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Supporting {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.figures.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Supporting {}
+
+impl lattice_core::application::ports::PromptCacheControl for Supporting {}
 
 /// The page the user links.
 struct Page {

@@ -3,7 +3,9 @@
 //! SQLite pool-based implementation of DocumentRepository that delegates to ops.rs.
 
 use async_trait::async_trait;
-use lattice_core::application::ports::{DocumentRepositoryPort, RepositoryPort};
+use lattice_core::application::ports::{
+    DocumentMetadataMutationPort, DocumentRepositoryPort, RepositoryPort,
+};
 use lattice_core::domain::entities::Document as DocumentEntity;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, Page};
@@ -161,7 +163,7 @@ impl RepositoryPort<DocumentEntity> for SqliteDocumentRepository {
 }
 
 #[async_trait]
-impl DocumentRepositoryPort for SqliteDocumentRepository {
+impl DocumentMetadataMutationPort for SqliteDocumentRepository {
     async fn record_accesses(&self, document_ids: &[String]) -> Result<()> {
         if document_ids.is_empty() {
             return Ok(());
@@ -172,6 +174,16 @@ impl DocumentRepositoryPort for SqliteDocumentRepository {
         Ok(())
     }
 
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        let mut tx = self.db.begin_write().await?;
+        ops::rename(&mut tx, id, name).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DocumentRepositoryPort for SqliteDocumentRepository {
     async fn list_metadata(&self) -> Result<Vec<DocumentEntity>> {
         let mut read = self.db.begin_read().await?;
         let result = ops::list_metadata(&mut read).await?;
@@ -183,12 +195,6 @@ impl DocumentRepositoryPort for SqliteDocumentRepository {
         let result = ops::find_metadata_by_ids(&mut read, ids).await?;
         read.commit().await?;
         Ok(result)
-    }
-    async fn rename(&self, id: &str, name: &str) -> Result<()> {
-        let mut tx = self.db.begin_write().await?;
-        ops::rename(&mut tx, id, name).await?;
-        tx.commit().await?;
-        Ok(())
     }
 
     async fn find_file_path_by_id(&self, document_id: &str) -> Result<String> {

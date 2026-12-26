@@ -2,6 +2,8 @@
 //! estimate and the exact count, never as their base64, and named in a
 //! refusal.
 
+use lattice_core::application::ports::{CompletionPort as _, ModelCapabilities as _};
+
 use super::*;
 use crate::llama_server::ServerTokenizer;
 use crate::llm::backend::{ModelBackend, Progress};
@@ -10,7 +12,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse, ContentPart, ImagePart,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::legacy;
 use lattice_core::domain::models::vision::{VisionGeometry, VisionPreset};
 use lattice_core::shared::error::{AppError, Result};

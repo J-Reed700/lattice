@@ -38,7 +38,7 @@ struct Script {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Script {
+impl lattice_core::application::ports::CompletionPort for Script {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if request.schema().is_none() {
             return Ok(CompletionResponse::from_text("Draft reasoning."));
@@ -89,21 +89,21 @@ impl LLMPort for Script {
         };
         Ok(CompletionResponse::from_text(reply.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "item-review-script"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        if self.chunked && text.matches("\"independentSolution\":").count() > 1 {
-            return 10_000_000;
-        }
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Script {
+    fn model_name(&self) -> &str {
+        "item-review-script"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -111,6 +111,19 @@ impl LLMPort for Script {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Script {
+    fn count_tokens(&self, text: &str) -> usize {
+        if self.chunked && text.matches("\"independentSolution\":").count() > 1 {
+            return 10_000_000;
+        }
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Script {}
+
+impl lattice_core::application::ports::PromptCacheControl for Script {}
 
 impl Script {
     fn new(writes: Vec<Value>, solve: Reply, judge: Reply) -> Self {

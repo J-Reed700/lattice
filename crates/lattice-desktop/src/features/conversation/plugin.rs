@@ -31,12 +31,12 @@ use crate::features::conversation::space_dto::{
     SetJournalEntryPinnedRequestDto, UpdateConversationJournalRequestDto,
     UpdateConversationSpaceRequestDto, UpsertConversationSpaceMemberRequestDto,
 };
-use crate::features::conversation::starters_dto::ChatStartersDto;
 use crate::features::conversation::tangent_dto::{
     CodeTangentSummaryDto, ConversationTangentDto, CreateCodeTangentRequestDto,
     CreateTangentRequestDto, ListCodeTangentSummariesRequestDto, ListCodeTangentsRequestDto,
 };
 use crate::interfaces::di::Container;
+use lattice_chat::conversation::starters_dto::ChatStartersDto;
 use lattice_core::domain::conversation::ChatModelChoice;
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::ipc::ApiError;
@@ -775,9 +775,6 @@ pub async fn generate_chat_starters(
     container: State<'_, Container>,
     space_id: Option<String>,
 ) -> Result<ChatStartersDto, ApiError> {
-    crate::features::conversation::starters::generate_chat_starters_impl(
-        container.inner(),
-        space_id,
-    )
-    .await
+    lattice_chat::conversation::starters::generate_chat_starters_impl(container.inner(), space_id)
+        .await
 }

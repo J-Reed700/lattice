@@ -537,7 +537,7 @@ struct CountingChecker {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for CountingChecker {
+impl lattice_core::application::ports::CompletionPort for CountingChecker {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(CompletionResponse {
@@ -547,18 +547,21 @@ impl LLMPort for CountingChecker {
             ..Default::default()
         })
     }
-    fn model_name(&self) -> &str {
-        "counting-checker"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CountingChecker {
+    fn model_name(&self) -> &str {
+        "counting-checker"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -566,6 +569,16 @@ impl LLMPort for CountingChecker {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CountingChecker {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for CountingChecker {}
+
+impl lattice_core::application::ports::PromptCacheControl for CountingChecker {}
 
 /// The function-calling lesson (`live_fixtures/function_calling_claims.json`):
 /// each claim is judged with one model call and no challenge call, and its
@@ -688,7 +701,7 @@ async fn outside_a_trust_scope_an_outline_assertion_is_not_weighed() -> Result<(
 struct SecondUnitFails;
 
 #[async_trait::async_trait]
-impl LLMPort for SecondUnitFails {
+impl lattice_core::application::ports::CompletionPort for SecondUnitFails {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompt: String = request
             .input()
@@ -710,18 +723,21 @@ impl LLMPort for SecondUnitFails {
             ..Default::default()
         })
     }
-    fn model_name(&self) -> &str {
-        "profile-model"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SecondUnitFails {
+    fn model_name(&self) -> &str {
+        "profile-model"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -729,6 +745,16 @@ impl LLMPort for SecondUnitFails {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SecondUnitFails {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SecondUnitFails {}
+
+impl lattice_core::application::ports::PromptCacheControl for SecondUnitFails {}
 
 #[tokio::test]
 async fn a_unit_profiled_before_another_unit_fails_keeps_its_profiles() -> Result<()> {
@@ -802,7 +828,7 @@ impl Judges {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Judges {
+impl lattice_core::application::ports::CompletionPort for Judges {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompt: String = request
             .input()
@@ -870,18 +896,21 @@ impl LLMPort for Judges {
         };
         Ok(CompletionResponse::from_text(text))
     }
-    fn model_name(&self) -> &str {
-        "judges-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Judges {
+    fn model_name(&self) -> &str {
+        "judges-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -889,6 +918,16 @@ impl LLMPort for Judges {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Judges {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Judges {}
+
+impl lattice_core::application::ports::PromptCacheControl for Judges {}
 
 /// Saves a library source with one version at `url`, with the provenance a
 /// web capture gives it.

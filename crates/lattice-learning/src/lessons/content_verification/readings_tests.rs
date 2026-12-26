@@ -32,19 +32,25 @@ const EVERY_READING: [Reading; 6] = [
 struct Down;
 
 #[async_trait::async_trait]
-impl LLMPort for Down {
+impl lattice_core::application::ports::CompletionPort for Down {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Err(AppError::ServiceNotAvailable("the model is down".into()))
     }
-    fn model_name(&self) -> &str {
-        "down-fixture"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(false)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Down {
+    fn model_name(&self) -> &str {
+        "down-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -52,6 +58,12 @@ impl LLMPort for Down {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Down {}
+
+impl lattice_core::application::ports::BackendTelemetry for Down {}
+
+impl lattice_core::application::ports::PromptCacheControl for Down {}
 
 /// What the readers read: a lesson, the course it cites, its examples' runs
 /// and the claims the user settled with evidence of their own.
@@ -886,24 +898,27 @@ impl Windowed {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Windowed {
+impl lattice_core::application::ports::CompletionPort for Windowed {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = fixture_messages(request);
         let reply = self.replies.lock().unwrap().pop_front().unwrap_or_default();
         Ok(CompletionResponse::from_text(resolved_parts(&reply, user)))
     }
-    fn model_name(&self) -> &str {
-        "windowed-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Windowed {
+    fn model_name(&self) -> &str {
+        "windowed-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -911,6 +926,16 @@ impl LLMPort for Windowed {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Windowed {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Windowed {}
+
+impl lattice_core::application::ports::PromptCacheControl for Windowed {}
 
 const FEEDS: &str = "Quillet feeds a parser the tokens it lexes.";
 
@@ -1803,7 +1828,7 @@ struct HeldUntil {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for HeldUntil {
+impl lattice_core::application::ports::CompletionPort for HeldUntil {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = fixture_messages(request);
         let prompt: String = request
@@ -1825,18 +1850,21 @@ impl LLMPort for HeldUntil {
             user,
         )))
     }
-    fn model_name(&self) -> &str {
-        "held-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for HeldUntil {
+    fn model_name(&self) -> &str {
+        "held-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1844,6 +1872,16 @@ impl LLMPort for HeldUntil {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for HeldUntil {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for HeldUntil {}
+
+impl lattice_core::application::ports::PromptCacheControl for HeldUntil {}
 
 #[tokio::test]
 async fn parts_tells_of_a_statement_while_another_comparison_is_still_in_flight() -> Result<()> {
@@ -1905,7 +1943,7 @@ impl<'m> Overlap<'m> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Overlap<'_> {
+impl lattice_core::application::ports::CompletionPort for Overlap<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         use std::sync::atomic::Ordering::SeqCst;
         let now = self.now.fetch_add(1, SeqCst) + 1;
@@ -1920,18 +1958,21 @@ impl LLMPort for Overlap<'_> {
         self.now.fetch_sub(1, SeqCst);
         answer
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Overlap<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1939,6 +1980,16 @@ impl LLMPort for Overlap<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Overlap<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Overlap<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Overlap<'_> {}
 
 #[tokio::test]
 async fn ground_asks_two_statements_that_both_need_a_call_at_once() -> Result<()> {
@@ -2024,7 +2075,7 @@ impl Recording {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recording {
+impl lattice_core::application::ports::CompletionPort for Recording {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = fixture_messages(request);
         self.asked.lock().unwrap().push(user.to_owned());
@@ -2032,18 +2083,21 @@ impl LLMPort for Recording {
             json!({"verdict": "consistent", "reason": "Nothing says otherwise."}).to_string(),
         ))
     }
-    fn model_name(&self) -> &str {
-        "recording-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recording {
+    fn model_name(&self) -> &str {
+        "recording-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -2051,6 +2105,16 @@ impl LLMPort for Recording {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recording {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recording {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recording {}
 
 #[tokio::test]
 async fn consistency_reads_the_sections_passed_example_runs() -> Result<()> {

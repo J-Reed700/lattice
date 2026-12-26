@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+use lattice_core::application::ports::TokenCounting as _;
+
 use super::super::prompt::LessonPrompt;
 use super::super::{requirements, Answering, WRONG_CHOICES};
 use super::draft::{cite_into, question as stored_question, quotes_of};

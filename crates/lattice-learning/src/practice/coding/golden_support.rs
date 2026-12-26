@@ -17,7 +17,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::{AppError, Result};
 use serde_json::Value;
 
@@ -134,7 +133,7 @@ impl Recorder {
 }
 
 #[async_trait]
-impl LLMPort for Recorder {
+impl lattice_core::application::ports::CompletionPort for Recorder {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests.lock().unwrap().push(request.clone());
         let next = self.answers.lock().unwrap().pop_front();
@@ -142,6 +141,12 @@ impl LLMPort for Recorder {
             .ok_or_else(|| AppError::InternalError("Unexpected extra model call".into()))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recorder {
     fn model_name(&self) -> &str {
         "golden-model"
     }
@@ -150,9 +155,6 @@ impl LLMPort for Recorder {
         128_000
     }
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -160,6 +162,12 @@ impl LLMPort for Recorder {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recorder {}
+
+impl lattice_core::application::ports::BackendTelemetry for Recorder {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recorder {}
 
 fn turn(
     ordinal: i64,

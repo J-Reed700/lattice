@@ -13,7 +13,7 @@ use crate::conversation::memory::{
     CompactionConfig, CompactionJob, CompactionRequest, CompactionTrigger, TokenCounter,
 };
 use lattice_core::application::ports::llm_port::ModelRequirements;
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{LLMPort, ModelCapabilities, TokenCounting};
 use lattice_core::shared::error::{AppError, Result};
 
 /// Messages kept raw when a request names no number.
@@ -60,7 +60,7 @@ pub async fn build_job(
             utility_llm,
             count_tokens,
             CompactionConfig {
-                summary_token_budget: summary_pool_for(&continuation_llm),
+                summary_token_budget: summary_pool_for(continuation_llm.as_ref()),
                 keep_recent_messages: keep_recent_messages
                     .unwrap_or(KEEP_RECENT_DEFAULT)
                     .max(KEEP_RECENT_MIN) as usize,
@@ -76,7 +76,7 @@ pub async fn build_job(
 /// assembler charges, taken after a typical turn's fixed costs, so an accepted
 /// summary is one the next turn can carry. A model too small to plan for gets
 /// a small floor; the job rejects an oversized summary anyway.
-pub fn summary_pool_for(llm: &Arc<dyn LLMPort>) -> usize {
+pub fn summary_pool_for(llm: &(impl ModelCapabilities + TokenCounting + ?Sized)) -> usize {
     let fixed = llm
         .count_tokens(
             lattice_core::application::services::context_assembler::render::MEMORY_USE_POLICY,

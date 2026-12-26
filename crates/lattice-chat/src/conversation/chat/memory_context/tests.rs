@@ -628,27 +628,27 @@ mod preparation;
 struct DenseTokenizer;
 
 #[async_trait::async_trait]
-impl LLMPort for DenseTokenizer {
+impl lattice_core::application::ports::CompletionPort for DenseTokenizer {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(
             self.respond(request.user_text()).await?,
         ))
     }
-    fn model_name(&self) -> &str {
-        "dense"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8_192
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok(text.chars().count().div_ceil(2))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for DenseTokenizer {
+    fn model_name(&self) -> &str {
+        "dense"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8_192
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -656,6 +656,21 @@ impl LLMPort for DenseTokenizer {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for DenseTokenizer {
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok(text.chars().count().div_ceil(2))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for DenseTokenizer {}
+
+impl lattice_core::application::ports::PromptCacheControl for DenseTokenizer {}
 impl DenseTokenizer {
     async fn respond(&self, _prompt: &str) -> Result<String> {
         Ok(String::new())

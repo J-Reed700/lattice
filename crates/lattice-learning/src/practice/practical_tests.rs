@@ -1041,7 +1041,7 @@ async fn interview_activity_with_plan_roundtrips_and_hides_internal_plan_file() 
 struct TestResearchLLM(serde_json::Value);
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for TestResearchLLM {
+impl lattice_core::application::ports::CompletionPort for TestResearchLLM {
     async fn complete(
         &self,
         _request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1052,18 +1052,21 @@ impl lattice_core::application::ports::LLMPort for TestResearchLLM {
             ),
         )
     }
-    fn model_name(&self) -> &str {
-        "test-research-model"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TestResearchLLM {
+    fn model_name(&self) -> &str {
+        "test-research-model"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1071,6 +1074,16 @@ impl lattice_core::application::ports::LLMPort for TestResearchLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TestResearchLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for TestResearchLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for TestResearchLLM {}
 
 #[tokio::test]
 async fn interview_research_ingests_context_and_web_pages_idempotently() -> Result<()> {
@@ -1234,7 +1247,7 @@ struct RecordingResearchLlm {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for RecordingResearchLlm {
+impl lattice_core::application::ports::CompletionPort for RecordingResearchLlm {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1249,18 +1262,21 @@ impl lattice_core::application::ports::LLMPort for RecordingResearchLlm {
             ),
         )
     }
-    fn model_name(&self) -> &str {
-        "recording-research-model"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RecordingResearchLlm {
+    fn model_name(&self) -> &str {
+        "recording-research-model"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1268,6 +1284,16 @@ impl lattice_core::application::ports::LLMPort for RecordingResearchLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RecordingResearchLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for RecordingResearchLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for RecordingResearchLlm {}
 
 fn research_page(
     url: &str,
@@ -1518,7 +1544,7 @@ struct Authors {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for Authors {
+impl lattice_core::application::ports::CompletionPort for Authors {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let evaluator = request
             .schema()
@@ -1530,18 +1556,21 @@ impl lattice_core::application::ports::LLMPort for Authors {
             self.activity.clone()
         }))
     }
-    fn model_name(&self) -> &str {
-        "authors"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Authors {
+    fn model_name(&self) -> &str {
+        "authors"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1549,6 +1578,16 @@ impl lattice_core::application::ports::LLMPort for Authors {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Authors {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Authors {}
+
+impl lattice_core::application::ports::PromptCacheControl for Authors {}
 
 fn activity_reply(
     title: &str,

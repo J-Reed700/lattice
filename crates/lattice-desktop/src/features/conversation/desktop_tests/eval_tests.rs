@@ -134,7 +134,7 @@ impl ScriptedSynthesisModel {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedSynthesisModel {
+impl lattice_core::application::ports::CompletionPort for ScriptedSynthesisModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompt_text: String = request
             .input()
@@ -198,15 +198,21 @@ impl LLMPort for ScriptedSynthesisModel {
             json!({ "entries": entries }).to_string(),
         ))
     }
-    fn model_name(&self) -> &str {
-        "scripted-synthesis"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedSynthesisModel {
+    fn model_name(&self) -> &str {
+        "scripted-synthesis"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -214,6 +220,12 @@ impl LLMPort for ScriptedSynthesisModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedSynthesisModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedSynthesisModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedSynthesisModel {}
 
 #[tokio::test]
 async fn journals_production_synthesis_runs_all_three_arcs_through_map_and_brief() -> Result<()> {

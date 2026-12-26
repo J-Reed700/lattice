@@ -5,7 +5,6 @@ use super::item_review::ITEM_REVIEW_SYSTEM;
 use super::question_review::{check, Outcome};
 use crate::review_findings::FindingSite;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use serde_json::{json, Value};
@@ -24,7 +23,7 @@ struct Script {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Script {
+impl lattice_core::application::ports::CompletionPort for Script {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if request.schema().is_none() {
             return Ok(CompletionResponse::from_text("Draft reasoning."));
@@ -60,18 +59,21 @@ impl LLMPort for Script {
         };
         Ok(CompletionResponse::from_text(reply.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "question-review-script"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Script {
+    fn model_name(&self) -> &str {
+        "question-review-script"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -79,6 +81,16 @@ impl LLMPort for Script {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Script {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Script {}
+
+impl lattice_core::application::ports::PromptCacheControl for Script {}
 
 impl Script {
     fn new(solves: Solves, judges: Judges) -> Self {

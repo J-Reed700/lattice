@@ -187,7 +187,7 @@ impl Planner {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Planner {
+impl lattice_core::application::ports::CompletionPort for Planner {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let replies = fixture_prompts(request)
             .iter()
@@ -195,18 +195,21 @@ impl LLMPort for Planner {
             .collect();
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "research-provenance-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Planner {
+    fn model_name(&self) -> &str {
+        "research-provenance-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -214,6 +217,16 @@ impl LLMPort for Planner {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Planner {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Planner {}
+
+impl lattice_core::application::ports::PromptCacheControl for Planner {}
 
 fn gap(statement: &str) -> Finding {
     Finding {

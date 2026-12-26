@@ -2,7 +2,6 @@
 
 use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::Result;
 
 /// A model that answers every request with the same text.
@@ -32,11 +31,17 @@ impl MockLLMPort {
 }
 
 #[async_trait]
-impl LLMPort for MockLLMPort {
+impl lattice_core::application::ports::CompletionPort for MockLLMPort {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text("A mock answer.".to_string()))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for MockLLMPort {
     fn model_name(&self) -> &str {
         "mock-llm"
     }
@@ -47,10 +52,6 @@ impl LLMPort for MockLLMPort {
 
     fn max_context_tokens(&self) -> usize {
         4096
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
     }
 
     fn provider_name(&self) -> &str {
@@ -64,3 +65,9 @@ impl LLMPort for MockLLMPort {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for MockLLMPort {}
+
+impl lattice_core::application::ports::BackendTelemetry for MockLLMPort {}
+
+impl lattice_core::application::ports::PromptCacheControl for MockLLMPort {}

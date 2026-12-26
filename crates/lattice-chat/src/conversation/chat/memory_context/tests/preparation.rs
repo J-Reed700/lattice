@@ -356,19 +356,25 @@ async fn a_fallback_after_compaction_cannot_bypass_the_generation_gate() {
 struct LargeWindow;
 
 #[async_trait::async_trait]
-impl LLMPort for LargeWindow {
+impl lattice_core::application::ports::CompletionPort for LargeWindow {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(String::new()))
     }
-    fn model_name(&self) -> &str {
-        "large"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for LargeWindow {
+    fn model_name(&self) -> &str {
+        "large"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -376,6 +382,12 @@ impl LLMPort for LargeWindow {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for LargeWindow {}
+
+impl lattice_core::application::ports::BackendTelemetry for LargeWindow {}
+
+impl lattice_core::application::ports::PromptCacheControl for LargeWindow {}
 
 /// How far back candidates reach is the recent-history pool's call, so a long
 /// chat of short turns needs no compaction while the window holds it.

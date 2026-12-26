@@ -54,24 +54,27 @@ impl CountingMockLlm {
 }
 
 #[async_trait]
-impl LLMPort for CountingMockLlm {
+impl lattice_core::application::ports::CompletionPort for CountingMockLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(
             self.respond(request.user_text()).await?,
         ))
     }
-    fn model_name(&self) -> &str {
-        "mock-llm"
-    }
-    fn max_context_tokens(&self) -> usize {
-        4096
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CountingMockLlm {
+    fn model_name(&self) -> &str {
+        "mock-llm"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        4096
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -79,6 +82,16 @@ impl LLMPort for CountingMockLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CountingMockLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for CountingMockLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for CountingMockLlm {}
 impl CountingMockLlm {
     async fn respond(&self, _prompt: &str) -> Result<String> {
         *self.calls.lock() += 1;

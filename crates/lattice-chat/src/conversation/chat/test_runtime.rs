@@ -940,7 +940,7 @@ impl Scripted {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Scripted {
+impl lattice_core::application::ports::CompletionPort for Scripted {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests.lock().unwrap().push(request.clone());
         let reply = self.replies.lock().unwrap().pop_front();
@@ -950,15 +950,21 @@ impl LLMPort for Scripted {
             None => std::future::pending().await,
         }
     }
-    fn model_name(&self) -> &str {
-        "scripted"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Scripted {
+    fn model_name(&self) -> &str {
+        "scripted"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -966,3 +972,9 @@ impl LLMPort for Scripted {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Scripted {}
+
+impl lattice_core::application::ports::BackendTelemetry for Scripted {}
+
+impl lattice_core::application::ports::PromptCacheControl for Scripted {}

@@ -7,7 +7,7 @@ use lattice_core::application::ports::llm_port::{
     chars_within_tokens, CompletionInput, CompletionRequest, DEFAULT_CHARS_PER_TOKEN,
     TEMPLATE_TOKENS_FOR_ANSWER, TEMPLATE_TOKENS_PER_MESSAGE,
 };
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::TokenCounting;
 pub(super) use lattice_core::application::services::harness::observation_masking::shed_newest_results;
 #[cfg(test)]
 pub(super) use lattice_core::application::services::harness::observation_masking::SHED_RESULT_PLACEHOLDER as SHED_RESULT;
@@ -122,7 +122,7 @@ pub(super) fn tool_result_allowance(
 }
 
 /// `request`'s prompt in tokens, counted as the send-time gates count it.
-pub(super) async fn prompt_tokens(llm: &dyn LLMPort, request: &CompletionRequest) -> usize {
+pub(super) async fn prompt_tokens(llm: &dyn TokenCounting, request: &CompletionRequest) -> usize {
     let text = request
         .input()
         .iter()
@@ -144,7 +144,7 @@ pub(super) async fn prompt_tokens(llm: &dyn LLMPort, request: &CompletionRequest
 
 /// Tokens in `text` as the backend's own tokenizer counts them where it has
 /// one, by its estimate otherwise or when the count fails.
-async fn tokens(llm: &dyn LLMPort, text: &str) -> usize {
+async fn tokens(llm: &dyn TokenCounting, text: &str) -> usize {
     if !llm.counts_tokens_exactly() {
         return llm.count_tokens(text);
     }
@@ -160,10 +160,8 @@ async fn tokens(llm: &dyn LLMPort, text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::application::ports::llm_port::CompletionResponse;
     use lattice_core::application::ports::ToolDefinition;
     use lattice_core::application::services::model_contract::conversation::Conversation;
-    use lattice_core::application::services::model_contract::shape::Schema;
     use lattice_core::shared::error::{AppError, Result};
     use serde_json::json;
 
@@ -174,19 +172,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for FakeTokenizer {
-        async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
-            unreachable!("not used in prompt_tokens tests")
-        }
-
-        fn model_name(&self) -> &str {
-            "fake-tokenizer"
-        }
-
-        fn max_context_tokens(&self) -> usize {
-            8_192
-        }
-
+    impl TokenCounting for FakeTokenizer {
         fn count_tokens(&self, _text: &str) -> usize {
             self.estimate
         }
@@ -199,14 +185,6 @@ mod tests {
 
         fn counts_tokens_exactly(&self) -> bool {
             self.exact_supported
-        }
-
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
-
-        fn enforces(&self, _schema: &Schema) -> bool {
-            false
         }
     }
 

@@ -97,6 +97,10 @@
     clippy::print_stdout
 )]
 
+use lattice_core::application::ports::{
+    CompletionPort as _, ModelCapabilities as _, TokenCounting as _,
+};
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -813,7 +817,7 @@ impl EvalLlm {
 }
 
 #[async_trait]
-impl LLMPort for EvalLlm {
+impl lattice_core::application::ports::CompletionPort for EvalLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let system = request
             .input()
@@ -942,20 +946,18 @@ impl LLMPort for EvalLlm {
         unreachable!("provider_attempts is clamped to at least one")
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.inner.is_ready().await
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for EvalLlm {
     fn model_name(&self) -> &str {
         self.inner.model_name()
     }
 
     fn max_context_tokens(&self) -> usize {
         self.window
-    }
-
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        self.inner.is_ready().await
     }
 
     fn supports_tool_calling(&self) -> bool {
@@ -974,6 +976,16 @@ impl LLMPort for EvalLlm {
     }
 }
 
+impl lattice_core::application::ports::TokenCounting for EvalLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for EvalLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for EvalLlm {}
+
 /// A deterministic provider used to prove that a blank generation is retried
 /// without changing the request. The real endpoint is too nondeterministic to
 /// serve as the regression test for the resilience mechanism itself.
@@ -989,7 +1001,7 @@ struct TwoToolsThenAnswer {
 }
 
 #[async_trait]
-impl LLMPort for TwoToolsThenAnswer {
+impl lattice_core::application::ports::CompletionPort for TwoToolsThenAnswer {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let response = match call {
@@ -1021,6 +1033,12 @@ impl LLMPort for TwoToolsThenAnswer {
         })
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TwoToolsThenAnswer {
     fn model_name(&self) -> &str {
         "two-tools-then-answer"
     }
@@ -1029,17 +1047,10 @@ impl LLMPort for TwoToolsThenAnswer {
         8192
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-
     fn supports_tool_calling(&self) -> bool {
         true
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1048,8 +1059,18 @@ impl LLMPort for TwoToolsThenAnswer {
     }
 }
 
+impl lattice_core::application::ports::TokenCounting for TwoToolsThenAnswer {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for TwoToolsThenAnswer {}
+
+impl lattice_core::application::ports::PromptCacheControl for TwoToolsThenAnswer {}
+
 #[async_trait]
-impl LLMPort for EmptyThenAnswer {
+impl lattice_core::application::ports::CompletionPort for EmptyThenAnswer {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(CompletionResponse {
@@ -1062,6 +1083,12 @@ impl LLMPort for EmptyThenAnswer {
         })
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for EmptyThenAnswer {
     fn model_name(&self) -> &str {
         "empty-then-answer"
     }
@@ -1070,13 +1097,6 @@ impl LLMPort for EmptyThenAnswer {
         8192
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1084,6 +1104,16 @@ impl LLMPort for EmptyThenAnswer {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for EmptyThenAnswer {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for EmptyThenAnswer {}
+
+impl lattice_core::application::ports::PromptCacheControl for EmptyThenAnswer {}
 
 #[tokio::test]
 async fn eval_adapter_retries_an_empty_completion_and_records_the_recovery() {

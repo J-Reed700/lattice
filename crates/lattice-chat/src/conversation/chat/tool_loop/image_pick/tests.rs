@@ -48,7 +48,7 @@ impl Judge {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Judge {
+impl lattice_core::application::ports::CompletionPort for Judge {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.requests.lock().unwrap().push(request.clone());
         match &self.reply {
@@ -56,18 +56,25 @@ impl LLMPort for Judge {
             None => Err(AppError::Other("the server refused the request".into())),
         }
     }
-    fn model_name(&self) -> &str {
-        "judge"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Judge {
+    fn model_name(&self) -> &str {
+        "judge"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn vision(&self) -> Option<VisionGeometry> {
         self.vision
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -75,6 +82,12 @@ impl LLMPort for Judge {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Judge {}
+
+impl lattice_core::application::ports::BackendTelemetry for Judge {}
+
+impl lattice_core::application::ports::PromptCacheControl for Judge {}
 
 struct Called {
     result: FunctionResult,

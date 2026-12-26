@@ -6,7 +6,7 @@ use lattice_core::application::contracts::images::ChatImageDto;
 use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{ModelRequirements, PinnedModel, ToolSupport};
-use lattice_core::application::ports::{LLMPort, ToolDefinition};
+use lattice_core::application::ports::{LLMPort, TokenCounting, ToolDefinition};
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::domain::conversation::DocumentReference;
 use lattice_core::domain::models::model_ref::ModelRef;
@@ -244,7 +244,7 @@ pub(super) async fn prepare_turn(
             container.conversation_context(),
             container.conversation_history(),
             &conv_id,
-            &llm,
+            Arc::clone(&llm) as Arc<dyn TokenCounting>,
             llm.max_context_tokens(),
             &prompt_settings.system_prompt,
         )

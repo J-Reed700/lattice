@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+use lattice_core::application::ports::{ModelCapabilities as _, TokenCounting as _};
+
 use super::super::sections::Gap;
 use super::super::tests::repair_script;
 use super::*;
@@ -51,7 +53,7 @@ struct Recording {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recording {
+impl lattice_core::application::ports::CompletionPort for Recording {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if request.schema().is_none() {
             return Ok(CompletionResponse::from_text("Draft reasoning."));
@@ -60,18 +62,21 @@ impl LLMPort for Recording {
         let answer = self.answers.lock().unwrap().pop_front().unwrap_or_default();
         Ok(CompletionResponse::from_text(scripted(request, answer)))
     }
-    fn model_name(&self) -> &str {
-        "recording"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recording {
+    fn model_name(&self) -> &str {
+        "recording"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -79,6 +84,16 @@ impl LLMPort for Recording {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recording {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recording {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recording {}
 
 fn recording(answers: Vec<String>) -> Recording {
     Recording {
@@ -106,7 +121,7 @@ struct SmallWindow {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for SmallWindow {
+impl lattice_core::application::ports::CompletionPort for SmallWindow {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -132,18 +147,21 @@ impl LLMPort for SmallWindow {
             )),
         )
     }
-    fn model_name(&self) -> &str {
-        "small-window"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SmallWindow {
+    fn model_name(&self) -> &str {
+        "small-window"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -151,6 +169,16 @@ impl LLMPort for SmallWindow {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SmallWindow {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SmallWindow {}
+
+impl lattice_core::application::ports::PromptCacheControl for SmallWindow {}
 
 fn schema() -> Value {
     json!({"type":"object","properties":{"blocks":{"type":"array","items":{"type":"object"}},"questions":{"type":"array","items":{"type":"object"}}}})
@@ -461,22 +489,25 @@ struct Narrow {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Narrow {
+impl lattice_core::application::ports::CompletionPort for Narrow {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "narrow"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Narrow {
+    fn model_name(&self) -> &str {
+        "narrow"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -484,6 +515,16 @@ impl LLMPort for Narrow {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Narrow {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Narrow {}
+
+impl lattice_core::application::ports::PromptCacheControl for Narrow {}
 
 #[tokio::test]
 async fn a_failed_claim_whose_evidence_does_not_fit_is_charged_and_not_asked_while_the_others_are(

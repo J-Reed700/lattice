@@ -20,9 +20,9 @@ use crate::llama_server::ServerTokenizer;
 use crate::llm::backend::{ModelBackend, Progress};
 use crate::llm::fitting::{fit, prompt_chars, TokenCounter};
 use lattice_core::application::ports::llm_port::{
-    CacheHold, CompletionInput, CompletionRequest, CompletionResponse, Pace, RequestLoad,
+    BackendTelemetry, CacheHold, CompletionInput, CompletionPort, CompletionRequest,
+    CompletionResponse, ModelCapabilities, Pace, PromptCacheControl, RequestLoad, TokenCounting,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::shape::Schema;
 use lattice_core::domain::models::vision::VisionGeometry;
 use lattice_core::shared::error::Result;
@@ -157,7 +157,7 @@ impl TokenCounter for ScheduledLlm {
 }
 
 #[async_trait]
-impl LLMPort for ScheduledLlm {
+impl CompletionPort for ScheduledLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.send(request, Progress::None).await
     }
@@ -204,6 +204,12 @@ impl LLMPort for ScheduledLlm {
         self.send(request, progress).await
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.inner.is_ready().await
+    }
+}
+
+impl ModelCapabilities for ScheduledLlm {
     fn model_name(&self) -> &str {
         self.inner.model_name()
     }
@@ -212,50 +218,8 @@ impl LLMPort for ScheduledLlm {
         self.inner.window()
     }
 
-    fn chars_per_token(&self) -> f64 {
-        self.estimator.chars_per_token()
-    }
-
-    fn pace(&self) -> Option<Pace> {
-        self.pace.pace()
-    }
-
-    fn requests(&self) -> Option<RequestLoad> {
-        Some(self.scheduler.load())
-    }
-
-    fn hold_cache(&self, key: &str) -> Option<CacheHold> {
-        self.scheduler
-            .capacity()
-            .pins_slots
-            .then(|| CacheHold::new(self.scheduler.hold(key)))
-    }
-
-    fn keeps_read_prompts(&self) -> bool {
-        self.inner.keeps_read_prompts()
-    }
-
     fn enforces(&self, schema: &Schema) -> bool {
         self.inner.enforces(schema)
-    }
-
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        match self.count_and_observe(text).await {
-            Ok(Some(tokens)) => Ok(tokens),
-            Ok(None) => Ok(self.count_tokens(text)),
-            Err(_) if !self.counts_tokens_exactly() => Ok(self.count_tokens(text)),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn counts_tokens_exactly(&self) -> bool {
-        self.tokenizer
-            .as_ref()
-            .is_some_and(ServerTokenizer::is_supported)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        self.inner.is_ready().await
     }
 
     fn supports_tool_calling(&self) -> bool {
@@ -281,8 +245,53 @@ impl LLMPort for ScheduledLlm {
     fn provider_name(&self) -> &str {
         self.inner.provider_name()
     }
+}
 
+#[async_trait]
+impl TokenCounting for ScheduledLlm {
+    fn chars_per_token(&self) -> f64 {
+        self.estimator.chars_per_token()
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        match self.count_and_observe(text).await {
+            Ok(Some(tokens)) => Ok(tokens),
+            Ok(None) => Ok(self.count_tokens(text)),
+            Err(_) if !self.counts_tokens_exactly() => Ok(self.count_tokens(text)),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.tokenizer
+            .as_ref()
+            .is_some_and(ServerTokenizer::is_supported)
+    }
+}
+
+impl BackendTelemetry for ScheduledLlm {
     fn is_alive(&self) -> bool {
         self.inner.is_alive()
+    }
+
+    fn pace(&self) -> Option<Pace> {
+        self.pace.pace()
+    }
+
+    fn requests(&self) -> Option<RequestLoad> {
+        Some(self.scheduler.load())
+    }
+}
+
+impl PromptCacheControl for ScheduledLlm {
+    fn hold_cache(&self, key: &str) -> Option<CacheHold> {
+        self.scheduler
+            .capacity()
+            .pins_slots
+            .then(|| CacheHold::new(self.scheduler.hold(key)))
+    }
+
+    fn keeps_read_prompts(&self) -> bool {
+        self.inner.keeps_read_prompts()
     }
 }

@@ -82,7 +82,7 @@ pub(super) fn change_answer(handles: &[&str], idea: &str) -> String {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Topics {
+impl lattice_core::application::ports::CompletionPort for Topics {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.requests.lock().unwrap().push(request.clone());
@@ -112,18 +112,21 @@ impl LLMPort for Topics {
         });
         Ok(CompletionResponse::from_text(text))
     }
-    fn model_name(&self) -> &str {
-        "topics-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Topics {
+    fn model_name(&self) -> &str {
+        "topics-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -131,6 +134,16 @@ impl LLMPort for Topics {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Topics {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Topics {}
+
+impl lattice_core::application::ports::PromptCacheControl for Topics {}
 
 pub(super) async fn saved_program(db: &Database) -> LearningProgramDto {
     let program = crate::tests::fixture();

@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use crate::features::web::services::archive::WebArchiveService;
 use crate::features::web::services::article_extractor::ArticleExtractorService;
-use crate::features::web::services::capture::WebCaptureService;
-use crate::features::web::services::ingestion::WebIngestionService;
 use crate::features::web::services::library_pdf::LibraryPdf;
 use crate::features::web::services::web::WebService;
 use crate::features::web::traits::ArticleExtractorServiceTrait;
@@ -17,6 +15,8 @@ use crate::features::web::{
 use crate::interfaces::di::Container;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
+use lattice_web::services::capture::WebCaptureService;
+use lattice_web::services::ingestion::WebIngestionService;
 
 #[derive(Clone)]
 pub struct WebDi {
@@ -88,7 +88,7 @@ pub fn build_page_snapshots(
     sweep_gate: Arc<lattice_core::shared::fs::SweepGate>,
 ) -> Result<Arc<crate::features::web::snapshots::WebPageSnapshotService>> {
     use crate::features::web::snapshots::{store::SnapshotStore, WebPageSnapshotService};
-    let capture = crate::features::web::services::snapshot::build_page_capture()?;
+    let capture = lattice_web::services::snapshot::build_page_capture()?;
     Ok(Arc::new(WebPageSnapshotService::new(
         database,
         SnapshotStore::default_root()?,
@@ -141,21 +141,21 @@ impl Container {
     /// through exactly the same path — and out of the same cache — as the turn
     /// that cited it.
     pub fn web_service(&self) -> Arc<crate::features::web::services::web::WebService> {
-        Arc::clone(&self.web_service)
+        Arc::clone(&self.services().web_service)
     }
 
     /// Routed, fused source finding (design 2026-10-18 §3.3): the service
     /// `search_web` delegates to, with the same finders, breakers and
     /// provider-page cache, for callers that state a need and a budget.
     pub fn source_finding(&self) -> Arc<dyn lattice_core::application::ports::SourceFinding> {
-        self.web_service.source_finding()
+        self.services().web_service.source_finding()
     }
 
     /// Re-registers the finders from the saved sourcing settings and the
     /// keys in the keyring (Settings → Search & Indexing → Web Sources, design §3.14).
     pub async fn reload_source_finders(&self) {
         crate::features::web::sources::reload(
-            &self.web_service,
+            &self.services().web_service,
             self.system.settings_repo().as_ref(),
             self.core.credentials().as_ref(),
         )
@@ -179,7 +179,7 @@ impl Container {
     pub fn web_page_snapshots(
         &self,
     ) -> Arc<crate::features::web::snapshots::WebPageSnapshotService> {
-        Arc::clone(&self.web_page_snapshots)
+        Arc::clone(&self.services().web_page_snapshots)
     }
 
     /// Frozen copies of pages saved as learning references, as the port the
@@ -187,19 +187,20 @@ impl Container {
     pub fn reference_snapshots(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::ReferenceSnapshotPort> {
-        Arc::clone(&self.web_page_snapshots)
+        Arc::clone(&self.services().web_page_snapshots)
             as Arc<dyn lattice_core::application::ports::ReferenceSnapshotPort>
     }
 
     /// Pictures in chat answers, as the port the conversation feature
     /// finds, attaches and releases them through.
     pub fn chat_images(&self) -> Arc<dyn lattice_core::application::ports::ChatImagesPort> {
-        Arc::clone(&self.chat_images) as Arc<dyn lattice_core::application::ports::ChatImagesPort>
+        Arc::clone(&self.services().chat_images)
+            as Arc<dyn lattice_core::application::ports::ChatImagesPort>
     }
 
     /// The same service as itself: the `lattice-image` scheme and the
     /// startup sweep need more than the port.
     pub fn chat_images_service(&self) -> Arc<crate::features::web::images::ChatImageService> {
-        Arc::clone(&self.chat_images)
+        Arc::clone(&self.services().chat_images)
     }
 }

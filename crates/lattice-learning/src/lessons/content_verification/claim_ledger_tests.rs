@@ -224,7 +224,7 @@ impl Figures {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Figures {
+impl lattice_core::application::ports::CompletionPort for Figures {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompts = fixture_prompts(request);
         if prompts
@@ -247,18 +247,21 @@ impl LLMPort for Figures {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "figures-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Figures {
+    fn model_name(&self) -> &str {
+        "figures-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -266,6 +269,16 @@ impl LLMPort for Figures {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Figures {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Figures {}
+
+impl lattice_core::application::ports::PromptCacheControl for Figures {}
 
 /// One preparation pass of the lesson in the job's draft scope.
 pub(super) async fn prepare(
@@ -1873,7 +1886,7 @@ fn planned_kind(prompt: &str) -> bool {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Counting {
+impl lattice_core::application::ports::CompletionPort for Counting {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompts = fixture_prompts(request);
         if prompts.iter().any(|prompt| planned_kind(prompt)) {
@@ -1893,18 +1906,21 @@ impl LLMPort for Counting {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Counting {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1912,6 +1928,16 @@ impl LLMPort for Counting {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Counting {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Counting {}
+
+impl lattice_core::application::ports::PromptCacheControl for Counting {}
 
 /// A lesson of `statements`, one to a section; each section cites the
 /// source's passage unless its index is in `uncited`.

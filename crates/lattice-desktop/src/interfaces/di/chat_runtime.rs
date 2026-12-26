@@ -126,7 +126,7 @@ impl ChatStorage for Container {
     }
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache> {
         Arc::new(
-            crate::features::conversation::starters_repository::ChatStarterCacheRepository::new(
+            lattice_chat::conversation::starters_repository::ChatStarterCacheRepository::new(
                 self.database().clone(),
             ),
         )
@@ -360,7 +360,7 @@ impl ChatJobs for Container {
         Arc::clone(Container::jobs(self))
     }
     fn research_waiters(&self) -> Arc<crate::features::conversation::chat::ResearchWaiters> {
-        Arc::clone(&self.research_waiters)
+        Arc::clone(&self.runtime().research_waiters)
     }
     fn background(&self) -> Arc<lattice_core::shared::runtime::background::BackgroundTasks> {
         Arc::clone(self.core.background())
@@ -371,7 +371,7 @@ impl ChatCancellation for Container {
     fn turn_cancellation(
         &self,
     ) -> Arc<crate::features::conversation::chat::cancellation::TurnCancellationRegistry> {
-        Arc::clone(&self.turn_cancellation)
+        Arc::clone(&self.runtime().turn_cancellation)
     }
 }
 
