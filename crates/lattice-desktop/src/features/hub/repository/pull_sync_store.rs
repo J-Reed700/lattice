@@ -459,17 +459,26 @@ pub async fn reconcile_existing_document_by_sha(
     Ok(Some((local_id, needs_indexing, primary_local_space)))
 }
 
+/// Result of committing a pulled document to SQLite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedPulledDocument {
+    pub document_id: String,
+    pub inserted: bool,
+    pub primary_local_space: Option<String>,
+    /// Actual local CAS filesystem path persisted in `documents.file_path`.
+    pub file_path: String,
+}
+
 /// Commits a newly downloaded document, its vault memberships (with monotonic
 /// sensitivity), and provenance in **one** SQLite write transaction.
 ///
-/// The caller must hold a `BlobLease` until this function returns. Returns
-/// `(local_document_id, was_inserted, primary_local_space_id)` (`false` if a
-/// concurrent path inserted the same checksum first).
+/// The caller must hold a `BlobLease` until this function returns. Owns CAS
+/// sibling-alias resolution and unlinks any freshly materialized alias if the
+/// transaction deduplicates against an existing Library row or fails.
 pub async fn commit_pulled_document(
     db: &Database,
     params: &CommitPulledDocumentParams,
-) -> HubResult<(String, bool, Option<String>)> {
-    let now = now_utc_millis();
+) -> HubResult<CommittedPulledDocument> {
     let doc = &params.doc;
     let size_i64 = i64::try_from(doc.size_bytes)
         .map_err(|_| HubError::Internal("document size overflows i64".into()))?;
@@ -487,26 +496,120 @@ pub async fn commit_pulled_document(
         .and_then(|ext| ext.to_str())
         .map(str::to_ascii_lowercase);
 
-    let mut tx = db
-        .begin_write()
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    let (mut effective_path, mut created_alias) =
+        super::cas_path_guard::resolve_non_colliding_library_path(
+            db,
+            &doc.sha256,
+            &params.library_path,
+            &format!("hub-{}", params.local_document_id),
+            &doc.filename,
+        )
+        .await?;
 
-    reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
-
-    let existing_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM documents WHERE owner_conversation_id IS NULL AND (checksum = ? OR file_path = ?) LIMIT 1",
+    let outcome = commit_pulled_document_attempts(
+        db,
+        params,
+        size_i64,
+        source_type,
+        file_type.as_deref(),
+        &mut effective_path,
+        &mut created_alias,
     )
-    .bind(&doc.sha256)
-    .bind(&params.library_path)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|err| HubError::Internal(format!("failed to recheck local document: {err}")))?;
+    .await;
 
-    let (local_id, inserted, primary_local_space) = if let Some(id) = existing_id {
-        let primary = link_document_vaults_and_provenance_tx(&mut tx, &id, doc).await?;
-        (id, false, primary)
-    } else {
+    match outcome {
+        Ok(committed) => {
+            if !committed.inserted {
+                super::cas_path_guard::cleanup_created_alias(&mut created_alias).await;
+            }
+            Ok(committed)
+        }
+        Err(err) => {
+            super::cas_path_guard::cleanup_created_alias(&mut created_alias).await;
+            Err(err)
+        }
+    }
+}
+
+async fn commit_pulled_document_attempts(
+    db: &Database,
+    params: &CommitPulledDocumentParams,
+    size_i64: i64,
+    source_type: &str,
+    file_type: Option<&str>,
+    effective_path: &mut String,
+    created_alias: &mut Option<std::path::PathBuf>,
+) -> HubResult<CommittedPulledDocument> {
+    let doc = &params.doc;
+
+    // Bounded 2-attempt loop handles the narrow race where a private chat
+    // attachment claims `effective_path` between the read pre-check and
+    // acquiring SQLite's write lock, without performing filesystem I/O inside
+    // the write transaction.
+    for attempt in 0..2 {
+        let now = now_utc_millis();
+        let mut tx = db
+            .begin_write()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+
+        reconcile_vaults_tx(&mut tx, &doc.vaults, &now).await?;
+
+        let existing = sqlx::query(
+            "SELECT id, file_path FROM documents \
+             WHERE owner_conversation_id IS NULL \
+               AND (checksum = ? OR file_path = ? OR file_path = ?) \
+             LIMIT 1",
+        )
+        .bind(&doc.sha256)
+        .bind(&params.library_path)
+        .bind(effective_path.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to recheck local document: {err}")))?;
+
+        if let Some(row) = existing {
+            let id: String = row.get("id");
+            let existing_path: String = row.get("file_path");
+            let primary = link_document_vaults_and_provenance_tx(&mut tx, &id, doc).await?;
+            tx.commit().await.map_err(|err| {
+                HubError::Internal(format!("failed to commit pulled doc tx: {err}"))
+            })?;
+            return Ok(CommittedPulledDocument {
+                document_id: id,
+                inserted: false,
+                primary_local_space: primary,
+                file_path: existing_path,
+            });
+        }
+
+        let occupied_by_attachment: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM documents WHERE file_path = ? AND owner_conversation_id IS NOT NULL LIMIT 1",
+        )
+        .bind(effective_path.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| {
+            HubError::Internal(format!(
+                "failed to recheck private attachment collision: {err}"
+            ))
+        })?;
+        if occupied_by_attachment.is_some() && attempt == 0 {
+            tx.rollback().await.map_err(|err| {
+                HubError::Internal(format!("failed to rollback pulled doc retry tx: {err}"))
+            })?;
+            super::cas_path_guard::cleanup_created_alias(created_alias).await;
+            let (alias_path, created) = super::cas_path_guard::materialize_retry_alias(
+                &params.library_path,
+                &format!("hub-{}-r", params.local_document_id),
+                &doc.filename,
+            )
+            .await?;
+            *created_alias = created;
+            *effective_path = alias_path;
+            continue;
+        }
+
         sqlx::query(
             "INSERT INTO documents \
                 (id, file_path, file_name, file_type, mime_type, size_bytes, \
@@ -515,9 +618,9 @@ pub async fn commit_pulled_document(
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)",
         )
         .bind(&params.local_document_id)
-        .bind(&params.library_path)
+        .bind(effective_path.as_str())
         .bind(&doc.filename)
-        .bind(file_type.as_deref())
+        .bind(file_type)
         .bind(doc.mime_type.as_deref())
         .bind(size_i64)
         .bind(&doc.updated_at)
@@ -533,13 +636,20 @@ pub async fn commit_pulled_document(
 
         let primary =
             link_document_vaults_and_provenance_tx(&mut tx, &params.local_document_id, doc).await?;
-        (params.local_document_id.clone(), true, primary)
-    };
+        tx.commit()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to commit pulled doc tx: {err}")))?;
+        return Ok(CommittedPulledDocument {
+            document_id: params.local_document_id.clone(),
+            inserted: true,
+            primary_local_space: primary,
+            file_path: effective_path.clone(),
+        });
+    }
 
-    tx.commit()
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to commit pulled doc tx: {err}")))?;
-    Ok((local_id, inserted, primary_local_space))
+    Err(HubError::Internal(
+        "failed to resolve non-colliding CAS path for pulled document".into(),
+    ))
 }
 
 async fn link_document_vaults_and_provenance_tx(

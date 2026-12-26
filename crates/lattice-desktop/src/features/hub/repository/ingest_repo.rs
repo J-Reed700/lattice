@@ -42,6 +42,8 @@ pub struct ExistingImportDoc {
 pub struct AdoptDocumentResult {
     pub document_id: String,
     pub file_name: String,
+    /// Actual local CAS filesystem path persisted in `documents.file_path`.
+    pub file_path: String,
     pub path_or_url: Option<String>,
     pub already_existed: bool,
     /// `true` when `documents.status != 'indexed'` so deduped re-imports retry
@@ -78,210 +80,312 @@ pub async fn adopt_document_tx(
         "local"
     };
 
-    let mut tx = db
-        .begin_write()
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
-    // Capture timestamp AFTER acquiring SQLite's write lock.
-    let now = now_utc_millis();
+    let (mut effective_path, mut created_alias) =
+        super::cas_path_guard::resolve_non_colliding_library_path(
+            db,
+            &params.sha256,
+            &params.library_path,
+            &format!("hub-{}", params.document_id),
+            &params.filename,
+        )
+        .await?;
 
-    // Verify target space exists before mutating anything.
-    if let Some(ref vault_id) = params.target_vault {
-        let space_exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE id = ?")
-                .bind(vault_id)
+    let outcome = adopt_document_attempts(
+        db,
+        params,
+        scope,
+        size_i64,
+        source_type,
+        &mut effective_path,
+        &mut created_alias,
+    )
+    .await;
+
+    match outcome {
+        Ok((result, inserted_new_row)) => {
+            if !inserted_new_row {
+                super::cas_path_guard::cleanup_created_alias(&mut created_alias).await;
+            }
+            Ok(result)
+        }
+        Err(err) => {
+            super::cas_path_guard::cleanup_created_alias(&mut created_alias).await;
+            Err(err)
+        }
+    }
+}
+
+async fn adopt_document_attempts(
+    db: &Database,
+    params: &AdoptDocumentParams,
+    scope: &WriteScope,
+    size_i64: i64,
+    source_type: &str,
+    effective_path: &mut String,
+    created_alias: &mut Option<std::path::PathBuf>,
+) -> HubResult<(AdoptDocumentResult, bool)> {
+    // Bounded 2-attempt loop handles the narrow race where a private chat
+    // attachment claims `effective_path` between the pre-check and acquiring
+    // SQLite's write lock, without doing filesystem I/O inside the write tx.
+    for attempt in 0..2 {
+        let mut tx = db
+            .begin_write()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+        // Capture timestamp AFTER acquiring SQLite's write lock.
+        let now = now_utc_millis();
+
+        // Verify target space exists before mutating anything.
+        if let Some(ref vault_id) = params.target_vault {
+            let space_exists: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE id = ?")
+                    .bind(vault_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(|err| {
+                        HubError::Internal(format!("failed to verify target space: {err}"))
+                    })?;
+            if space_exists.is_none() {
+                return Err(HubError::InvalidQuery(format!(
+                    "target vault does not exist: {vault_id}"
+                )));
+            }
+        }
+
+        // Check idempotency against non-chat documents sharing this checksum or path.
+        let existing = sqlx::query(
+            "SELECT id, file_name, file_path, canonical_url, status FROM documents \
+             WHERE owner_conversation_id IS NULL \
+               AND (checksum = ? OR file_path = ? OR file_path = ?) \
+             LIMIT 1",
+        )
+        .bind(&params.sha256)
+        .bind(&params.library_path)
+        .bind(effective_path.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to check existing document: {err}")))?;
+
+        let (
+            doc_id,
+            file_name,
+            persisted_path,
+            path_or_url,
+            already_existed,
+            needs_indexing,
+            inserted_new_row,
+        ) = if let Some(row) = existing {
+            let existing_id: String = row.get("id");
+
+            // Enforce strict write-scope isolation before touching memberships or
+            // returning any metadata for an existing document. If the colliding
+            // document lies outside `scope.vaults()`, fail closed without mutating
+            // it or leaking its ID, title, path, URL, or vault membership.
+            if let VaultSelector::Only(allowed) = scope.vaults() {
+                if allowed.is_empty() {
+                    return Err(HubError::Denied(Denied::NoWriteAccess));
+                }
+                let vaults_json = vault_ids_json(allowed)?;
+                let visible: Option<i64> = sqlx::query_scalar(
+                    "SELECT 1 FROM document_space_memberships \
+                     WHERE document_id = ? AND space_id IN (SELECT value FROM json_each(?)) \
+                     LIMIT 1",
+                )
+                .bind(&existing_id)
+                .bind(vaults_json)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|err| {
-                    HubError::Internal(format!("failed to verify target space: {err}"))
+                    HubError::Internal(format!("failed to verify existing document scope: {err}"))
                 })?;
-        if space_exists.is_none() {
-            return Err(HubError::InvalidQuery(format!(
-                "target vault does not exist: {vault_id}"
-            )));
-        }
-    }
-
-    // Check idempotency against non-chat documents sharing this checksum or path.
-    let existing = sqlx::query(
-        "SELECT id, file_name, file_path, canonical_url, status FROM documents \
-         WHERE owner_conversation_id IS NULL AND (checksum = ? OR file_path = ?) \
-         LIMIT 1",
-    )
-    .bind(&params.sha256)
-    .bind(&params.library_path)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|err| HubError::Internal(format!("failed to check existing document: {err}")))?;
-
-    let (doc_id, file_name, path_or_url, already_existed, needs_indexing) = if let Some(row) =
-        existing
-    {
-        let existing_id: String = row.get("id");
-
-        // Enforce strict write-scope isolation before touching memberships or
-        // returning any metadata for an existing document. If the colliding
-        // document lies outside `scope.vaults()`, fail closed without mutating
-        // it or leaking its ID, title, path, URL, or vault membership.
-        if let VaultSelector::Only(allowed) = scope.vaults() {
-            if allowed.is_empty() {
-                return Err(HubError::Denied(Denied::NoWriteAccess));
+                if visible.is_none() {
+                    return Err(HubError::Denied(Denied::NoWriteAccess));
+                }
             }
-            let vaults_json = vault_ids_json(allowed)?;
-            let visible: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM document_space_memberships \
-                 WHERE document_id = ? AND space_id IN (SELECT value FROM json_each(?)) \
-                 LIMIT 1",
+
+            let existing_name: String = row.get("file_name");
+            let existing_path: String = row.get("file_path");
+            let existing_url: Option<String> = row.get("canonical_url");
+            let existing_status: Option<String> = row.get("status");
+            let needs_indexing =
+                !matches!(existing_status.as_deref(), Some("indexed" | "processing"));
+            let mut already_in_vault = true;
+            if let Some(ref vault_id) = params.target_vault {
+                let linked = sqlx::query(
+                    "INSERT OR IGNORE INTO document_space_memberships (document_id, space_id) \
+                     VALUES (?, ?)",
+                )
+                .bind(&existing_id)
+                .bind(vault_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to link existing document to vault: {err}"))
+                })?;
+                if linked.rows_affected() > 0 {
+                    already_in_vault = false;
+                    sqlx::query("UPDATE documents SET updated_at = ? WHERE id = ?")
+                        .bind(&now)
+                        .bind(&existing_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|err| {
+                            HubError::Internal(format!(
+                                "failed to touch document updated_at on vault link: {err}"
+                            ))
+                        })?;
+                }
+            }
+            let ref_path = existing_url
+                .filter(|url| !url.trim().is_empty())
+                .or_else(|| (!existing_path.trim().is_empty()).then(|| existing_path.clone()));
+            (
+                existing_id,
+                existing_name,
+                existing_path,
+                ref_path,
+                already_in_vault,
+                needs_indexing,
+                false,
             )
-            .bind(&existing_id)
-            .bind(vaults_json)
+        } else {
+            let occupied_by_attachment: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM documents WHERE file_path = ? AND owner_conversation_id IS NOT NULL LIMIT 1",
+            )
+            .bind(effective_path.as_str())
             .fetch_optional(&mut *tx)
             .await
             .map_err(|err| {
-                HubError::Internal(format!("failed to verify existing document scope: {err}"))
+                HubError::Internal(format!(
+                    "failed to recheck private attachment collision: {err}"
+                ))
             })?;
-            if visible.is_none() {
-                return Err(HubError::Denied(Denied::NoWriteAccess));
+            if occupied_by_attachment.is_some() && attempt == 0 {
+                tx.rollback().await.map_err(|err| {
+                    HubError::Internal(format!("failed to rollback import retry tx: {err}"))
+                })?;
+                super::cas_path_guard::cleanup_created_alias(created_alias).await;
+                let (alias_path, created) = super::cas_path_guard::materialize_retry_alias(
+                    &params.library_path,
+                    &format!("hub-{}-r", params.document_id),
+                    &params.filename,
+                )
+                .await?;
+                *created_alias = created;
+                *effective_path = alias_path;
+                continue;
             }
-        }
 
-        let existing_name: String = row.get("file_name");
-        let existing_path: String = row.get("file_path");
-        let existing_url: Option<String> = row.get("canonical_url");
-        let existing_status: Option<String> = row.get("status");
-        let needs_indexing = !matches!(existing_status.as_deref(), Some("indexed" | "processing"));
-        let mut already_in_vault = true;
-        if let Some(ref vault_id) = params.target_vault {
-            let linked = sqlx::query(
-                "INSERT OR IGNORE INTO document_space_memberships (document_id, space_id) \
-                 VALUES (?, ?)",
-            )
-            .bind(&existing_id)
-            .bind(vault_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|err| {
-                HubError::Internal(format!("failed to link existing document to vault: {err}"))
-            })?;
-            if linked.rows_affected() > 0 {
-                already_in_vault = false;
-                sqlx::query("UPDATE documents SET updated_at = ? WHERE id = ?")
-                    .bind(&now)
-                    .bind(&existing_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|err| {
-                        HubError::Internal(format!(
-                            "failed to touch document updated_at on vault link: {err}"
-                        ))
-                    })?;
-            }
-        }
-        let ref_path = existing_url
-            .filter(|url| !url.trim().is_empty())
-            .or_else(|| (!existing_path.trim().is_empty()).then_some(existing_path));
-        (
-            existing_id,
-            existing_name,
-            ref_path,
-            already_in_vault,
-            needs_indexing,
-        )
-    } else {
-        let file_type = std::path::Path::new(&params.filename)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase);
+            let file_type = std::path::Path::new(&params.filename)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase);
 
-        sqlx::query(
-            "INSERT INTO documents \
-                (id, file_path, file_name, file_type, mime_type, size_bytes, \
-                 modified_at, indexed_at, checksum, status, created_at, updated_at, \
-                 source_type, canonical_url, owner_conversation_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)",
-        )
-        .bind(&params.document_id)
-        .bind(&params.library_path)
-        .bind(&params.filename)
-        .bind(file_type.as_deref())
-        .bind(params.mime_type.as_deref())
-        .bind(size_i64)
-        .bind(&now)
-        .bind(&now)
-        .bind(&params.sha256)
-        .bind(&now)
-        .bind(&now)
-        .bind(source_type)
-        .bind(params.source_url.as_deref())
-        .execute(&mut *tx)
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to insert imported document: {err}")))?;
-
-        if let Some(ref vault_id) = params.target_vault {
             sqlx::query(
-                "INSERT INTO document_space_memberships (document_id, space_id) VALUES (?, ?)",
+                "INSERT INTO documents \
+                    (id, file_path, file_name, file_type, mime_type, size_bytes, \
+                     modified_at, indexed_at, checksum, status, created_at, updated_at, \
+                     source_type, canonical_url, owner_conversation_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)",
             )
             .bind(&params.document_id)
-            .bind(vault_id)
+            .bind(effective_path.as_str())
+            .bind(&params.filename)
+            .bind(file_type.as_deref())
+            .bind(params.mime_type.as_deref())
+            .bind(size_i64)
+            .bind(&now)
+            .bind(&now)
+            .bind(&params.sha256)
+            .bind(&now)
+            .bind(&now)
+            .bind(source_type)
+            .bind(params.source_url.as_deref())
             .execute(&mut *tx)
             .await
             .map_err(|err| {
-                HubError::Internal(format!("failed to link imported document to vault: {err}"))
+                HubError::Internal(format!("failed to insert imported document: {err}"))
             })?;
-        }
 
-        sqlx::query(
-            "INSERT INTO document_provenance \
-                (document_id, instance_id, client_id, trust, observed_at) \
-             VALUES (?, ?, ?, ?, ?)",
-        )
-        .bind(&params.document_id)
-        .bind(params.origin_instance.as_str())
-        .bind(params.client_id.as_str())
-        .bind(params.trust.as_str())
-        .bind(&now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|err| {
-            HubError::Internal(format!("failed to insert document provenance: {err}"))
-        })?;
+            if let Some(ref vault_id) = params.target_vault {
+                sqlx::query(
+                    "INSERT INTO document_space_memberships (document_id, space_id) VALUES (?, ?)",
+                )
+                .bind(&params.document_id)
+                .bind(vault_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to link imported document to vault: {err}"))
+                })?;
+            }
 
-        let ref_path = params
-            .source_url
-            .clone()
-            .filter(|url| !url.trim().is_empty())
-            .or_else(|| Some(params.library_path.clone()));
-        (
-            params.document_id.clone(),
-            params.filename.clone(),
-            ref_path,
-            false,
-            true,
-        )
-    };
+            sqlx::query(
+                "INSERT INTO document_provenance \
+                    (document_id, instance_id, client_id, trust, observed_at) \
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(&params.document_id)
+            .bind(params.origin_instance.as_str())
+            .bind(params.client_id.as_str())
+            .bind(params.trust.as_str())
+            .bind(&now)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!("failed to insert document provenance: {err}"))
+            })?;
 
-    // Delete the staged-blob row owned by this client inside the same tx so
-    // the file is unlinked only when this exact row was consumed.
-    let deleted = sqlx::query("DELETE FROM hub_staged_blobs WHERE client_id = ? AND sha256 = ?")
-        .bind(params.client_id.as_str())
-        .bind(&params.sha256)
-        .execute(&mut *tx)
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to clear staged blob row: {err}")))?;
-    let staged_deleted = deleted.rows_affected() > 0;
+            let ref_path = params
+                .source_url
+                .clone()
+                .filter(|url| !url.trim().is_empty())
+                .or_else(|| Some(effective_path.clone()));
+            (
+                params.document_id.clone(),
+                params.filename.clone(),
+                effective_path.clone(),
+                ref_path,
+                false,
+                true,
+                true,
+            )
+        };
 
-    tx.commit()
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to commit import tx: {err}")))?;
+        // Delete the staged-blob row owned by this client inside the same tx so
+        // the file is unlinked only when this exact row was consumed.
+        let deleted =
+            sqlx::query("DELETE FROM hub_staged_blobs WHERE client_id = ? AND sha256 = ?")
+                .bind(params.client_id.as_str())
+                .bind(&params.sha256)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| {
+                    HubError::Internal(format!("failed to clear staged blob row: {err}"))
+                })?;
+        let staged_deleted = deleted.rows_affected() > 0;
 
-    Ok(AdoptDocumentResult {
-        document_id: doc_id,
-        file_name,
-        path_or_url,
-        already_existed,
-        needs_indexing,
-        staged_deleted,
-    })
+        tx.commit()
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to commit import tx: {err}")))?;
+
+        return Ok((
+            AdoptDocumentResult {
+                document_id: doc_id,
+                file_name,
+                file_path: persisted_path,
+                path_or_url,
+                already_existed,
+                needs_indexing,
+                staged_deleted,
+            },
+            inserted_new_row,
+        ));
+    }
+
+    Err(HubError::Internal(
+        "failed to resolve non-colliding CAS path for imported document".into(),
+    ))
 }
 
 /// Checks whether a non-chat document with `sha256` already exists inside
