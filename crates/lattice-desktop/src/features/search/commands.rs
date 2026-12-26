@@ -259,6 +259,9 @@ pub async fn find_similar_documents(
     let mut best: std::collections::HashMap<String, (f32, String, Option<String>)> =
         std::collections::HashMap::new();
     for hit in hits {
+        if !hit.score.is_finite() {
+            continue;
+        }
         let Some(hit_document_id) = hit.document_id.clone() else {
             continue;
         };
@@ -284,10 +287,16 @@ pub async fn find_similar_documents(
             },
         )
         .collect();
+    let finite_score = |score: f32| {
+        if score.is_finite() {
+            score
+        } else {
+            f32::NEG_INFINITY
+        }
+    };
     results.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        finite_score(b.score)
+            .total_cmp(&finite_score(a.score))
             .then_with(|| a.document_id.cmp(&b.document_id))
     });
     results.truncate(limit);

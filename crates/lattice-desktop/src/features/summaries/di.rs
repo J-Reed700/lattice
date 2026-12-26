@@ -152,6 +152,15 @@ pub async fn register(app: tauri::AppHandle, enabled: bool) -> Result<()> {
     };
     let tier = container.summary_tier();
     if !enabled {
+        // Flush any dirty coalesced summary indexes off the Tokio worker thread
+        // before dropping the hook's `Arc<USearchVectorIndex>`, so `Drop` never
+        // runs a synchronous `save_to_disk()` on the async runtime.
+        if let Err(error) = tier.flush_all().await {
+            tracing::warn!(
+                %error,
+                "Failed to flush summary indexes before disabling summary tier"
+            );
+        }
         tier.trigger().clear_post_index_hook();
         return Ok(());
     }

@@ -36,11 +36,14 @@ pub(super) fn boost_recent(
         }
     }
 
-    results.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let finite_score = |score: f32| {
+        if score.is_finite() {
+            score
+        } else {
+            f32::NEG_INFINITY
+        }
+    };
+    results.sort_by(|a, b| finite_score(b.score).total_cmp(&finite_score(a.score)));
 }
 
 fn parse_sqlite_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {

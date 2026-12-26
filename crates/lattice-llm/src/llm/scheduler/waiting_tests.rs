@@ -240,3 +240,79 @@ async fn a_request_whose_future_is_dropped_while_queued_leaves_nothing_queued() 
         "a request dropped while queued must clear its queued state"
     );
 }
+
+#[tokio::test]
+async fn cancelling_large_head_of_line_waiter_immediately_dispatches_smaller_waiter_behind_it() {
+    let scheduler = Arc::new(InferenceScheduler::new(
+        "test",
+        BackendCapacity::llama_server(2, 100),
+    ));
+
+    // Occupy 1 slot with 60 tokens; 1 slot and 40 tokens remain free.
+    let _running = scheduler
+        .admit(
+            AdmissionRequest {
+                priority: InferencePriority::Interactive,
+                tokens: 60,
+                cache_key: None,
+                rank: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    // Large waiter needs 80 tokens -> blocks at the head of the queue.
+    let cancel_large = CancellationToken::new();
+    let large_waiter = {
+        let scheduler = Arc::clone(&scheduler);
+        let cancel = cancel_large.clone();
+        tokio::spawn(async move {
+            scheduler
+                .admit(
+                    AdmissionRequest {
+                        priority: InferencePriority::Interactive,
+                        tokens: 80,
+                        cache_key: None,
+                        rank: None,
+                    },
+                    Some(&cancel),
+                )
+                .await
+        })
+    };
+    settle().await;
+
+    // Smaller waiter needs 30 tokens (fits in remaining 40) -> queues behind large waiter.
+    let small_waiter = {
+        let scheduler = Arc::clone(&scheduler);
+        tokio::spawn(async move {
+            scheduler
+                .admit(
+                    AdmissionRequest {
+                        priority: InferencePriority::Interactive,
+                        tokens: 30,
+                        cache_key: None,
+                        rank: None,
+                    },
+                    None,
+                )
+                .await
+        })
+    };
+    settle().await;
+    assert!(
+        !small_waiter.is_finished(),
+        "smaller waiter should wait while large head-of-line waiter is queued"
+    );
+
+    // Cancelling the large head-of-line waiter must dispatch the smaller waiter immediately.
+    cancel_large.cancel();
+    assert!(large_waiter.await.unwrap().is_err());
+    let small_permit = tokio::time::timeout(Duration::from_secs(1), small_waiter)
+        .await
+        .expect("smaller waiter must be dispatched immediately without waiting for running request")
+        .unwrap()
+        .unwrap();
+    drop(small_permit);
+}

@@ -225,8 +225,23 @@ fn write_secret_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), ArchiveErro
 
 #[cfg(not(unix))]
 fn write_secret_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
-    // Windows inherits the app data directory's per-user ACL.
-    std::fs::write(path, bytes)?;
+    use std::io::Write;
+
+    // Windows inherits the app data directory's per-user ACL. Stage through a
+    // sibling temporary file + fsync + `persist` (`MoveFileExW` with
+    // `MOVEFILE_REPLACE_EXISTING`) so a crash never truncates `master.key` in
+    // place and replacing an existing key succeeds atomically on Windows.
+    let parent = path
+        .parent()
+        .ok_or_else(|| ArchiveError::Other("key store path has no parent directory".to_string()))?;
+    let mut temp_file = tempfile::Builder::new()
+        .prefix(".master.key.")
+        .tempfile_in(parent)?;
+    temp_file.write_all(bytes)?;
+    temp_file.as_file().sync_all()?;
+    temp_file
+        .persist(path)
+        .map_err(|err| ArchiveError::Io(err.error))?;
     Ok(())
 }
 

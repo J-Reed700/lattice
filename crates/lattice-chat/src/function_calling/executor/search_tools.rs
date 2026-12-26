@@ -114,19 +114,24 @@ impl FunctionExecutor {
             }
         }
 
+        let finite_score = |score: f32| {
+            if score.is_finite() {
+                score
+            } else {
+                f32::NEG_INFINITY
+            }
+        };
         for group in &mut groups {
             group.matches.sort_by(|a, b| {
-                b.score
-                    .partial_cmp(&a.score)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                finite_score(b.score)
+                    .total_cmp(&finite_score(a.score))
                     .then_with(|| a.chunk_index.cmp(&b.chunk_index))
             });
         }
 
         groups.sort_by(|a, b| {
-            b.max_score
-                .partial_cmp(&a.max_score)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            finite_score(b.max_score)
+                .total_cmp(&finite_score(a.max_score))
                 .then_with(|| b.match_count.cmp(&a.match_count))
                 .then_with(|| a.filename.cmp(&b.filename))
         });

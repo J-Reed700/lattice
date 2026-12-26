@@ -45,18 +45,45 @@ pub fn metadata_path_for(index_path: &Path) -> PathBuf {
 }
 
 /// Read persisted dimension, or `None` if the sidecar doesn't exist / is
-/// malformed. A malformed file is treated as missing — we wipe and recreate
-/// rather than block on someone's half-written JSON.
+/// malformed. A malformed file is treated as missing by raw readers, while
+/// [`ensure_index_layout_match`] wipes and recreates rather than trusting a
+/// half-written JSON sidecar.
 pub fn read_dimension(index_path: &Path) -> Option<usize> {
     Some(read_metadata(index_path)?.dimension)
+}
+
+enum MetadataRead {
+    Present(IndexDimensionMetadata),
+    Missing,
+    Corrupt(String),
+}
+
+fn read_metadata_status(index_path: &Path) -> Result<MetadataRead> {
+    let meta_path = metadata_path_for(index_path);
+    let bytes = match std::fs::read(&meta_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(MetadataRead::Missing),
+        Err(e) => {
+            return Err(AppError::FileStorage(format!(
+                "read dimension metadata from {}: {}",
+                meta_path.display(),
+                e
+            )));
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(meta) => Ok(MetadataRead::Present(meta)),
+        Err(e) => Ok(MetadataRead::Corrupt(format!("parse error: {e}"))),
+    }
 }
 
 /// Read the full persisted sidecar, or `None` if it doesn't exist / is
 /// malformed.
 pub fn read_metadata(index_path: &Path) -> Option<IndexDimensionMetadata> {
-    let meta_path = metadata_path_for(index_path);
-    let bytes = std::fs::read(&meta_path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match read_metadata_status(index_path) {
+        Ok(MetadataRead::Present(meta)) => Some(meta),
+        Ok(MetadataRead::Missing | MetadataRead::Corrupt(_)) | Err(_) => None,
+    }
 }
 
 /// Write dimension metadata next to the index, recording no compression.
@@ -64,7 +91,7 @@ pub fn write_dimension(index_path: &Path, dimension: usize) -> Result<()> {
     write_metadata(index_path, dimension, &VectorIndexCompression::None)
 }
 
-/// Write dimension + compression metadata next to the index. Overwrites if present.
+/// Write dimension + compression metadata next to the index atomically.
 pub fn write_metadata(
     index_path: &Path,
     dimension: usize,
@@ -77,13 +104,7 @@ pub fn write_metadata(
     };
     let bytes = serde_json::to_vec_pretty(&meta)
         .map_err(|e| AppError::Serialization(format!("serialize dimension metadata: {}", e)))?;
-    std::fs::write(&meta_path, bytes).map_err(|e| {
-        AppError::FileStorage(format!(
-            "write dimension metadata to {}: {}",
-            meta_path.display(),
-            e
-        ))
-    })?;
+    super::usearch_index::write_file_atomically(&meta_path, &bytes)?;
     Ok(())
 }
 
@@ -150,8 +171,8 @@ pub fn ensure_index_layout_match(
     requested: usize,
     compression: &VectorIndexCompression,
 ) -> Result<DimensionCheck> {
-    match read_metadata(index_path) {
-        Some(existing) if existing.dimension != requested => {
+    match read_metadata_status(index_path)? {
+        MetadataRead::Present(existing) if existing.dimension != requested => {
             tracing::warn!(
                 existing = existing.dimension,
                 requested,
@@ -163,7 +184,7 @@ pub fn ensure_index_layout_match(
                 previous_dimension: existing.dimension,
             })
         }
-        Some(existing) if !existing.compression.layout_matches(compression) => {
+        MetadataRead::Present(existing) if !existing.compression.layout_matches(compression) => {
             tracing::warn!(
                 existing = ?existing.compression,
                 requested = ?compression,
@@ -175,14 +196,24 @@ pub fn ensure_index_layout_match(
                 previous_compression: existing.compression,
             })
         }
-        Some(existing) if existing.compression != *compression => {
+        MetadataRead::Present(existing) if existing.compression != *compression => {
             // Same stored layout, different query-time rescore factor. Nothing
             // on disk has to change; just record the new knob.
             write_metadata(index_path, requested, compression)?;
             Ok(DimensionCheck::Match)
         }
-        Some(_) => Ok(DimensionCheck::Match),
-        None => {
+        MetadataRead::Present(_) => Ok(DimensionCheck::Match),
+        MetadataRead::Corrupt(reason) => {
+            tracing::warn!(
+                path = %index_path.display(),
+                %reason,
+                "USearch index dimension metadata is corrupt — wiping stale index"
+            );
+            wipe_index_files(index_path)?;
+            write_metadata(index_path, requested, compression)?;
+            Ok(DimensionCheck::WipedCorruptMetadata)
+        }
+        MetadataRead::Missing => {
             // Index may exist from an earlier version that didn't track
             // dimension. Write the sidecar so future startups see it, but
             // don't wipe blindly — the first load attempt will fail loudly
@@ -206,6 +237,9 @@ pub enum DimensionCheck {
     WipedCompression {
         previous_compression: VectorIndexCompression,
     },
+    /// Persisted metadata file existed but was corrupt/unreadable — index files
+    /// were deleted so a mismatched graph is never stamped with the new layout.
+    WipedCorruptMetadata,
 }
 
 #[cfg(test)]
@@ -375,5 +409,20 @@ mod tests {
         assert!(!path.exists());
         assert!(!vectors.exists(), "stale full vectors would rescore ghosts");
         assert!(!keymap.exists());
+    }
+
+    #[test]
+    fn corrupt_metadata_wipes_index_instead_of_stamping_new_layout() {
+        let (_dir, path) = tmp_index();
+        std::fs::write(&path, b"stale-graph").unwrap();
+        std::fs::write(metadata_path_for(&path), b"{\"dimension\":").unwrap();
+
+        let result = ensure_dimension_match(&path, 1024).unwrap();
+        assert_eq!(result, DimensionCheck::WipedCorruptMetadata);
+        assert!(
+            !path.exists(),
+            "stale index must be wiped when .dim metadata is corrupt"
+        );
+        assert_eq!(read_dimension(&path), Some(1024));
     }
 }

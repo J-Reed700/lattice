@@ -47,6 +47,16 @@ impl CurrentServer {
         });
     }
 
+    /// Return the existing `RunningLlamaServer` handle when `handle` is the
+    /// exact same live `SidecarHandle` already recorded for this role.
+    pub(super) fn reuse_if_same_handle(
+        &self,
+        handle: &Arc<SidecarHandle>,
+    ) -> Option<Arc<RunningLlamaServer>> {
+        let (_, server, current_handle) = self.running()?;
+        Arc::ptr_eq(&current_handle, handle).then_some(server)
+    }
+
     fn running(&self) -> Option<(String, Arc<RunningLlamaServer>, Arc<SidecarHandle>)> {
         let current = self.current.lock();
         let current = current.as_ref()?;

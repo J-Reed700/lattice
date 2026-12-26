@@ -105,3 +105,28 @@ fn reasoning_progress_streams_past_24k_chars_while_throttling_small_deltas() {
     assert_eq!(third.chars().count(), 30_001);
     assert_eq!(progress.text().map(|t| t.chars().count()), Some(30_001));
 }
+
+#[test]
+fn reasoning_progress_coalesces_long_traces_to_linear_ipc_volume() {
+    let mut progress = ReasoningProgress::new();
+    let chunk = "x".repeat(160);
+    let mut emits = 0usize;
+    let mut total_emitted_chars = 0usize;
+
+    for _ in 0..200 {
+        if let Some(snapshot) = progress.push(&chunk) {
+            emits += 1;
+            total_emitted_chars += snapshot.chars().count();
+        }
+    }
+
+    // Full 32K trace is retained losslessly for finalization.
+    assert_eq!(progress.text().map(|t| t.chars().count()), Some(32_000));
+    // Constant 160-char emits would send 200 snapshots totaling 3.2M chars;
+    // geometric stride scaling keeps volume linear (< 10x trace length).
+    assert!(emits < 50, "expected logarithmic emit count, got {emits}");
+    assert!(
+        total_emitted_chars < 32_000 * 10,
+        "expected O(R) IPC volume, got {total_emitted_chars} chars"
+    );
+}

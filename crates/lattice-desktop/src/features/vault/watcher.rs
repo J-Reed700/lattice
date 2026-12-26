@@ -76,6 +76,11 @@ pub struct VaultWatcherHandle {
     inner: Arc<VaultWatcherInner>,
 }
 
+struct ActiveWatcher {
+    cancel: CancellationToken,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
+
 struct VaultWatcherInner {
     settings_uc: Arc<dyn SettingsReaderPort>,
     database: Database,
@@ -84,7 +89,7 @@ struct VaultWatcherInner {
     rescan_lock: RescanLock,
     vault_writer: super::writeback::VaultWriterHandle,
     app_handle: AppHandleCell,
-    active_cancel: Mutex<Option<CancellationToken>>,
+    active: Mutex<Option<ActiveWatcher>>,
 }
 
 impl VaultWatcherHandle {
@@ -105,7 +110,7 @@ impl VaultWatcherHandle {
                 rescan_lock,
                 vault_writer,
                 app_handle: Arc::new(std::sync::RwLock::new(None)),
-                active_cancel: Mutex::new(None),
+                active: Mutex::new(None),
             }),
         }
     }
@@ -141,9 +146,12 @@ impl VaultWatcherHandle {
     }
 
     async fn reconfigure_inner(&self, wait_for_ready: bool) {
-        let mut guard = self.inner.active_cancel.lock().await;
+        let mut guard = self.inner.active.lock().await;
         if let Some(prev) = guard.take() {
-            prev.cancel();
+            prev.cancel.cancel();
+            if let Some(handle) = prev.handle {
+                let _ = handle.await;
+            }
             tracing::info!("vault watcher: stopped previous watcher for reconfigure");
         }
 
@@ -199,7 +207,6 @@ impl VaultWatcherHandle {
         };
 
         let cancel = self.inner.background.token().child_token();
-        *guard = Some(cancel.clone());
 
         let database = self.inner.database.clone();
         let app_handle = Arc::clone(&self.inner.app_handle);
@@ -210,7 +217,8 @@ impl VaultWatcherHandle {
 
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
 
-        self.inner.background.spawn(async move {
+        let task_cancel = cancel.clone();
+        let handle = self.inner.background.spawn(async move {
             run_watcher(
                 vault_root,
                 database,
@@ -219,11 +227,12 @@ impl VaultWatcherHandle {
                 background,
                 rescan_lock,
                 vault_writer,
-                cancel,
+                task_cancel,
                 ready_tx,
             )
             .await;
         });
+        *guard = Some(ActiveWatcher { cancel, handle });
 
         drop(guard);
         if wait_for_ready {
@@ -233,8 +242,10 @@ impl VaultWatcherHandle {
 
     #[cfg(test)]
     async fn is_active(&self) -> bool {
-        let guard = self.inner.active_cancel.lock().await;
-        guard.as_ref().is_some_and(|token| !token.is_cancelled())
+        let guard = self.inner.active.lock().await;
+        guard
+            .as_ref()
+            .is_some_and(|watcher| !watcher.cancel.is_cancelled())
     }
 }
 
@@ -258,52 +269,67 @@ async fn run_watcher(
     let wake = Arc::new(tokio::sync::Notify::new());
     let callback_overflow = overflow.clone();
     let callback_wake = wake.clone();
-    let mut debouncer =
-        match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-            match result {
-                Ok(event) => {
-                    for path in event.paths {
-                        if path.extension().and_then(|s| s.to_str()) != Some("md")
-                            || is_set_aside_conflict_file(&path)
-                        {
-                            continue;
-                        }
-                        if tx.try_send(path).is_err() {
-                            callback_overflow.store(true, Ordering::Release);
+    let watch_root = vault_root.clone();
+    let _debouncer = match tokio::task::spawn_blocking(move || {
+        let mut watcher =
+            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+                match result {
+                    Ok(event) => {
+                        for path in event.paths {
+                            if path.extension().and_then(|s| s.to_str()) != Some("md")
+                                || is_set_aside_conflict_file(&path)
+                            {
+                                continue;
+                            }
+                            if tx.try_send(path).is_err() {
+                                callback_overflow.store(true, Ordering::Release);
+                            }
                         }
                     }
+                    Err(error) => {
+                        tracing::warn!(%error, "Vault watcher requires reconciliation");
+                        callback_overflow.store(true, Ordering::Release);
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "Vault watcher requires reconciliation");
-                    callback_overflow.store(true, Ordering::Release);
-                }
-            }
-            callback_wake.notify_one();
-        }) {
-            Ok(watcher) => watcher,
-            Err(error) => {
-                super::events::emit_watcher_error(
-                    &app_handle,
-                    &format!("Vault watcher failed to start: {error}"),
-                );
-                return;
-            }
-        };
+                callback_wake.notify_one();
+            })
+            .map_err(|error| format!("Vault watcher failed to start: {error}"))?;
 
-    if let Err(e) = debouncer.watch(&vault_root, RecursiveMode::Recursive) {
-        tracing::warn!(
-            vault_root = %vault_root.display(),
-            error = %e,
-            "vault watcher: failed to watch vault root"
-        );
-        super::events::emit_watcher_error(
-            &app_handle,
-            &format!(
-                "Vault watcher couldn't watch '{}': {}",
-                vault_root.display(),
-                e
-            ),
-        );
+        watcher
+            .watch(&watch_root, RecursiveMode::Recursive)
+            .map_err(|e| {
+                tracing::warn!(
+                    vault_root = %watch_root.display(),
+                    error = %e,
+                    "vault watcher: failed to watch vault root"
+                );
+                format!(
+                    "Vault watcher couldn't watch '{}': {}",
+                    watch_root.display(),
+                    e
+                )
+            })?;
+
+        Ok::<_, String>(watcher)
+    })
+    .await
+    {
+        Ok(Ok(watcher)) => watcher,
+        Ok(Err(message)) => {
+            super::events::emit_watcher_error(&app_handle, &message);
+            return;
+        }
+        Err(error) => {
+            super::events::emit_watcher_error(
+                &app_handle,
+                &format!("Vault watcher setup task failed: {error}"),
+            );
+            return;
+        }
+    };
+
+    if cancel.is_cancelled() {
+        tracing::info!("Vault watcher cancelled during startup");
         return;
     }
 

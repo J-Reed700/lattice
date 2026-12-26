@@ -764,6 +764,7 @@ impl Waiting<'_> {
             }
             None => {
                 state.queue.remove(&self.key);
+                self.scheduler.dispatch(&mut state);
                 self.scheduler.moved();
                 None
             }

@@ -23,9 +23,9 @@ use lattice_core::shared::error::Result;
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
@@ -203,6 +203,12 @@ pub struct USearchVectorIndex {
     save_policy: SavePolicy,
     /// Tracks whether a save is owed, and how long the index has been quiet.
     dirty: Mutex<DirtyState>,
+    /// Set between `begin_rebuild` and `finish_rebuild` so a failed or cancelled
+    /// rebuild never flushes an empty or partial graph over a valid on-disk file.
+    rebuilding: AtomicBool,
+    /// Set when another index has superseded this path on disk, preventing `Drop`
+    /// or late mutations from overwriting the replacement snapshot.
+    discarded: AtomicBool,
 }
 
 /// Where a file is staged before it replaces its final name.
@@ -375,6 +381,8 @@ impl USearchVectorIndex {
             persistence: Mutex::new(()),
             save_policy: SavePolicy::Immediate,
             dirty: Mutex::new(DirtyState::default()),
+            rebuilding: AtomicBool::new(false),
+            discarded: AtomicBool::new(false),
         })
     }
 
@@ -420,9 +428,19 @@ impl USearchVectorIndex {
         })
     }
 
+    /// Prevent future saves and drop-time flushes from writing over a
+    /// replacement index that now owns the same on-disk path.
+    pub fn discard_pending_saves(&self) {
+        self.discarded.store(true, Ordering::Release);
+        *self.dirty.lock() = DirtyState::default();
+    }
+
     /// Record that the in-memory index moved ahead of the file, and persist it
     /// now if that is this index's policy.
     fn note_mutation(&self) -> Result<()> {
+        if self.discarded.load(Ordering::Acquire) || self.rebuilding.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.dirty.lock().mark();
         match self.save_policy {
             SavePolicy::Immediate => self.save_to_disk(),
@@ -439,7 +457,11 @@ impl USearchVectorIndex {
 /// This still covers tests and any index that is genuinely dropped.
 impl Drop for USearchVectorIndex {
     fn drop(&mut self) {
-        if self.index_path.is_some() && self.is_dirty() {
+        if self.index_path.is_some()
+            && !self.rebuilding.load(Ordering::Acquire)
+            && !self.discarded.load(Ordering::Acquire)
+            && self.is_dirty()
+        {
             if let Err(e) = self.save_to_disk() {
                 // Cannot propagate errors from Drop, so log at error level
                 tracing::error!(error = %e, "Failed to flush USearch index to disk during drop");

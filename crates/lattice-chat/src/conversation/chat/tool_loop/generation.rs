@@ -189,6 +189,13 @@ pub(super) fn thinking_label(iteration: usize) -> &'static str {
 /// Batch token-sized reasoning deltas before emitting a replacement step so
 /// React does not rerender once per token, then let the completed provider
 /// value replace this capture before the step is persisted.
+///
+/// Wire-compatible `O(R)` coalescing: because `TurnStepDto` replaces the step
+/// payload in place over IPC, emitting every constant-size delta copies `O(R^2)`
+/// bytes across a long reasoning trace. Scaling both the char stride and timer
+/// interval proportionally to the already-emitted length keeps total IPC bytes
+/// `O(R)` while preserving immediate feedback on short traces and exact final
+/// reasoning when generation completes.
 struct ReasoningProgress {
     text: String,
     chars: usize,
@@ -199,6 +206,9 @@ struct ReasoningProgress {
 impl ReasoningProgress {
     const MIN_EMIT_CHARS: usize = 160;
     const MAX_EMIT_DELAY: Duration = Duration::from_millis(120);
+    /// Emit again once accumulated reasoning grows by at least 1/8th (12.5%) of
+    /// what was already sent, bounding cumulative IPC volume to `<= ~9 * R`.
+    const GROWTH_DIVISOR: usize = 8;
 
     fn new() -> Self {
         Self {
@@ -214,10 +224,16 @@ impl ReasoningProgress {
             self.chars = self.chars.saturating_add(delta.chars().count());
             self.text.push_str(delta);
         }
+        if self.chars == self.last_sent_chars || self.text.trim().is_empty() {
+            return None;
+        }
+        let min_chars = Self::MIN_EMIT_CHARS.max(self.last_sent_chars / Self::GROWTH_DIVISOR);
+        let scaled_delay_ms = (self.last_sent_chars / Self::GROWTH_DIVISOR) as u64;
+        let max_delay = Self::MAX_EMIT_DELAY.max(Duration::from_millis(scaled_delay_ms));
         let should_emit = self.last_sent_chars == 0
-            || self.chars.saturating_sub(self.last_sent_chars) >= Self::MIN_EMIT_CHARS
-            || self.last_sent_at.elapsed() >= Self::MAX_EMIT_DELAY;
-        if !should_emit || self.text.trim().is_empty() {
+            || self.chars.saturating_sub(self.last_sent_chars) >= min_chars
+            || self.last_sent_at.elapsed() >= max_delay;
+        if !should_emit {
             return None;
         }
         self.last_sent_chars = self.chars;

@@ -58,7 +58,7 @@ impl TransferWorker {
         )
         .await
         {
-            Some(self.complete_in_place().await)
+            self.complete_in_place().await
         } else {
             let resume_from = self.resume_offset().await;
 
@@ -97,15 +97,43 @@ impl TransferWorker {
         }
     }
 
-    /// Completes the row for a file that is already in place. The event is
-    /// returned whether or not the row can be read.
-    async fn complete_in_place(&self) -> DownloadEvent {
+    /// Completes the row for a file that is already in place. Emits `Completed`
+    /// only after the completed state is durably persisted to the repository.
+    async fn complete_in_place(&self) -> Option<DownloadEvent> {
         info!(session_id = %self.id, "Destination already holds the complete file");
-        if let Ok(Some(mut session)) = self.repository.get(&self.id).await {
-            session.update_progress(self.known_total.unwrap_or(0), 0.0);
-            self.mark_completed(&mut session).await;
+        match self.repository.get(&self.id).await {
+            Ok(Some(mut session)) => {
+                session.update_progress(self.known_total.unwrap_or(0), 0.0);
+                match self.mark_completed(&mut session).await {
+                    Ok(()) => Some(self.completed_event()),
+                    Err(e) => {
+                        error!(
+                            session_id = %self.id,
+                            error = %e,
+                            "In-place completion could not persist Completed state"
+                        );
+                        Some(DownloadEvent::Failed {
+                            id: self.id.clone(),
+                            error: format!(
+                                "Download file exists on disk, but persisting completion failed: {e}"
+                            ),
+                        })
+                    }
+                }
+            }
+            Ok(None) => None,
+            Err(e) => {
+                error!(
+                    session_id = %self.id,
+                    error = %e,
+                    "Failed to load download session during in-place completion"
+                );
+                Some(DownloadEvent::Failed {
+                    id: self.id.clone(),
+                    error: format!("Failed to load download session: {e}"),
+                })
+            }
         }
-        self.completed_event()
     }
 
     /// The offset to resume the `.part` from, or `None` to start from byte 0.
@@ -298,10 +326,28 @@ impl TransferWorker {
             return Some(self.mark_failed(&mut session, message).await);
         }
 
-        // Mark as completed
-        self.mark_completed(&mut session).await;
-        info!(session_id = %self.id, "Download marked as completed");
-        Some(self.completed_event())
+        // Mark as completed — only emit Completed once the database write
+        // succeeds, so downstream subscribers never observe a completion that
+        // was not durably persisted.
+        match self.mark_completed(&mut session).await {
+            Ok(()) => {
+                info!(session_id = %self.id, "Download marked as completed");
+                Some(self.completed_event())
+            }
+            Err(e) => {
+                error!(
+                    session_id = %self.id,
+                    error = %e,
+                    "Download file moved into place, but persisting Completed state failed"
+                );
+                Some(DownloadEvent::Failed {
+                    id: self.id.clone(),
+                    error: format!(
+                        "Download finished on disk, but persisting completion failed: {e}"
+                    ),
+                })
+            }
+        }
     }
 
     /// Why the `.part` can't be accepted, as the sentence the row shows.
@@ -345,24 +391,60 @@ impl TransferWorker {
         if let Err(e) = session.fail(message.clone()) {
             error!(session_id = %self.id, error = %e, "Failed to mark session as failed");
         }
-        self.save(session).await;
+        let _ = self.save(session).await;
         DownloadEvent::Failed {
             id: self.id.clone(),
             error: message,
         }
     }
 
-    async fn mark_completed(&self, session: &mut DownloadSession) {
-        if let Err(e) = session.complete() {
+    async fn mark_completed(&self, session: &mut DownloadSession) -> Result<(), DownloadError> {
+        session.complete().inspect_err(|e| {
             error!(session_id = %self.id, error = %e, "Failed to mark session as completed");
-        }
-        self.save(session).await;
+        })?;
+        self.save(session).await
     }
 
-    async fn save(&self, session: &DownloadSession) {
-        if let Err(e) = self.repository.update(session).await {
-            error!(session_id = %self.id, error = %e, "Failed to update session in database");
+    async fn save(&self, session: &DownloadSession) -> Result<(), DownloadError> {
+        const RETRY_DELAYS_MS: [u64; 2] = [50, 150];
+        for (attempt, delay_ms) in RETRY_DELAYS_MS.iter().enumerate() {
+            match self.repository.update(session).await {
+                Ok(()) => return Ok(()),
+                Err(e) if !self.shutdown.is_cancelled() => {
+                    let delay = std::time::Duration::from_millis(*delay_ms);
+                    warn!(
+                        session_id = %self.id,
+                        error = %e,
+                        attempt = attempt + 1,
+                        ?delay,
+                        "Failed to update session in database; retrying"
+                    );
+                    tokio::select! {
+                        biased;
+                        _ = self.shutdown.cancelled() => {
+                            error!(
+                                session_id = %self.id,
+                                error = %e,
+                                "Failed to update session in database during shutdown"
+                            );
+                            return Err(e);
+                        }
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                }
+                Err(e) => {
+                    error!(
+                        session_id = %self.id,
+                        error = %e,
+                        "Failed to update session in database"
+                    );
+                    return Err(e);
+                }
+            }
         }
+        self.repository.update(session).await.inspect_err(|e| {
+            error!(session_id = %self.id, error = %e, "Failed to update session in database");
+        })
     }
 
     fn completed_event(&self) -> DownloadEvent {

@@ -81,6 +81,9 @@ impl PoolingServers {
         drop(turn);
         let handle = handle
             .map_err(|e| AppError::ModelLoadFailed(format!("The {role} did not start: {e}")))?;
+        if let Some(existing) = self.current.reuse_if_same_handle(&handle) {
+            return Ok(existing);
+        }
         if let Some(reason) = handle.degraded() {
             tracing::warn!(model = %name, role, reason, "pooling.server.degraded");
         }

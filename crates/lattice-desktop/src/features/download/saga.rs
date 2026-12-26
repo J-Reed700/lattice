@@ -154,13 +154,15 @@ impl DownloadSaga {
                             error!("Saga error handling event: {}", e);
                         }
                     }
-                    // Slow consumer dropped events; the channel is still live. Logged
-                    // loudly because a dropped download-complete is critical state.
+                    // Slow consumer dropped events; the channel is still live.
+                    // Reconcile persisted terminal download sessions from SQLite
+                    // so missed FileDownloadCompleted/Failed events are recovered.
                     Err(RecvError::Lagged(n)) => {
                         warn!(
                             dropped = n,
-                            "DownloadSaga lagged behind producer; events dropped — model state may be inconsistent"
+                            "DownloadSaga lagged behind producer; reconciling terminal download sessions from database"
                         );
+                        self.reconcile_from_database(&cancel).await;
                     }
                     // Producer side closed. MUST break or spin a CPU
                     // core at 100%.
@@ -169,6 +171,115 @@ impl DownloadSaga {
                         return;
                     }
                 },
+            }
+        }
+    }
+
+    /// Reconcile terminal download sessions persisted in SQLite against
+    /// `model_files` / `models` after a broadcast lag drops in-memory events.
+    async fn reconcile_from_database(&self, cancel: &CancellationToken) {
+        use crate::features::download::download_repository::{
+            DownloadRepository, SqliteDownloadRepository,
+        };
+        use lattice_core::domain::download::DownloadState;
+
+        const PAGE_SIZE: usize = 64;
+        let repo = SqliteDownloadRepository::new(self.database.clone());
+        let mut cursor: Option<String> = None;
+
+        loop {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let sessions = match repo
+                .list_terminal_sessions_needing_reconciliation(cursor.as_deref(), PAGE_SIZE)
+                .await
+            {
+                Ok(sessions) => sessions,
+                Err(e) => {
+                    error!(
+                        error = %e,
+                        "DownloadSaga failed to query terminal sessions for lag reconciliation"
+                    );
+                    return;
+                }
+            };
+            if sessions.is_empty() {
+                break;
+            }
+            let has_more = sessions.len() == PAGE_SIZE;
+            cursor = sessions.last().map(|session| session.id().to_string());
+
+            for session in sessions {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let Some(model_id) = session.model_id().map(str::to_string) else {
+                    continue;
+                };
+                let file_name = session
+                    .model_file_name()
+                    .map(str::to_string)
+                    .or_else(|| {
+                        session
+                            .destination()
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "unknown".to_string());
+
+                let event = match session.state() {
+                    DownloadState::Completed => {
+                        ModelDownloadEvent::FileDownloadCompleted(FileDownloadCompletedEvent {
+                            model_id,
+                            file_id: session.id().to_string(),
+                            file_name,
+                            file_size: session
+                                .progress()
+                                .total_bytes()
+                                .unwrap_or_else(|| session.progress().bytes_downloaded()),
+                            timestamp: *session.updated_at(),
+                        })
+                    }
+                    DownloadState::Failed => {
+                        ModelDownloadEvent::FileDownloadFailed(FileDownloadFailedEvent {
+                            model_id,
+                            file_id: session.id().to_string(),
+                            file_name,
+                            error: session
+                                .error_message()
+                                .unwrap_or("Download failed")
+                                .to_string(),
+                            timestamp: *session.updated_at(),
+                        })
+                    }
+                    DownloadState::Cancelled => {
+                        ModelDownloadEvent::FileDownloadFailed(FileDownloadFailedEvent {
+                            model_id,
+                            file_id: session.id().to_string(),
+                            file_name,
+                            error: session
+                                .error_message()
+                                .unwrap_or("Download cancelled")
+                                .to_string(),
+                            timestamp: *session.updated_at(),
+                        })
+                    }
+                    _ => continue,
+                };
+
+                if let Err(e) = self.handle_event(event).await {
+                    error!(
+                        session_id = %session.id(),
+                        error = %e,
+                        "DownloadSaga error reconciling lagged session"
+                    );
+                }
+            }
+
+            if !has_more {
+                break;
             }
         }
     }

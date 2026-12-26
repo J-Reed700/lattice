@@ -270,6 +270,18 @@ pub trait ContentAddressedStoragePort: Send + Sync {
     /// - `AppError::FileStorage` if library directory cannot be accessed
     async fn get_path_by_hash(&self, hash: &str) -> Result<Option<PathBuf>>;
 
+    /// Look up an existing blob by `hash` and acquire a [`BlobLease`] under the
+    /// storage's per-hash lock so concurrent GC cannot delete the blob before
+    /// the caller commits a referencing database row.
+    ///
+    /// Returns `Ok(None)` when `hash` is invalid or no blob file exists.
+    async fn lease_existing_by_hash(&self, hash: &str) -> Result<Option<(PathBuf, BlobLease)>> {
+        Ok(self
+            .get_path_by_hash(hash)
+            .await?
+            .map(|path| (path, BlobLease::detached(hash))))
+    }
+
     /// True when `path` is inside the library root.
     ///
     /// This is the ownership test for deletion: a path that fails it belongs

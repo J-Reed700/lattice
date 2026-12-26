@@ -279,10 +279,16 @@ where
             )
         })
         .collect();
+    let finite_score = |score: f32| {
+        if score.is_finite() {
+            score
+        } else {
+            f32::NEG_INFINITY
+        }
+    };
     ranked.sort_by(|(rank_a, a), (rank_b, b)| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        finite_score(b.score)
+            .total_cmp(&finite_score(a.score))
             .then_with(|| rank_a.cmp(rank_b))
             .then_with(|| a.id.cmp(&b.id))
     });

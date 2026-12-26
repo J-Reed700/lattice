@@ -107,3 +107,31 @@ async fn a_failure_that_cannot_fail_the_model_leaves_its_file_unchanged() {
         ("downloading".to_string(), "downloading".to_string())
     );
 }
+
+#[tokio::test]
+async fn reconcile_from_database_recovers_missed_completed_download_sessions() {
+    use tokio_util::sync::CancellationToken;
+
+    let (saga, pool) = saga_with_downloading_file().await;
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO download_sessions
+             (id, url, destination, state, bytes_downloaded, total_bytes, bytes_per_second,
+              retry_count, max_retries, created_at, updated_at, model_id, model_file_name)
+         VALUES ('sess-1', 'https://example.com', '/tmp/embed/model.safetensors', 'completed',
+                 7, 7, 0.0, 0, 3, ?1, ?1, 'embed', 'model.safetensors')",
+    )
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    saga.reconcile_from_database(&CancellationToken::new())
+        .await;
+
+    assert_eq!(
+        statuses(&pool).await,
+        ("completed".to_string(), "completed".to_string()),
+        "lag reconciliation must promote missed completed sessions in SQLite"
+    );
+}

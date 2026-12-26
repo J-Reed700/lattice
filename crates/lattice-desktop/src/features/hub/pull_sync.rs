@@ -145,8 +145,14 @@ impl HubPullSyncService {
         mut state: PullSyncState,
         disconnect_on_complete: bool,
     ) -> std::result::Result<PullSyncState, PullSyncError> {
+        // Protocol convergence bound: cap full scope-change rescans per sync
+        // invocation so continuous concurrent admin grant edits cannot loop
+        // indefinitely while still permitting a start-of-pass reset plus
+        // multiple mid-pass rescans.
+        const MAX_SCOPE_RESTARTS: u8 = 3;
+
         let mut hub_instance_id = state.hub_instance_id.clone();
-        let mut scope_restarted = false;
+        let mut scope_restarts: u8 = 0;
 
         let omitted = loop {
             let mut omitted: u64 = 0;
@@ -174,7 +180,7 @@ impl HubPullSyncService {
             let start_fp = compute_scope_fingerprint(&start_probe.scope_summary);
             if state.last_scope_fingerprint.as_deref() != Some(start_fp.as_str()) {
                 let should_reset = (state.doc_cursor.is_some() || state.memory_cursor.is_some())
-                    && !scope_restarted;
+                    && scope_restarts < MAX_SCOPE_RESTARTS;
                 pull_sync_store::update_scope_fingerprint_and_maybe_reset(
                     &self.database,
                     &start_fp,
@@ -183,7 +189,7 @@ impl HubPullSyncService {
                 .await?;
                 state.last_scope_fingerprint = Some(start_fp.clone());
                 if should_reset {
-                    scope_restarted = true;
+                    scope_restarts = scope_restarts.saturating_add(1);
                     state.doc_cursor = None;
                     state.docs_complete = false;
                     state.memory_cursor = None;
@@ -296,24 +302,59 @@ impl HubPullSyncService {
                 state.memories_complete = complete;
             }
 
-            let end_scope_summary = last_scope_summary.unwrap_or(start_probe.scope_summary);
+            // When Phase 2 was skipped because `memories_complete` was already
+            // true, re-probe scope summary so grant changes during Phase 1 are
+            // still detected before completion or disconnect.
+            let end_scope_summary = match last_scope_summary {
+                Some(summary) => summary,
+                None => {
+                    let end_probe = client
+                        .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
+                        .await
+                        .map_err(PullSyncError::Spoke)?;
+                    if end_probe.hub_instance_id != resolved_instance_id {
+                        return Err(HubError::InvalidQuery(format!(
+                            "hub instance identity changed during scope verification (expected {resolved_instance_id}, got {})",
+                            end_probe.hub_instance_id
+                        ))
+                        .into());
+                    }
+                    end_probe.scope_summary
+                }
+            };
             let end_fp = compute_scope_fingerprint(&end_scope_summary);
-            if end_fp != start_fp && !scope_restarted {
-                // Scope changed mid-pass: reset cursors and re-scan so items
-                // exposed mid-pass are never skipped.
+            if end_fp != start_fp {
+                if scope_restarts < MAX_SCOPE_RESTARTS {
+                    // Scope changed mid-pass: reset cursors and re-scan so items
+                    // exposed mid-pass are never skipped.
+                    pull_sync_store::update_scope_fingerprint_and_maybe_reset(
+                        &self.database,
+                        &end_fp,
+                        true,
+                    )
+                    .await?;
+                    state.last_scope_fingerprint = Some(end_fp);
+                    scope_restarts = scope_restarts.saturating_add(1);
+                    state.doc_cursor = None;
+                    state.docs_complete = false;
+                    state.memory_cursor = None;
+                    state.memories_complete = false;
+                    continue;
+                }
                 pull_sync_store::update_scope_fingerprint_and_maybe_reset(
                     &self.database,
                     &end_fp,
                     true,
                 )
                 .await?;
-                state.last_scope_fingerprint = Some(end_fp);
-                scope_restarted = true;
-                state.doc_cursor = None;
-                state.docs_complete = false;
-                state.memory_cursor = None;
-                state.memories_complete = false;
-                continue;
+                tracing::warn!(
+                    restarts = scope_restarts,
+                    disconnect_on_complete,
+                    "Hub scope kept changing across maximum rescan attempts; aborting pass with reset cursors"
+                );
+                return Err(PullSyncError::ScopeUnstable {
+                    disconnect_on_complete,
+                });
             }
 
             pull_sync_store::reconcile_scope_revocations(
@@ -535,6 +576,11 @@ enum PullSyncError {
     Incomplete {
         omitted: u64,
     },
+    /// The hub's grant scope kept changing across all rescan passes, so
+    /// completing (or disconnecting) could leave newly granted items behind.
+    ScopeUnstable {
+        disconnect_on_complete: bool,
+    },
 }
 
 impl From<HubError> for PullSyncError {
@@ -552,6 +598,20 @@ impl std::fmt::Display for PullSyncError {
                 f,
                 "Still connected to the hub: it holds {omitted} damaged item(s) that could not be \
                  copied here. Everything else was copied. The hub's log names the damaged items."
+            ),
+            Self::ScopeUnstable {
+                disconnect_on_complete: true,
+            } => write!(
+                f,
+                "Still connected to the hub: access scope changed repeatedly during pull sync. \
+                 Retry disconnect once hub grants stabilize."
+            ),
+            Self::ScopeUnstable {
+                disconnect_on_complete: false,
+            } => write!(
+                f,
+                "Pull sync stopped because hub access scope changed repeatedly during sync. \
+                 Retry once hub grants stabilize."
             ),
         }
     }
@@ -572,7 +632,9 @@ impl PullSyncError {
             }
             Self::Spoke(other) => HubError::Internal(other.to_string()),
             Self::Hub(err) => err,
-            incomplete @ Self::Incomplete { .. } => HubError::Internal(incomplete.to_string()),
+            incomplete @ (Self::Incomplete { .. } | Self::ScopeUnstable { .. }) => {
+                HubError::Internal(incomplete.to_string())
+            }
         }
     }
 
@@ -601,6 +663,9 @@ impl PullSyncError {
             ) => AppError::InvalidData(err.to_string()),
             Self::Hub(err) => AppError::ServiceNotAvailable(err.to_string()),
             incomplete @ Self::Incomplete { .. } => AppError::InvalidData(incomplete.to_string()),
+            unstable @ Self::ScopeUnstable { .. } => {
+                AppError::ServiceNotAvailable(unstable.to_string())
+            }
         }
     }
 }

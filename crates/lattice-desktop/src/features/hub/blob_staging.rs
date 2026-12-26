@@ -15,6 +15,7 @@ use lattice_hub::ports::{
     BlobStaging, BlobStream, BLOB_STREAM_BUFFER_BYTES, DEFAULT_STAGING_TTL_SECS,
 };
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -22,6 +23,10 @@ use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+/// Prune idle entries from internal per-client/per-key maps once they grow past
+/// this threshold (cache compaction threshold, not a client or upload cap).
+const STATE_MAP_PRUNE_THRESHOLD: usize = 256;
 
 /// Interval between background staging TTL sweeps.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
@@ -61,15 +66,23 @@ pub struct SweepReport {
     pub removed_parts: usize,
 }
 
+type ClientInFlightMap = parking_lot::Mutex<HashMap<String, Arc<AtomicU64>>>;
+type CommitLock = Arc<tokio::sync::Mutex<()>>;
+type CommitLockMap = parking_lot::Mutex<HashMap<(String, String), CommitLock>>;
+
 /// Filesystem + SQLite implementation of [`BlobStaging`].
 #[derive(Clone)]
 pub struct FsBlobStaging {
     database: Database,
     config: BlobStagingConfig,
-    /// Bytes currently written by in-flight `PUT` streams (not yet in SQLite)
-    /// so concurrent uploads fail fast before exhausting disk. Authoritative
-    /// quota enforcement is re-checked atomically inside `upsert_staged_blob`.
-    in_flight_bytes: Arc<AtomicU64>,
+    /// Per-client bytes currently written by in-flight `PUT` streams (not yet
+    /// in SQLite) so one client's large upload cannot trigger `QuotaExceeded`
+    /// for unrelated clients. Authoritative quota enforcement is re-checked
+    /// atomically inside `upsert_staged_blob`.
+    in_flight_bytes: Arc<ClientInFlightMap>,
+    /// Serializes final rename + SQLite upsert + rollback per `(client, sha256)`
+    /// so concurrent uploads of the same digest cannot unlink a committed blob.
+    commit_locks: Arc<CommitLockMap>,
 }
 
 impl FsBlobStaging {
@@ -77,8 +90,34 @@ impl FsBlobStaging {
         Self {
             database,
             config,
-            in_flight_bytes: Arc::new(AtomicU64::new(0)),
+            in_flight_bytes: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+            commit_locks: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         }
+    }
+
+    fn client_in_flight_counter(&self, client: &ClientId) -> Arc<AtomicU64> {
+        let mut map = self.in_flight_bytes.lock();
+        if map.len() > STATE_MAP_PRUNE_THRESHOLD {
+            map.retain(|_, counter| {
+                Arc::strong_count(counter) > 1 || counter.load(Ordering::Acquire) > 0
+            });
+        }
+        Arc::clone(
+            map.entry(client.as_str().to_owned())
+                .or_insert_with(|| Arc::new(AtomicU64::new(0))),
+        )
+    }
+
+    fn commit_lock(&self, client: &ClientId, hex: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.commit_locks.lock();
+        if locks.len() > STATE_MAP_PRUNE_THRESHOLD {
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+        Arc::clone(
+            locks
+                .entry((client.as_str().to_owned(), hex.to_owned()))
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 
     pub fn config(&self) -> &BlobStagingConfig {
@@ -150,7 +189,10 @@ impl BlobStaging for FsBlobStaging {
         if let Some(size_bytes) =
             staging_store::staged_blob_size(&self.database, &hex, client).await?
         {
-            if self.staged_path(client, &hex).is_file() {
+            if tokio::fs::metadata(self.staged_path(client, &hex))
+                .await
+                .is_ok_and(|meta| meta.is_file())
+            {
                 return Ok(BlobPresence::Present { size_bytes });
             }
         }
@@ -178,7 +220,7 @@ impl BlobStaging for FsBlobStaging {
             staging_store::total_staged_bytes_excluding(&self.database, client, &hex).await?;
         let part_path = client_dir.join(format!("{hex}.{}.part", Uuid::new_v4()));
         let mut part_guard = TempPartGuard::new(part_path.clone());
-        let mut quota_guard = InFlightReservation::new(Arc::clone(&self.in_flight_bytes));
+        let mut quota_guard = InFlightReservation::new(self.client_in_flight_counter(client));
 
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
@@ -236,15 +278,19 @@ impl BlobStaging for FsBlobStaging {
         drop(file);
 
         let final_path = self.staged_path(client, &hex);
-        let existed_before = final_path.exists();
+        let commit_lock = self.commit_lock(client, &hex);
+        let _commit_guard = commit_lock.lock().await;
+        let existed_before = tokio::fs::try_exists(&final_path).await.map_err(|err| {
+            HubError::Internal(format!("failed to check staged blob path: {err}"))
+        })?;
         tokio::fs::rename(&part_path, &final_path)
             .await
             .map_err(|err| HubError::Internal(format!("failed to commit staged blob: {err}")))?;
         part_guard.disarm();
 
         // Re-check quota atomically inside SQLite write tx. If recording fails
-        // for a brand-new blob, remove the newly renamed file so no orphan sits
-        // on disk until the TTL sweep runs.
+        // for a brand-new blob, remove the newly renamed file only when no
+        // committed SQLite row owns `(client, hex)`.
         let already_staged = match staging_store::upsert_staged_blob(
             &self.database,
             &hex,
@@ -256,7 +302,12 @@ impl BlobStaging for FsBlobStaging {
         {
             Ok(already) => already,
             Err(err) => {
-                if !existed_before {
+                if !existed_before
+                    && matches!(
+                        staging_store::staged_blob_size(&self.database, &hex, client).await,
+                        Ok(None)
+                    )
+                {
                     let _ = tokio::fs::remove_file(&final_path).await;
                 }
                 return Err(err);

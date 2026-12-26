@@ -146,7 +146,11 @@ where
 
     /// The live instance for `key`, pinned for `holder`, without loading one.
     pub fn get_loaded(&self, key: &K, holder: Option<H>) -> Option<Loaded<V, H>> {
-        self.hit(&mut self.lock(), key, &holder)
+        let (loaded, _dead) = {
+            let mut state = self.lock();
+            self.hit(&mut state, key, &holder)
+        };
+        loaded
     }
 
     /// The instance for `key`, loading it with `load` when there is none.
@@ -168,23 +172,33 @@ where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<V, E>>,
     {
-        let gate = {
+        let (gate, _dead) = {
             let mut state = self.lock();
-            if let Some(hit) = self.hit(&mut state, &key, &holder) {
+            let (hit, dead) = self.hit(&mut state, &key, &holder);
+            if let Some(hit) = hit {
+                drop(state);
+                drop(dead);
                 return Ok(hit);
             }
             state.gates.retain(|_, gate| gate.strong_count() > 0);
-            match state.gates.get(&key).and_then(Weak::upgrade) {
+            let gate = match state.gates.get(&key).and_then(Weak::upgrade) {
                 Some(gate) => gate,
                 None => {
                     let gate = Arc::new(tokio::sync::Mutex::new(()));
                     state.gates.insert(key.clone(), Arc::downgrade(&gate));
                     gate
                 }
-            }
+            };
+            (gate, dead)
         };
+        drop(_dead);
         let _turn = gate.lock().await;
-        if let Some(hit) = self.hit(&mut self.lock(), &key, &holder) {
+        let (hit, _dead) = {
+            let mut state = self.lock();
+            self.hit(&mut state, &key, &holder)
+        };
+        drop(_dead);
+        if let Some(hit) = hit {
             return Ok(hit);
         }
 
@@ -193,24 +207,33 @@ where
             self.next_instance_id.fetch_add(1, Ordering::Relaxed),
             self.tick(),
         ));
-        let mut state = self.lock();
-        let lease = holder.map(|holder| self.hold(&usage, holder));
-        if self.epoch() == epoch {
-            state.live.insert(
-                key,
-                Slot {
-                    value: Arc::clone(&value),
-                    usage: Arc::clone(&usage),
-                },
-            );
-        } else if lease.is_some() {
-            // It may have been built from settings the invalidation replaced,
-            // so it is not handed out; but it is answering and holds memory,
-            // so whoever asks who holds the memory must still find it.
-            state
-                .retired
-                .push((key, Arc::downgrade(&value), Arc::clone(&usage)));
-        }
+        let (lease, _replaced) = {
+            let mut state = self.lock();
+            let lease = holder.map(|holder| self.hold(&usage, holder));
+            let replaced = if self.epoch() == epoch {
+                state
+                    .live
+                    .insert(
+                        key,
+                        Slot {
+                            value: Arc::clone(&value),
+                            usage: Arc::clone(&usage),
+                        },
+                    )
+                    .map(|slot| slot.value)
+            } else {
+                if lease.is_some() {
+                    // It may have been built from settings the invalidation replaced,
+                    // so it is not handed out; but it is answering and holds memory,
+                    // so whoever asks who holds the memory must still find it.
+                    state
+                        .retired
+                        .push((key, Arc::downgrade(&value), Arc::clone(&usage)));
+                }
+                None
+            };
+            (lease, replaced)
+        };
         Ok(Loaded {
             value,
             instance_id: usage.instance_id,
@@ -221,20 +244,27 @@ where
 
     /// Stop handing out every instance whose key matches `matches`, and return
     /// those keys. Holders keep what they hold; pinned instances stay listed
-    /// as retired until their last pin is released.
+    /// as retired until their last pin is released. Removed `Arc<V>` handles
+    /// are dropped outside `self.state` so shutting down sidecars never blocks
+    /// pool callers.
     pub fn invalidate(&self, matches: impl Fn(&K) -> bool) -> Vec<K> {
-        let mut state = self.lock();
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        let keys: Vec<K> = state.live.keys().filter(|k| matches(k)).cloned().collect();
-        for key in &keys {
-            if let Some(slot) = state.live.remove(key) {
-                if slot.usage.in_flight() > 0 {
-                    state
-                        .retired
-                        .push((key.clone(), Arc::downgrade(&slot.value), slot.usage));
+        let (keys, _dropped_values) = {
+            let mut state = self.lock();
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            let keys: Vec<K> = state.live.keys().filter(|k| matches(k)).cloned().collect();
+            let mut removed_values = Vec::with_capacity(keys.len());
+            for key in &keys {
+                if let Some(slot) = state.live.remove(key) {
+                    if slot.usage.in_flight() > 0 {
+                        state
+                            .retired
+                            .push((key.clone(), Arc::downgrade(&slot.value), slot.usage));
+                    }
+                    removed_values.push(slot.value);
                 }
             }
-        }
+            (keys, removed_values)
+        };
         keys
     }
 
@@ -390,25 +420,35 @@ where
         self.use_clock.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// The live instance for `key`, pinned for `holder`. A dead one is dropped
-    /// so the caller loads it again.
-    fn hit(&self, state: &mut State<K, V, H>, key: &K, holder: &Option<H>) -> Option<Loaded<V, H>> {
-        let slot = state.live.get(key)?;
+    /// The live instance for `key`, pinned for `holder`. A dead one is removed
+    /// and returned so the caller drops it outside the pool lock.
+    fn hit(
+        &self,
+        state: &mut State<K, V, H>,
+        key: &K,
+        holder: &Option<H>,
+    ) -> (Option<Loaded<V, H>>, Option<Arc<V>>) {
+        let Some(slot) = state.live.get(key) else {
+            return (None, None);
+        };
         if !slot.value.is_alive() {
             tracing::warn!(
                 instance_id = slot.usage.instance_id,
                 "Loaded model's server is no longer running; starting it again"
             );
-            state.live.remove(key);
-            return None;
+            let dead = state.live.remove(key).map(|removed| removed.value);
+            return (None, dead);
         }
         slot.usage.touch(self.tick());
-        Some(Loaded {
-            value: Arc::clone(&slot.value),
-            instance_id: slot.usage.instance_id,
-            reused: true,
-            lease: holder.clone().map(|holder| self.hold(&slot.usage, holder)),
-        })
+        (
+            Some(Loaded {
+                value: Arc::clone(&slot.value),
+                instance_id: slot.usage.instance_id,
+                reused: true,
+                lease: holder.clone().map(|holder| self.hold(&slot.usage, holder)),
+            }),
+            None,
+        )
     }
 
     fn hold(&self, usage: &Arc<Usage<H>>, holder: H) -> Lease<H> {

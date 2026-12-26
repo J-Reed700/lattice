@@ -125,6 +125,11 @@ impl LlamaReranker {
         if let Some(server) = current.as_ref().filter(|server| server.alive()) {
             return Ok(Arc::clone(server));
         }
+        if self.resting() {
+            return Err(AppError::ModelLoadFailed(
+                "Reranking server is resting after a recent failure or timeout".into(),
+            ));
+        }
         let (gguf, starter) = {
             let serving = self.serving.read();
             (serving.gguf.clone(), Arc::clone(&serving.starter))
@@ -222,7 +227,18 @@ impl Reranker for LlamaReranker {
             Err(Failure::Transport(error)) => error,
         };
         if error.is_timeout() {
-            self.rest_for(TOO_SLOW_RETRY_DELAY);
+            {
+                let mut current = self.server.lock().await;
+                let is_current = current
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &server));
+                if is_current {
+                    self.rest_for(TOO_SLOW_RETRY_DELAY);
+                    // Its last holder gone, it stops holding memory, and the next try
+                    // places it afresh: the GPU may have room by then.
+                    *current = None;
+                }
+            }
             if !self.told_slow.swap(true, Ordering::SeqCst) {
                 tracing::warn!(
                     timeout_secs = self.request_timeout.as_secs(),
@@ -230,9 +246,7 @@ impl Reranker for LlamaReranker {
                     "reranking.too_slow; search keeps its first-stage order"
                 );
             }
-            // Its last holder gone, it stops holding memory, and the next try
-            // places it afresh: the GPU may have room by then.
-            *self.server.lock().await = None;
+            return Err(transport_error(&server, &error));
         }
         if server.alive() {
             return Err(transport_error(&server, &error));

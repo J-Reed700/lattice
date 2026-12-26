@@ -306,11 +306,19 @@ impl PartialOrd for SearchResult {
 
 impl Ord for SearchResult {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Reverse ordering: higher scores should come first
-        other
-            .score
-            .partial_cmp(&self.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        // Reverse ordering: higher scores should come first.
+        // Normalize non-finite scores below all finite values and canonicalize
+        // `-0.0` so `Ord` preserves strict weak ordering and `Eq` consistency.
+        let normalize = |score: f32| {
+            if !score.is_finite() {
+                f32::NEG_INFINITY
+            } else if score == 0.0 {
+                0.0
+            } else {
+                score
+            }
+        };
+        normalize(other.score).total_cmp(&normalize(self.score))
     }
 }
 

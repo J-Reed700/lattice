@@ -116,10 +116,18 @@ impl FolderIndexManager {
         self.show(&root, &status);
 
         // Watching starts before the build, so a save made during a long
-        // build is picked up after it rather than missed.
+        // build is picked up after it rather than missed. Offload watcher setup
+        // off the Tokio worker thread because OS recursive watch registration
+        // performs synchronous filesystem walks.
         let cancel = self.background.token().child_token();
-        let watching = match fs_watch::watch(&root, self.config.debounce, WATCHER_LABEL) {
-            Ok((watcher, changes)) => {
+        let watch_root = root.clone();
+        let debounce = self.config.debounce;
+        let watching = match tokio::task::spawn_blocking(move || {
+            fs_watch::watch(&watch_root, debounce, WATCHER_LABEL)
+        })
+        .await
+        {
+            Ok(Ok((watcher, changes))) => {
                 let task = WatchTask {
                     manager: Weak::clone(&self.me),
                     index: Arc::clone(&index),
@@ -133,8 +141,12 @@ impl FolderIndexManager {
                 };
                 self.background.spawn(task.run(watcher, changes))
             }
-            Err(error) => {
+            Ok(Err(error)) => {
                 warn!(%error, "Folder index runs without a watcher");
+                None
+            }
+            Err(error) => {
+                warn!(%error, "Folder index watcher setup task failed; running without a watcher");
                 None
             }
         };
