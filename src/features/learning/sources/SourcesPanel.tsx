@@ -29,21 +29,16 @@ import { useSavedSourceReader } from '@/features/learning/sources/useSavedSource
 import { useReaderClosesWithOwner } from '@/features/reading/hooks/useReaderClosesWithOwner';
 import { newId, unwrap } from '@/lib/api';
 import type {
-  AddLearningDocumentSourceRequestDto,
-  AddLearningTextSourceRequestDto,
-  AddLearningWebSourceRequestDto,
-  AdoptLearningSourceVersionRequestDto,
   ClaimAttachProgressDto,
   LearningSourceLibraryItemDto,
   LearningSourcePolicy,
   LearningTrustLevel,
-  RefreshLearningSourceRequestDto,
-  UpdateLearningSourcePolicyRequestDto,
 } from '@/lib/bindings';
 
 type AddKind = 'web' | 'document' | 'paste';
 type Filter = 'all' | 'updates' | 'pinned' | 'attention';
 type RetryOperation = SourceRetryOperation;
+type AddRetryOperation = Extract<SourceRetryOperation, { kind: 'add-web' | 'add-document' | 'add-text' }>;
 const EMPTY_SOURCES: LearningSourceLibraryItemDto[] = [];
 /** How many sources the Library list shows at once; the choice is kept across programs and restarts. */
 export const SOURCE_PAGE_SIZES = [10, 25, 50, 100] as const;
@@ -113,7 +108,7 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
   const [pastePublisher, setPastePublisher] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [formError, setFormError] = useState('');
-  const preparedAddRef = useRef<RetryOperation | null>(null);
+  const preparedAddRef = useRef<AddRetryOperation | null>(null);
   const lastItemRef = useRef<RetryOperation | null>(retryItem);
   if (retryItem && retryItem !== lastItemRef.current) lastItemRef.current = retryItem;
 
@@ -123,14 +118,25 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
   const addTriggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  const executeSourceOperation = (kind: string, request: Record<string, unknown>, onProgress: (update: ClaimAttachProgressDto) => void) => {
+  const executeSourceOperation = (
+    operation: SourceRetryOperation,
+    onProgress: (update: ClaimAttachProgressDto) => void,
+  ) => {
     const waitingCheck = { checkWaiting, onProgress };
-    if (kind === 'add-web') return api.addLearningWebSource(request as unknown as AddLearningWebSourceRequestDto, waitingCheck).then(unwrap);
-    if (kind === 'add-document') return api.addLearningDocumentSource(request as unknown as AddLearningDocumentSourceRequestDto, waitingCheck).then(unwrap);
-    if (kind === 'add-text') return api.addLearningTextSource(request as unknown as AddLearningTextSourceRequestDto, waitingCheck).then(unwrap);
-    if (kind.startsWith('refresh:')) return api.refreshLearningSource(request as unknown as RefreshLearningSourceRequestDto).then(unwrap);
-    if (kind.startsWith('adopt:')) return api.adoptLearningSourceVersion(request as unknown as AdoptLearningSourceVersionRequestDto).then(unwrap);
-    return api.updateLearningSourcePolicy(request as unknown as UpdateLearningSourcePolicyRequestDto).then(unwrap);
+    switch (operation.kind) {
+      case 'add-web':
+        return api.addLearningWebSource(operation.request, waitingCheck).then(unwrap);
+      case 'add-document':
+        return api.addLearningDocumentSource(operation.request, waitingCheck).then(unwrap);
+      case 'add-text':
+        return api.addLearningTextSource(operation.request, waitingCheck).then(unwrap);
+      case 'refresh':
+        return api.refreshLearningSource(operation.request).then(unwrap);
+      case 'adopt':
+        return api.adoptLearningSourceVersion(operation.request).then(unwrap);
+      case 'policy':
+        return api.updateLearningSourcePolicy(operation.request).then(unwrap);
+    }
   };
 
   useEffect(() => { const timer = window.setTimeout(() => setQuery(searchText.trim()), 220); return () => window.clearTimeout(timer); }, [searchText]);
@@ -194,38 +200,37 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
     legacy: sources.filter(isLegacy).length,
   };
 
-  const perform = async <T extends Record<string, unknown>>(
-    kind: string,
-    payload: Omit<T, 'operationId'> | T,
+  const perform = async (
+    candidate: RetryOperation,
     options: { closeOnSuccess?: boolean } = {},
   ) => {
     const { closeOnSuccess = true } = options;
-    const { operationId: providedOperationId, ...requestPayload } = payload as T & { operationId?: string };
-    const fingerprint = JSON.stringify(requestPayload);
     const previous = lastItemRef.current;
-    const item: RetryOperation = previous?.kind === kind && previous.fingerprint === fingerprint
-      ? previous
-      : { kind, fingerprint, request: { ...requestPayload, operationId: providedOperationId ?? newId() } };
+    const item: RetryOperation =
+      previous?.kind === candidate.kind && previous.fingerprint === candidate.fingerprint
+        ? previous
+        : candidate;
     lastItemRef.current = item;
-    const ok = await runProgramOperation(programId, client, item, (req, onProgress) => executeSourceOperation(kind, req, onProgress));
+    const ok = await runProgramOperation(programId, client, item, executeSourceOperation);
     if (ok) {
       lastItemRef.current = null;
-      if (closeOnSuccess && kind.startsWith('add-')) setAddOpen(false);
+      if (closeOnSuccess && item.kind.startsWith('add-')) setAddOpen(false);
     }
     return ok;
   };
 
-  const addRequest = <T extends Record<string, unknown>>(
-    kind: string,
-    input: Omit<T, 'operationId' | 'sourceId' | 'versionId'>,
-  ) => {
-    const fingerprint = JSON.stringify(input);
-    let operation = preparedAddRef.current;
-    if (!operation?.kind || operation.kind !== kind || operation.fingerprint !== fingerprint) {
-      operation = { kind, fingerprint, request: { ...input, sourceId: newId(), versionId: newId(), operationId: newId() } };
-      preparedAddRef.current = operation;
+  const reuseOrCreateAdd = <T extends AddRetryOperation>(
+    kind: T['kind'],
+    fingerprint: string,
+    create: () => T,
+  ): T => {
+    const existing = preparedAddRef.current;
+    if (existing?.kind === kind && existing.fingerprint === fingerprint) {
+      return existing as T;
     }
-    return operation.request as T;
+    const created = create();
+    preparedAddRef.current = created;
+    return created;
   };
 
   const openSource = (sourceId: string, versionId?: string) => {
@@ -252,8 +257,14 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
       let url: URL;
       try { url = new URL(webUrl.trim()); } catch { setFormError('Enter a complete web address, such as https://example.org/article.'); return; }
       if (!['http:', 'https:'].includes(url.protocol)) { setFormError('Use an http or https web address.'); return; }
-      const request = addRequest<AddLearningWebSourceRequestDto>('add-web', { programId, url: url.href, freshnessPolicy: webPolicy });
-      const ok = await perform<AddLearningWebSourceRequestDto>('add-web', request);
+      const input = { programId, url: url.href, freshnessPolicy: webPolicy };
+      const fingerprint = JSON.stringify(input);
+      const operation = reuseOrCreateAdd('add-web', fingerprint, () => ({
+        kind: 'add-web',
+        fingerprint,
+        request: { ...input, sourceId: newId(), versionId: newId(), operationId: newId() },
+      }));
+      const ok = await perform(operation);
       if (ok) { preparedAddRef.current = null; setWebUrl(''); setAddOpen(false); }
       return;
     }
@@ -262,8 +273,14 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
       const remaining = [...selectedDocuments];
       while (remaining.length > 0) {
         const current = remaining[0];
-        const request = addRequest<AddLearningDocumentSourceRequestDto>('add-document', { programId, documentId: current.id });
-        const ok = await perform<AddLearningDocumentSourceRequestDto>('add-document', request, { closeOnSuccess: remaining.length === 1 });
+        const input = { programId, documentId: current.id };
+        const fingerprint = JSON.stringify(input);
+        const operation = reuseOrCreateAdd('add-document', fingerprint, () => ({
+          kind: 'add-document',
+          fingerprint,
+          request: { ...input, sourceId: newId(), versionId: newId(), operationId: newId() },
+        }));
+        const ok = await perform(operation, { closeOnSuccess: remaining.length === 1 });
         if (!ok) {
           setSelectedDocuments(remaining);
           return;
@@ -277,24 +294,42 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
     }
     if (!pasteTitle.trim()) { setFormError('Give this saved text a title.'); return; }
     if (!pasteText.trim()) { setFormError('Paste some text to save.'); return; }
-    const request = addRequest<AddLearningTextSourceRequestDto>('add-text', { programId, title: pasteTitle.trim(), publisher: pastePublisher.trim() || null, text: pasteText });
-    const ok = await perform<AddLearningTextSourceRequestDto>('add-text', request);
+    const input = { programId, title: pasteTitle.trim(), publisher: pastePublisher.trim() || null, text: pasteText };
+    const fingerprint = JSON.stringify(input);
+    const operation = reuseOrCreateAdd('add-text', fingerprint, () => ({
+      kind: 'add-text',
+      fingerprint,
+      request: { ...input, sourceId: newId(), versionId: newId(), operationId: newId() },
+    }));
+    const ok = await perform(operation);
     if (ok) { preparedAddRef.current = null; setPasteTitle(''); setPastePublisher(''); setPasteText(''); setAddOpen(false); }
   };
 
   const runRefresh = async (source: LearningSourceLibraryItemDto) => {
-    const request: Omit<RefreshLearningSourceRequestDto, 'operationId'> = { programId, sourceId: source.id, expectedRevision: source.revision };
-    await perform<RefreshLearningSourceRequestDto>(`refresh:${source.id}`, request);
+    const input = { programId, sourceId: source.id, expectedRevision: source.revision };
+    await perform({
+      kind: 'refresh',
+      fingerprint: JSON.stringify(input),
+      request: { ...input, operationId: newId() },
+    });
   };
   const runAdopt = async (source: LearningSourceLibraryItemDto) => {
     if (!source.pendingVersionId) return;
-    const request: Omit<AdoptLearningSourceVersionRequestDto, 'operationId'> = { programId, sourceId: source.id, versionId: source.pendingVersionId, expectedRevision: source.revision };
-    const ok = await perform<AdoptLearningSourceVersionRequestDto>(`adopt:${source.id}`, request);
+    const input = { programId, sourceId: source.id, versionId: source.pendingVersionId, expectedRevision: source.revision };
+    const ok = await perform({
+      kind: 'adopt',
+      fingerprint: JSON.stringify(input),
+      request: { ...input, operationId: newId() },
+    });
     if (ok) setSelectedVersionId(source.pendingVersionId);
   };
   const runPolicy = async (source: LearningSourceLibraryItemDto, policy: LearningSourcePolicy) => {
-    const request: Omit<UpdateLearningSourcePolicyRequestDto, 'operationId'> = { programId, sourceId: source.id, freshnessPolicy: policy, expectedRevision: source.revision };
-    await perform<UpdateLearningSourcePolicyRequestDto>(`policy:${source.id}`, request);
+    const input = { programId, sourceId: source.id, freshnessPolicy: policy, expectedRevision: source.revision };
+    await perform({
+      kind: 'policy',
+      fingerprint: JSON.stringify(input),
+      request: { ...input, operationId: newId() },
+    });
   };
 
   if (workspace.isLoading) return <div role="status" className="rounded-xl border border-border-subtle bg-surface p-8 text-sm text-text-muted">Opening the source library…</div>;
@@ -337,7 +372,7 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
 
     <SourceCleanup programId={programId} notSources={workspace.data?.notSources ?? []} unusedResearch={workspace.data?.unusedResearch ?? []} />
 
-    {(operationMessage || reloadRequired) && <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-muted p-4 text-sm text-danger-fg"><p>{reloadRequired ? 'This source changed elsewhere. Reload the latest version before trying again.' : operationMessage}</p><div className="mt-3 flex flex-wrap gap-2">{retryOperation && !reloadRequired && <button type="button" onClick={() => void retryProgramOperation(programId, client, (req, onProgress) => executeSourceOperation(retryOperation.kind, req, onProgress))} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover">Try again</button>}{reloadRequired && <button type="button" onClick={() => { setDismissed(true); void workspace.refetch(); }} className="inline-flex h-8 items-center rounded-lg border border-danger/40 bg-surface px-3.5 text-xs font-medium text-danger-fg hover:bg-surface-raised">Reload sources</button>}</div></div>}
+    {(operationMessage || reloadRequired) && <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-muted p-4 text-sm text-danger-fg"><p>{reloadRequired ? 'This source changed elsewhere. Reload the latest version before trying again.' : operationMessage}</p><div className="mt-3 flex flex-wrap gap-2">{retryOperation && !reloadRequired && <button type="button" onClick={() => void retryProgramOperation(programId, client, executeSourceOperation)} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover">Try again</button>}{reloadRequired && <button type="button" onClick={() => { setDismissed(true); void workspace.refetch(); }} className="inline-flex h-8 items-center rounded-lg border border-danger/40 bg-surface px-3.5 text-xs font-medium text-danger-fg hover:bg-surface-raised">Reload sources</button>}</div></div>}
 
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(230px,0.36fr)_minmax(0,1fr)]">
       <aside className="min-w-0 rounded-xl border border-border-subtle bg-surface p-4">

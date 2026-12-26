@@ -145,9 +145,17 @@ export default function CanvasPanel({
 
         let operation = retrySave.current;
         if (!operation) {
+          let parsedScene: JsonValue;
+          try {
+            parsedScene = JSON.parse(current.sceneJson) as JsonValue;
+          } catch (failure) {
+            setSaveState('error');
+            setError(failure instanceof Error ? failure.message : 'Canvas scene is malformed and could not be saved.');
+            return false;
+          }
           const request = {
             operationId: makeId(), programId, canvasId, expectedRevision: revisionRef.current,
-            title: current.title.trim(), description: current.description.trim(), sceneJson: JSON.parse(current.sceneJson) as JsonValue,
+            title: current.title.trim(), description: current.description.trim(), sceneJson: parsedScene,
           };
           if (!request.title) { setError('Add a title before saving this canvas.'); setSaveState('error'); return false; }
           operation = { request, payload: { ...current, title: request.title, description: request.description } };
@@ -266,8 +274,9 @@ export default function CanvasPanel({
 
   const restoreSnapshot = async () => {
     const snapshot = confirmRestore;
-    if (!selected || !snapshot || !await flush()) return;
-    const request = restoreRetry.current ?? { operationId: makeId(), preRestoreSnapshotId: makeId(), programId, canvasId: selected.id, snapshotId: snapshot.id, expectedRevision: revisionRef.current };
+    const pendingRetry = restoreRetry.current;
+    if (!selected || (!snapshot && !pendingRetry) || !(await flush())) return;
+    const request = pendingRetry ?? { operationId: makeId(), preRestoreSnapshotId: makeId(), programId, canvasId: selected.id, snapshotId: snapshot!.id, expectedRevision: revisionRef.current };
     restoreRetry.current = request;
     try {
       const result = await restore.mutateAsync(request);

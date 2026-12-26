@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -97,5 +97,21 @@ describe('starting-point performance tasks', () => {
     await waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(2));
     expect(mocks.submit.mock.calls[1][0]).toEqual(failed);
     expect(await flushPendingSaves()).toBe(true);
+  });
+
+  it('flushes pending debounced answers on unmount before the debounce timer fires', async () => {
+    const view = show();
+    const box = await screen.findByRole('textbox', { name: 'Your reasoning' });
+    fireEvent.change(box, { target: { value: 'Unsaved diagnostic draft' } });
+    expect(mocks.submit).not.toHaveBeenCalled();
+
+    view.unmount();
+
+    await waitFor(() =>
+      expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({
+        saveOnly: true,
+        responses: [{ promptId: 'prompt', response: 'Unsaved diagnostic draft' }],
+      })),
+    );
   });
 });

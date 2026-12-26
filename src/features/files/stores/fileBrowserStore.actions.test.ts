@@ -5,7 +5,6 @@ import type { DocumentMetadata } from '@/types/fileBrowser';
 import {
   selectActiveSavedSearchId,
   selectContentSearchLoading,
-  selectContextMenuDocument,
   selectFilterBySource,
   selectFilterByType,
   selectGroupByDate,
@@ -96,9 +95,11 @@ describe('fileBrowserStore actions', () => {
   it('opens and closes the context menu', () => {
     const doc = { id: 'd1' } as DocumentMetadata;
     store().openContextMenu({ x: 3, y: 4 }, doc);
-    expect(selectContextMenuDocument(store())).toEqual({ position: { x: 3, y: 4 }, document: doc });
+    expect(store().contextMenuPosition).toEqual({ x: 3, y: 4 });
+    expect(store().contextMenuDocument).toEqual(doc);
     store().closeContextMenu();
-    expect(selectContextMenuDocument(store())).toEqual({ position: null, document: null });
+    expect(store().contextMenuPosition).toBeNull();
+    expect(store().contextMenuDocument).toBeNull();
     expect(selectScope(store())).toEqual({ kind: 'all' });
     expect(selectSavedSearches(store())).toEqual([]);
   });

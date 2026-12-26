@@ -24,6 +24,7 @@ vi.mock('../../../session/sessionApi', () => ({ sessionApi: { startSession: vi.f
 
 const subscribers = new Set<(job: JobDto) => void>();
 vi.mock('@/shared/jobs/jobs', () => ({
+  listJobs: async () => [],
   useJobStatus: (subscriber: (job: JobDto) => void) => {
     subscribers.add(subscriber);
   },

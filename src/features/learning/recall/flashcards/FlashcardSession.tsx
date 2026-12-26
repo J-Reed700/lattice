@@ -162,8 +162,15 @@ export function FlashcardSession({ cards, mode, title, onClose, targetAt }: { ca
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest('textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"])');
+      if (event.defaultPrevented) return;
+      const openDialog = document.querySelector(
+        '[role="dialog"]:not([hidden]):not([aria-hidden="true"]):not([data-state="closed"]), [role="alertdialog"]:not([hidden]):not([aria-hidden="true"]):not([data-state="closed"])',
+      );
+      if (openDialog) return;
+      const target = event.target;
+      const typing = target instanceof Element
+        ? target.closest('textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"])')
+        : null;
       if (event.metaKey || event.ctrlKey || event.altKey || typing) return;
       keys.current(event.key);
     };

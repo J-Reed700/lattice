@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CONFLICT_POLICIES } from '@/features/learning/portability/conflictPolicies';
 import { ImportCourseFlow } from '@/features/learning/portability/ImportCourseFlow';
-import { resetPortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
+import { resetPortabilityRunStore, usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
 import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/shared/queryKeys/learningQueryKeys';
 import { deferred } from '@/tests/deferred';
 
@@ -397,5 +397,60 @@ describe('Importing a course onto this computer', () => {
     expect(screen.getByRole('status')).toHaveTextContent('“Field biology” is ready on this computer.');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('focuses Keep reviewing in the shared confirm dialog and closes it on Escape', async () => {
+    const user = userEvent.setup();
+    renderFlow();
+    await user.click(screen.getByRole('button', { name: 'Choose a course file…' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply these changes' }));
+
+    const confirm = await screen.findByRole('dialog', { name: 'Apply the reviewed import?' });
+    const keepReviewing = within(confirm).getByRole('button', { name: 'Keep reviewing' });
+    await waitFor(() => expect(keepReviewing).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Apply the reviewed import?' })).not.toBeInTheDocument());
+    expect(mocks.apply).not.toHaveBeenCalled();
+  });
+
+  it('keeps pendingAction locked across cancel and re-preview inside chooseImportPolicy', async () => {
+    const user = userEvent.setup();
+    respondByPolicy({ merge_safe: { conflicts: [conflict('program')], canApply: false } });
+    const cancelDeferred = deferred<ReturnType<typeof ok>>();
+    const previewDeferred = deferred<ReturnType<typeof ok>>();
+    renderFlow();
+
+    await user.click(screen.getByRole('button', { name: 'Choose a course file…' }));
+    await screen.findByRole('heading', { level: 3, name: 'Field biology' });
+
+    const seenPendingActions: Array<string | null> = [];
+    const unsubscribe = usePortabilityRunStore.subscribe((state) => {
+      seenPendingActions.push(state.importFlow.pendingAction);
+    });
+    mocks.cancel.mockReturnValueOnce(cancelDeferred.promise);
+    mocks.preview.mockReturnValueOnce(previewDeferred.promise);
+
+    try {
+      await user.click(screen.getByRole('button', { name: label('create_copy') }));
+      await waitFor(() => expect(mocks.cancel).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        cancelDeferred.resolve(ok(workspace('course-1', [previewOf({ previewId: mocks.cancel.mock.calls[0][0].previewId, sourcePath: '/Volumes/USB/field-biology.lattice-learning', conflictPolicy: 'merge_safe' }, { status: 'cancelled' })])));
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(2));
+      // pendingAction must never drop to null between cancel completion and the follow-up preview.
+      expect(seenPendingActions).not.toContain(null);
+
+      await act(async () => {
+        previewDeferred.resolve(ok(workspace('course-1', [previewOf(mocks.preview.mock.calls[1][0], { canApply: true })])));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(usePortabilityRunStore.getState().importFlow.pendingAction).toBeNull());
+    } finally {
+      unsubscribe();
+    }
   });
 });

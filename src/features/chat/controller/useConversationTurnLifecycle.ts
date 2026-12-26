@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
+import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import type { ChatResponse, ChatStreamEventDto } from '@/lib/bindings';
 import { isBoundChat } from '@/shared/conversations/boundChats';
@@ -72,6 +73,9 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       return activeId === requestConversationId || (activeId === null && ownsComposerWhenActiveNull);
     };
     if (state.inFlightGenerations.has(requestConversationId)) {
+      if (retryContext?.attachmentImages?.length) {
+        useStagedPicturesStore.getState().add(requestConversationId, retryContext.attachmentImages);
+      }
       setUiError('A response is already being generated for this conversation.', requestConversationId, { scopedAtStart: startedAsScoped });
       return 'busy';
     }
@@ -84,7 +88,10 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
         );
       } catch (error) {
         setUiError(error, requestConversationId, { scopedAtStart: startedAsScoped });
-        // The submitter clears its input while awaiting us; return this unsent text.
+        // The submitter clears its input while awaiting us; return this unsent text and pictures.
+        if (retryContext?.attachmentImages?.length) {
+          useStagedPicturesStore.getState().add(requestConversationId, retryContext.attachmentImages);
+        }
         if (ownsComposer()) {
           conversationUiStore.setState({ composerDraft: content });
         } else {
@@ -242,6 +249,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
             requestConversationId,
             content,
             showUserBubble,
+            attachmentImages: retryContext?.attachmentImages,
             api,
             queryClient,
             ownsTurn,

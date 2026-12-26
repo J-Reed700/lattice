@@ -146,11 +146,15 @@ let notifiedRunId: number | null = null;
 const notifiedJobIds = new Set<string>();
 let onImportCompleteHandler: ((results: BatchUrlImportResults) => void) | null = null;
 
+type TerminalOutcome = 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
 function notifyCompletionOnce(
   run: number,
   jobId: string,
   results: BatchUrlImportResults,
   api: ApiClient,
+  outcome: TerminalOutcome = 'completed',
+  errorMessage?: string,
 ): void {
   if (notifiedRunId === run || notifiedJobIds.has(jobId)) return;
   notifiedRunId = run;
@@ -158,6 +162,16 @@ function notifyCompletionOnce(
 
   if (onImportCompleteHandler) {
     onImportCompleteHandler(results);
+    return;
+  }
+
+  if (outcome === 'cancelled') {
+    toast.info('URL import cancelled');
+    return;
+  }
+
+  if (outcome === 'failed' || outcome === 'interrupted') {
+    toast.error(errorMessage ?? (outcome === 'interrupted' ? 'URL import interrupted' : 'URL import failed'));
     return;
   }
 
@@ -309,17 +323,51 @@ function startPollingJob(
       if (reachedTerminalStatus || reachedExpectedCount) {
         busy = false;
         retryPollFn = null;
+        const outcome: TerminalOutcome =
+          normalizedStatus === 'cancelled' || normalizedStatus === 'canceled'
+            ? 'cancelled'
+            : normalizedStatus === 'interrupted'
+              ? 'interrupted'
+              : normalizedStatus === 'failed'
+                ? 'failed'
+                : 'completed';
+        const isAbnormalTerminal = outcome !== 'completed';
+        const terminalReason =
+          outcome === 'cancelled'
+            ? 'Import cancelled'
+            : outcome === 'interrupted'
+              ? 'Import was interrupted before finishing'
+              : outcome === 'failed'
+                ? 'URL import failed'
+                : null;
+        const effectiveFailed = isAbnormalTerminal
+          ? Math.max(failedCount, Math.max(0, totalCount - completedCount))
+          : failedCount;
         const results: BatchUrlImportResults = {
           successful: completedCount,
-          failed: failedCount,
+          failed: effectiveFailed,
         };
-        useBatchUrlImportStore.setState({
+        useBatchUrlImportStore.setState((state) => ({
           activeJobId: null,
-          progress: 100,
+          progress: isAbnormalTerminal ? computedProgress : 100,
           isImporting: false,
-          runError: null,
-        });
-        notifyCompletionOnce(run, jobId, results, api);
+          runError: terminalReason,
+          importStats: {
+            success: completedCount,
+            error: effectiveFailed,
+            total: totalCount,
+          },
+          ...(isAbnormalTerminal && terminalReason
+            ? {
+                items: state.items.map((item) =>
+                  itemIdsByTarget.has(item.url) && item.status !== 'success' && item.status !== 'error'
+                    ? { ...item, status: 'error' as const, error: terminalReason }
+                    : item,
+                ),
+              }
+            : {}),
+        }));
+        notifyCompletionOnce(run, jobId, results, api, outcome, terminalReason ?? undefined);
         return;
       }
 

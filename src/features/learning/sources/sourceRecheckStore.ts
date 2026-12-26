@@ -4,11 +4,17 @@ import { invalidateLearningSourceDependents, invalidateLearningSourcesAdded } fr
 import { failureLine } from '@/features/learning/lessons/review/claimReviewCopy';
 import { type ApiClient, isConflict } from '@/lib/api';
 import type {
+  AddLearningDocumentSourceRequestDto,
+  AddLearningTextSourceRequestDto,
+  AddLearningWebSourceRequestDto,
+  AdoptLearningSourceVersionRequestDto,
   AttachEvidenceDto,
   AttachScopeDto,
   ClaimAttachProgressDto,
   ClaimAttachReportDto,
   LearningSourceWorkspaceDto,
+  RefreshLearningSourceRequestDto,
+  UpdateLearningSourcePolicyRequestDto,
   WaitingClaimsRecheckDto,
 } from '@/lib/bindings';
 import { failureToError } from '@/lib/errorHandling';
@@ -17,11 +23,15 @@ import { learningSourcesKey } from '@/shared/queryKeys/learningQueryKeys';
 
 import type { QueryClient } from '@tanstack/react-query';
 
-export type SourceRetryOperation = {
-  kind: string;
-  fingerprint: string;
-  request: Record<string, unknown>;
-};
+export type SourceRetryOperation =
+  | { kind: 'add-web'; fingerprint: string; request: AddLearningWebSourceRequestDto }
+  | { kind: 'add-document'; fingerprint: string; request: AddLearningDocumentSourceRequestDto }
+  | { kind: 'add-text'; fingerprint: string; request: AddLearningTextSourceRequestDto }
+  | { kind: 'refresh'; fingerprint: string; request: RefreshLearningSourceRequestDto }
+  | { kind: 'adopt'; fingerprint: string; request: AdoptLearningSourceVersionRequestDto }
+  | { kind: 'policy'; fingerprint: string; request: UpdateLearningSourcePolicyRequestDto };
+
+export type SourceRetryKind = SourceRetryOperation['kind'];
 
 export interface SourceProgramRunState {
   busy: boolean;
@@ -30,7 +40,7 @@ export interface SourceProgramRunState {
   recheck: WaitingClaimsRecheckDto | null;
   error: string | null;
   conflict: boolean;
-  retryKind: string | null;
+  retryKind: SourceRetryKind | null;
   retryItem: SourceRetryOperation | null;
   dismissed: boolean;
 }
@@ -91,7 +101,7 @@ interface SourceRecheckStore {
     client: QueryClient,
     item: SourceRetryOperation,
     execute: (
-      request: Record<string, unknown>,
+      operation: SourceRetryOperation,
       onProgress: (update: ClaimAttachProgressDto) => void,
     ) => Promise<LearningSourceWorkspaceDto>,
   ) => Promise<boolean>;
@@ -99,7 +109,7 @@ interface SourceRecheckStore {
     programId: string,
     client: QueryClient,
     execute: (
-      request: Record<string, unknown>,
+      operation: SourceRetryOperation,
       onProgress: (update: ClaimAttachProgressDto) => void,
     ) => Promise<LearningSourceWorkspaceDto>,
   ) => Promise<boolean>;
@@ -160,7 +170,7 @@ export const useSourceRecheckStore = create<SourceRecheckStore>((set, get) => {
       };
 
       try {
-        const workspace = await execute(item.request, onProgress);
+        const workspace = await execute(item, onProgress);
         client.setQueryData(learningSourcesKey(workspace.programId), workspace);
         await invalidateLearningSourceDependents(client, workspace.programId);
         patchProgram(programId, {

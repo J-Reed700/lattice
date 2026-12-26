@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { useCompactionStore } from '@/features/chat/stores/compactionStore';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { NEW_CONVERSATION_STAGED_KEY, useStagedFilesStore } from '@/features/chat/stores/stagedFilesStore';
 import { spaceKeys } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -97,6 +98,31 @@ describe('useConversationActions', () => {
       expect(h.api.moveConversationToSpace).not.toHaveBeenCalled();
     });
 
+    it('preserves activeConversationId and staged files when activate and migrateStaged are false', async () => {
+      conversationUiStore.setState({ activeConversationId: 'c-active' } as never);
+      useStagedFilesStore.setState({
+        byConversation: { [NEW_CONVERSATION_STAGED_KEY]: [{ path: '/docs/a.pdf', name: 'a.pdf' }] },
+        importingByConversation: {},
+      });
+      h.api.createConversation.mockResolvedValueOnce(ok({ conversation: { id: 'c-bound', spaceId: null } }));
+      const actions = setup();
+
+      let id!: string;
+      await act(async () => {
+        id = await actions.createConversation('Explorer · 1', GENERAL_SPACE_ID, {
+          activate: false,
+          migrateStaged: false,
+        });
+      });
+
+      expect(id).toBe('c-bound');
+      expect(conversationUiStore.getState().activeConversationId).toBe('c-active');
+      expect(useStagedFilesStore.getState().byConversation[NEW_CONVERSATION_STAGED_KEY]).toEqual([
+        { path: '/docs/a.pdf', name: 'a.pdf' },
+      ]);
+      expect(useStagedFilesStore.getState().byConversation['c-bound']).toBeUndefined();
+    });
+
     it.each([
       ['an unavailable space', () => { conversationUiStore.setState({ selectedSpaceId: 's-gone' } as never); }, 'The selected space is unavailable. Select a space and try again.'],
       ['a refused create', () => { h.api.createConversation.mockResolvedValueOnce(refused('db locked')); }, 'db locked'],
@@ -164,6 +190,15 @@ describe('useConversationActions', () => {
       expect(conversationUiStore.getState().activeConversationId).toBe('c1');
       await act(() => actions.setConversationArchived('c1', true));
       expect(conversationUiStore.getState().activeConversationId).toBeNull();
+    });
+
+    it('keeps activeConversationId when archiving fails', async () => {
+      conversationUiStore.setState({ activeConversationId: 'c1' } as never);
+      h.api.setConversationArchived.mockResolvedValueOnce(refused('archive failed'));
+      const actions = setup();
+      await act(() => actions.setConversationArchived('c1', true));
+      expect(conversationUiStore.getState().activeConversationId).toBe('c1');
+      expect(uiError()).toBe('archive failed');
     });
   });
 

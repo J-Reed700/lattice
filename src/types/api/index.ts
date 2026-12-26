@@ -11,9 +11,6 @@ export * from './settings';
 // Daily Notes
 export * from './dailyNotes';
 
-// Cache (re-export specific types to avoid conflict with modelCatalog)
-export type { LLMCacheStats } from './cache';
-
 // Mentions
 export * from './mentions';
 
@@ -46,12 +43,6 @@ export * from './models';
 
 // Conversations (Wave 4)
 export * from './conversation';
-
-// Watch Folders (Wave 4)
-export * from './watch';
-
-// Statistics (Wave 4)
-export * from './stats';
 
 // Indexing status
 export * from './indexing';

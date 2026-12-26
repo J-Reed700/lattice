@@ -526,4 +526,29 @@ describe('PracticeSession', () => {
     await user.click(next);
     expect(api.moveStage).toHaveBeenCalledTimes(1);
   });
+
+  it('aborts finish when draft flush fails and deduplicates concurrent finish clicks', async () => {
+    const user = userEvent.setup();
+    flushDraft.mockResolvedValueOnce(false);
+    renderSession(practiceSession({ stage: 'review' }));
+
+    await user.click(await screen.findByRole('button', { name: /^Finish/ }));
+    expect(flushDraft).toHaveBeenCalledTimes(1);
+    expect(api.finish).not.toHaveBeenCalled();
+
+    let resolveFlush!: (ok: boolean) => void;
+    flushDraft.mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFlush = resolve; }));
+    api.finish.mockResolvedValue(practiceSession({ finished: true, debrief: practiceDebrief() }));
+
+    const finishButton = screen.getByRole('button', { name: /^Finish/ });
+    const clickOne = user.click(finishButton);
+    const clickTwo = user.click(finishButton);
+    await waitFor(() => expect(flushDraft).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveFlush(true);
+      await Promise.all([clickOne, clickTwo]);
+    });
+    expect(api.finish).toHaveBeenCalledTimes(1);
+  });
 });

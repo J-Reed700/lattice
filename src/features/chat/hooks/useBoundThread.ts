@@ -10,7 +10,6 @@ import type { Conversation } from '@/types/conversation';
 
 import { useRenameConversation } from './useRenameConversation';
 import { fetchConversationList } from '../api/conversationQueryData';
-import { conversationUiStore } from '../stores/conversationUiStore';
 
 export interface BoundThreads {
   /** Conversations bound to this scope, most recently updated first. */
@@ -88,10 +87,13 @@ export function useBoundThread({
   const deleteConversation = useConversationsStore((state) => state.deleteConversation);
   const rename = useRenameConversation();
   const [selectedByScope, setSelectedByScope] = useState<Record<string, string | null>>({});
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** In-flight creation keyed by scope so concurrent callers share one new thread. */
-  const creatingRef = useRef<{ scope: string; promise: Promise<string | null> } | null>(null);
+  const [creatingByScope, setCreatingByScope] = useState<Readonly<Record<string, number>>>({});
+  const [errorsByScope, setErrorsByScope] = useState<Readonly<Record<string, string | null>>>({});
+  /** In-flight creations keyed by scope so concurrent callers share one new thread. */
+  const creatingRef = useRef<Map<string, Promise<string | null>>>(new Map());
+
+  const creating = Boolean(scopeKey && (creatingByScope[scopeKey] ?? 0) > 0);
+  const error = scopeKey ? (errorsByScope[scopeKey] ?? null) : null;
 
   const threadsQuery = useQuery({
     queryKey,
@@ -120,19 +122,14 @@ export function useBoundThread({
 
   const createThread = useCallback(
     async (targetScope: string): Promise<string | null> => {
-      setCreating(true);
-      setError(null);
-      const previousActiveId = conversationUiStore.getState().activeConversationId;
-      // Creating a conversation activates it in `/chat`; restore `/chat`'s selection.
-      const keepChatSelection = () => {
-        if (conversationUiStore.getState().activeConversationId !== previousActiveId) {
-          conversationUiStore.setState({ activeConversationId: previousActiveId });
-        }
-      };
+      setCreatingByScope((prev) => ({ ...prev, [targetScope]: (prev[targetScope] ?? 0) + 1 }));
+      setErrorsByScope((prev) => (prev[targetScope] ? { ...prev, [targetScope]: null } : prev));
       let id: string | null = null;
       try {
-        id = await createConversation(datedThreadTitle(titlePrefix), GENERAL_SPACE_ID);
-        keepChatSelection();
+        id = await createConversation(datedThreadTitle(titlePrefix), GENERAL_SPACE_ID, {
+          activate: false,
+          migrateStaged: false,
+        });
         const made = id;
         await bind(made, targetScope);
         // The create response predates the binding; the send path reads it.
@@ -150,15 +147,19 @@ export function useBoundThread({
         await queryClient.invalidateQueries({ queryKey: conversationKeys.lists });
         return made;
       } catch (cause) {
-        keepChatSelection();
         if (deleteOnBindFailure && id !== null) {
           await deleteConversation(id).catch(() => false);
           await queryClient.invalidateQueries({ queryKey: conversationKeys.lists });
         }
-        setError(errorMessage(cause));
+        setErrorsByScope((prev) => ({ ...prev, [targetScope]: errorMessage(cause) }));
         return null;
       } finally {
-        setCreating(false);
+        setCreatingByScope((prev) => {
+          const nextCount = (prev[targetScope] ?? 1) - 1;
+          if (nextCount > 0) return { ...prev, [targetScope]: nextCount };
+          const { [targetScope]: _done, ...rest } = prev;
+          return rest;
+        });
       }
     },
     [bind, createConversation, deleteConversation, deleteOnBindFailure, onThreadActive, patchDetail, queryClient, queryKey, titlePrefix],
@@ -166,11 +167,15 @@ export function useBoundThread({
 
   const create = useCallback((): Promise<string | null> => {
     if (!scopeKey) return Promise.resolve(null);
-    if (creatingRef.current?.scope === scopeKey) return creatingRef.current.promise;
-    const promise = createThread(scopeKey).finally(() => {
-      if (creatingRef.current?.promise === promise) creatingRef.current = null;
+    const existing = creatingRef.current.get(scopeKey);
+    if (existing) return existing;
+    const targetScope = scopeKey;
+    const promise = createThread(targetScope).finally(() => {
+      if (creatingRef.current.get(targetScope) === promise) {
+        creatingRef.current.delete(targetScope);
+      }
     });
-    creatingRef.current = { scope: scopeKey, promise };
+    creatingRef.current.set(targetScope, promise);
     return promise;
   }, [createThread, scopeKey]);
 
@@ -221,9 +226,11 @@ export function useBoundThread({
   }, [activeId, create, explicitId, preferredId, refetch, scopeKey, threadsQuery.data]);
 
   const retry = useCallback(() => {
-    setError(null);
+    if (scopeKey) {
+      setErrorsByScope((prev) => (prev[scopeKey] ? { ...prev, [scopeKey]: null } : prev));
+    }
     void refetch();
-  }, [refetch]);
+  }, [refetch, scopeKey]);
 
   return {
     threads,

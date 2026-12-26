@@ -18,6 +18,7 @@ interface StagedPicturesState {
   byConversation: Readonly<Record<string, readonly ChatImage[]>>;
   add: (conversationId: string, pictures: readonly ChatImage[]) => void;
   remove: (conversationId: string, ids: readonly string[]) => void;
+  clear: (conversationId: string) => void;
 }
 
 export const useStagedPicturesStore = create<StagedPicturesState>((set) => ({
@@ -34,6 +35,11 @@ export const useStagedPicturesStore = create<StagedPicturesState>((set) => ({
     const { [conversationId]: _dropped, ...rest } = state.byConversation;
     const kept = current.filter((picture) => !ids.includes(picture.id));
     return { byConversation: kept.length > 0 ? { ...rest, [conversationId]: kept } : rest };
+  }),
+  clear: (conversationId) => set((state) => {
+    if (!(conversationId in state.byConversation)) return state;
+    const { [conversationId]: _removed, ...byConversation } = state.byConversation;
+    return { byConversation };
   }),
 }));
 

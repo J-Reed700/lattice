@@ -10,7 +10,7 @@ import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { VaultAPI } from '@/lib/api';
 import type { ChatModelChoice, ConversationTangentDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
-import type { CompactionResult } from '@/shared/conversations/conversationsStore.types';
+import type { CompactionResult, CreateConversationOptions } from '@/shared/conversations/conversationsStore.types';
 import { patchRenamedConversationCaches } from '@/shared/conversations/renameCaches';
 import { clearDraft, conversationDraftKey } from '@/shared/drafts/drafts';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
@@ -49,7 +49,13 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
   } = useConversationMessageActions({ queryClient, lifecycle, invalidateLists });
 
 
-  const createConversation = useCallback(async (title: string, spaceId?: string | null): Promise<string> => {
+  const createConversation = useCallback(async (
+    title: string,
+    spaceId?: string | null,
+    options?: CreateConversationOptions
+  ): Promise<string> => {
+    const activate = options?.activate ?? true;
+    const migrateStaged = options?.migrateStaged ?? true;
     // The sidebar's selection is where a chat the user starts belongs. A chat
     // made on behalf of another one names its space instead: what is selected
     // in the sidebar says nothing about the conversation being branched.
@@ -94,8 +100,12 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     }
     queryClient.setQueryData(conversationKeys.detail(id), created);
     queryClient.setQueryData(conversationKeys.messages(id), []);
-    migrateStagedFiles(null, id);
-    conversationUiStore.setState({ activeConversationId: id });
+    if (migrateStaged) {
+      migrateStagedFiles(null, id);
+    }
+    if (activate) {
+      conversationUiStore.setState({ activeConversationId: id });
+    }
     await invalidateLists();
     return id;
   }, [api, invalidateLists, queryClient]);
@@ -125,31 +135,32 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     id: string,
     value: boolean,
     operation: typeof VaultAPI.setConversationSaved
-  ) => {
+  ): Promise<boolean> => {
     const startedAsScoped = isScopedConversation(id);
     const result = await operation({ conversationId: id, value });
     if (!result.ok) {
       setUiError(result.error, id, { scopedAtStart: startedAsScoped });
-      return;
+      return false;
     }
     await invalidateLists();
+    return true;
   }, [invalidateLists]);
 
   const setConversationSaved = useCallback(
-    (id: string, value: boolean) => setConversationFlag(id, value, api.setConversationSaved),
+    async (id: string, value: boolean) => { await setConversationFlag(id, value, api.setConversationSaved); },
     [api.setConversationSaved, setConversationFlag]
   );
   const setConversationBookmarked = useCallback(
-    (id: string, value: boolean) => setConversationFlag(id, value, api.setConversationBookmarked),
+    async (id: string, value: boolean) => { await setConversationFlag(id, value, api.setConversationBookmarked); },
     [api.setConversationBookmarked, setConversationFlag]
   );
   const setConversationPinned = useCallback(
-    (id: string, value: boolean) => setConversationFlag(id, value, api.setConversationPinned),
+    async (id: string, value: boolean) => { await setConversationFlag(id, value, api.setConversationPinned); },
     [api.setConversationPinned, setConversationFlag]
   );
   const setConversationArchived = useCallback(async (id: string, value: boolean) => {
-    await setConversationFlag(id, value, api.setConversationArchived);
-    if (value && conversationUiStore.getState().activeConversationId === id) {
+    const archived = await setConversationFlag(id, value, api.setConversationArchived);
+    if (archived && value && conversationUiStore.getState().activeConversationId === id) {
       conversationUiStore.setState({ activeConversationId: null });
     }
   }, [api.setConversationArchived, setConversationFlag]);
@@ -281,19 +292,9 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
       lifecycle.cleanupConversation(removedId);
       forgetRequestedConversation(removedId);
       clearDraft(conversationDraftKey(removedId));
-      if (removedId in useStagedPicturesStore.getState().byConversation) {
-        useStagedPicturesStore.setState((state) => {
-          const { [removedId]: _removed, ...byConversation } = state.byConversation;
-          return { byConversation };
-        });
-      }
+      useStagedPicturesStore.getState().clear(removedId);
       useStagedFilesStore.getState().clear(removedId);
-      if (removedId in useCompactionStore.getState().runs) {
-        useCompactionStore.setState((state) => {
-          const { [removedId]: _removed, ...runs } = state.runs;
-          return { runs };
-        });
-      }
+      useCompactionStore.getState().clear(removedId);
       queryClient.removeQueries({ queryKey: conversationKeys.detail(removedId), exact: true });
       queryClient.removeQueries({ queryKey: conversationKeys.messages(removedId), exact: true });
       queryClient.removeQueries({ queryKey: conversationKeys.bookmarks(removedId) });

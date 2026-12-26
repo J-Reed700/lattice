@@ -28,6 +28,8 @@ interface SynthesisRequest {
   destination: SynthesisDestinationDto;
 }
 
+let startingSynthesis = false;
+
 /**
  * One shared start for the chat menu, palette and Journal. The synthesis runs
  * as a job, so leaving the page, or closing the app, does not lose it; this
@@ -35,24 +37,33 @@ interface SynthesisRequest {
  * is already running: the panel is shown instead.
  */
 export async function runSynthesis(options: SynthesisRequest, client: QueryClient): Promise<boolean> {
-  const syntheses = await client.ensureQueryData(synthesesQueryOptions());
-  if (syntheses.some(isSynthesisLive)) {
+  if (startingSynthesis) {
     useSynthesisPanel.setState({ minimized: false });
     return false;
   }
-  const synthesis = await startSynthesis({
-    request: options.request,
-    destination: options.destination,
-    title: options.title,
-    heading: options.heading,
-  });
-  useSynthesisPanel.setState((panel) => ({
-    minimized: false,
-    saved: null,
-    autoSave: [...panel.autoSave, synthesis.job.id],
-  }));
-  client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, (list) => rememberSynthesis(list, synthesis));
-  return true;
+  startingSynthesis = true;
+  try {
+    const syntheses = await client.ensureQueryData(synthesesQueryOptions());
+    if (syntheses.some(isSynthesisLive)) {
+      useSynthesisPanel.setState({ minimized: false });
+      return false;
+    }
+    const synthesis = await startSynthesis({
+      request: options.request,
+      destination: options.destination,
+      title: options.title,
+      heading: options.heading,
+    });
+    useSynthesisPanel.setState((panel) => ({
+      minimized: false,
+      saved: null,
+      autoSave: [...panel.autoSave, synthesis.job.id],
+    }));
+    client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, (list) => rememberSynthesis(list, synthesis));
+    return true;
+  } finally {
+    startingSynthesis = false;
+  }
 }
 
 async function saveTo(destination: SynthesisDestinationDto, block: string, result: SynthesizeJournalEntriesResponseDto, api: ApiClient = VaultAPI) {

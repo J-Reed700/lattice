@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 
 import type * as Wire from '@/lib/bindings';
 
-export type Failure = { message: string; retry?: () => void };
+export type Failure = { message: string; nonce?: number; retry?: () => void };
 
 /** The learner's draft as the kind holds it. `state` is the kind's own; only its components read it. */
 export interface KindDraft {
@@ -10,8 +10,8 @@ export interface KindDraft {
   piece(): Wire.JsonValue;
   /** Changes exactly when the piece changes. */
   signature: string;
-  /** Saves what is unsaved. */
-  flush(): Promise<void>;
+  /** Saves what is unsaved. Resolves `false` when saving failed. */
+  flush(): Promise<boolean>;
   /** A save that failed, with its retry. */
   failure: Failure | null;
   state: unknown;

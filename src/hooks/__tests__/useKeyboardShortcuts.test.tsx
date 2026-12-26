@@ -323,6 +323,117 @@ describe('useKeyboardShortcuts', () => {
 
     document.body.removeChild(input);
   });
+
+  it('ignores events whose defaultPrevented is already true', () => {
+    const handler = vi.fn();
+    renderHook(() =>
+      useKeyboardShortcuts([
+        {
+          id: 'test.alreadyHandled',
+          keys: 'Mod+I',
+          description: 'Already handled',
+          category: 'global',
+          handler,
+          global: true,
+        },
+      ]),
+    );
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'i',
+      ...modKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    event.preventDefault();
+
+    act(() => {
+      document.body.dispatchEvent(event);
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('blocks shortcuts while a modal dialog is open unless allowInDialog is true', () => {
+    const backgroundHandler = vi.fn();
+    const dialogHandler = vi.fn();
+
+    renderHook(() =>
+      useKeyboardShortcuts([
+        {
+          id: 'test.background',
+          keys: 'Mod+2',
+          description: 'Background nav',
+          category: 'global',
+          handler: backgroundHandler,
+          global: true,
+        },
+      ]),
+    );
+    renderHook(() =>
+      useKeyboardShortcuts(
+        [
+          {
+            id: 'test.dialogAction',
+            keys: 'Mod+Enter',
+            description: 'Dialog submit',
+            category: 'global',
+            handler: dialogHandler,
+            global: true,
+          },
+        ],
+        { allowInDialog: true },
+      ),
+    );
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+
+    try {
+      act(() => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ...modKey, bubbles: true, cancelable: true }));
+      });
+      expect(backgroundHandler).not.toHaveBeenCalled();
+
+      act(() => {
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...modKey, bubbles: true, cancelable: true }));
+      });
+      expect(dialogHandler).toHaveBeenCalledTimes(1);
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  it('does not trigger non-global shortcuts inside a contenteditable subtree', () => {
+    const handler = vi.fn();
+    renderHook(() =>
+      useKeyboardShortcuts([
+        {
+          id: 'test.nonGlobalItalic',
+          keys: 'Mod+I',
+          description: 'Non-global Mod+I',
+          category: 'global',
+          handler,
+        },
+      ]),
+    );
+
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    const paragraph = document.createElement('p');
+    editor.appendChild(paragraph);
+    document.body.appendChild(editor);
+
+    try {
+      const event = new KeyboardEvent('keydown', { key: 'i', ...modKey, bubbles: true, cancelable: true });
+      act(() => {
+        paragraph.dispatchEvent(event);
+      });
+      expect(handler).not.toHaveBeenCalled();
+    } finally {
+      editor.remove();
+    }
+  });
 });
 
 describe('matchesShortcut', () => {

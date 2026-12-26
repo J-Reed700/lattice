@@ -134,4 +134,73 @@ describe('quiz autosave', () => {
     expect(result.current.conflict).toBe(false);
     expect(result.current.state).toBe('saved');
   });
+
+  it('flushes dirty debounced answers on unmount before the debounce timer fires', async () => {
+    h.save.mockResolvedValue(saved(2));
+    const { result, unmount } = setup();
+    act(() => {
+      result.current.update(first.id, { textResponse: 'Unsaved before unmount' });
+    });
+    expect(h.save).not.toHaveBeenCalled();
+
+    await act(async () => {
+      unmount();
+      await Promise.resolve();
+    });
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({
+      formId: form.id,
+      response: expect.objectContaining({ itemId: first.id, text: 'Unsaved before unmount' }),
+    }));
+  });
+
+  it('flushes Form A on form.id switch and isolates Form A in-flight completion from Form B', async () => {
+    const formA = quizForm({ id: 'form-a', revision: 1, items: [first] });
+    const formB = quizForm({ id: 'form-b', revision: 5, items: [second] });
+    const pendingA = deferred<LearningAssessmentFormDto>();
+    h.save
+      .mockReturnValueOnce(pendingA.promise)
+      .mockResolvedValueOnce(quizForm({ id: 'form-b', revision: 6, items: [second] }));
+
+    const reload = vi.fn(async () => formB);
+    const { result, rerender } = renderHook(
+      ({ current }: { current: LearningAssessmentFormDto }) => useQuizAutosave(current, current.programId, reload),
+      { initialProps: { current: formA } },
+    );
+
+    act(() => {
+      result.current.update(first.id, { textResponse: 'Draft on A' });
+    });
+    expect(h.save).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rerender({ current: formB });
+      await Promise.resolve();
+    });
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({
+      formId: 'form-a',
+      expectedRevision: 1,
+      response: expect.objectContaining({ itemId: first.id, text: 'Draft on A' }),
+    }));
+    expect(result.current.state).toBe('saved');
+
+    // Form A's save resolves after Form B is active; Form B's state and revision stay intact.
+    await act(async () => {
+      pendingA.resolve(quizForm({ id: 'form-a', revision: 2, items: [first] }));
+      await Promise.resolve();
+    });
+    expect(result.current.state).toBe('saved');
+
+    await act(async () => {
+      result.current.update(second.id, { textResponse: 'Draft on B' });
+      expect(await result.current.flush()).toBe(true);
+    });
+    expect(h.save).toHaveBeenCalledTimes(2);
+    expect(h.save.mock.calls[1][0]).toMatchObject({
+      formId: 'form-b',
+      expectedRevision: 5,
+      response: { itemId: second.id, text: 'Draft on B' },
+    });
+  });
 });

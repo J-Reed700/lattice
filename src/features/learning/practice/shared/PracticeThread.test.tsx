@@ -208,4 +208,53 @@ describe('PracticeThread', () => {
     renderThread({ suggestion: 'Talk through your thinking: type or use the mic' });
     expect(screen.getByText('Talk through your thinking: type or use the mic')).toBeInTheDocument();
   });
+
+  it('fails a spoken turn when a new error nonce arrives even while a prior error is still showing', async () => {
+    const { onSend, rerender } = renderThread({ error: { message: 'Earlier failure.', nonce: 1 } });
+    let outcome: unknown;
+    await act(async () => {
+      void voiceOptions.send?.('Try again by voice.').then((value) => {
+        outcome = value;
+      });
+    });
+    expect(outcome).toBeUndefined();
+
+    await act(async () => {
+      rerender(
+        <PracticeThread
+          label="Interview"
+          messages={messages}
+          onSend={onSend}
+          draftKey="thread-test"
+          error={{ message: 'Earlier failure.', nonce: 2 }}
+        />,
+      );
+    });
+    expect(outcome).toBe('failed');
+  });
+
+  it('cancels a spoken turn when onSend returns no-reply or when the thread unmounts while waiting', async () => {
+    const noReplySend = vi.fn(async () => 'no-reply' as const);
+    const first = renderThread({ onSend: noReplySend });
+    let noReplyOutcome: unknown;
+    await act(async () => {
+      noReplyOutcome = await voiceOptions.send?.('No reply expected.');
+    });
+    expect(noReplyOutcome).toBe('cancelled');
+    first.unmount();
+
+    const second = renderThread();
+    let unmountOutcome: unknown;
+    await act(async () => {
+      void voiceOptions.send?.('Unmount while waiting.').then((value) => {
+        unmountOutcome = value;
+      });
+    });
+    expect(unmountOutcome).toBeUndefined();
+    await act(async () => {
+      second.unmount();
+      await Promise.resolve();
+    });
+    expect(unmountOutcome).toBe('cancelled');
+  });
 });

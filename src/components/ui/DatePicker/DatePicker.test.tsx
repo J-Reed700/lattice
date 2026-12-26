@@ -88,6 +88,25 @@ describe('DatePicker', () => {
     expect(day(/October 15th, 2026/)).toBeEnabled();
   });
 
+  it('disables and ignores the Today quick action when today is outside minDate or maxDate', () => {
+    const onSelect = vi.fn();
+    const { unmount } = render(<DatePicker onSelect={onSelect} maxDate={new Date(2026, 9, 20)} />);
+    fireEvent.click(trigger());
+    const todayPastMax = screen.getByRole('button', { name: 'Today' });
+    expect(todayPastMax).toBeDisabled();
+    fireEvent.click(todayPastMax);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(calendar()).toBeInTheDocument();
+    unmount();
+
+    render(<DatePicker onSelect={onSelect} minDate={new Date(2026, 9, 28)} />);
+    fireEvent.click(trigger());
+    const todayBeforeMin = screen.getByRole('button', { name: 'Today' });
+    expect(todayBeforeMin).toBeDisabled();
+    fireEvent.click(todayBeforeMin);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('portals the calendar dialog to document.body, supports custom aria-label, uses v9 styling, and restores focus on close', async () => {
     const onSelect = vi.fn();
     const { container } = render(

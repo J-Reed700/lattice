@@ -1,3 +1,4 @@
+import { useStagedPicturesStore } from '@/features/chat/images/stagedPictures';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { migrateStagedFiles } from '@/features/chat/stores/stagedFilesStore';
 import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
@@ -7,7 +8,7 @@ import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { parseSources } from '@/shared/conversations/sourceMetadata';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
 import type {
-  Conversation, ConversationMessage, OptimisticMessage, SourceWithMetadata,
+  ChatImage, Conversation, ConversationMessage, OptimisticMessage, SourceWithMetadata,
 } from '@/types/conversation';
 import { RetrievalTraceSchema, TurnModelSchema, TurnStepSchema } from '@/types/conversation';
 import { ChatStreamStatus } from '@/types/events';
@@ -257,6 +258,7 @@ export async function reconcileCancelledTurn(params: {
   requestConversationId: string;
   content: string;
   showUserBubble: boolean;
+  attachmentImages?: readonly ChatImage[];
   api: ApiClient;
   queryClient: QueryClient;
   ownsTurn: () => boolean;
@@ -265,7 +267,7 @@ export async function reconcileCancelledTurn(params: {
   scoped?: boolean;
 }): Promise<void> {
   const {
-    requestConversationId, content, showUserBubble, api,
+    requestConversationId, content, showUserBubble, attachmentImages, api,
     queryClient, ownsTurn, ownsComposer, settleOptimisticMessages, scoped = false,
   } = params;
   const refreshed = await fetchMessages(requestConversationId, api);
@@ -293,6 +295,9 @@ export async function reconcileCancelledTurn(params: {
   const lastUser = findLastMessageByRole(refreshed, 'user');
   const questionLost = showUserBubble && lastUser?.content !== content;
   if (questionLost) {
+    if (attachmentImages?.length) {
+      useStagedPicturesStore.getState().add(requestConversationId, attachmentImages);
+    }
     if (ownsComposer()) {
       conversationUiStore.setState(current => (
         current.composerDraft

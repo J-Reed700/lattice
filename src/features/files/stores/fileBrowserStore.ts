@@ -197,10 +197,6 @@ export const selectFilterByType = (state: FileBrowserStore) => state.filterByTyp
 export const selectFilterBySource = (state: FileBrowserStore) => state.filterBySource;
 export const selectSavedSearches = (state: FileBrowserStore) => state.savedSearches;
 export const selectActiveSavedSearchId = (state: FileBrowserStore) => state.activeSavedSearchId;
-export const selectContextMenuDocument = (state: FileBrowserStore) => ({
-  position: state.contextMenuPosition,
-  document: state.contextMenuDocument,
-});
 
 // Computed selectors
 export const selectSelectedCount = (state: FileBrowserStore) => state.selectedDocumentIds.size;

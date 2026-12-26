@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowUpRight, Check, CheckCircle2, ChevronDown, Combine, Loader2, RotateCcw, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { SynthesisStage } from '@/lib/bindings';
+import { getErrorMessage } from '@/lib/errorUtils';
+import { toast } from '@/stores/toastStore';
 
 import { dismissSynthesis, isSynthesisLive, rememberSynthesis, retrySynthesis, synthesisKeys, useJournalSyntheses, type JournalSynthesisDto } from './api';
 import { applySynthesis } from './runSynthesis';
@@ -83,7 +86,15 @@ export function SynthesisProgress() {
   const api = useApi();
   const client = useQueryClient();
   const { data: syntheses = [] } = useJournalSyntheses();
-  const { minimized, setMinimized, saving, saved, autoSave } = useSynthesisPanel();
+  const { minimized, setMinimized, saving, saved, autoSave } = useSynthesisPanel(
+    useShallow((state) => ({
+      minimized: state.minimized,
+      setMinimized: state.setMinimized,
+      saving: state.saving,
+      saved: state.saved,
+      autoSave: state.autoSave,
+    })),
+  );
   const navigate = useAppNavigate();
   const [now, setNow] = useState(Date.now);
   const toggleButton = useRef<HTMLButtonElement>(null);
@@ -131,8 +142,12 @@ export function SynthesisProgress() {
     }
     if (view.kind === 'failed') {
       const jobId = view.synthesis.job.id;
-      void dismissSynthesis(jobId).then(() =>
-        client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, list => list?.filter(item => item.job.id !== jobId)));
+      void dismissSynthesis(jobId)
+        .then(() =>
+          client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, list => list?.filter(item => item.job.id !== jobId)))
+        .catch((error: unknown) => {
+          toast.error("Couldn't dismiss synthesis", { message: getErrorMessage(error) });
+        });
     }
   };
   const retry = () => {
@@ -140,10 +155,14 @@ export function SynthesisProgress() {
       setSaving(view.synthesis.job.id, null);
       void applySynthesis(view.synthesis, client, api);
     } else if (view.kind === 'failed') {
-      void retrySynthesis(view.synthesis.job.id).then((attempt) => {
-        useSynthesisPanel.setState(panel => ({ autoSave: [...panel.autoSave, attempt.job.id] }));
-        client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, list => rememberSynthesis(list, attempt));
-      });
+      void retrySynthesis(view.synthesis.job.id)
+        .then((attempt) => {
+          useSynthesisPanel.setState(panel => ({ autoSave: [...panel.autoSave, attempt.job.id] }));
+          client.setQueryData<JournalSynthesisDto[]>(synthesisKeys.list, list => rememberSynthesis(list, attempt));
+        })
+        .catch((error: unknown) => {
+          toast.error("Couldn't retry synthesis", { message: getErrorMessage(error) });
+        });
     }
   };
   const canDismiss = view.kind === 'saved' || view.kind === 'failed';

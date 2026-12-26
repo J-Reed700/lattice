@@ -9,6 +9,7 @@ import { VaultAPI } from '@/lib/api';
 import type { JournalSynthesisDto } from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
 import { JOB_STATUS_EVENT, type JobDto } from '@/shared/jobs/jobs';
+import { useToastStore } from '@/stores/toastStore';
 import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { synthesisKeys } from './api';
@@ -69,6 +70,7 @@ describe('synthesis progress', () => {
     vi.resetAllMocks();
     mocks.listeners.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useToastStore.setState({ toasts: [] });
     useSynthesisPanel.setState({ minimized: false, autoSave: [], saving: {}, saved: null });
     vi.mocked(VaultAPI.quickCapture).mockResolvedValue({ ok: true, data: { noteId: 'note 1', noteTitle: 'Research notes', created: true } });
     apiCallMock.mockImplementation(async (command: string) => {
@@ -150,5 +152,28 @@ describe('synthesis progress', () => {
     await waitFor(() => expect(calls('retry_journal_synthesis')).toEqual([['retry_journal_synthesis', { jobId: 'synthesis' }]]));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Retry queued'));
     expect(useSynthesisPanel.getState().autoSave).toEqual(['retry']);
+  });
+
+  it('catches dismiss and retry failures and reports them with an error toast', async () => {
+    apiCallMock.mockImplementation(async (command: string) => {
+      if (command === 'retry_journal_synthesis') return { ok: false, error: 'Queue full' };
+      if (command === 'dismiss_journal_synthesis') return { ok: false, error: 'Database locked' };
+      return { ok: true, data: [] };
+    });
+    mount([synthesis({ status: 'failed', error: 'Model unavailable', finishedAt: START + 5_000 })]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ type: 'error', title: "Couldn't retry synthesis", message: 'Queue full' }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss synthesis progress' }));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ type: 'error', title: "Couldn't dismiss synthesis", message: 'Database locked' }),
+      ),
+    );
   });
 });

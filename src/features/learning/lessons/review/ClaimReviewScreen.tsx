@@ -24,7 +24,7 @@ import { EMPTY_LESSON_ATTACH_RUN, lessonAttachRunKey, useSourceRecheckStore } fr
 import { useEvidenceWaitsForIndex } from '@/features/learning/sources/useCourseIndexStatus';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import type { ClaimSupportDto, ContentAddress, TeachingFindingDto } from '@/lib/bindings';
-import { openEditor } from '@/shared/edits/editorStore';
+import { openEditor, useEditorStore } from '@/shared/edits/editorStore';
 
 const NARROW = '(max-width: 767px)';
 
@@ -142,7 +142,8 @@ export function ClaimReviewScreen({ programId, lessonId, lessonTitle, courseRevi
     openSheet(sheet?.target ?? claimTarget() ?? fallbackTarget, source);
   });
 
-  const anyOpen = Boolean(session.form || sheet || trusting || reader);
+  const editorOpen = useEditorStore((state) => state.current !== null);
+  const anyOpen = Boolean(session.form || sheet || trusting || reader || editorOpen);
   const click = (keys: string) => rootRef.current?.querySelector<HTMLButtonElement>(`[aria-keyshortcuts="${keys}"]:not(:disabled)`)?.click();
   const shortcuts = useMemo(() => [
     { id: 'review-next', keys: 'J', description: 'Next statement', handler: () => session.step(1) },
@@ -159,14 +160,14 @@ export function ClaimReviewScreen({ programId, lessonId, lessonTitle, courseRevi
   ], [session]);
   useKeyboardShortcuts(shortcuts, { context: 'review', enabled: !anyOpen && !session.acting });
   const escape = useMemo(() => [{ id: 'review-escape', keys: 'Escape', description: 'Close a form, then the screen', global: Boolean(sheet) && !session.form, handler: () => {
-    if (reader || trusting) return; // the dialog closes itself
+    if (reader || trusting || editorOpen || useEditorStore.getState().current !== null) return; // the dialog closes itself
     if (session.form) session.setForm(null);
     else if (sheet) setSheet(null);
     else if (legend) setLegend(false);
     else if (narrow && narrowView === 'claim') setNarrowView('queue');
     else onBack();
-  } }], [reader, trusting, session, sheet, legend, narrow, narrowView, onBack]);
-  useKeyboardShortcuts(escape, { context: 'review' });
+  } }], [reader, trusting, editorOpen, session, sheet, legend, narrow, narrowView, onBack]);
+  useKeyboardShortcuts(escape, { context: 'review', enabled: !editorOpen && !reader && !trusting });
 
   const header = (
     <header className="border-b border-border-subtle bg-surface px-4 py-3 sm:px-6">
