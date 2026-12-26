@@ -20,10 +20,9 @@
 //! (`proxy.rs`), which is how the run sees each prompt and the server's
 //! cached-versus-evaluated token split.
 //!
-//! The run's home directory and `LATTICE_HOME` are pointed at a scratch
-//! directory before anything starts, because importing copies files into
-//! `~/.lattice/files` and a run must never touch the real library. Windows
-//! finds the real home without `HOME`, so `LATTICE_HOME` is what holds there.
+//! Lattice's storage roots are pointed at a scratch directory via
+//! `roots::use_home_at` before anything starts, because importing copies files
+//! into `<lattice_home>/files` and a run must never touch the real library.
 //!
 //! Output: `OUT_JSONL` (one row per item, see `record.rs`),
 //! `OUT_JSONL.calls.jsonl` (every model request verbatim) and
@@ -151,17 +150,31 @@ fn main() -> Res<()> {
     let real_home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or("HOME is not set")?;
+    let recipe = recipe::Recipe::load(&args.recipe)?;
+    let cloud_listener = match recipe.answerer()? {
+        recipe::Answerer::Cloud(cloud) => {
+            let (_, variable) = cloud.upstream()?;
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            listener.set_nonblocking(true)?;
+            let proxy_url = format!("http://{}", listener.local_addr()?);
+            // Read when the desktop builds its cloud client, so every request of
+            // the run crosses the proxy and is recorded.
+            // SAFETY: Called in `main` before initializing tracing or the Tokio
+            // runtime, so this process is strictly single-threaded.
+            #[allow(unsafe_code)]
+            unsafe {
+                std::env::set_var(variable, &proxy_url);
+            }
+            Some(listener)
+        }
+        recipe::Answerer::Server(_) => None,
+    };
     let workdir = tempfile::Builder::new()
         .prefix("lattice-shipped-path-")
         .tempdir()?;
     let home = workdir.path().join("home");
     std::fs::create_dir_all(&home)?;
-    // Before any thread exists: the library root is derived from HOME.
-    std::env::set_var("HOME", &home);
-    std::env::set_var(
-        lattice_core::shared::fs::roots::LATTICE_HOME_ENV,
-        home.join(".lattice"),
-    );
+    lattice_core::shared::fs::roots::use_home_at(home.join(".lattice"));
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -170,7 +183,13 @@ fn main() -> Res<()> {
         .with_writer(std::io::stderr)
         .init();
     let runtime = lattice::bootstrap::async_runtime::install()?;
-    let result = runtime.block_on(run(&args, &real_home, workdir.path()));
+    let result = runtime.block_on(run(
+        &args,
+        recipe,
+        &real_home,
+        workdir.path(),
+        cloud_listener,
+    ));
     if args.keep_data {
         let kept = workdir.keep();
         eprintln!("kept the run's data directory at {}", kept.display());
@@ -212,9 +231,14 @@ fn git(args: &[&str]) -> Option<String> {
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
+async fn run(
+    args: &Args,
+    recipe: recipe::Recipe,
+    real_home: &Path,
+    workdir: &Path,
+    cloud_listener: Option<std::net::TcpListener>,
+) -> Res<()> {
     let root = repo_root();
-    let recipe = recipe::Recipe::load(&args.recipe)?;
     let corpus_path = recipe::resolve(&recipe.corpus, &root, real_home);
     let questions_path = recipe::resolve(&recipe.questions, &root, real_home);
     let embedding_gguf = recipe::resolve(&recipe.embedding_gguf, &root, real_home);
@@ -246,7 +270,7 @@ async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
     // another model's: local weights by their hash and the server's own
     // report, a cloud model by provider and the id requested (the id each
     // reply was served under is kept per call, in the calls file).
-    let (gguf_sha256, server, upstream, base_url_variable) = match recipe.answerer()? {
+    let (gguf_sha256, server, upstream) = match recipe.answerer()? {
         recipe::Answerer::Server(server) => {
             let gguf_sha256 = match (&server.gguf, &server.gguf_sha256) {
                 (Some(gguf), Some(expected)) => {
@@ -267,34 +291,41 @@ async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
             if let Some(object) = probe.as_object_mut() {
                 object.insert("reported_n_ctx".into(), json!(reported_ctx));
             }
-            (gguf_sha256, probe, server.url.clone(), None)
+            (gguf_sha256, probe, server.url.clone())
         }
         recipe::Answerer::Cloud(cloud) => {
-            let (upstream, variable) = cloud.upstream()?;
+            let (upstream, _) = cloud.upstream()?;
             let server = json!({"provider": cloud.provider, "model": cloud.model});
-            (None, server, upstream.to_owned(), Some(variable))
+            (None, server, upstream.to_owned())
         }
     };
 
     let recorder = proxy::Recorder::new();
-    let proxy_url = proxy::start(
-        upstream,
-        recipe.thinking_off()?,
-        reported_ctx,
-        auth,
-        Arc::clone(&recorder),
-    )
-    .await?;
+    let proxy_url = if let Some(listener) = cloud_listener {
+        proxy::start_with_listener(
+            tokio::net::TcpListener::from_std(listener)?,
+            upstream,
+            recipe.thinking_off()?,
+            reported_ctx,
+            auth,
+            Arc::clone(&recorder),
+        )
+        .await?
+    } else {
+        proxy::start(
+            upstream,
+            recipe.thinking_off()?,
+            reported_ctx,
+            auth,
+            Arc::clone(&recorder),
+        )
+        .await?
+    };
     if let (Some(n), Some(server)) = (reported_ctx, &recipe.server) {
         eprintln!(
             "the app is shown a window of {n} tokens; the server has {}",
             server.expected_ctx
         );
-    }
-    if let Some(variable) = base_url_variable {
-        // Read when the desktop builds its cloud client, so every request of
-        // the run crosses the proxy and is recorded.
-        std::env::set_var(variable, &proxy_url);
     }
     let settings = recipe.settings(&proxy_url)?;
     let tool_preferences = recipe.tool_preferences()?;

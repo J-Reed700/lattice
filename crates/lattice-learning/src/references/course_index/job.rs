@@ -160,7 +160,7 @@ impl JobHandler for CourseIndexJob {
         let outcome = {
             let run = courses.ensure_current(&program, context.cancellation(), &mut told);
             tokio::pin!(run);
-            let outcome = loop {
+            loop {
                 tokio::select! {
                     outcome = &mut run => break outcome,
                     changed = updates.changed() => match changed {
@@ -179,8 +179,7 @@ impl JobHandler for CourseIndexJob {
                         Err(_) => break (&mut run).await,
                     },
                 }
-            };
-            outcome
+            }
         };
         if context.is_cancelled() {
             return Ok(JobOutcome::Stopped);

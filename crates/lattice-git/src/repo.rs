@@ -49,7 +49,7 @@ pub(crate) struct GixRepository {
 
 impl GixRepository {
     /// Discovers the repository containing `path`.
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path, isolate_user_config: bool) -> Result<Self> {
         let path = std::fs::canonicalize(path).map_err(|err| folder_error(path, &err))?;
         if !path.is_dir() {
             return Err(not_a_folder(&path));
@@ -57,7 +57,7 @@ impl GixRepository {
         let found = gix::ThreadSafeRepository::discover_opts(
             &path,
             gix::discover::upwards::Options::default(),
-            |options, trust| options.permissions(reading_permissions(trust)),
+            |options, trust| options.permissions(reading_permissions(trust, isolate_user_config)),
         )
         .map_err(|err| {
             if err.is_not_found() {
@@ -153,8 +153,26 @@ impl GixRepository {
 /// names (a device, a pipe) would be opened. Its owner's own config files go
 /// without their includes too, which is a small price for a repository the
 /// person did not make.
-fn reading_permissions(trust: gix::sec::Trust) -> gix::open::Permissions {
+fn reading_permissions(
+    trust: gix::sec::Trust,
+    isolate_user_config: bool,
+) -> gix::open::Permissions {
     use gix::open::permissions::{Attributes, Config, Environment};
+    if isolate_user_config {
+        return gix::open::Permissions {
+            env: Environment {
+                xdg_config_home: Permission::Deny,
+                home: Permission::Deny,
+                git_prefix: Permission::Deny,
+                ..Environment::all()
+            },
+            config: Config {
+                includes: trust == gix::sec::Trust::Full,
+                ..Config::isolated()
+            },
+            attributes: Attributes::isolated(),
+        };
+    }
     gix::open::Permissions {
         env: Environment {
             git_prefix: Permission::Deny,

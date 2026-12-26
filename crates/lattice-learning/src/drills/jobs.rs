@@ -78,7 +78,7 @@ impl JobHandler for DrillBuildWorker {
         let check = ClaimSourceCheck::new(llm);
         let material = material_for(&spec.material, runner.as_deref(), &check);
         let grader = (self.grader)(llm);
-        let outcome = DrillBuild::new(
+        DrillBuild::new(
             llm,
             material,
             grader.as_ref(),
@@ -86,8 +86,7 @@ impl JobHandler for DrillBuildWorker {
             context.cancellation().clone(),
         )
         .run(context, &spec)
-        .await;
-        outcome
+        .await
     }
 }
 
@@ -158,7 +157,7 @@ impl JobHandler for DrillGradingWorker {
         let check = ClaimSourceCheck::new(llm);
         let material = material_for(&stored.drill.material, runner.as_deref(), &check);
         let grader = (self.grader)(llm);
-        let outcome = AttemptGrading::new(
+        AttemptGrading::new(
             llm,
             material,
             grader.as_ref(),
@@ -166,7 +165,6 @@ impl JobHandler for DrillGradingWorker {
             context.cancellation().clone(),
         )
         .run(context, &attempt, &stored)
-        .await;
-        outcome
+        .await
     }
 }

@@ -444,7 +444,7 @@ fn a_repository_whose_files_are_kept_in_another_folder_is_not_opened() {
         "core.worktree",
         elsewhere.path().to_str().unwrap(),
     ]);
-    let error = GixOpener::new().open(repo.path()).unwrap_err();
+    let error = GixOpener::isolated().open(repo.path()).unwrap_err();
     assert!(matches!(error, AppError::InvalidInput(_)), "{error:?}");
 }
 
@@ -483,7 +483,7 @@ fn what_cant_be_opened_or_resolved_says_why() {
     };
     repo.write("a.txt", "a\n");
     repo.commit_all("one");
-    let opener = GixOpener::new();
+    let opener = GixOpener::isolated();
     let missing = repo.path().join("nowhere");
     assert!(matches!(opener.open(&missing), Err(AppError::NotFound(_))));
     assert!(matches!(

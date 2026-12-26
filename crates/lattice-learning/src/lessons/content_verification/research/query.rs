@@ -183,7 +183,7 @@ pub(crate) fn selection_room(llm: &dyn LLMPort, topic: &str, query: &str, gaps: 
 pub(crate) fn selection_cost<'a>(
     llm: &'a dyn LLMPort,
     gaps: &[Value],
-) -> impl Fn(&web_research::Candidate) -> usize + Sync + 'a {
+) -> impl Fn(&web_research::Candidate) -> usize + Sync + 'a + use<'a> {
     let hints = owner_hints(gaps);
     move |candidate| {
         let shown = entry(SELECTION_ID_PLACEHOLDER, &card(candidate, &hints));

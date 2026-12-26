@@ -1,0 +1,2 @@
+# Standalone workspace already formatted under Rust 2024 style.
+style_edition = "2024"

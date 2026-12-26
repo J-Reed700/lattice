@@ -69,16 +69,31 @@ use std::sync::Arc;
 
 /// Opens repositories with gix.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct GixOpener;
+pub struct GixOpener {
+    isolate_user_config: bool,
+}
 
 impl GixOpener {
     pub const fn new() -> Self {
-        Self
+        Self {
+            isolate_user_config: false,
+        }
+    }
+
+    /// Opens repositories without reading user, XDG, or system git config so
+    /// tests remain hermetic without mutating process-wide environment variables.
+    pub const fn isolated() -> Self {
+        Self {
+            isolate_user_config: true,
+        }
     }
 }
 
 impl GitOpenerPort for GixOpener {
     fn open(&self, path: &Path) -> Result<Arc<dyn GitRepositoryPort>> {
-        Ok(Arc::new(GixRepository::open(path)?))
+        Ok(Arc::new(GixRepository::open(
+            path,
+            self.isolate_user_config,
+        )?))
     }
 }

@@ -82,7 +82,7 @@ fn run_check<'a>(
     model: &'a ScriptedModel,
     note: &str,
     references: &'a ReferenceCollection<'a>,
-) -> impl std::future::Future<Output = Result<Checked>> + 'a {
+) -> impl std::future::Future<Output = Result<Checked>> + 'a + use<'a> {
     let issues = vec![ReviewFinding::reviewer(1, None, note)];
     let candidate =
         json!({"blocks":[{"title":"Part","body":"Read the instructions."}],"questions":[]});

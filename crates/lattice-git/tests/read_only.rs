@@ -64,7 +64,7 @@ fn no_operation_writes_anything_to_the_repository_or_the_worktree() {
     let root = repo.path().to_path_buf();
     let check = |what: &str| assert_unchanged(&root, &before, what);
 
-    let port = GixOpener::new().open(repo.path()).unwrap();
+    let port = GixOpener::isolated().open(repo.path()).unwrap();
     check("opening");
     port.head().unwrap();
     port.default_branch().unwrap();

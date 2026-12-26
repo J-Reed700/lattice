@@ -1,0 +1,3 @@
+# Keep the 2021 formatting style while adopting Rust Edition 2024 so the
+# language-edition migration stays focused and does not reformat unrelated files.
+style_edition = "2021"

@@ -46,8 +46,8 @@ impl Noise for SeededNoise {
         if let Some(spare) = self.spare.take() {
             return spare;
         }
-        let u1: f32 = 1.0 - self.rng.gen::<f32>();
-        let u2: f32 = self.rng.gen::<f32>();
+        let u1: f32 = 1.0 - self.rng.r#gen::<f32>();
+        let u2: f32 = self.rng.r#gen::<f32>();
         let radius = (-2.0 * u1.ln()).sqrt();
         self.spare = Some(radius * (2.0 * PI * u2).sin());
         radius * (2.0 * PI * u2).cos()

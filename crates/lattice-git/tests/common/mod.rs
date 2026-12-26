@@ -22,24 +22,21 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use tempfile::TempDir;
 
-static HERMETIC: Once = Once::new();
-
-/// Points the process at an empty home folder, so the person's git config
-/// (an LFS filter, a global ignore file, `diff.renames`) can't change a test.
+/// Returns an empty home directory for `git` subprocesses, so the host user's
+/// git config (an LFS filter, a global ignore file, `diff.renames`) cannot
+/// affect test fixtures without mutating process-wide environment variables.
 pub fn hermetic() -> PathBuf {
     static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    HERMETIC.call_once(|| {
+    HOME.get_or_init(|| {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().to_path_buf();
         std::mem::forget(home);
-        std::env::set_var("HOME", &path);
-        std::env::set_var("XDG_CONFIG_HOME", path.join(".config"));
-        let _ = HOME.set(path);
-    });
-    HOME.get().cloned().unwrap()
+        path
+    })
+    .clone()
 }
 
 /// Whether a missing `git` fails a test rather than skips it.
@@ -116,10 +113,12 @@ impl Repo {
         let when = self.clock.get();
         self.clock.set(when + 60);
         let stamp = format!("{when} +0000");
+        let home = hermetic();
         Command::new("git")
             .args(args)
             .current_dir(self.path())
-            .env("HOME", hermetic())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -185,10 +184,12 @@ impl Repo {
     /// The id git gives these bytes as a blob.
     pub fn hash_bytes(&self, bytes: &[u8]) -> String {
         use std::io::Write;
+        let home = hermetic();
         let mut child = Command::new("git")
             .args(["hash-object", "--stdin"])
             .current_dir(self.path())
-            .env("HOME", hermetic())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .stdin(std::process::Stdio::piped())
@@ -201,7 +202,7 @@ impl Repo {
     }
 
     pub fn open(&self) -> Arc<dyn GitRepositoryPort> {
-        GixOpener::new()
+        GixOpener::isolated()
             .open(self.path())
             .expect("open the fixture")
     }

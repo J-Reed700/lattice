@@ -164,6 +164,26 @@ pub async fn start(
     recorder: Arc<Recorder>,
 ) -> Res<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
+    start_with_listener(
+        listener,
+        upstream,
+        thinking_off,
+        reported_ctx,
+        auth,
+        recorder,
+    )
+    .await
+}
+
+/// Starts the proxy on an already-bound loopback listener and returns its base URL.
+pub async fn start_with_listener(
+    listener: TcpListener,
+    upstream: String,
+    thinking_off: bool,
+    reported_ctx: Option<u64>,
+    auth: Option<RemoteHeader>,
+    recorder: Arc<Recorder>,
+) -> Res<String> {
     let address = listener.local_addr()?;
     let client = remote_client(auth)?;
     let upstream = upstream.trim_end_matches('/').to_owned();

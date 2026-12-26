@@ -1190,8 +1190,7 @@ impl Waiting {
             .ok_or_else(|| AppError::InternalError("The attempt is not waiting.".into()))?;
         let context = self.context().await?;
         let grading = self.grading(model, runner, grader);
-        let outcome = grading.run(&context, &attempt, &stored).await;
-        outcome
+        grading.run(&context, &attempt, &stored).await
     }
 }
 

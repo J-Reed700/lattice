@@ -105,11 +105,9 @@ pub async fn export_markdown_impl(
 ) -> Result<ExportSummary, AppError> {
     let output_root = resolve_export_root(output_dir, container)?;
 
-    let result = export_use_case(container)
+    export_use_case(container)
         .execute(output_root, ExportFormat::Markdown)
-        .await;
-
-    result
+        .await
 }
 
 /// Exports all indexed documents to JSON format
@@ -190,9 +188,7 @@ pub async fn export_json_impl(
 ) -> Result<ExportSummary, AppError> {
     let output_root = resolve_export_root(output_path, container)?;
 
-    let result = export_use_case(container)
+    export_use_case(container)
         .execute(output_root, ExportFormat::Json { pretty })
-        .await;
-
-    result
+        .await
 }

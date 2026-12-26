@@ -286,18 +286,22 @@ fn last_error(call: &str) -> io::Error {
 
 #[allow(unsafe_code)]
 unsafe fn configure_socket(fd: libc::c_int) -> io::Result<()> {
-    if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
+    // SAFETY: `fd` is an open socket descriptor owned by the caller.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
         return Err(last_error("fcntl(FD_CLOEXEC)"));
     }
     let one: libc::c_int = 1;
-    if libc::setsockopt(
-        fd,
-        libc::SOL_SOCKET,
-        libc::SO_NOSIGPIPE,
-        (&one as *const libc::c_int).cast::<libc::c_void>(),
-        size_of::<libc::c_int>() as libc::socklen_t,
-    ) != 0
-    {
+    // SAFETY: `fd` is an open socket and `&one` points to a valid `c_int`.
+    let set = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_NOSIGPIPE,
+            (&one as *const libc::c_int).cast::<libc::c_void>(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if set != 0 {
         return Err(last_error("setsockopt(SO_NOSIGPIPE)"));
     }
     Ok(())
@@ -307,10 +311,12 @@ unsafe fn configure_socket(fd: libc::c_int) -> io::Result<()> {
 unsafe fn waitpid_eintr(pid: libc::pid_t) {
     let mut status: libc::c_int = 0;
     loop {
-        if libc::waitpid(pid, &mut status, 0) >= 0 {
+        // SAFETY: `pid` is a direct child and `&mut status` is valid stack storage.
+        if unsafe { libc::waitpid(pid, &mut status, 0) } >= 0 {
             return;
         }
-        if *libc::__error() != libc::EINTR {
+        // SAFETY: `__error` returns a valid thread-local pointer to `errno`.
+        if unsafe { *libc::__error() } != libc::EINTR {
             return;
         }
     }
@@ -333,53 +339,74 @@ unsafe fn watch(
     let mut fd: libc::c_int = 0;
     while fd < close_limit {
         if fd != sock_fd {
-            libc::close(fd);
+            // SAFETY: closing inherited descriptors in the post-fork watcher child.
+            unsafe {
+                libc::close(fd);
+            }
         }
         fd += 1;
     }
 
-    let kq = libc::kqueue();
+    // SAFETY: all syscalls and helpers below uphold `watch`'s post-fork contract.
+    let kq = unsafe { libc::kqueue() };
     if kq < 0 {
-        libc::_exit(1);
+        unsafe {
+            libc::_exit(1);
+        }
     }
-    if register_proc(kq, lattice).is_err() {
-        libc::_exit(1);
+    if unsafe { register_proc(kq, lattice) }.is_err() {
+        unsafe {
+            libc::_exit(1);
+        }
     }
     // Close the race window if `lattice` exited before `EVFILT_PROC` was
     // registered and we were already reparented away from `lattice`.
-    if libc::getppid() != lattice {
-        libc::_exit(1);
+    if unsafe { libc::getppid() } != lattice {
+        unsafe {
+            libc::_exit(1);
+        }
     }
-    if register_read(kq, sock_fd).is_err() {
-        libc::_exit(1);
+    if unsafe { register_read(kq, sock_fd) }.is_err() {
+        unsafe {
+            libc::_exit(1);
+        }
     }
 
     let ready_byte = READY_BYTE;
-    if !write_all_raw(sock_fd, &ready_byte, 1) {
-        libc::_exit(1);
+    if !unsafe { write_all_raw(sock_fd, &ready_byte, 1) } {
+        unsafe {
+            libc::_exit(1);
+        }
     }
 
     let mut pids = PidTable::new(page_size);
-    let mut events: [libc::kevent; 64] = zeroed();
+    // SAFETY: `libc::kevent` is a C POD struct valid when all-zeroed.
+    let mut events: [libc::kevent; 64] = unsafe { zeroed() };
     loop {
-        let ready = libc::kevent(
-            kq,
-            ptr::null(),
-            0,
-            events.as_mut_ptr(),
-            events.len() as libc::c_int,
-            ptr::null(),
-        );
+        let ready = unsafe {
+            libc::kevent(
+                kq,
+                ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as libc::c_int,
+                ptr::null(),
+            )
+        };
         if ready < 0 {
-            if *libc::__error() == libc::EINTR {
+            if unsafe { *libc::__error() } == libc::EINTR {
                 continue;
             }
             // Only kill tracked children if our parent actually exited; never
             // kill live children on an unexpected error while `lattice` runs.
-            if libc::getppid() != lattice {
-                drain_and_kill(kq, sock_fd, lattice, &mut pids);
+            if unsafe { libc::getppid() } != lattice {
+                unsafe {
+                    drain_and_kill(kq, sock_fd, lattice, &mut pids);
+                }
             }
-            libc::_exit(1);
+            unsafe {
+                libc::_exit(1);
+            }
         }
 
         let mut lattice_gone = false;
@@ -391,7 +418,9 @@ unsafe fn watch(
                 if event.ident == lattice as libc::uintptr_t {
                     lattice_gone = true;
                 } else {
-                    pids.remove(event.ident as libc::pid_t);
+                    unsafe {
+                        pids.remove(event.ident as libc::pid_t);
+                    }
                 }
             } else if event.filter == libc::EVFILT_READ && event.ident == sock_fd as libc::uintptr_t
             {
@@ -409,16 +438,16 @@ unsafe fn watch(
 
         if !lattice_gone && cmd_ready {
             let mut buf = [0u8; size_of::<libc::pid_t>()];
-            if !read_exact_raw(sock_fd, buf.as_mut_ptr(), buf.len()) {
+            if !unsafe { read_exact_raw(sock_fd, buf.as_mut_ptr(), buf.len()) } {
                 lattice_gone = true;
             } else {
                 let child_pid = libc::pid_t::from_ne_bytes(buf);
                 let ack = if child_pid <= 1 {
                     ACK_ERR
                 } else {
-                    match register_proc(kq, child_pid) {
+                    match unsafe { register_proc(kq, child_pid) } {
                         Ok(()) => {
-                            if pids.insert(child_pid) {
+                            if unsafe { pids.insert(child_pid) } {
                                 ACK_OK
                             } else {
                                 ACK_ERR
@@ -429,15 +458,17 @@ unsafe fn watch(
                         Err(_) => ACK_ERR,
                     }
                 };
-                if !write_all_raw(sock_fd, &ack, 1) {
+                if !unsafe { write_all_raw(sock_fd, &ack, 1) } {
                     lattice_gone = true;
                 }
             }
         }
 
         if lattice_gone {
-            drain_and_kill(kq, sock_fd, lattice, &mut pids);
-            libc::_exit(0);
+            unsafe {
+                drain_and_kill(kq, sock_fd, lattice, &mut pids);
+                libc::_exit(0);
+            }
         }
     }
 }
@@ -457,23 +488,28 @@ unsafe fn drain_and_kill(
     // Closing `sock_fd` removes its `EVFILT_READ` knote so the non-blocking
     // drain loop below only sees `EV_ONESHOT` `EVFILT_PROC` events and always
     // terminates.
-    libc::close(sock_fd);
+    // SAFETY: `kq` and `sock_fd` are valid watcher descriptors; `kevent` is POD.
+    unsafe {
+        libc::close(sock_fd);
+    }
     let zero = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    let mut events: [libc::kevent; 64] = zeroed();
+    let mut events: [libc::kevent; 64] = unsafe { zeroed() };
     loop {
-        let ready = libc::kevent(
-            kq,
-            ptr::null(),
-            0,
-            events.as_mut_ptr(),
-            events.len() as libc::c_int,
-            &zero,
-        );
+        let ready = unsafe {
+            libc::kevent(
+                kq,
+                ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as libc::c_int,
+                &zero,
+            )
+        };
         if ready < 0 {
-            if *libc::__error() == libc::EINTR {
+            if unsafe { *libc::__error() } == libc::EINTR {
                 continue;
             }
             break;
@@ -483,11 +519,15 @@ unsafe fn drain_and_kill(
         }
         for event in events.iter().take(ready as usize) {
             if event.filter == libc::EVFILT_PROC && event.ident != lattice as libc::uintptr_t {
-                pids.remove(event.ident as libc::pid_t);
+                unsafe {
+                    pids.remove(event.ident as libc::pid_t);
+                }
             }
         }
     }
-    pids.kill_all();
+    unsafe {
+        pids.kill_all();
+    }
 }
 
 /// Registers a one-shot exit notification for `pid`; returns errno (`ESRCH` when `pid` is gone).
@@ -497,13 +537,14 @@ unsafe fn drain_and_kill(
 #[allow(unsafe_code)]
 unsafe fn register_proc(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int> {
     // SAFETY: `libc::kevent` is a C POD struct whose all-zero representation is valid.
-    let mut change: libc::kevent = zeroed();
+    let mut change: libc::kevent = unsafe { zeroed() };
     change.ident = pid as libc::uintptr_t;
     change.filter = libc::EVFILT_PROC;
     change.flags = libc::EV_ADD | libc::EV_ONESHOT;
     change.fflags = libc::NOTE_EXIT;
-    if libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) < 0 {
-        Err(*libc::__error())
+    // SAFETY: `kq` is valid per caller contract and `&change` points to one event.
+    if unsafe { libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) } < 0 {
+        Err(unsafe { *libc::__error() })
     } else {
         Ok(())
     }
@@ -516,12 +557,13 @@ unsafe fn register_proc(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c
 #[allow(unsafe_code)]
 unsafe fn register_read(kq: libc::c_int, fd: libc::c_int) -> Result<(), libc::c_int> {
     // SAFETY: `libc::kevent` is a C POD struct whose all-zero representation is valid.
-    let mut change: libc::kevent = zeroed();
+    let mut change: libc::kevent = unsafe { zeroed() };
     change.ident = fd as libc::uintptr_t;
     change.filter = libc::EVFILT_READ;
     change.flags = libc::EV_ADD;
-    if libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) < 0 {
-        Err(*libc::__error())
+    // SAFETY: `kq` and `fd` are valid per caller contract and `&change` points to one event.
+    if unsafe { libc::kevent(kq, &change, 1, ptr::null_mut(), 0, ptr::null()) } < 0 {
+        Err(unsafe { *libc::__error() })
     } else {
         Ok(())
     }
@@ -530,9 +572,10 @@ unsafe fn register_read(kq: libc::c_int, fd: libc::c_int) -> Result<(), libc::c_
 #[allow(unsafe_code)]
 unsafe fn write_all_raw(fd: libc::c_int, mut ptr: *const u8, mut remaining: usize) -> bool {
     while remaining > 0 {
-        let written = libc::write(fd, ptr.cast::<libc::c_void>(), remaining);
+        // SAFETY: caller guarantees `ptr` is valid for `remaining` readable bytes.
+        let written = unsafe { libc::write(fd, ptr.cast::<libc::c_void>(), remaining) };
         if written < 0 {
-            if *libc::__error() == libc::EINTR {
+            if unsafe { *libc::__error() } == libc::EINTR {
                 continue;
             }
             return false;
@@ -541,7 +584,8 @@ unsafe fn write_all_raw(fd: libc::c_int, mut ptr: *const u8, mut remaining: usiz
             return false;
         }
         let n = written as usize;
-        ptr = ptr.add(n);
+        // SAFETY: `0 < n <= remaining`, so `ptr.add(n)` stays within the caller's buffer.
+        ptr = unsafe { ptr.add(n) };
         remaining -= n;
     }
     true
@@ -550,9 +594,10 @@ unsafe fn write_all_raw(fd: libc::c_int, mut ptr: *const u8, mut remaining: usiz
 #[allow(unsafe_code)]
 unsafe fn read_exact_raw(fd: libc::c_int, mut ptr: *mut u8, mut remaining: usize) -> bool {
     while remaining > 0 {
-        let read = libc::read(fd, ptr.cast::<libc::c_void>(), remaining);
+        // SAFETY: caller guarantees `ptr` is valid for `remaining` writable bytes.
+        let read = unsafe { libc::read(fd, ptr.cast::<libc::c_void>(), remaining) };
         if read < 0 {
-            if *libc::__error() == libc::EINTR {
+            if unsafe { *libc::__error() } == libc::EINTR {
                 continue;
             }
             return false;
@@ -561,7 +606,8 @@ unsafe fn read_exact_raw(fd: libc::c_int, mut ptr: *mut u8, mut remaining: usize
             return false;
         }
         let n = read as usize;
-        ptr = ptr.add(n);
+        // SAFETY: `0 < n <= remaining`, so `ptr.add(n)` stays within the caller's buffer.
+        ptr = unsafe { ptr.add(n) };
         remaining -= n;
     }
     true
@@ -595,7 +641,8 @@ impl PidTable {
     unsafe fn contains(&self, pid: libc::pid_t) -> bool {
         let mut i = 0;
         while i < self.len {
-            if *self.ptr.add(i) == pid {
+            // SAFETY: `i < self.len <= self.capacity()`, so `self.ptr.add(i)` is initialized.
+            if unsafe { *self.ptr.add(i) } == pid {
                 return true;
             }
             i += 1;
@@ -605,7 +652,8 @@ impl PidTable {
 
     #[allow(unsafe_code)]
     unsafe fn insert(&mut self, pid: libc::pid_t) -> bool {
-        if self.contains(pid) {
+        // SAFETY: `self` maintains valid `mmap`-backed storage for `self.len` entries.
+        if unsafe { self.contains(pid) } {
             return true;
         }
         if self.len == self.capacity() {
@@ -616,26 +664,36 @@ impl PidTable {
             }) else {
                 return false;
             };
-            let new_ptr = libc::mmap(
-                ptr::null_mut(),
-                new_cap_bytes,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            );
+            // SAFETY: requesting anonymous private read/write memory of size `new_cap_bytes`.
+            let new_ptr = unsafe {
+                libc::mmap(
+                    ptr::null_mut(),
+                    new_cap_bytes,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON,
+                    -1,
+                    0,
+                )
+            };
             if new_ptr == libc::MAP_FAILED {
                 return false;
             }
             let typed_ptr = new_ptr.cast::<libc::pid_t>();
             if !self.ptr.is_null() {
-                ptr::copy_nonoverlapping(self.ptr, typed_ptr, self.len);
-                libc::munmap(self.ptr.cast::<libc::c_void>(), self.cap_bytes);
+                // SAFETY: `self.ptr` and `typed_ptr` are distinct valid
+                // mappings covering `self.len` entries.
+                unsafe {
+                    ptr::copy_nonoverlapping(self.ptr, typed_ptr, self.len);
+                    libc::munmap(self.ptr.cast::<libc::c_void>(), self.cap_bytes);
+                }
             }
             self.ptr = typed_ptr;
             self.cap_bytes = new_cap_bytes;
         }
-        *self.ptr.add(self.len) = pid;
+        // SAFETY: `self.len < self.capacity()` after the growth check above.
+        unsafe {
+            *self.ptr.add(self.len) = pid;
+        }
         self.len += 1;
         true
     }
@@ -644,10 +702,14 @@ impl PidTable {
     unsafe fn remove(&mut self, pid: libc::pid_t) {
         let mut i = 0;
         while i < self.len {
-            if *self.ptr.add(i) == pid {
+            // SAFETY: `i < self.len <= self.capacity()`, so slot `i` is initialized.
+            if unsafe { *self.ptr.add(i) } == pid {
                 self.len -= 1;
                 if i < self.len {
-                    *self.ptr.add(i) = *self.ptr.add(self.len);
+                    // SAFETY: both `i` and `self.len` are within the initialized table range.
+                    unsafe {
+                        *self.ptr.add(i) = *self.ptr.add(self.len);
+                    }
                 }
                 return;
             }
@@ -659,10 +721,14 @@ impl PidTable {
     unsafe fn kill_all(&self) {
         let mut i = 0;
         while i < self.len {
-            let pid = *self.ptr.add(i);
+            // SAFETY: `i < self.len <= self.capacity()`, so slot `i` is initialized.
+            let pid = unsafe { *self.ptr.add(i) };
             // Guard against signalling PID 0/1/negative process groups.
             if pid > 1 {
-                libc::kill(pid, libc::SIGKILL);
+                // SAFETY: `pid > 1` is a live child tracked by this watcher.
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
             }
             i += 1;
         }

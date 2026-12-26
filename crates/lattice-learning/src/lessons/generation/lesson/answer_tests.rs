@@ -573,12 +573,11 @@ async fn stage_schemas_for(held: &[LearningSourceDto], enforcing: bool) -> (Valu
         &crate::model_call::authoring_options(),
     )
     .await;
-    let result = (
+    (
         s1.lock().unwrap().clone().unwrap(),
         s2.lock().unwrap().clone().unwrap(),
         s3.lock().unwrap().clone().unwrap(),
-    );
-    result
+    )
 }
 
 async fn schema_for(held: &[LearningSourceDto]) -> Value {
