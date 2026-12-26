@@ -4,6 +4,7 @@ import {
   useRemoveIndexedFileMutation,
   useRetryIndexedFileMutation,
 } from '@/features/files/hooks/useIndexingStatusQuery';
+import { describeError } from '@/lib/errorHandling';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 import type { IndexingFailure } from '@/types/api/indexing';
@@ -30,7 +31,7 @@ function FailedItemRow({ failure, onDone }: FailedItemRowProps) {
         onDone(failure.path);
       },
       onError: (error) => {
-        toast.error("Couldn't reindex that file", { message: error.message });
+        toast.error("Couldn't reindex that file", { message: describeError(error) });
       },
     });
   };
@@ -42,7 +43,7 @@ function FailedItemRow({ failure, onDone }: FailedItemRowProps) {
         onDone(failure.path);
       },
       onError: (error) => {
-        toast.error("Couldn't remove that file", { message: error.message });
+        toast.error("Couldn't remove that file", { message: describeError(error) });
       },
     });
   };

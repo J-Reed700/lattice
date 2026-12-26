@@ -39,15 +39,9 @@ use tokio_util::sync::CancellationToken;
 ///
 /// Bound dictated by local CPU/RAM and SQLite single-writer contention during
 /// extraction and embedding so bulk Hub pull sync or spoke imports cannot
-/// trigger an unbounded task storm.
+/// trigger an unbounded task storm. Only the running work is bounded, not the
+/// ids waiting for it (see [`ReindexQueue`]).
 pub(crate) const HUB_REINDEX_MAX_CONCURRENCY: usize = 2;
-
-/// Backpressure capacity for queued document IDs awaiting Hub reindexing.
-///
-/// Bound dictated by memory hygiene during bulk pull sync bursts; callers
-/// await backpressure on `send().await` (cancelled cleanly on shutdown) rather
-/// than silently dropping documents or growing an unbounded queue.
-pub(crate) const HUB_REINDEX_QUEUE_CAPACITY: usize = 256;
 
 /// Maximum time [`HubHandle::shutdown`] waits for in-flight document reindex
 /// tasks to finish extraction, embedding, and SQLite persistence before
@@ -335,29 +329,32 @@ impl ReindexRunner for ContainerReindexRunner {
     }
 }
 
-/// Bounded, supervised worker queue driving adopted-document reindexing.
+/// Supervised worker queue driving adopted-document reindexing.
 ///
 /// Replaces detached per-document `tokio::spawn` calls with a single
 /// [`BackgroundTasks`]-supervised dispatcher that enforces a concurrency cap
-/// via a `JoinSet`, applies channel backpressure, and drains in-flight work
-/// up to `drain_timeout` on shutdown.
+/// via a `JoinSet` and drains in-flight work up to `drain_timeout` on shutdown.
+///
+/// Indexing work is bounded; the list of ids waiting for it is not. An id is
+/// about 36 bytes and names a document that is already committed, so queueing
+/// must neither wait nor drop it: waiting for room would run an import past the
+/// Hub's request timeout and report a failure for a document that was saved.
 #[derive(Clone)]
-struct BoundedReindexQueue {
-    sender: mpsc::Sender<String>,
+struct ReindexQueue {
+    sender: mpsc::UnboundedSender<String>,
     shutdown: CancellationToken,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
-impl BoundedReindexQueue {
+impl ReindexQueue {
     fn start(
         background: &BackgroundTasks,
         shutdown: CancellationToken,
         runner: Arc<dyn ReindexRunner>,
         max_concurrency: usize,
-        queue_capacity: usize,
         drain_timeout: Duration,
     ) -> Self {
-        let (sender, receiver) = mpsc::channel(queue_capacity.max(1));
+        let (sender, receiver) = mpsc::unbounded_channel();
         let worker_shutdown = shutdown.clone();
         let bg_cancel = background.token();
         let handle = background.spawn(run_reindex_dispatcher(
@@ -375,15 +372,10 @@ impl BoundedReindexQueue {
         }
     }
 
-    async fn enqueue(&self, document_id: &str) -> bool {
-        if self.shutdown.is_cancelled() {
-            return false;
-        }
-        tokio::select! {
-            biased;
-            () = self.shutdown.cancelled() => false,
-            res = self.sender.send(document_id.to_owned()) => res.is_ok(),
-        }
+    /// Lists a document for indexing without waiting. `false` once the queue is
+    /// shutting down or its dispatcher has stopped.
+    fn enqueue(&self, document_id: &str) -> bool {
+        !self.shutdown.is_cancelled() && self.sender.send(document_id.to_owned()).is_ok()
     }
 
     async fn shutdown(&self) {
@@ -406,7 +398,7 @@ fn log_reindex_join_error(result: std::result::Result<(), tokio::task::JoinError
 }
 
 async fn run_reindex_dispatcher(
-    mut receiver: mpsc::Receiver<String>,
+    mut receiver: mpsc::UnboundedReceiver<String>,
     shutdown: CancellationToken,
     bg_cancel: CancellationToken,
     runner: Arc<dyn ReindexRunner>,
@@ -483,7 +475,7 @@ async fn run_reindex_dispatcher(
 /// `features::indexing` dependency).
 #[derive(Clone)]
 pub(crate) struct ContainerReindexAdapter {
-    queue: BoundedReindexQueue,
+    queue: ReindexQueue,
 }
 
 impl ContainerReindexAdapter {
@@ -491,12 +483,11 @@ impl ContainerReindexAdapter {
         let runner: Arc<dyn ReindexRunner> = Arc::new(ContainerReindexRunner {
             container: container.clone(),
         });
-        let queue = BoundedReindexQueue::start(
+        let queue = ReindexQueue::start(
             container.core.background(),
             shutdown,
             runner,
             HUB_REINDEX_MAX_CONCURRENCY,
-            HUB_REINDEX_QUEUE_CAPACITY,
             HUB_REINDEX_SHUTDOWN_DRAIN_TIMEOUT,
         );
         Self { queue }
@@ -515,7 +506,7 @@ impl AdoptedDocumentIndexer for ContainerReindexAdapter {
         _library_path: &std::path::Path,
         _target_vault: Option<&str>,
     ) -> bool {
-        self.queue.enqueue(document_id).await
+        self.queue.enqueue(document_id)
     }
 }
 
@@ -545,6 +536,8 @@ mod tests {
     }
 
     struct GatedRunner {
+        active: AtomicUsize,
+        peak: AtomicUsize,
         started: AtomicUsize,
         completed: AtomicUsize,
         started_tx: mpsc::UnboundedSender<String>,
@@ -554,17 +547,20 @@ mod tests {
     #[async_trait]
     impl ReindexRunner for GatedRunner {
         async fn reindex(&self, document_id: &str) -> Result<()> {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
             self.started.fetch_add(1, Ordering::SeqCst);
             let _ = self.started_tx.send(document_id.to_owned());
             let mut rx = self.release_rx.clone();
             let _ = rx.wait_for(|&released| released).await;
+            self.active.fetch_sub(1, Ordering::SeqCst);
             self.completed.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
     }
 
     #[tokio::test]
-    async fn bounded_reindex_queue_enforces_max_concurrency() {
+    async fn reindex_queue_enforces_max_concurrency() {
         let background = BackgroundTasks::default();
         let shutdown = CancellationToken::new();
         let runner = Arc::new(ConcurrencyProbeRunner {
@@ -573,17 +569,16 @@ mod tests {
             completed: AtomicUsize::new(0),
             delay: Duration::from_millis(20),
         });
-        let queue = BoundedReindexQueue::start(
+        let queue = ReindexQueue::start(
             &background,
             shutdown,
             Arc::clone(&runner) as Arc<dyn ReindexRunner>,
             2,
-            16,
             Duration::from_secs(2),
         );
 
         for i in 0..8 {
-            assert!(queue.enqueue(&format!("doc-{i}")).await);
+            assert!(queue.enqueue(&format!("doc-{i}")));
         }
 
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -612,29 +607,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bounded_reindex_queue_drains_in_flight_on_shutdown_and_rejects_new_work() {
+    async fn reindex_queue_drains_in_flight_on_shutdown_and_rejects_new_work() {
         let background = BackgroundTasks::default();
         let shutdown = CancellationToken::new();
         let (started_tx, mut started_rx) = mpsc::unbounded_channel();
         let (release_tx, release_rx) = watch::channel(false);
         let runner = Arc::new(GatedRunner {
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
             started: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             started_tx,
             release_rx,
         });
-        let queue = BoundedReindexQueue::start(
+        let queue = ReindexQueue::start(
             &background,
             shutdown,
             Arc::clone(&runner) as Arc<dyn ReindexRunner>,
             2,
-            16,
             Duration::from_secs(2),
         );
 
-        // Enqueue 4 docs: 2 start immediately, 2 remain buffered in the channel.
+        // Enqueue 4 docs: 2 start immediately, 2 remain waiting in the list.
         for i in 0..4 {
-            assert!(queue.enqueue(&format!("doc-{i}")).await);
+            assert!(queue.enqueue(&format!("doc-{i}")));
         }
 
         for _ in 0..2 {
@@ -653,7 +649,7 @@ mod tests {
         // Give shutdown a moment to cancel the token and enter the drain phase.
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(
-            !queue.enqueue("doc-after-shutdown").await,
+            !queue.enqueue("doc-after-shutdown"),
             "enqueue after shutdown must be rejected"
         );
         assert!(
@@ -676,27 +672,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bounded_reindex_queue_aborts_hung_tasks_after_drain_timeout() {
+    async fn reindex_queue_aborts_hung_tasks_after_drain_timeout() {
         let background = BackgroundTasks::default();
         let shutdown = CancellationToken::new();
         let (started_tx, mut started_rx) = mpsc::unbounded_channel();
         let (_release_tx, release_rx) = watch::channel(false);
         let runner = Arc::new(GatedRunner {
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
             started: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             started_tx,
             release_rx,
         });
-        let queue = BoundedReindexQueue::start(
+        let queue = ReindexQueue::start(
             &background,
             shutdown,
             Arc::clone(&runner) as Arc<dyn ReindexRunner>,
             1,
-            4,
             Duration::from_millis(40),
         );
 
-        assert!(queue.enqueue("hung-doc").await);
+        assert!(queue.enqueue("hung-doc"));
         tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
             .await
             .expect("worker should start")
@@ -707,6 +704,78 @@ mod tests {
             .await
             .expect("shutdown should bound hung tasks via drain_timeout");
         assert_eq!(runner.completed.load(Ordering::SeqCst), 0);
+
+        background.close();
+        background.wait().await;
+    }
+
+    #[tokio::test]
+    async fn reindex_queue_takes_a_large_backlog_while_every_worker_is_blocked() {
+        const DOCUMENTS: usize = 1_000;
+        let background = BackgroundTasks::default();
+        let shutdown = CancellationToken::new();
+        let (started_tx, mut started_rx) = mpsc::unbounded_channel();
+        let (release_tx, release_rx) = watch::channel(false);
+        let runner = Arc::new(GatedRunner {
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            started: AtomicUsize::new(0),
+            completed: AtomicUsize::new(0),
+            started_tx,
+            release_rx,
+        });
+        let queue = ReindexQueue::start(
+            &background,
+            shutdown,
+            Arc::clone(&runner) as Arc<dyn ReindexRunner>,
+            HUB_REINDEX_MAX_CONCURRENCY,
+            Duration::from_secs(2),
+        );
+        let mut processed = std::collections::HashSet::new();
+
+        // Block every worker first, so the rest can only wait in the list.
+        for i in 0..HUB_REINDEX_MAX_CONCURRENCY {
+            assert!(queue.enqueue(&format!("doc-{i}")));
+        }
+        for _ in 0..HUB_REINDEX_MAX_CONCURRENCY {
+            let id = tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
+                .await
+                .expect("workers should start")
+                .expect("started channel should stay open");
+            processed.insert(id);
+        }
+
+        // `enqueue` is synchronous, so none of these can wait for a worker.
+        for i in HUB_REINDEX_MAX_CONCURRENCY..DOCUMENTS {
+            assert!(queue.enqueue(&format!("doc-{i}")));
+        }
+
+        // Let the dispatcher run: it must not start more than the cap.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(
+            runner.started.load(Ordering::SeqCst),
+            HUB_REINDEX_MAX_CONCURRENCY
+        );
+
+        release_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while processed.len() < DOCUMENTS {
+                let id = started_rx
+                    .recv()
+                    .await
+                    .expect("started channel should stay open");
+                processed.insert(id);
+            }
+        })
+        .await
+        .expect("every queued id should be processed");
+
+        queue.shutdown().await;
+        assert_eq!(runner.completed.load(Ordering::SeqCst), DOCUMENTS);
+        assert_eq!(
+            runner.peak.load(Ordering::SeqCst),
+            HUB_REINDEX_MAX_CONCURRENCY
+        );
 
         background.close();
         background.wait().await;

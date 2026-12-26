@@ -7,6 +7,7 @@ import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFold
 import { INDEXING_ACTIVITIES_QUERY_KEY, INDEXING_STATUS_QUERY_KEY } from '@/features/files/hooks/useIndexingStatusQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import VaultAPI, { type ApiClient } from '@/lib/api';
+import { describeFailure } from '@/lib/errorHandling';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { fetchMemberships } from '@/shared/conversations/memberships';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
@@ -145,7 +146,7 @@ export function useLibraryDocumentActions() {
         if (shouldStop?.()) break;
         const result = await api.deleteDocument(id);
         if (result.ok) outcome.deleted += 1;
-        else outcome.errors.push(result.error || 'Unknown error');
+        else outcome.errors.push(describeFailure(result) || 'Unknown error');
         onProgress?.(index + 1);
       }
       return outcome;

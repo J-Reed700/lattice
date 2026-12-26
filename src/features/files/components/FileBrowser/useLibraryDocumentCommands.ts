@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import type { useLibraryDocumentActions } from '@/features/files/hooks/useLibraryDocumentActions';
 import { useSpacesQuery } from '@/features/spaces/api/queries';
+import { describeError } from '@/lib/errorHandling';
 import { toast } from '@/stores/toastStore';
 import { type DocumentMetadata, type FileBrowserActions } from '@/types/fileBrowser';
 
@@ -37,7 +38,7 @@ export function useLibraryDocumentCommands({
         await reindex.mutateAsync(doc);
         toast.success(`Reindexing ${doc.fileName}`);
       } catch (error) {
-        toast.error(`Couldn't reindex ${doc.fileName}`, { message: errorMessage(error) });
+        toast.error(`Couldn't reindex ${doc.fileName}`, { message: describeError(error) });
       }
     },
     [reindex]
@@ -49,7 +50,7 @@ export function useLibraryDocumentCommands({
         await unindex.mutateAsync(doc);
         toast.success(`Removed ${doc.fileName} from the index`);
       } catch (error) {
-        toast.error(`Couldn't remove ${doc.fileName} from the index`, { message: errorMessage(error) });
+        toast.error(`Couldn't remove ${doc.fileName} from the index`, { message: describeError(error) });
       }
     },
     [unindex]
