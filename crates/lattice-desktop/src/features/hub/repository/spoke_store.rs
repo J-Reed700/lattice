@@ -72,6 +72,9 @@ pub struct DocumentUplinkRow {
     pub size_bytes: u64,
     pub canonical_url: Option<String>,
     pub is_chat_attachment: bool,
+    /// `true` if the document belongs to ANY space with `restricted` (or
+    /// unrecognized) sensitivity (max-sensitivity dominance).
+    pub has_restricted_space: bool,
 }
 
 /// Local memory item metadata loaded for spoke -> hub `remember` forwarding.
@@ -91,6 +94,9 @@ pub struct MemoryForwardRow {
     pub verified_at: Option<String>,
     pub forgotten: bool,
     pub state: String,
+    /// `true` if either the source conversation's space or `scope_key` space
+    /// has `restricted` (or unrecognized) sensitivity.
+    pub is_restricted_space: bool,
 }
 
 /// Reads the singleton spoke configuration row.
@@ -178,6 +184,11 @@ pub async fn set_uplink_space_enabled(db: &Database, space_id: &str, enabled: bo
 
 /// Enables or disables automatic hub uplink for a space and optionally sets
 /// its remote Memory Hub vault ID mapping.
+///
+/// Rejects enabling or mapping any space with `restricted` (or unrecognized)
+/// sensitivity; disabling an existing row (`enabled == false` and
+/// `remote_vault_id.is_none()`) remains permitted so previously-enabled spaces
+/// upgraded to `restricted` can always be turned off.
 pub async fn set_uplink_space_mapping(
     db: &Database,
     space_id: &str,
@@ -187,6 +198,26 @@ pub async fn set_uplink_space_mapping(
     let now = Utc::now().to_rfc3339();
     let trimmed_remote = remote_vault_id.map(str::trim).filter(|s| !s.is_empty());
     let mut tx = db.begin_write().await?;
+    if enabled || trimmed_remote.is_some() {
+        let sensitivity: Option<String> =
+            sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
+                .bind(space_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|err| {
+                    AppError::Database(format!("Failed to check space sensitivity: {err}"))
+                })?;
+        let Some(sensitivity) = sensitivity else {
+            return Err(AppError::NotFound(format!(
+                "Space '{space_id}' does not exist"
+            )));
+        };
+        if !matches!(sensitivity.as_str(), "public" | "personal" | "sensitive") {
+            return Err(AppError::PermissionDenied(format!(
+                "Restricted space '{space_id}' cannot be enabled for Memory Hub uplink"
+            )));
+        }
+    }
     sqlx::query(
         "INSERT INTO hub_uplink_spaces (space_id, enabled, remote_vault_id, updated_at) \
          VALUES (?, ?, ?, ?) \
@@ -204,6 +235,24 @@ pub async fn set_uplink_space_mapping(
     .map_err(|err| AppError::Database(format!("Failed to update hub uplink space: {err}")))?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Returns `true` when `space_id` exists in `conversation_spaces` with a
+/// non-grantable (`restricted` or unrecognized) sensitivity.
+pub async fn is_space_restricted(db: &Database, space_id: &str) -> Result<bool> {
+    let mut read = db.begin_read().await?;
+    let sensitivity: Option<String> =
+        sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
+            .bind(space_id)
+            .fetch_optional(&mut *read)
+            .await
+            .map_err(|err| {
+                AppError::Database(format!("Failed to check space sensitivity: {err}"))
+            })?;
+    read.commit().await?;
+    Ok(sensitivity
+        .as_deref()
+        .is_some_and(|sens| !matches!(sens, "public" | "personal" | "sensitive")))
 }
 
 /// Resolves the remote Memory Hub vault ID for `local_space_id`, falling back
@@ -386,9 +435,13 @@ pub async fn lookup_remote_memory_id(
     }
 }
 
-/// Returns the local `space_id` for the first space in `space_ids` configured
-/// for automatic uplink (remote vault mapping is resolved once inside
-/// `HubUplinkJobHandler::run` so chained mappings `a -> b -> c` never occur).
+/// Returns the local `space_id` for the first non-restricted space in
+/// `space_ids` configured for automatic uplink (remote vault mapping is
+/// resolved once inside `HubUplinkJobHandler::run` so chained mappings
+/// `a -> b -> c` never occur).
+///
+/// Enforces max-sensitivity dominance: if *any* space in `space_ids` has
+/// `restricted` (or unrecognized) sensitivity, returns `Ok(None)`.
 pub async fn first_enabled_uplink_space(
     db: &Database,
     space_ids: &[String],
@@ -400,12 +453,21 @@ pub async fn first_enabled_uplink_space(
         .map_err(|err| AppError::InternalError(format!("Failed to encode space ids: {err}")))?;
     let mut read = db.begin_read().await?;
     let space_id: Option<String> = sqlx::query_scalar(
-        "SELECT space_id \
-         FROM hub_uplink_spaces \
-         WHERE enabled = 1 AND space_id IN (SELECT value FROM json_each(?)) \
-         ORDER BY space_id ASC LIMIT 1",
+        "SELECT u.space_id \
+         FROM hub_uplink_spaces u \
+         JOIN conversation_spaces s ON s.id = u.space_id \
+         WHERE u.enabled = 1 \
+           AND u.space_id IN (SELECT value FROM json_each(?)) \
+           AND s.sensitivity IN ('public', 'personal', 'sensitive') \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM conversation_spaces s_deny \
+               WHERE s_deny.id IN (SELECT value FROM json_each(?)) \
+                 AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+           ) \
+         ORDER BY u.space_id ASC LIMIT 1",
     )
-    .bind(json)
+    .bind(&json)
+    .bind(&json)
     .fetch_optional(&mut *read)
     .await
     .map_err(|err| AppError::Database(format!("Failed to query hub uplink spaces: {err}")))?;
@@ -413,16 +475,23 @@ pub async fn first_enabled_uplink_space(
     Ok(space_id)
 }
 
-/// Loads local document metadata required by the `hub.uplink` job handler.
+/// Loads local document metadata required by the `hub.uplink` job handler,
+/// including max-sensitivity dominance across all space memberships.
 pub async fn load_document_for_uplink(
     db: &Database,
     document_id: &str,
 ) -> Result<Option<DocumentUplinkRow>> {
     let mut read = db.begin_read().await?;
     let row = sqlx::query(
-        "SELECT id, file_path, file_name, mime_type, checksum, size_bytes, \
-                canonical_url, owner_conversation_id \
-         FROM documents WHERE id = ?",
+        "SELECT d.id, d.file_path, d.file_name, d.mime_type, d.checksum, d.size_bytes, \
+                d.canonical_url, d.owner_conversation_id, \
+                EXISTS ( \
+                    SELECT 1 FROM document_space_memberships m_deny \
+                    JOIN conversation_spaces s_deny ON s_deny.id = m_deny.space_id \
+                    WHERE m_deny.document_id = d.id \
+                      AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+                ) AS has_restricted_space \
+         FROM documents d WHERE d.id = ?",
     )
     .bind(document_id)
     .fetch_optional(&mut *read)
@@ -441,11 +510,14 @@ pub async fn load_document_for_uplink(
             size_bytes: u64::try_from(row.get::<i64, _>("size_bytes")).unwrap_or(0),
             canonical_url: row.get("canonical_url"),
             is_chat_attachment: owner.is_some(),
+            has_restricted_space: row.get::<i64, _>("has_restricted_space") != 0,
         }
     }))
 }
 
-/// Loads a local memory item for `hub.memory_forward` forwarding.
+/// Loads a local memory item for `hub.memory_forward` forwarding, marking
+/// `is_restricted_space` whenever either the source conversation's space or
+/// `scope_key` references a `restricted` (or unrecognized sensitivity) space.
 pub async fn load_memory_item_for_forwarding(
     db: &Database,
     memory_item_id: &str,
@@ -455,10 +527,16 @@ pub async fn load_memory_item_for_forwarding(
         "SELECT i.id, i.kind, i.label, i.state, c.space_id AS conv_space_id, \
                 c.explorer_root, c.program_id, c.review_id, \
                 a.scope_kind, a.scope_key, a.valid_from, a.valid_until, a.verified_at, \
-                COALESCE(a.forgotten, 0) AS forgotten \
+                COALESCE(a.forgotten, 0) AS forgotten, \
+                ( \
+                    (s_conv.id IS NOT NULL AND s_conv.sensitivity NOT IN ('public', 'personal', 'sensitive')) \
+                    OR (a.scope_key IS NOT NULL AND s_scope.id IS NOT NULL AND s_scope.sensitivity NOT IN ('public', 'personal', 'sensitive')) \
+                ) AS is_restricted_space \
          FROM conversation_memory_items i \
          JOIN conversations c ON c.id = i.conversation_id \
+         LEFT JOIN conversation_spaces s_conv ON s_conv.id = c.space_id \
          LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         LEFT JOIN conversation_spaces s_scope ON s_scope.id = a.scope_key \
          WHERE i.id = ?",
     )
     .bind(memory_item_id)
@@ -482,5 +560,6 @@ pub async fn load_memory_item_for_forwarding(
         verified_at: row.get("verified_at"),
         forgotten: row.get::<i64, _>("forgotten") != 0,
         state: row.get("state"),
+        is_restricted_space: row.get::<i64, _>("is_restricted_space") != 0,
     }))
 }

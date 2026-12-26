@@ -146,6 +146,13 @@ impl HubMemoryForwardJobHandler {
             });
         }
 
+        if item.is_restricted_space {
+            return Ok(JobOutcome::Completed {
+                result_ref: item.id,
+                message: "Skipped restricted-space memory (never forwarded to hub)".to_owned(),
+            });
+        }
+
         let is_plain_space_chat =
             item.explorer_root.is_none() && item.program_id.is_none() && item.review_id.is_none();
         let shareable = effective_shareable_scope(
@@ -216,7 +223,11 @@ impl HubMemoryForwardJobHandler {
                 let still_active =
                     spoke_store::load_memory_item_for_forwarding(&self.database, &item.id)
                         .await?
-                        .is_some_and(|fresh| !fresh.forgotten && fresh.state == "active");
+                        .is_some_and(|fresh| {
+                            !fresh.forgotten
+                                && fresh.state == "active"
+                                && !fresh.is_restricted_space
+                        });
                 if !still_active {
                     if let Some(remote_id) = outcome.memory_id.clone() {
                         return self
@@ -272,6 +283,17 @@ impl HubMemoryForwardJobHandler {
         revision_nonce: Option<&str>,
     ) -> Result<JobOutcome> {
         let is_correct = matches!(revision, RevisionAction::Correct { .. });
+        if is_correct
+            && spoke_store::load_memory_item_for_forwarding(&self.database, memory_item_id)
+                .await?
+                .is_some_and(|item| item.is_restricted_space)
+        {
+            return Ok(JobOutcome::Completed {
+                result_ref: memory_item_id.to_owned(),
+                message: "Skipped restricted-space memory revision (never forwarded to hub)"
+                    .to_owned(),
+            });
+        }
         let operation_id = deterministic_revise_operation_id(
             &self.instance_id,
             memory_item_id,

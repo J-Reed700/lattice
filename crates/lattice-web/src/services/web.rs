@@ -42,8 +42,7 @@ mod pacing;
 mod page;
 mod search;
 
-pub use address_guard::check_public_url;
-pub(crate) use address_guard::validate_url_resolved;
+pub use address_guard::{check_public_url, validate_url_resolved};
 use address_guard::{check_url_host, redirect_policy};
 pub use bounded::{BoundedBody, BoundedFetchError};
 pub(crate) use hops::HttpHops;

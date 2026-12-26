@@ -179,7 +179,7 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
     };
     let ingestor_impl = CasHubIngestor::new(
         database.clone(),
-        content_storage,
+        Arc::clone(&content_storage),
         staging_store.clone(),
         config.instance_id.clone(),
     )
@@ -200,10 +200,12 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         config.instance_id.clone(),
     ));
     let memory_feed: Arc<dyn MemorySyncFeed> = Arc::new(SqlMemorySyncFeed::new(database.clone()));
-    let blob_reader: Arc<dyn BlobReader> = Arc::new(CasBlobReader::new(
-        database.clone(),
-        config.default_vault_sensitivity,
-    ));
+    let blob_reader: Arc<dyn BlobReader> = Arc::new(
+        CasBlobReader::new(database.clone(), config.default_vault_sensitivity)
+            .with_data_dir(container.core.data_dir().clone())
+            .with_content_storage(content_storage)
+            .with_file_access(Arc::clone(container.core.file_access_config())),
+    );
 
     let audit_writer = BatchedAuditLog::start(database.clone());
     let audit: Arc<dyn AuditLog> = Arc::new(audit_writer.clone());

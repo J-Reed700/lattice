@@ -839,21 +839,29 @@ async fn tools_list_gates_import_and_import_tool_handles_versions_and_errors() {
         "forbidden_capability"
     );
 
-    // Path traversal filename -> JSON-RPC -32602
-    let (_, bad_name) = h
-        .call_mcp(
-            &h.spoke_token,
-            "2025-06-18",
-            json!({
-                "jsonrpc": "2.0",
-                "id": 9,
-                "method": "tools/call",
-                "params": {
-                    "name": "import",
-                    "arguments": { "sha256": digest.to_hex(), "filename": "../escape.pdf" }
-                }
-            }),
-        )
-        .await;
-    assert_eq!(bad_name["error"]["code"], -32602);
+    // Path traversal, drive-prefix, ADS, and Windows reserved filenames -> JSON-RPC -32602
+    for (idx, unsafe_name) in ["../escape.pdf", "C:evil.dll", "file:ads", "CON.txt"]
+        .iter()
+        .enumerate()
+    {
+        let (_, bad_name) = h
+            .call_mcp(
+                &h.spoke_token,
+                "2025-06-18",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 9 + idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "import",
+                        "arguments": { "sha256": digest.to_hex(), "filename": unsafe_name }
+                    }
+                }),
+            )
+            .await;
+        assert_eq!(
+            bad_name["error"]["code"], -32602,
+            "expected -32602 for unsafe filename {unsafe_name:?}"
+        );
+    }
 }

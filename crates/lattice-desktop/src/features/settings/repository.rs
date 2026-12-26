@@ -168,11 +168,19 @@ impl SettingsRepository {
         };
 
         // repository-barrier-allow: the settings repository owns existence of its file resource.
-        // Initialize with defaults if file doesn't exist
-        if !repository.settings_path.exists() {
-            repository
-                .write_settings_file(&SettingsFile::default())
-                .await?;
+        // Initialize with defaults only when the file genuinely does not exist.
+        match fs::metadata(&repository.settings_path).await {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                repository
+                    .write_settings_file(&SettingsFile::default())
+                    .await?;
+            }
+            Err(e) => {
+                return Err(AppError::Storage(format!(
+                    "Failed to stat settings file: {e}"
+                )));
+            }
         }
 
         Ok(repository)
@@ -233,7 +241,7 @@ impl SettingsRepository {
                 .set_api_key(CredentialKey::for_server(*server).as_str(), secret)
                 .await?;
         }
-        let settings_file = self.read_settings_file().await?;
+        let settings_file = self.read_settings_file_locked().await?;
         self.write_settings_file_without_legacy(&settings_file)
             .await
     }
@@ -354,7 +362,7 @@ impl SettingsRepository {
         resolve_out_of_range_values(&mut imported_settings);
 
         let _guard = self.write_lock.lock().await;
-        let existing = self.get_all().await?;
+        let existing = self.read_settings_file_locked().await?.settings;
         let previous_vault_enabled = existing.vault.enabled;
         let ollama_held = self.header_value_stored(RemoteServer::Ollama).await?;
         let llama_held = self.header_value_stored(RemoteServer::LlamaCpp).await?;
@@ -444,7 +452,11 @@ impl SettingsRepositoryPort for SettingsRepository {
 
     async fn save_all(&self, settings: &SettingsDto) -> Result<()> {
         let _guard = self.write_lock.lock().await;
-        let previous = self.get_all().await.ok();
+        let previous = self
+            .read_settings_file_locked()
+            .await
+            .ok()
+            .map(|f| f.settings);
         self.persist(settings).await?;
         if let Some(previous) = previous {
             self.settle_header_values(&previous.llm, &settings.llm)
@@ -462,7 +474,7 @@ impl SettingsRepositoryPort for SettingsRepository {
         // reintroduces the lost-update race this lock exists to prevent.
         let _guard = self.write_lock.lock().await;
 
-        let mut settings = self.get_all().await?;
+        let mut settings = self.read_settings_file_locked().await?.settings;
         let previous_llm = settings.llm.clone();
         let connections_saved = matches!(category, None | Some(SettingsCategory::Llm));
 
@@ -558,7 +570,7 @@ impl SettingsRepositoryPort for SettingsRepository {
         // Same read-modify-write cycle as `update`, same lock.
         let _guard = self.write_lock.lock().await;
 
-        let mut settings = self.get_all().await?;
+        let mut settings = self.read_settings_file_locked().await?.settings;
 
         let deletes_secrets = matches!(category, None | Some(SettingsCategory::Llm));
         if deletes_secrets {
@@ -662,5 +674,7 @@ fn drop_unbacked_header_names(
     );
 }
 
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;

@@ -32,8 +32,8 @@ use lattice_core::shared::runtime::jobs::{
     JobContext, JobHandler, JobKindConfig, JobKindRegistration, JobOutcome, RecoveryPolicy,
 };
 use lattice_hub::domain::{
-    ContentDigest, HubError, HubResult, DEFAULT_MANIFEST_LIMIT, DEFAULT_MAX_BLOB_BYTES,
-    DEFAULT_MEMORY_SYNC_LIMIT,
+    ContentDigest, HubError, HubResult, ImportFilename, DEFAULT_MANIFEST_LIMIT,
+    DEFAULT_MAX_BLOB_BYTES, DEFAULT_MEMORY_SYNC_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -353,6 +353,8 @@ impl HubPullSyncService {
     ) -> std::result::Result<bool, PullSyncError> {
         let digest = ContentDigest::from_str(&doc.sha256)
             .map_err(|err| HubError::InvalidQuery(format!("invalid manifest sha256: {err}")))?;
+        let filename = ImportFilename::new(doc.filename.clone())
+            .map_err(|err| HubError::InvalidQuery(format!("invalid manifest filename: {err}")))?;
         let hex = digest.to_hex();
 
         if let Some((local_id, needs_indexing, primary_local_space)) =
@@ -396,7 +398,7 @@ impl HubPullSyncService {
 
         let imported = self
             .content_storage
-            .import_file_named(&part_path, &hex, &doc.filename)
+            .import_file_named(&part_path, &hex, filename.as_str())
             .await
             .map_err(|err| HubError::Internal(format!("CAS adoption failed during pull: {err}")))?;
 

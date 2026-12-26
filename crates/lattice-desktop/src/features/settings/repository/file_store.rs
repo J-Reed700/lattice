@@ -38,37 +38,114 @@ impl SettingsRepository {
         serde_json::from_str(&content).ok()
     }
 
-    /// Read settings file from disk.
+    /// Read raw settings text, retrying briefly on transient Windows file-sharing
+    /// or lock violations (e.g. antivirus scanners) before surfacing the error.
+    #[cfg(windows)]
+    async fn read_settings_string(&self) -> std::io::Result<String> {
+        const WINDOWS_SHARING_RETRIES: usize = 5;
+
+        let mut attempt = 0usize;
+        loop {
+            match fs::read_to_string(&self.settings_path).await {
+                Ok(content) => return Ok(content),
+                Err(err)
+                    if is_transient_sharing_error(&err) && attempt < WINDOWS_SHARING_RETRIES =>
+                {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        10_u64.saturating_mul(attempt as u64),
+                    ))
+                    .await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    /// Read raw settings text from disk.
+    #[cfg(not(windows))]
+    async fn read_settings_string(&self) -> std::io::Result<String> {
+        fs::read_to_string(&self.settings_path).await
+    }
+
+    /// Read settings file from disk without mutating while unlocked.
     ///
-    /// If the file is corrupted or has invalid format, returns default settings
-    /// and overwrites the corrupted file.
+    /// - Valid settings at the current version return immediately without taking
+    ///   `write_lock`.
+    /// - Non-`NotFound`, non-`InvalidData` I/O errors propagate immediately
+    ///   without quarantining or overwriting `settings.json`.
+    /// - Missing files (`NotFound`), invalid UTF-8 (`InvalidData`), corrupt JSON,
+    ///   or older schema versions acquire `write_lock` and re-read inside
+    ///   [`Self::read_settings_file_locked`] so concurrent readers/writers never
+    ///   race over quarantine, migration, or default initialization.
     pub(super) async fn read_settings_file(&self) -> Result<SettingsFile> {
-        let mut settings_file = match fs::read_to_string(&self.settings_path).await {
+        match self.read_settings_string().await {
             Ok(content) => {
-                match serde_json::from_str::<SettingsFile>(&content) {
-                    Ok(settings_file) => {
-                        if settings_file.version < SETTINGS_VERSION {
-                            self.migrate_settings(settings_file).await?
-                        } else {
-                            settings_file
-                        }
-                    }
-                    Err(e) => {
-                        // Preserve the unparseable file before falling back —
-                        // it is the only copy of the user's configuration.
-                        self.quarantine_corrupt_settings(&e.to_string()).await;
-                        let defaults = SettingsFile::default();
-                        self.write_settings_file(&defaults).await?;
-                        defaults
+                if let Ok(mut settings_file) = serde_json::from_str::<SettingsFile>(&content) {
+                    if settings_file.version >= SETTINGS_VERSION {
+                        resolve_out_of_range_values(&mut settings_file.settings);
+                        return Ok(settings_file);
                     }
                 }
             }
-            Err(e) => {
-                // File doesn't exist or can't be read - create defaults
+            Err(e)
+                if !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                ) =>
+            {
+                return Err(AppError::Storage(format!(
+                    "Failed to read settings file: {e}"
+                )));
+            }
+            Err(_) => {}
+        }
+
+        let _guard = self.write_lock.lock().await;
+        self.read_settings_file_locked().await
+    }
+
+    /// Read settings file while the caller already holds `self.write_lock`.
+    ///
+    /// Falls back to defaults only on `ErrorKind::NotFound`, quarantines and
+    /// replaces on invalid UTF-8 (`ErrorKind::InvalidData`) or invalid JSON,
+    /// migrates older versions, and propagates all other I/O errors untouched.
+    pub(super) async fn read_settings_file_locked(&self) -> Result<SettingsFile> {
+        let mut settings_file = match self.read_settings_string().await {
+            Ok(content) => match serde_json::from_str::<SettingsFile>(&content) {
+                Ok(settings_file) => {
+                    if settings_file.version < SETTINGS_VERSION {
+                        self.migrate_settings(settings_file).await?
+                    } else {
+                        settings_file
+                    }
+                }
+                Err(e) => {
+                    // Preserve the unparseable file before falling back —
+                    // it is the only copy of the user's configuration.
+                    self.quarantine_corrupt_settings(&e.to_string()).await;
+                    let defaults = SettingsFile::default();
+                    self.write_settings_file(&defaults).await?;
+                    defaults
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::info!("Creating default settings file: {}", e);
                 let defaults = SettingsFile::default();
                 self.write_settings_file(&defaults).await?;
                 defaults
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                self.quarantine_corrupt_settings(&format!("invalid UTF-8: {e}"))
+                    .await;
+                let defaults = SettingsFile::default();
+                self.write_settings_file(&defaults).await?;
+                defaults
+            }
+            Err(e) => {
+                return Err(AppError::Storage(format!(
+                    "Failed to read settings file: {e}"
+                )));
             }
         };
 
@@ -122,9 +199,15 @@ impl SettingsRepository {
     async fn write_json(&self, json: &str) -> Result<()> {
         let temp_path = self.unique_temp_path();
 
-        // Scoped so the handle is closed before the rename.
-        {
-            let mut file = fs::File::create(&temp_path).await.map_err(|e| {
+        // Scoped so the handle is closed before the rename; create with
+        // owner-only permissions on Unix so legacy plaintext auth headers are
+        // never briefly world-readable.
+        let write_result: Result<()> = async {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&temp_path).await.map_err(|e| {
                 AppError::Storage(format!("Failed to create temp settings file: {}", e))
             })?;
 
@@ -136,6 +219,13 @@ impl SettingsRepository {
             file.sync_all().await.map_err(|e| {
                 AppError::Storage(format!("Failed to sync temp settings file: {}", e))
             })?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&temp_path).await;
+            return Err(err);
         }
 
         // Atomic rename - this is the critical operation
@@ -278,4 +368,10 @@ fn release_untouched_answer_sampling(
     if stored.repeat_penalty == OLD_REPEAT_PENALTY {
         stored.repeat_penalty = defaults.repeat_penalty;
     }
+}
+
+#[cfg(windows)]
+fn is_transient_sharing_error(err: &std::io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33).
+    matches!(err.raw_os_error(), Some(32 | 33))
 }

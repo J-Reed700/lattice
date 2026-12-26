@@ -248,11 +248,21 @@ impl ArchiveRestorer {
             .await;
         self.swap_database(&extracted.db_path).await?;
         self.mark_owner_restore_pending().await;
+        self.mark_reembed_required().await;
 
-        let vault_restored_to = self.restore_vault(extracted.vault_dir.as_deref()).await?;
+        let vault_restored_to = match self.restore_vault(extracted.vault_dir.as_deref()).await {
+            Ok(placed) => placed,
+            Err(error) => {
+                warn!(
+                    %error,
+                    "database restore succeeded, but restoring the vault folder failed; \
+                     continuing post-restore steps so re-embedding and key adoption still complete"
+                );
+                None
+            }
+        };
         self.restore_settings_file(extracted.settings_file.as_deref())
             .await;
-        self.mark_reembed_required().await;
 
         Ok(RestoreOutcome::Restored {
             restart_required: true,
@@ -583,7 +593,7 @@ impl ArchiveRestorer {
     async fn mark_reembed_required(&self) {
         let marker = self.app_data_dir.join(REEMBED_MARKER);
         let body = chrono::Utc::now().to_rfc3339();
-        match tokio::fs::write(&marker, body.as_bytes()).await {
+        match write_marker_atomic(&marker, body.as_bytes()).await {
             Ok(()) => info!(path = %marker.display(), "flagged the corpus for re-embedding"),
             Err(e) => warn!(error = %e, "could not write the re-embed marker"),
         }
@@ -602,7 +612,7 @@ impl ArchiveRestorer {
             return;
         };
         let body = chrono::Utc::now().to_rfc3339();
-        match tokio::fs::write(&marker, body.as_bytes()).await {
+        match write_marker_atomic(&marker, body.as_bytes()).await {
             Ok(()) => {
                 debug!(path = %marker.display(), "marked library_owner for post-restore adoption")
             }
@@ -610,29 +620,98 @@ impl ArchiveRestorer {
         }
     }
 
-    /// After a secret-based restore on a new machine, keep the key and make
-    /// sure an `archive-config.json` exists so scheduled archives can resume
-    /// once the user picks a destination.
+    /// After a secret-based restore, keep the key and ensure `archive-config.json`
+    /// carries the matching envelope so scheduled backups and passphrase rotations
+    /// never hit a permanent KCV mismatch.
     async fn adopt_key(
         &self,
         master: &MasterKey,
         envelope: &format::KeyEnvelope,
     ) -> Result<(), ArchiveError> {
-        self.key_store.store(master)?;
-
-        if ArchiveConfig::load(&self.app_data_dir).await?.is_some() {
-            return Ok(());
-        }
-        let config = ArchiveConfig {
-            envelope: envelope.clone(),
-            // The source machine's destination folder does not exist here.
-            destination: None,
-            ..ArchiveConfig::default()
+        let existing_config = ArchiveConfig::load(&self.app_data_dir).await?;
+        let next_config = match existing_config.clone() {
+            Some(mut config) => {
+                config.envelope = envelope.clone();
+                config
+            }
+            None => ArchiveConfig {
+                envelope: envelope.clone(),
+                // The source machine's destination folder does not exist here.
+                destination: None,
+                ..ArchiveConfig::default()
+            },
         };
-        config.save(&self.app_data_dir).await?;
+
+        // Atomically persist the matching envelope BEFORE replacing the key in
+        // `key_store`, and roll back `archive-config.json` if storing the key
+        // fails, so the stored key and config envelope never diverge.
+        next_config.save(&self.app_data_dir).await?;
+        if let Err(err) = self.key_store.store(master) {
+            match existing_config {
+                Some(prev) => {
+                    if let Err(rb_err) = prev.save(&self.app_data_dir).await {
+                        warn!(
+                            error = %rb_err,
+                            "could not roll back archive-config.json after key store failure"
+                        );
+                    }
+                }
+                None => {
+                    let _ = tokio::fs::remove_file(ArchiveConfig::path(&self.app_data_dir)).await;
+                }
+            }
+            return Err(err);
+        }
+
         info!("adopted the backup key from the restored archive");
         Ok(())
     }
+}
+
+/// Writes a restore marker atomically via a unique temp file + `sync_all` +
+/// rename so a crash mid-write cannot leave an empty or torn marker file.
+async fn write_marker_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "marker path has no parent directory",
+        )
+    })?;
+    tokio::fs::create_dir_all(parent).await?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "marker".to_string());
+    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+
+    let write_res: std::io::Result<()> = async {
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&tmp_path).await?;
+        file.write_all(bytes).await?;
+        file.sync_all().await?;
+        Ok(())
+    }
+    .await;
+
+    if let Err(err) = write_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err);
+    }
+
+    if let Err(err) = tokio::fs::rename(&tmp_path, path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err);
+    }
+    #[cfg(unix)]
+    if let Ok(dir) = tokio::fs::File::open(parent).await {
+        let _ = dir.sync_all().await;
+    }
+    Ok(())
 }
 
 /// `placeholder::wait_for_hydration` takes a `&mut dyn FnMut` progress sink,
@@ -650,7 +729,7 @@ async fn wait_for_hydration_off_thread(source: &Path) -> Result<(), ArchiveError
             .enable_time()
             .build()
             .map_err(ArchiveError::Io)?;
-        runtime.block_on(async {
+        let result = runtime.block_on(async {
             let mut progress = |elapsed: Duration| {
                 debug!(
                     seconds = elapsed.as_secs(),
@@ -658,7 +737,13 @@ async fn wait_for_hydration_off_thread(source: &Path) -> Result<(), ArchiveError
                 );
             };
             placeholder::wait_for_hydration(&source, HYDRATION_TIMEOUT, &mut progress).await
-        })
+        });
+        // `placeholder::spawn_hydration_nudge` detaches a blocking `File::read`
+        // on the OS File Provider / CldFlt driver that may remain blocked after
+        // timeout. Shut down the runtime in the background so timeout returns
+        // promptly instead of hanging forever in `Runtime::drop`.
+        runtime.shutdown_background();
+        result
     })
     .await
     .map_err(|e| ArchiveError::Other(format!("hydration wait task failed: {e}")))?

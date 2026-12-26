@@ -282,3 +282,259 @@ async fn restore_places_owner_restore_marker_beside_files_root_so_may_sweep_adop
     assert_eq!(adopted_id.as_deref(), Some("existing-host-owner-id"));
     reopened_pool.close().await;
 }
+
+#[tokio::test]
+async fn cross_key_restore_updates_archive_config_envelope_without_kcv_lockout() {
+    use super::super::config::ArchiveConfig;
+    use super::super::crypto::{self, Argon2Params, MasterKey, RecoveryCode};
+    use super::super::writer::ArchiveWriter;
+    use lattice_core::application::ports::settings_port::MockSettingsRepository;
+    use lattice_core::application::ports::SettingsRepositoryPort;
+    use lattice_core::shared::persistence::Database;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    // Source machine with key K2 creates an encrypted archive.
+    let source = tempfile::tempdir().unwrap();
+    let source_app_data = source.path().join("app-data");
+    std::fs::create_dir_all(&source_app_data).unwrap();
+    let source_db_path = source_app_data.join("lattice.db");
+    lattice_core::shared::testing::sqlite::write_migrated(&source_db_path)
+        .await
+        .unwrap();
+    let source_pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&source_db_path))
+        .await
+        .unwrap();
+    let source_db = Database::new(source_pool);
+
+    let archive_dest = tempfile::tempdir().unwrap();
+    let k2 = MasterKey::generate();
+    let recovery_k2 = RecoveryCode::generate().unwrap();
+    let envelope_k2 =
+        crypto::build_envelope(&k2, None, &recovery_k2, Argon2Params::for_tests()).unwrap();
+    let source_key_store = Arc::new(MasterKeyStore::with_service(
+        "tech.lattice.test.cross-key-src".to_string(),
+        source_app_data.clone(),
+        false,
+    ));
+    source_key_store.store(&k2).unwrap();
+    ArchiveConfig {
+        envelope: envelope_k2.clone(),
+        destination: Some(archive_dest.path().to_path_buf()),
+        ..ArchiveConfig::default()
+    }
+    .save(&source_app_data)
+    .await
+    .unwrap();
+
+    let writer = ArchiveWriter::new(
+        source_db.clone(),
+        source_app_data.clone(),
+        Arc::new(MockSettingsRepository::new()) as Arc<dyn SettingsRepositoryPort>,
+        source_key_store,
+        None,
+        None,
+    );
+    let archive = writer.create().await.unwrap();
+    source_db.close().await;
+
+    // Target machine is already configured with key K1 and its own destination.
+    let target = tempfile::tempdir().unwrap();
+    let target_app_data = target.path().join("app-data");
+    let target_dest = target.path().join("my-backups");
+    std::fs::create_dir_all(&target_app_data).unwrap();
+    let target_db_path = target_app_data.join("lattice.db");
+    lattice_core::shared::testing::sqlite::write_migrated(&target_db_path)
+        .await
+        .unwrap();
+    let target_pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&target_db_path))
+        .await
+        .unwrap();
+
+    let k1 = MasterKey::generate();
+    let recovery_k1 = RecoveryCode::generate().unwrap();
+    let envelope_k1 =
+        crypto::build_envelope(&k1, None, &recovery_k1, Argon2Params::for_tests()).unwrap();
+    let target_key_store = Arc::new(MasterKeyStore::with_service(
+        "tech.lattice.test.cross-key-dst".to_string(),
+        target_app_data.clone(),
+        false,
+    ));
+    target_key_store.store(&k1).unwrap();
+    ArchiveConfig {
+        envelope: envelope_k1,
+        destination: Some(target_dest.clone()),
+        keep_count: 7,
+        ..ArchiveConfig::default()
+    }
+    .save(&target_app_data)
+    .await
+    .unwrap();
+
+    let restorer = ArchiveRestorer::new(
+        Database::new(target_pool),
+        target_db_path,
+        target_app_data.clone(),
+        Arc::new(MockSettingsRepository::new()),
+        Arc::clone(&target_key_store),
+        None,
+        None,
+    );
+
+    let phrase = recovery_k2.phrase();
+    let outcome = restorer
+        .restore(&archive.path, Some(&phrase))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, RestoreOutcome::Restored { .. }));
+
+    // Both `archive-config.json` and `key_store` must now match K2 with valid KCV,
+    // while preserving the local machine's destination and retention settings.
+    let updated_config = ArchiveConfig::load(&target_app_data)
+        .await
+        .unwrap()
+        .expect("archive-config.json must exist");
+    assert_eq!(updated_config.destination, Some(target_dest));
+    assert_eq!(updated_config.keep_count, 7);
+    let loaded_key = target_key_store
+        .load()
+        .unwrap()
+        .expect("adopted key must exist");
+    assert_eq!(loaded_key.as_bytes(), k2.as_bytes());
+    assert!(
+        crypto::kcv_matches(&updated_config.envelope, &loaded_key).unwrap(),
+        "adopted key must match updated archive-config.json envelope KCV"
+    );
+
+    // Corrupting archive-config.json must fail adopt_key BEFORE touching key_store.
+    std::fs::write(ArchiveConfig::path(&target_app_data), b"{ corrupt json").unwrap();
+    let k3 = MasterKey::generate();
+    let recovery_k3 = RecoveryCode::generate().unwrap();
+    let envelope_k3 =
+        crypto::build_envelope(&k3, None, &recovery_k3, Argon2Params::for_tests()).unwrap();
+    assert!(restorer.adopt_key(&k3, &envelope_k3).await.is_err());
+    assert_eq!(
+        target_key_store.load().unwrap().unwrap().as_bytes(),
+        k2.as_bytes(),
+        "failed ArchiveConfig::load must not overwrite existing key in key_store"
+    );
+}
+
+#[tokio::test]
+async fn vault_restore_failure_does_not_skip_reembed_marker_or_key_adoption() {
+    use super::super::config::ArchiveConfig;
+    use super::super::crypto::{self, Argon2Params, MasterKey, RecoveryCode};
+    use super::super::writer::ArchiveWriter;
+    use lattice_core::application::contracts::settings::SettingsDto;
+    use lattice_core::application::ports::settings_port::MockSettingsRepository;
+    use lattice_core::application::ports::SettingsRepositoryPort;
+    use lattice_core::shared::persistence::Database;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let source = tempfile::tempdir().unwrap();
+    let source_app_data = source.path().join("app-data");
+    let source_vault = source.path().join("vault");
+    std::fs::create_dir_all(&source_app_data).unwrap();
+    write(&source_vault.join("note.md"), "vault note");
+
+    let source_db_path = source_app_data.join("lattice.db");
+    lattice_core::shared::testing::sqlite::write_migrated(&source_db_path)
+        .await
+        .unwrap();
+    let source_pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&source_db_path))
+        .await
+        .unwrap();
+    let source_db = Database::new(source_pool);
+
+    let archive_dest = tempfile::tempdir().unwrap();
+    let master = MasterKey::generate();
+    let recovery = RecoveryCode::generate().unwrap();
+    let envelope =
+        crypto::build_envelope(&master, None, &recovery, Argon2Params::for_tests()).unwrap();
+    let source_key_store = Arc::new(MasterKeyStore::with_service(
+        "tech.lattice.test.vault-fail-src".to_string(),
+        source_app_data.clone(),
+        false,
+    ));
+    source_key_store.store(&master).unwrap();
+    ArchiveConfig {
+        envelope,
+        destination: Some(archive_dest.path().to_path_buf()),
+        ..ArchiveConfig::default()
+    }
+    .save(&source_app_data)
+    .await
+    .unwrap();
+
+    let mut source_settings = SettingsDto::default();
+    source_settings.vault.enabled = true;
+    source_settings.vault.vault_path = source_vault.to_string_lossy().into_owned();
+    let writer = ArchiveWriter::new(
+        source_db.clone(),
+        source_app_data.clone(),
+        Arc::new(MockSettingsRepository::with_settings(source_settings))
+            as Arc<dyn SettingsRepositoryPort>,
+        source_key_store,
+        None,
+        None,
+    );
+    let archive = writer.create().await.unwrap();
+    source_db.close().await;
+
+    let target = tempfile::tempdir().unwrap();
+    let target_app_data = target.path().join("app-data");
+    std::fs::create_dir_all(&target_app_data).unwrap();
+    let target_db_path = target_app_data.join("lattice.db");
+    lattice_core::shared::testing::sqlite::write_migrated(&target_db_path)
+        .await
+        .unwrap();
+    let target_pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&target_db_path))
+        .await
+        .unwrap();
+
+    // Point target vault_path underneath a regular file so `place_vault` fails with an I/O error.
+    let blocking_file = target.path().join("not-a-directory");
+    std::fs::write(&blocking_file, b"blocker").unwrap();
+    let mut target_settings = SettingsDto::default();
+    target_settings.vault.vault_path = blocking_file.join("vault").to_string_lossy().into_owned();
+
+    let target_key_store = Arc::new(MasterKeyStore::with_service(
+        "tech.lattice.test.vault-fail-dst".to_string(),
+        target_app_data.clone(),
+        false,
+    ));
+    let restorer = ArchiveRestorer::new(
+        Database::new(target_pool),
+        target_db_path,
+        target_app_data.clone(),
+        Arc::new(MockSettingsRepository::with_settings(target_settings)),
+        Arc::clone(&target_key_store),
+        None,
+        None,
+    );
+
+    let phrase = recovery.phrase();
+    let outcome = restorer
+        .restore(&archive.path, Some(&phrase))
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        RestoreOutcome::Restored {
+            reembed_required: true,
+            ..
+        }
+    ));
+    assert!(
+        target_app_data.join(REEMBED_MARKER).exists(),
+        "REEMBED_MARKER must be written even when vault restore fails after DB swap"
+    );
+    assert_eq!(
+        target_key_store.load().unwrap().unwrap().as_bytes(),
+        master.as_bytes(),
+        "key adoption must still run when vault restore fails after DB swap"
+    );
+}

@@ -265,8 +265,15 @@ pub(super) fn scan_lines(
         path: file.relative.clone(),
         reason: error.to_string(),
     };
-    let mut reader =
-        std::io::BufReader::new(std::fs::File::open(&file.canonical).map_err(read_error)?);
+    let handle = file.open_file().map_err(read_error)?;
+    let metadata = handle.metadata().map_err(read_error)?;
+    if !metadata.is_file() {
+        return Err(AppError::InvalidInput(format!(
+            "Not a file: {}",
+            file.relative
+        )));
+    }
+    let mut reader = std::io::BufReader::new(handle);
     let mut buffer = Vec::new();
     let mut total = 0u32;
     let mut visiting = true;
@@ -820,5 +827,36 @@ mod read_bytes_tests {
 
         let err = read_file_bytes_with_available_memory(&scope, "big.bin", Some(1024)).unwrap_err();
         assert!(matches!(err, AppError::InsufficientMemory { .. }), "{err}");
+    }
+
+    #[test]
+    fn scan_lines_uses_open_file_and_rejects_directories_and_escaping_symlinks() {
+        let dir = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("lines.txt"), "one\ntwo\n").unwrap();
+        std::fs::create_dir(dir.path().join("subdir")).unwrap();
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, "classified\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, dir.path().join("escape.txt")).unwrap();
+
+        let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
+        let mut seen = Vec::new();
+        let count = scan_lines(&scope, "lines.txt", &mut |n, line| {
+            seen.push((n, line.to_owned()));
+            true
+        })
+        .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(seen, vec![(1, "one".to_owned()), (2, "two".to_owned())]);
+
+        let dir_err = scan_lines(&scope, "subdir", &mut |_, _| true).unwrap_err();
+        assert!(matches!(dir_err, AppError::InvalidInput(_)), "{dir_err}");
+
+        #[cfg(unix)]
+        assert!(
+            scan_lines(&scope, "escape.txt", &mut |_, _| true).is_err(),
+            "escaping symlink must be rejected by scan_lines"
+        );
     }
 }

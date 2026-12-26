@@ -44,24 +44,45 @@ pub struct DatabaseConnection {
 /// and support can find it.
 pub const DB_RECOVERY_TARGET: &str = "lattice::db_recovery";
 
-/// Rename `db_path` to `backup_path`, and its `-wal` and `-shm` with it.
+/// Rename `db_path` to `backup_path`, moving its `-wal`, `-shm`, and `-journal`
+/// sidecars FIRST (and rolling back any already-moved files on error).
 ///
-/// Left behind, the old WAL would sit next to the fresh database under the
-/// name SQLite looks for, and its frames would be replayed into the new file,
-/// bringing the corrupt pages back or corrupting it. Kept beside the moved
-/// file under matching names, they still open together for a salvage attempt.
+/// Moving sidecars before `db_path` guarantees that a locked `-wal` (e.g. a
+/// Windows lock timeout or mid-recovery crash) can never leave `db_path`
+/// absent next to an orphaned corrupt WAL that SQLite would replay into a
+/// freshly created database on the next launch.
 async fn move_database_aside(db_path: &Path, backup_path: &Path) -> std::io::Result<()> {
-    rename_after_sqlite_close(db_path, backup_path).await?;
-    for suffix in ["-wal", "-shm"] {
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for suffix in ["-wal", "-shm", "-journal"] {
         let from = sidecar_path(db_path, suffix);
         let to = sidecar_path(backup_path, suffix);
         match rename_after_sqlite_close(&from, &to).await {
-            Ok(()) => {}
+            Ok(()) => moved.push((from, to)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+            Err(e) => {
+                rollback_renamed_files(&moved).await;
+                return Err(e);
+            }
         }
     }
+    if let Err(e) = rename_after_sqlite_close(db_path, backup_path).await {
+        rollback_renamed_files(&moved).await;
+        return Err(e);
+    }
     Ok(())
+}
+
+async fn rollback_renamed_files(moved: &[(PathBuf, PathBuf)]) {
+    for (original, backup) in moved.iter().rev() {
+        if let Err(err) = rename_after_sqlite_close(backup, original).await {
+            tracing::warn!(
+                from = %backup.display(),
+                to = %original.display(),
+                error = %err,
+                "Failed to roll back moved database sidecar after recovery failure"
+            );
+        }
+    }
 }
 
 async fn rename_after_sqlite_close(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -499,8 +520,10 @@ mod tests {
 
         let mut moving = Box::pin(move_database_aside(&db, &backup));
         assert!(futures::poll!(moving.as_mut()).is_pending());
-        assert!(backup.exists());
-        assert!(!db.exists());
+        // Sidecars move BEFORE the main DB so a locked WAL never orphans itself
+        // beside a missing DB file.
+        assert!(db.exists());
+        assert!(!backup.exists());
         drop(lock);
         moving.await.unwrap();
 
@@ -510,6 +533,53 @@ mod tests {
             b"stale frames"
         );
         assert!(!wal.exists());
+    }
+
+    #[tokio::test]
+    async fn rollback_journal_moves_and_sidecar_failure_rolls_back_without_orphaning_wal() {
+        // 1. `-journal` moves alongside `-wal` and `-shm`.
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("lattice.db");
+        let backup = dir.path().join("lattice.corrupted.bak");
+        std::fs::write(&db, b"corrupt").unwrap();
+        std::fs::write(sidecar_path(&db, "-journal"), b"rollback journal").unwrap();
+
+        move_database_aside(&db, &backup).await.unwrap();
+        assert!(!db.exists());
+        assert!(!sidecar_path(&db, "-journal").exists());
+        assert_eq!(
+            std::fs::read(sidecar_path(&backup, "-journal")).unwrap(),
+            b"rollback journal"
+        );
+
+        // 2. If moving `-shm` fails (e.g. destination is a non-empty directory),
+        //    already-moved `-wal` is rolled back and `db` stays untouched so no
+        //    corrupt sidecar can ever be orphaned beside a fresh database.
+        let dir2 = tempfile::tempdir().unwrap();
+        let db2 = dir2.path().join("lattice.db");
+        let backup2 = dir2.path().join("lattice.corrupted.bak");
+        std::fs::write(&db2, b"corrupt-db").unwrap();
+        std::fs::write(sidecar_path(&db2, "-wal"), b"corrupt-wal").unwrap();
+        std::fs::write(sidecar_path(&db2, "-shm"), b"corrupt-shm").unwrap();
+        let blocking_dir = sidecar_path(&backup2, "-shm");
+        std::fs::create_dir_all(&blocking_dir).unwrap();
+        std::fs::write(blocking_dir.join("blocker"), b"x").unwrap();
+
+        assert!(move_database_aside(&db2, &backup2).await.is_err());
+        assert!(
+            db2.exists(),
+            "db_path must remain in place when sidecar rename fails"
+        );
+        assert!(
+            !backup2.exists(),
+            "backup_path must not be created when sidecar rename fails"
+        );
+        assert_eq!(
+            std::fs::read(sidecar_path(&db2, "-wal")).unwrap(),
+            b"corrupt-wal",
+            "already-moved -wal must be rolled back on subsequent sidecar failure"
+        );
+        assert!(!sidecar_path(&backup2, "-wal").exists());
     }
 
     #[tokio::test]

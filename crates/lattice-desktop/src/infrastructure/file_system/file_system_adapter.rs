@@ -125,46 +125,71 @@ impl FileSystemAdapter {
         Ok(())
     }
 
+    /// Strips the Windows verbatim prefix (`\\?\`) from standard drive paths
+    /// (`\\?\C:\...` -> `C:\...`) and UNC verbatim paths (`\\?\UNC\server\share`
+    /// -> `\\server\share`) for shell tools such as `explorer.exe` that reject
+    /// verbatim paths.
+    #[cfg(any(target_os = "windows", test))]
+    fn strip_windows_verbatim_prefix(raw: &str) -> String {
+        if let Some(unc_rest) = raw
+            .strip_prefix(r"\\?\UNC\")
+            .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+        {
+            return format!(r"\\{unc_rest}");
+        }
+        if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            let mut chars = rest.chars();
+            if let (Some(drive), Some(':')) = (chars.next(), chars.next()) {
+                if drive.is_ascii_alphabetic() {
+                    return rest.to_owned();
+                }
+            }
+        }
+        raw.to_owned()
+    }
+
+    /// Formats the single `/select,<path>` argument expected by `explorer.exe`.
+    #[cfg(any(target_os = "windows", test))]
+    fn windows_explorer_select_arg(path: &Path) -> String {
+        let clean = Self::strip_windows_verbatim_prefix(&path.to_string_lossy());
+        format!("/select,{clean}")
+    }
+
     /// Reveal a file in file explorer using platform-specific commands.
     ///
     /// # Platform Implementation
     ///
-    /// - **Windows**: `explorer.exe /select,"<path>"`
+    /// - **Windows**: `explorer.exe /select,<path>` (verbatim `\\?\` stripped)
     /// - **macOS**: `open -R "<path>"`
     /// - **Linux**: Opens containing directory (file selection not standardized)
     ///
     /// # Security
     ///
     /// Uses std::process::Command with proper argument passing to prevent
-    /// command injection. Paths are passed as separate arguments, NOT
+    /// command injection. Paths are passed via `Command::arg`, NOT
     /// concatenated into shell strings.
     // detached-process: Explorer keeps running after Lattice quits
     #[cfg(all(target_os = "windows", not(test)))]
     async fn reveal_with_system(path: &Path) -> Result<()> {
         use std::process::Command;
 
-        let path_buf = path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            Command::new("explorer.exe")
-                .arg("/select,")
-                .arg(path_buf.as_os_str())
-                .spawn()
-        })
-        .await
-        .map_err(|e| {
-            error!("Failed to spawn blocking task for reveal: {}", e);
-            AppError::Io {
-                message: e.to_string(),
-                kind: format!("{:?}", std::io::ErrorKind::Other),
-            }
-        })?
-        .map_err(|e| {
-            error!("Failed to reveal file in Explorer: {}", e);
-            AppError::Io {
-                message: e.to_string(),
-                kind: format!("{:?}", e.kind()),
-            }
-        })?;
+        let select_arg = Self::windows_explorer_select_arg(path);
+        tokio::task::spawn_blocking(move || Command::new("explorer.exe").arg(select_arg).spawn())
+            .await
+            .map_err(|e| {
+                error!("Failed to spawn blocking task for reveal: {}", e);
+                AppError::Io {
+                    message: e.to_string(),
+                    kind: format!("{:?}", std::io::ErrorKind::Other),
+                }
+            })?
+            .map_err(|e| {
+                error!("Failed to reveal file in Explorer: {}", e);
+                AppError::Io {
+                    message: e.to_string(),
+                    kind: format!("{:?}", e.kind()),
+                }
+            })?;
 
         debug!("Revealed file in Explorer: {:?}", path);
         Ok(())
@@ -543,5 +568,25 @@ mod tests {
 
         let result = adapter.show_in_folder(&file_path).await;
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn windows_explorer_select_strips_verbatim_prefix_and_builds_single_arg() {
+        assert_eq!(
+            FileSystemAdapter::windows_explorer_select_arg(Path::new(
+                r"\\?\C:\Users\Alice\My Docs\a, b.pdf"
+            )),
+            r"/select,C:\Users\Alice\My Docs\a, b.pdf"
+        );
+        assert_eq!(
+            FileSystemAdapter::windows_explorer_select_arg(Path::new(
+                r"\\?\UNC\fileserver\share\report.pdf"
+            )),
+            r"/select,\\fileserver\share\report.pdf"
+        );
+        assert_eq!(
+            FileSystemAdapter::windows_explorer_select_arg(Path::new(r"D:\plain\file.txt")),
+            r"/select,D:\plain\file.txt"
+        );
     }
 }

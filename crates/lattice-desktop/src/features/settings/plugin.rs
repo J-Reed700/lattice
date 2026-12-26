@@ -276,16 +276,18 @@ pub async fn test_custom_tool(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| {
+            let sanitized = error.without_url();
             ApiError::from(AppError::Network(format!(
                 "Failed to build HTTP client: {}",
-                WithCauses(&error)
+                WithCauses(&sanitized)
             )))
         })?;
 
     let mut response = client.get(url.clone()).send().await.map_err(|error| {
+        let sanitized = error.without_url();
         ApiError::from(AppError::Network(format!(
             "Failed to call custom tool endpoint: {}",
-            WithCauses(&error)
+            WithCauses(&sanitized)
         )))
     })?;
 

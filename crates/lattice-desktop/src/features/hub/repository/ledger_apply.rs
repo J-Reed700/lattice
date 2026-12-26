@@ -16,7 +16,7 @@ use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
 use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::persistence::WriteTx;
-use lattice_hub::domain::{HubError, HubResult};
+use lattice_hub::domain::{Denied, HubError, HubResult, VaultId};
 use sqlx::Row;
 
 /// Space ID used to anchor `Personal`-scoped inbox notes (seeded in init schema).
@@ -101,19 +101,7 @@ pub async fn apply_knowledge_command_tx(
             let trimmed = validate_statement_text(text)?;
             let (norm_from, norm_until) =
                 normalize_validity_bounds(valid_from.as_deref(), valid_until.as_deref())?;
-            let conv_id: Option<String> = sqlx::query_scalar(
-                "SELECT i.conversation_id \
-                 FROM conversation_memory_items i \
-                 LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-                 WHERE i.id = ? AND i.state = 'active' AND COALESCE(a.forgotten, 0) = 0",
-            )
-            .bind(memory_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(|err| HubError::Internal(format!("failed to load target memory: {err}")))?;
-            let Some(conv_id) = conv_id else {
-                return Err(HubError::NotFound);
-            };
+            let conv_id = load_mutable_memory_conv_tx(tx, memory_id).await?;
             memory_ledger::correct_memory_tx(
                 tx,
                 CorrectParams {
@@ -136,38 +124,14 @@ pub async fn apply_knowledge_command_tx(
             .map_err(map_app_err)
         }
         KnowledgeCommand::Forget { memory_id } => {
-            let conv_id: Option<String> = sqlx::query_scalar(
-                "SELECT i.conversation_id \
-                 FROM conversation_memory_items i \
-                 LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-                 WHERE i.id = ? AND i.state = 'active' AND COALESCE(a.forgotten, 0) = 0",
-            )
-            .bind(memory_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(|err| HubError::Internal(format!("failed to load target memory: {err}")))?;
-            let Some(conv_id) = conv_id else {
-                return Err(HubError::NotFound);
-            };
+            let conv_id = load_mutable_memory_conv_tx(tx, memory_id).await?;
             memory_ledger::forget_memory_tx(tx, memory_id, &[&conv_id], now, "hub_forget", None)
                 .await
                 .map_err(map_app_err)?;
             Ok(memory_id.clone())
         }
         KnowledgeCommand::Verify { memory_id } => {
-            let conv_id: Option<String> = sqlx::query_scalar(
-                "SELECT i.conversation_id \
-                 FROM conversation_memory_items i \
-                 LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
-                 WHERE i.id = ? AND i.state = 'active' AND COALESCE(a.forgotten, 0) = 0",
-            )
-            .bind(memory_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(|err| HubError::Internal(format!("failed to load target memory: {err}")))?;
-            let Some(conv_id) = conv_id else {
-                return Err(HubError::NotFound);
-            };
+            let conv_id = load_mutable_memory_conv_tx(tx, memory_id).await?;
             memory_ledger::verify_memory_tx(tx, memory_id, &[&conv_id], now, "hub_verify", None)
                 .await
                 .map_err(map_app_err)?;
@@ -226,16 +190,56 @@ fn validate_statement_text(raw: &str) -> HubResult<&str> {
     Ok(trimmed)
 }
 
+async fn load_mutable_memory_conv_tx(tx: &mut WriteTx, memory_id: &str) -> HubResult<String> {
+    let row = sqlx::query(
+        "SELECT i.conversation_id, \
+                s_conv.sensitivity AS conv_sensitivity, \
+                s_scope.sensitivity AS scope_sensitivity \
+         FROM conversation_memory_items i \
+         JOIN conversations c ON c.id = i.conversation_id \
+         LEFT JOIN conversation_spaces s_conv ON s_conv.id = c.space_id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         LEFT JOIN conversation_spaces s_scope ON s_scope.id = a.scope_key \
+         WHERE i.id = ? AND i.state = 'active' AND COALESCE(a.forgotten, 0) = 0",
+    )
+    .bind(memory_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to load target memory: {err}")))?;
+    let Some(row) = row else {
+        return Err(HubError::NotFound);
+    };
+    let conv_sens: Option<String> = row.get("conv_sensitivity");
+    let scope_sens: Option<String> = row.get("scope_sensitivity");
+    if conv_sens
+        .as_deref()
+        .is_some_and(|s| !matches!(s, "public" | "personal" | "sensitive"))
+        || scope_sens
+            .as_deref()
+            .is_some_and(|s| !matches!(s, "public" | "personal" | "sensitive"))
+    {
+        return Err(HubError::Denied(Denied::NoWriteAccess));
+    }
+    Ok(row.get("conversation_id"))
+}
+
 async fn ensure_space_exists_tx(tx: &mut WriteTx, space_id: &str) -> HubResult<()> {
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE id = ?")
-        .bind(space_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|err| HubError::Internal(format!("failed to verify space: {err}")))?;
-    if exists.is_none() {
+    let sensitivity: Option<String> =
+        sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
+            .bind(space_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|err| HubError::Internal(format!("failed to verify space: {err}")))?;
+    let Some(sensitivity) = sensitivity else {
         return Err(HubError::InvalidQuery(format!(
             "target space does not exist: {space_id}"
         )));
+    };
+    if !matches!(sensitivity.as_str(), "public" | "personal" | "sensitive") {
+        let denied = VaultId::new(space_id.to_owned())
+            .map(Denied::ForbiddenVault)
+            .unwrap_or(Denied::NoWriteAccess);
+        return Err(HubError::Denied(denied));
     }
     Ok(())
 }

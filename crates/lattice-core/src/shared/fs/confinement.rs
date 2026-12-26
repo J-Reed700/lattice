@@ -133,16 +133,123 @@ fn resolve_for_policy(path: &Path) -> Result<PathBuf, AppError> {
     }
 }
 
+/// Opens `path` read-only without following a final symlink and without
+/// blocking on FIFOs or device nodes (`O_NOFOLLOW | O_NONBLOCK` on Unix), and
+/// verifies on the opened descriptor that it refers to a regular file.
+pub fn open_regular_file_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 /// macOS shows its writable volume twice: `/Users/me` is also
 /// `/System/Volumes/Data/Users/me`, and resolving a path keeps whichever was
-/// given. The short spelling is the one compared.
+/// given. Windows canonicalization adds `\\?\` to drive paths while
+/// non-existent policy paths lack it. Normalize to one canonical spelling.
 fn one_spelling(path: PathBuf) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        if let Ok(inside) = path.strip_prefix("/System/Volumes/Data") {
-            return Path::new("/").join(inside);
+    #[cfg(target_os = "macos")]
+    {
+        let mut comps = path.components();
+        let matches_data_vol = matches!(
+            (comps.next(), comps.next(), comps.next(), comps.next()),
+            (
+                Some(std::path::Component::RootDir),
+                Some(std::path::Component::Normal(s)),
+                Some(std::path::Component::Normal(v)),
+                Some(std::path::Component::Normal(d)),
+            ) if s.to_string_lossy().eq_ignore_ascii_case("System")
+                && v.to_string_lossy().eq_ignore_ascii_case("Volumes")
+                && d.to_string_lossy().eq_ignore_ascii_case("Data")
+        );
+        if matches_data_vol {
+            let mut stripped = PathBuf::from("/");
+            for comp in comps {
+                stripped.push(comp.as_os_str());
+            }
+            return stripped;
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            if let Some(rest) = raw.strip_prefix(r"\\?\") {
+                let mut chars = rest.chars();
+                if let (Some(drive), Some(':')) = (chars.next(), chars.next()) {
+                    if drive.is_ascii_alphabetic() {
+                        return PathBuf::from(rest);
+                    }
+                }
+            }
         }
     }
     path
+}
+
+fn component_eq_policy(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        use std::path::Component;
+        match (a, b) {
+            (Component::Normal(x), Component::Normal(y)) => {
+                x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
+            }
+            (Component::Prefix(x), Component::Prefix(y)) => {
+                x.as_os_str().to_string_lossy().to_lowercase()
+                    == y.as_os_str().to_string_lossy().to_lowercase()
+            }
+            _ => a == b,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        a == b
+    }
+}
+
+/// Component-wise prefix test for security policies: case-insensitive on
+/// macOS and Windows so nonexistent casing variants (e.g. `~/.SSH`) cannot
+/// bypass sensitive-directory checks.
+fn path_has_prefix(path: &Path, prefix: &Path) -> bool {
+    let mut path_comps = path.components();
+    for prefix_comp in prefix.components() {
+        let Some(path_comp) = path_comps.next() else {
+            return false;
+        };
+        if !component_eq_policy(path_comp, prefix_comp) {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(unix)]
+fn path_eq_policy(a: &Path, b: &Path) -> bool {
+    let mut ac = a.components();
+    let mut bc = b.components();
+    loop {
+        match (ac.next(), bc.next()) {
+            (Some(x), Some(y)) => {
+                if !component_eq_policy(x, y) {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// A protected place as [`resolve_for_policy`] would spell it.
@@ -154,6 +261,27 @@ fn protected(place: PathBuf) -> PathBuf {
 const SYSTEM_DIRS: &[&str] = &["/etc", "/private/etc", "/proc", "/sys", "/dev", "/System"];
 #[cfg(not(unix))]
 const SYSTEM_DIRS: &[&str] = &[];
+
+#[cfg(windows)]
+fn windows_system_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for var in ["SystemRoot", "WINDIR"] {
+        if let Some(val) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            let raw = PathBuf::from(val);
+            dirs.push(protected(raw.clone()));
+            dirs.push(one_spelling(raw));
+        }
+    }
+    let fallback = PathBuf::from(r"C:\Windows");
+    dirs.push(protected(fallback.clone()));
+    dirs.push(fallback);
+    dirs
+}
+
+#[cfg(not(windows))]
+fn windows_system_dirs() -> Vec<PathBuf> {
+    Vec::new()
+}
 
 fn credential_dirs() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else {
@@ -181,36 +309,36 @@ pub fn reject_sensitive_path(path: &Path, app_data_dir: Option<&Path>) -> Result
     let resolved = resolve_for_policy(path)?;
 
     if let Some(data_dir) = app_data_dir {
-        if resolved.starts_with(protected(data_dir.to_path_buf())) {
+        if path_has_prefix(&resolved, &protected(data_dir.to_path_buf())) {
             return Err(AppError::Security(
                 "Access to Lattice's internal application data directory is denied".to_string(),
             ));
         }
     }
 
-    if SYSTEM_DIRS.iter().any(|dir| resolved.starts_with(dir)) {
+    if SYSTEM_DIRS
+        .iter()
+        .any(|dir| path_has_prefix(&resolved, Path::new(dir)))
+    {
         return Err(AppError::Security(format!(
             "Access to sensitive system directory is denied: {}",
             resolved.display()
         )));
     }
 
-    #[cfg(windows)]
+    if windows_system_dirs()
+        .iter()
+        .any(|dir| path_has_prefix(&resolved, dir))
     {
-        let lower = resolved.to_string_lossy().to_ascii_lowercase();
-        for blocked in ["c:\\windows", "\\\\?\\c:\\windows"] {
-            if lower == blocked || lower.starts_with(&format!("{blocked}\\")) {
-                return Err(AppError::Security(format!(
-                    "Access to sensitive system directory is denied: {}",
-                    resolved.display()
-                )));
-            }
-        }
+        return Err(AppError::Security(format!(
+            "Access to sensitive system directory is denied: {}",
+            resolved.display()
+        )));
     }
 
     if credential_dirs()
         .iter()
-        .any(|dir| resolved.starts_with(dir))
+        .any(|dir| path_has_prefix(&resolved, dir))
     {
         return Err(AppError::Security(format!(
             "Access to sensitive credential directory is denied: {}",
@@ -239,7 +367,7 @@ pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result
     #[cfg(unix)]
     {
         for exact_blocked in ["/usr", "/bin", "/sbin", "/var", "/private/var"] {
-            if resolved == Path::new(exact_blocked) {
+            if path_eq_policy(&resolved, Path::new(exact_blocked)) {
                 return Err(AppError::Security(format!(
                     "System directory cannot be registered as a workspace or watch folder: {}",
                     resolved.display()
@@ -251,10 +379,11 @@ pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result
     let holds_a_sensitive_place = SYSTEM_DIRS
         .iter()
         .map(PathBuf::from)
+        .chain(windows_system_dirs())
         .chain(credential_dirs())
         .chain(dirs::home_dir().map(protected))
         .chain(app_data_dir.map(|dir| protected(dir.to_path_buf())))
-        .any(|place| place.starts_with(&resolved));
+        .any(|place| path_has_prefix(&place, &resolved));
     if holds_a_sensitive_place {
         return Err(AppError::Security(format!(
             "{} holds your home folder, credentials, system files or Lattice's own data and cannot be registered as a workspace or watch folder; pick a folder inside it instead",
@@ -444,5 +573,53 @@ mod tests {
         assert!(reject_sensitive_path(&long.join(".ssh/id_ed25519"), None).is_err());
         assert!(reject_sensitive_root(Path::new("/System/Volumes/Data"), None).is_err());
         assert!(reject_sensitive_root(Path::new("/System/Library"), None).is_err());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn policy_prefixes_are_case_insensitive_on_macos_and_windows() {
+        let outer = tempdir().unwrap();
+        let app_data = outer.path().join("AppDataDir");
+        std::fs::create_dir_all(&app_data).unwrap();
+        // Non-existent uppercase casing variant must still be rejected.
+        assert!(reject_sensitive_path(
+            &outer.path().join("APPDATADIR").join("missing.db"),
+            Some(&app_data)
+        )
+        .is_err());
+        assert!(reject_sensitive_root(&outer.path().join("appdatadir"), Some(&app_data)).is_err());
+
+        if let Some(home) = dirs::home_dir() {
+            assert!(
+                reject_sensitive_path(&home.join(".SSH").join("nonexistent_key"), None).is_err(),
+                "nonexistent uppercase ~/.SSH variant must be refused"
+            );
+            assert!(
+                reject_sensitive_root(&home.join(".SSH"), None).is_err(),
+                "uppercase ~/.SSH root must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn open_regular_file_nofollow_accepts_regular_and_rejects_dir_and_symlink() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("doc.txt");
+        let subdir = dir.path().join("sub");
+        std::fs::write(&file, b"ok").unwrap();
+        std::fs::create_dir(&subdir).unwrap();
+
+        assert!(open_regular_file_nofollow(&file).is_ok());
+        assert!(open_regular_file_nofollow(&subdir).is_err());
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("sym.txt");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(
+                open_regular_file_nofollow(&link).is_err(),
+                "O_NOFOLLOW must reject symlink target"
+            );
+        }
     }
 }

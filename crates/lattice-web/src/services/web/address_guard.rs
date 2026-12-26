@@ -57,7 +57,7 @@ pub fn check_public_url(url: &str) -> Result<Url> {
 
 /// The full check for a URL this service is about to request: scheme, host
 /// and every address the host resolves to.
-pub(crate) async fn validate_url_resolved(url: &str) -> Result<()> {
+pub async fn validate_url_resolved(url: &str) -> Result<()> {
     let parsed = parse_fetchable_url(url)?;
     if let Some(domain) = check_url_host(&parsed)? {
         let port = parsed.port_or_known_default().unwrap_or(443);

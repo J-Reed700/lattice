@@ -372,6 +372,18 @@ impl InputValidator {
     /// 4. Must be an absolute path
     /// 5. If require_exists is true, must exist and be a directory
     pub fn validate_directory_path(&self, path: &str, require_exists: bool) -> Result<String> {
+        self.validate_directory_path_with_app_data(path, require_exists, None)
+    }
+
+    /// Like [`Self::validate_directory_path`], also rejecting Lattice's own
+    /// `app_data_dir` (and any parent directory containing it) so settings or
+    /// vault roots can never target internal database/key storage.
+    pub fn validate_directory_path_with_app_data(
+        &self,
+        path: &str,
+        require_exists: bool,
+        app_data_dir: Option<&std::path::Path>,
+    ) -> Result<String> {
         // Check 1: Path must not be empty
         if path.trim().is_empty() {
             return Err(AppError::InvalidInput(
@@ -390,14 +402,14 @@ impl InputValidator {
             )),
         })?;
 
-        // Check 4: Must be an absolute path and not a sensitive system/credential root
+        // Check 4: Must be an absolute path and not a sensitive system/credential/app-data root
         let path_obj = std::path::Path::new(path);
         if !path_obj.is_absolute() {
             return Err(AppError::InvalidInput(
                 "Directory path must be absolute".to_string(),
             ));
         }
-        lattice_core::shared::fs::confinement::reject_sensitive_root(path_obj, None)?;
+        lattice_core::shared::fs::confinement::reject_sensitive_root(path_obj, app_data_dir)?;
 
         if require_exists {
             if !path_obj.exists() {
