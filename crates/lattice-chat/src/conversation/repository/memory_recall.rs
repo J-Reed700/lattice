@@ -227,20 +227,45 @@ impl ConversationRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| AppError::Database(format!("Failed to count messages: {}", e)))?;
-        let mut holders = Vec::with_capacity(terms.len());
-        for term in terms {
-            let ids: Vec<String> = sqlx::query_scalar(
-                "SELECT message_id FROM conversation_search_fts \
-                 WHERE conversation_search_fts.content MATCH ? \
-                   AND conversation_search_fts.source = 'message' \
-                   AND conversation_search_fts.conversation_id = ?",
-            )
-            .bind(quote_fts(term))
-            .bind(conversation_id)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to look up a term: {}", e)))?;
-            holders.push(ids);
+        let mut holders: Vec<Vec<String>> = vec![Vec::new(); terms.len()];
+        // SQLite's compound-SELECT limit (`SQLITE_MAX_COMPOUND_SELECT`) is 500;
+        // batching 32 terms per UNION ALL keeps round-trips minimal while
+        // preserving exact per-term FTS5 matching.
+        const TERMS_PER_UNION: usize = 32;
+        for (chunk_idx, term_chunk) in terms.chunks(TERMS_PER_UNION).enumerate() {
+            let base = chunk_idx * TERMS_PER_UNION;
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
+            for (offset, term) in term_chunk.iter().enumerate() {
+                if offset > 0 {
+                    qb.push(" UNION ALL ");
+                }
+                let term_index = (base + offset) as i64;
+                qb.push("SELECT ")
+                    .push_bind(term_index)
+                    .push(
+                        " AS term_idx, message_id FROM conversation_search_fts \
+                         WHERE conversation_search_fts.content MATCH ",
+                    )
+                    .push_bind(quote_fts(term))
+                    .push(
+                        " AND conversation_search_fts.source = 'message' \
+                          AND conversation_search_fts.conversation_id = ",
+                    )
+                    .push_bind(conversation_id);
+            }
+            let rows: Vec<(i64, String)> = qb
+                .build_query_as()
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|e| AppError::Database(format!("Failed to look up terms: {}", e)))?;
+            for (term_idx, message_id) in rows {
+                if let Some(slot) = usize::try_from(term_idx)
+                    .ok()
+                    .and_then(|idx| holders.get_mut(idx))
+                {
+                    slot.push(message_id);
+                }
+            }
         }
         tx.commit()
             .await

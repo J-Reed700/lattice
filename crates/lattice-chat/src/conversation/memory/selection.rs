@@ -126,20 +126,24 @@ pub(super) fn quotable_messages(
     batch: &[SourceSegment],
     context: &[&SourceMessage],
 ) -> Vec<SourceMessage> {
-    let mut out: Vec<SourceMessage> = Vec::new();
+    let eligible_by_id: std::collections::HashMap<&str, &SourceMessage> = eligible
+        .iter()
+        .map(|message| (message.id.as_str(), message))
+        .collect();
+    let mut seen: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(batch.len() + context.len());
+    let mut out: Vec<SourceMessage> = Vec::with_capacity(batch.len() + context.len());
     for segment in batch {
-        if out.iter().any(|message| message.id == segment.message_id) {
+        if seen.contains(segment.message_id.as_str()) {
             continue;
         }
-        if let Some(message) = eligible
-            .iter()
-            .find(|message| message.id == segment.message_id)
-        {
-            out.push(message.clone());
+        if let Some(message) = eligible_by_id.get(segment.message_id.as_str()) {
+            seen.insert(message.id.as_str());
+            out.push((*message).clone());
         }
     }
     for message in context {
-        if !out.iter().any(|existing| existing.id == message.id) {
+        if seen.insert(message.id.as_str()) {
             out.push((*message).clone());
         }
     }

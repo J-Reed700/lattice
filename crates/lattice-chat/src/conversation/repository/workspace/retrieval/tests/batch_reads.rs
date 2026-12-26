@@ -44,7 +44,7 @@ async fn fixture_with_pool() -> (sqlx::SqlitePool, ConversationRepository) {
 }
 
 #[tokio::test]
-async fn catalog_batches_headings_caps_each_document_and_accepts_large_scopes() {
+async fn catalog_batches_all_headings_without_arbitrary_cap_and_accepts_large_scopes() {
     let repo = fixture().await;
     let mut allowed: HashSet<String> = (0..33_000).map(|id| format!("missing-{id}")).collect();
     allowed.extend(["first".into(), "second".into(), "empty".into()]);
@@ -63,7 +63,7 @@ async fn catalog_batches_headings_caps_each_document_and_accepts_large_scopes() 
     for doc in &catalog[1..] {
         assert_eq!(
             doc.sections,
-            (0..24).map(|i| format!("Section {i}")).collect::<Vec<_>>()
+            (0..28).map(|i| format!("Section {i}")).collect::<Vec<_>>()
         );
         assert_eq!(doc.opening, format!("Opening {} 0", doc.id));
     }

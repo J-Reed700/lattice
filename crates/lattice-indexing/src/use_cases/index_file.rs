@@ -491,13 +491,9 @@ async fn save_document(
     let lookup_id = holder
         .as_ref()
         .map_or_else(|| document.id().as_str(), |(id, _)| id.as_str());
-    let stale_chunk_ids = embedding::ops::find_by_document_id(&mut tx, lookup_id)
-        .await?
-        .into_iter()
-        .map(|(embedding, _)| embedding.chunk_id().to_string())
-        .collect();
+    let stale_chunk_ids = embedding::ops::find_chunk_ids_by_document_id(&mut tx, lookup_id).await?;
     let persisted_id = document::ops::save_aggregate(&mut tx, document).await?;
-    embedding::ops::save_batch(&mut tx, embeddings.to_vec()).await?;
+    embedding::ops::save_batch(&mut tx, embeddings).await?;
     if let Some(conversation_id) = attach_to.filter(|_| !stays_filed) {
         document::ops::attach_to_conversation(&mut tx, &persisted_id, conversation_id).await?;
     }

@@ -27,6 +27,20 @@ type SectionNeighbourRow = (
     bool,
 );
 
+fn doc_sort_key(
+    d: &lattice_core::application::contracts::search::CorpusDocument,
+) -> (&str, u32, &str) {
+    let group_id = match d.source_context.as_ref() {
+        Some(source) => source.group.id.as_str(),
+        None => "",
+    };
+    let position = match d.source_context.as_ref() {
+        Some(source) if source.group.ordered => source.position,
+        _ => u32::MAX,
+    };
+    (group_id, position, d.name.as_str())
+}
+
 impl ConversationRepository {
     /// Read only metadata and one bounded opening per document; never load the
     /// entire corpus merely to decide where to search.
@@ -39,8 +53,10 @@ impl ConversationRepository {
         }
         let scope = serde_json::to_string(allowed_ids)?;
         let mut read = self.db.begin_read().await?;
-        // Keep each document's bounded headings in one row. Returning a row
-        // per heading adds thousands of SQLx row decodes to a large catalog.
+        // Keep each document's distinct section headings in one row. Returning
+        // a row per heading adds thousands of SQLx row decodes to a large
+        // catalog, while avoiding any arbitrary heading cap that would silently
+        // drop later sections of long documents.
         let rows: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
             "SELECT d.id,d.file_name,
                 COALESCE((SELECT substr(c.content,1,600) FROM text_chunks c
@@ -49,7 +65,7 @@ impl ConversationRepository {
                 (SELECT json_group_array(section) FROM (
                     SELECT section FROM text_chunks
                     WHERE document_id=d.id AND section IS NOT NULL
-                    GROUP BY section ORDER BY MIN(chunk_index),section LIMIT 24
+                    GROUP BY section ORDER BY MIN(chunk_index),section
                 ))
              FROM documents d WHERE d.id IN (SELECT value FROM json_each(?))
              ORDER BY d.file_name,d.id",
@@ -76,23 +92,7 @@ impl ConversationRepository {
                 sections,
             });
         }
-        catalog.sort_by(|a, b| {
-            let key = |d: &lattice_core::application::contracts::search::CorpusDocument| {
-                (
-                    d.source_context
-                        .as_ref()
-                        .map(|s| s.group.id.clone())
-                        .unwrap_or_default(),
-                    d.source_context
-                        .as_ref()
-                        .filter(|s| s.group.ordered)
-                        .map(|s| s.position)
-                        .unwrap_or(u32::MAX),
-                    d.name.clone(),
-                )
-            };
-            key(a).cmp(&key(b))
-        });
+        catalog.sort_by(|a, b| doc_sort_key(a).cmp(&doc_sort_key(b)));
         Ok(catalog)
     }
 

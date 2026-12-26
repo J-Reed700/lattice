@@ -25,23 +25,31 @@ enum Landed {
 /// Hands each id to the use case as it lands, so it is written while the
 /// rest are still being sent.
 struct Progress {
-    landed: mpsc::UnboundedSender<Landed>,
+    landed: mpsc::Sender<Landed>,
 }
 
 impl PublishProgress for Progress {
     fn landed(&self, local_comment_id: &str, forge_id: &str) {
         // The receiver is dropped when the submission is over; a late report
-        // has no one to tell.
-        let _ = self.landed.send(Landed::Comment {
+        // has no one to tell. Capacity is sized to `comments.len() + 1` so
+        // this never fills under normal operation.
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.landed.try_send(Landed::Comment {
             local: local_comment_id.to_owned(),
             forge_id: forge_id.to_owned(),
-        });
+        }) {
+            tracing::warn!(
+                comment = local_comment_id,
+                "Review progress channel full; landed comment id dropped"
+            );
+        }
     }
 
     fn summary_landed(&self, forge_id: &str) {
-        let _ = self.landed.send(Landed::Summary {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.landed.try_send(Landed::Summary {
             forge_id: forge_id.to_owned(),
-        });
+        }) {
+            tracing::warn!("Review progress channel full; landed summary id dropped");
+        }
     }
 
     fn failed(&self, local_comment_id: &str, error: &str) {
@@ -169,7 +177,8 @@ impl GitReviewService {
             comments: outgoing,
         };
 
-        let (landed, mut arrivals) = mpsc::unbounded_channel();
+        let channel_capacity = review.comments.len().saturating_add(1).max(16);
+        let (landed, mut arrivals) = mpsc::channel(channel_capacity);
         let progress = Progress { landed };
         let sending = forge.submit_review(&linked.cr, &review, &progress);
         tokio::pin!(sending);

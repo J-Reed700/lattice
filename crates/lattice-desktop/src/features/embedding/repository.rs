@@ -60,7 +60,7 @@ impl EmbeddingRepositoryPort for EmbeddingRepository {
             .await
             .map_err(|e| AppError::Database(format!("Failed to begin transaction: {}", e)))?;
 
-        ops::save_batch(&mut tx, entries).await?;
+        ops::save_batch(&mut tx, &entries).await?;
 
         tx.commit()
             .await

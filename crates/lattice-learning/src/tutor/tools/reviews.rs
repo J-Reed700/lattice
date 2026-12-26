@@ -82,14 +82,17 @@ impl CourseTurn {
         }
         let total = cards.len();
         let mut out = format!("{total} due:\n");
+        let mut out_chars = out.chars().count();
         let closing = unshown_note(total).chars().count();
         let mut shown = 0;
         for card in &cards {
             let entry = self.card_entry(&card.id, &card.front, &card.options)?;
-            if out.chars().count() + entry.chars().count() + closing > max_chars {
+            let entry_chars = entry.chars().count();
+            if out_chars + entry_chars + closing > max_chars {
                 break;
             }
             out.push_str(&entry);
+            out_chars += entry_chars;
             shown += 1;
         }
         if shown < total {

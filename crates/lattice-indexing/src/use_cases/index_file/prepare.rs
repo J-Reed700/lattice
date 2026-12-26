@@ -268,8 +268,14 @@ impl IndexFileUseCase {
         for_chat_attachment: bool,
         preserve_source_filename: bool,
     ) -> Result<(Document, Vec<EmbeddingWithVector>)> {
-        // Heavy work (extraction + embeddings) - NO TRANSACTION
-        let raw_metadata = FileMetadataFactory::from_path(library_path)?;
+        // Heavy work (extraction + chunking + metadata + embeddings) - NO TRANSACTION
+        let lib_path_for_meta = library_path.to_path_buf();
+        let raw_metadata =
+            tokio::task::spawn_blocking(move || FileMetadataFactory::from_path(&lib_path_for_meta))
+                .await
+                .map_err(|e| {
+                    AppError::InternalError(format!("File metadata task failed: {e}"))
+                })??;
         let metadata = if preserve_source_filename {
             let display_name = source_path
                 .file_name()
@@ -302,43 +308,52 @@ impl IndexFileUseCase {
         let content = extracted.text;
         self.validate_text_content(source_path, &content)?;
 
-        let chunking_strategy = IndexingMapper::chunking_strategy_to_domain(chunking_strategy)
-            .adapt_for_content(&content);
-        let library_path_validated = ValidatedFilePath::new(library_path.to_path_buf())?;
-        let mut document = Document::from_file(
-            library_path_validated,
-            metadata.clone(),
-            checksum,
-            content.clone(),
-            chunking_strategy,
-        )?;
+        let library_path_owned = library_path.to_path_buf();
+        let document = tokio::task::spawn_blocking(move || -> Result<Document> {
+            let chunking_strategy = IndexingMapper::chunking_strategy_to_domain(chunking_strategy)
+                .adapt_for_content(&content);
+            let metadata_extractor = MetadataExtractor::new();
+            let file_ext = existing
+                .as_ref()
+                .map_or(library_path_owned.as_path(), Document::file_path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            let language = metadata_extractor.detect_language(&content, file_ext);
+            let category =
+                metadata_extractor.categorize(&content, metadata.file_name(), metadata.mime_type());
+            let quality_score = metadata_extractor.calculate_quality_score(
+                &content,
+                metadata.size_bytes(),
+                metadata.modified_at(),
+            );
+            let word_count = metadata_extractor.count_words(&content);
 
-        if let Some(mut saved) = existing {
-            saved.set_mime_type(metadata.mime_type().to_string());
-            saved.reindex(content.clone(), chunking_strategy)?;
-            document = saved;
-        }
-        if let Some(context) = requested_context {
-            document.set_source_context(Some(context));
-        }
-        let metadata_extractor = MetadataExtractor::new();
-        let file_ext = document
-            .file_path()
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
-        document.set_language(metadata_extractor.detect_language(&content, file_ext));
-        document.set_category(metadata_extractor.categorize(
-            &content,
-            metadata.file_name(),
-            metadata.mime_type(),
-        ));
-        document.set_quality_score(metadata_extractor.calculate_quality_score(
-            &content,
-            metadata.size_bytes(),
-            metadata.modified_at(),
-        ));
-        document.set_word_count(metadata_extractor.count_words(&content));
+            let mut document = if let Some(mut saved) = existing {
+                saved.set_mime_type(metadata.mime_type().to_string());
+                saved.reindex(content, chunking_strategy)?;
+                saved
+            } else {
+                let library_path_validated = ValidatedFilePath::new(library_path_owned)?;
+                Document::from_file(
+                    library_path_validated,
+                    metadata,
+                    checksum,
+                    content,
+                    chunking_strategy,
+                )?
+            };
+            if let Some(context) = requested_context {
+                document.set_source_context(Some(context));
+            }
+            document.set_language(language);
+            document.set_category(category);
+            document.set_quality_score(quality_score);
+            document.set_word_count(word_count);
+            Ok(document)
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("Document chunking task failed: {e}")))??;
 
         let mut document = super::super::embedding_input::prepare_structured(
             document,
@@ -360,15 +375,15 @@ impl IndexFileUseCase {
                 "Embedding model changed or returned an incomplete batch; retry indexing".into(),
             ));
         }
-        // Prepare embedding entries
+        // Prepare embedding entries without cloning vectors
         let embedding_entries: Vec<(Embedding, Vec<f32>)> = document
             .chunks()
             .iter()
-            .zip(embeddings.iter())
+            .zip(embeddings)
             .map(|(chunk, vec)| {
                 let embedding =
                     Embedding::new(chunk.id().clone(), model_identity.clone(), vec.len());
-                (embedding, vec.clone())
+                (embedding, vec)
             })
             .collect();
 

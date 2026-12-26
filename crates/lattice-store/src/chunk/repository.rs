@@ -185,6 +185,13 @@ impl ChunkRepositoryPort for ChunkRepository {
         Ok(result)
     }
 
+    async fn find_conversation_attached_document_ids(&self) -> Result<Vec<String>> {
+        let mut read = self.db.begin_read().await?;
+        let result = ops::find_conversation_attached_document_ids(&mut read).await?;
+        read.commit().await?;
+        Ok(result)
+    }
+
     async fn delete_by_document(&self, document_id: &str) -> Result<()> {
         ChunkRepository::delete_by_document(self, document_id).await
     }

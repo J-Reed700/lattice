@@ -330,6 +330,7 @@ impl LiveIndexes {
             drop(reg);
         }
         self.wait_closing(dir).await;
+        super::store::evict_read_only_pool(dir).await;
     }
 
     /// Drains all open index stores, closes their pools, and waits for any

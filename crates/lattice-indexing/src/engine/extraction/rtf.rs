@@ -26,13 +26,23 @@ pub async fn extract_rtf(path: &Path) -> Result<ExtractedContent> {
             kind: format!("{:?}", e.kind()),
         })?;
 
-    let raw_text = String::from_utf8_lossy(&bytes);
-    let text = strip_rtf(&raw_text);
+    let (text, word_count, char_count) = tokio::task::spawn_blocking(move || {
+        let raw_text = String::from_utf8_lossy(&bytes);
+        let text = strip_rtf(&raw_text);
+        let word_count = text.split_whitespace().count();
+        let char_count = text.chars().count();
+        (text, word_count, char_count)
+    })
+    .await
+    .map_err(|e| IndexingError::ContentExtraction {
+        path: path.display().to_string(),
+        reason: format!("RTF extraction task failed: {e}"),
+    })?;
 
     let metadata = ContentMetadata {
         page_count: None,
-        word_count: text.split_whitespace().count(),
-        char_count: text.chars().count(),
+        word_count,
+        char_count,
         language: None,
     };
 
@@ -47,7 +57,7 @@ pub async fn extract_rtf(path: &Path) -> Result<ExtractedContent> {
 }
 
 fn strip_rtf(input: &str) -> String {
-    let mut output = String::new();
+    let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
 
     while let Some(ch) = chars.next() {
@@ -67,16 +77,30 @@ fn strip_rtf(input: &str) -> String {
                         let hex1 = chars.next();
                         let hex2 = chars.next();
                         if let (Some(h1), Some(h2)) = (hex1, hex2) {
-                            if let Ok(byte) = u8::from_str_radix(&format!("{}{}", h1, h2), 16) {
+                            if let (Some(hi), Some(lo)) = (h1.to_digit(16), h2.to_digit(16)) {
+                                let byte = ((hi << 4) | lo) as u8;
                                 output.push(byte as char);
                             }
                         }
                     }
                     Some(_) => {
-                        let mut control = String::new();
+                        // Track control word allocation-free; we only need to
+                        // recognize "par" and "line" (at most 4 ASCII letters).
+                        let mut word = [0u8; 4];
+                        let mut word_len = 0usize;
+                        let mut overflow = false;
                         while let Some(&c) = chars.peek() {
                             if c.is_alphabetic() {
-                                control.push(c);
+                                if c.is_ascii_alphabetic() {
+                                    if let Some(slot) = word.get_mut(word_len) {
+                                        *slot = c as u8;
+                                        word_len += 1;
+                                    } else {
+                                        overflow = true;
+                                    }
+                                } else {
+                                    overflow = true;
+                                }
                                 chars.next();
                             } else {
                                 break;
@@ -92,7 +116,8 @@ fn strip_rtf(input: &str) -> String {
                             }
                         }
 
-                        if matches!(control.as_str(), "par" | "line") {
+                        let word = word.get(..word_len);
+                        if !overflow && matches!(word, Some(b"par") | Some(b"line")) {
                             output.push('\n');
                         }
 
@@ -131,5 +156,11 @@ mod tests {
         assert!(content.text.contains("This is"));
         assert!(content.text.contains("bold"));
         assert!(content.text.contains("Next line"));
+    }
+
+    #[test]
+    fn test_strip_rtf_hex_and_control_words() {
+        let out = strip_rtf(r"{\rtf1\ansi Caf\'e9\par Line two\line\longcontrolword123 End}");
+        assert_eq!(out, "Caf\u{00e9}\nLine two\nEnd");
     }
 }

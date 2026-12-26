@@ -59,7 +59,10 @@ pub async fn list(base: &Path) -> Vec<Entry> {
 /// Reads `dir`'s index under `prefix` without opening it for writing.
 /// `Ok(None)` when the directory has no `passages.db`.
 pub async fn inspect(dir: &Path, prefix: &str) -> Result<Option<Inspected>> {
-    if !dir.join(DB_FILE).exists() {
+    if !tokio::fs::try_exists(dir.join(DB_FILE))
+        .await
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     let (counts, meta) = read_counts_and_meta_of(dir, prefix).await?;
@@ -69,7 +72,10 @@ pub async fn inspect(dir: &Path, prefix: &str) -> Result<Option<Inspected>> {
 /// The document keys `dir`'s index holds, read without opening it for
 /// writing. `Ok(None)` when the directory has no `passages.db`.
 pub async fn document_keys(dir: &Path) -> Result<Option<Vec<String>>> {
-    if !dir.join(DB_FILE).exists() {
+    if !tokio::fs::try_exists(dir.join(DB_FILE))
+        .await
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     read_document_keys_of(dir).await.map(Some)
@@ -85,7 +91,10 @@ pub async fn list_documents_page(
     cursor: Option<&str>,
     page_size: u32,
 ) -> Result<Option<DocumentPage>> {
-    if !dir.join(DB_FILE).exists() {
+    if !tokio::fs::try_exists(dir.join(DB_FILE))
+        .await
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     read_documents_page_of(dir, prefix, query_substring, extension, cursor, page_size)
@@ -102,7 +111,10 @@ pub async fn list_directory_page(
     cursor: Option<&str>,
     page_size: u32,
 ) -> Result<Option<DirectoryPage>> {
-    if !dir.join(DB_FILE).exists() {
+    if !tokio::fs::try_exists(dir.join(DB_FILE))
+        .await
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     read_directory_page_of(dir, prefix, cursor, page_size)
@@ -119,7 +131,10 @@ pub async fn search_passages_fts(
     offset: u32,
     page_size: u32,
 ) -> Result<Option<FtsPassagePage>> {
-    if !dir.join(DB_FILE).exists() {
+    if !tokio::fs::try_exists(dir.join(DB_FILE))
+        .await
+        .unwrap_or(false)
+    {
         return Ok(None);
     }
     search_passages_fts_of(dir, prefix, query, offset, page_size)

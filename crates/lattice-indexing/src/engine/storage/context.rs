@@ -141,71 +141,100 @@ async fn insert_document_metadata(
     Ok(actual_id)
 }
 
-/// Helper to insert chunks and embeddings.
+/// Helper to insert chunks and embeddings using batched multi-row inserts.
 async fn insert_chunks_and_embeddings(
     tx: &mut WriteTx,
     doc_id: &str,
     chunks: &[ContextualizedChunk],
     embeddings: &[Vec<f32>],
 ) -> Result<()> {
+    use lattice_core::shared::persistence::bind_limit::rows_per_statement;
+    use sqlx::QueryBuilder;
+
     sqlx::query("DELETE FROM text_chunks WHERE document_id = ?")
         .bind(doc_id)
         .execute(&mut **tx)
         .await?;
 
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let chunk_id = Uuid::new_v4().to_string();
+    if chunks.is_empty() {
+        return Ok(());
+    }
+    if embeddings.len() < chunks.len() {
+        return Err(IndexingError::InvalidData(format!(
+            "Embedding index {} out of bounds",
+            embeddings.len()
+        )));
+    }
 
-        sqlx::query(
-            r#"
-            INSERT INTO text_chunks (
-                id, document_id, content, contextualized_content,
-                context_prefix, chunk_index, start_char, end_char
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&chunk_id)
-        .bind(doc_id)
-        .bind(&chunk.original_content)
-        .bind(&chunk.contextualized_content)
-        .bind(&chunk.context_prefix)
-        .bind(idx as i32)
-        .bind(chunk.start_idx as i32)
-        .bind(chunk.end_idx as i32)
-        .execute(&mut **tx)
-        .await?;
+    let chunk_ids: Vec<String> = (0..chunks.len())
+        .map(|_| Uuid::new_v4().to_string())
+        .collect();
 
-        let embedding = embeddings.get(idx).ok_or_else(|| {
-            IndexingError::InvalidData(format!("Embedding index {} out of bounds", idx))
-        })?;
+    const CHUNK_ROWS_PER_INSERT: usize = rows_per_statement(8, 0);
+    for (batch_idx, chunk_slice) in chunks.chunks(CHUNK_ROWS_PER_INSERT).enumerate() {
+        let base = batch_idx * CHUNK_ROWS_PER_INSERT;
+        let mut qb = QueryBuilder::new(
+            "INSERT INTO text_chunks (id, document_id, content, contextualized_content, context_prefix, chunk_index, start_char, end_char) ",
+        );
+        qb.push_values(chunk_slice.iter().enumerate(), |mut b, (offset, chunk)| {
+            let idx = base + offset;
+            let chunk_id = chunk_ids.get(idx).map(String::as_str).unwrap_or_default();
+            b.push_bind(chunk_id)
+                .push_bind(doc_id)
+                .push_bind(&chunk.original_content)
+                .push_bind(&chunk.contextualized_content)
+                .push_bind(&chunk.context_prefix)
+                .push_bind(idx as i32)
+                .push_bind(chunk.start_idx as i32)
+                .push_bind(chunk.end_idx as i32);
+        });
+        qb.build().execute(&mut **tx).await?;
+    }
 
-        let embedding_bytes =
-            lattice_core::shared::persistence::embedding_encoding::encode_embedding(embedding);
+    let created_at = Utc::now().to_rfc3339();
+    const EMBEDDING_ROWS_PER_INSERT: usize = rows_per_statement(6, 0);
+    for (batch_idx, id_slice) in chunk_ids.chunks(EMBEDDING_ROWS_PER_INSERT).enumerate() {
+        let base = batch_idx * EMBEDDING_ROWS_PER_INSERT;
+        let encoded: Vec<(String, &str, Vec<u8>, i32)> = id_slice
+            .iter()
+            .enumerate()
+            .map(|(offset, chunk_id)| {
+                let idx = base + offset;
+                let embedding = embeddings.get(idx).ok_or_else(|| {
+                    IndexingError::InvalidData(format!("Embedding index {idx} out of bounds"))
+                })?;
+                let embedding_bytes =
+                    lattice_core::shared::persistence::embedding_encoding::encode_embedding(
+                        embedding,
+                    );
+                // Canonical key so delete/rebuild/insert all agree — see
+                // `embedding_encoding::vector_key`.
+                let embedding_id =
+                    lattice_core::shared::persistence::embedding_encoding::vector_key(chunk_id);
+                Ok((
+                    embedding_id,
+                    chunk_id.as_str(),
+                    embedding_bytes,
+                    embedding.len() as i32,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
 
-        // Canonical key so delete/rebuild/insert all agree — see
-        // `embedding_encoding::vector_key`.
-        let embedding_id =
-            lattice_core::shared::persistence::embedding_encoding::vector_key(&chunk_id);
-        let dimension = embedding.len() as i32;
-
-        let created_at = Utc::now().to_rfc3339();
-        sqlx::query(
-            r#"
-            INSERT INTO text_embeddings (
-                id, chunk_id, embedding, model_name, dimension, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&embedding_id)
-        .bind(&chunk_id)
-        .bind(&embedding_bytes)
-        .bind(DEFAULT_EMBEDDING_MODEL_NAME)
-        .bind(dimension)
-        .bind(&created_at)
-        .execute(&mut **tx)
-        .await?;
+        let mut qb = QueryBuilder::new(
+            "INSERT INTO text_embeddings (id, chunk_id, embedding, model_name, dimension, created_at) ",
+        );
+        qb.push_values(
+            encoded,
+            |mut b, (embedding_id, chunk_id, embedding_bytes, dimension)| {
+                b.push_bind(embedding_id)
+                    .push_bind(chunk_id)
+                    .push_bind(embedding_bytes)
+                    .push_bind(DEFAULT_EMBEDDING_MODEL_NAME)
+                    .push_bind(dimension)
+                    .push_bind(&created_at);
+            },
+        );
+        qb.build().execute(&mut **tx).await?;
     }
 
     Ok(())

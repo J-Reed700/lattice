@@ -137,11 +137,13 @@ impl HybridSearchUseCase {
     /// supposed to be running beside it.
     ///
     /// A search with no allow-list is a vault-wide one, and a file attached to
-    /// a chat is not part of the vault. The index knows nothing of owners, so
-    /// the branch asks for that many more neighbours and removes them itself,
-    /// before the cut: dropped afterwards, an attachment would cost the caller
-    /// a result. A scoped search keeps them, because chat's allow-list names
-    /// its own attachments on purpose.
+    /// a chat is not part of the vault. We query attached document IDs (using
+    /// `idx_documents_owner_conversation`) and push the exclusion directly into
+    /// `VectorSearchPort::search_excluded` (`DocumentScope::Deny`) so HNSW
+    /// traversal and disk rescoring stay proportional to `top_k` instead of
+    /// inflating `top_k` by every attachment chunk in history. A scoped search
+    /// keeps attachments, because chat's allow-list names its own attachments
+    /// on purpose.
     async fn vector_branch(
         &self,
         query_embedding: Vec<f32>,
@@ -149,32 +151,35 @@ impl HybridSearchUseCase {
         threshold: f32,
         allowed_document_ids: Option<HashSet<String>>,
     ) -> Result<Vec<SearchResultRecord>> {
-        let excluded: HashSet<String> = match (&allowed_document_ids, &self.chunk_repository) {
-            (None, Some(repository)) => repository
-                .find_conversation_attached_chunk_ids()
-                .await?
-                .into_iter()
-                .collect(),
-            _ => HashSet::new(),
-        };
+        let excluded_doc_ids: Option<HashSet<String>> =
+            match (&allowed_document_ids, &self.chunk_repository) {
+                (None, Some(repository)) => {
+                    let docs: HashSet<String> = repository
+                        .find_conversation_attached_document_ids()
+                        .await?
+                        .into_iter()
+                        .collect();
+                    (!docs.is_empty()).then_some(docs)
+                }
+                _ => None,
+            };
         let vector_search = Arc::clone(&self.vector_search);
-        let fetch = top_k.saturating_add(excluded.len());
         let mut results = tokio::task::spawn_blocking(move || {
-            vector_search.search_scoped(
-                &query_embedding,
-                fetch,
-                threshold,
-                allowed_document_ids.as_ref(),
-            )
+            if let Some(excluded) = excluded_doc_ids.as_ref() {
+                vector_search.search_excluded(&query_embedding, top_k, threshold, excluded)
+            } else {
+                vector_search.search_scoped(
+                    &query_embedding,
+                    top_k,
+                    threshold,
+                    allowed_document_ids.as_ref(),
+                )
+            }
         })
         .await
         .map_err(|error| {
             AppError::InternalError(format!("Vector search task failed: {error}"))
         })??;
-        if !excluded.is_empty() {
-            results.retain(|result| !excluded.contains(&result.chunk_id));
-            results.truncate(top_k);
-        }
         if let Some(repository) = &self.chunk_repository {
             let ids = results
                 .iter()

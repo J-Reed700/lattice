@@ -5,22 +5,11 @@ use std::sync::Arc;
 use base64::Engine;
 
 use crate::transcription::dto::TranscribedSpeechDto;
-use crate::transcription::engine::audio_decode::TARGET_SAMPLE_RATE;
 use lattice_core::application::ports::TranscriptionPort;
 use lattice_core::shared::error::{AppError, Result};
 
-/// Longest recording one call takes; the mic ends an utterance well before this.
-const MAX_SPEECH_SECS: usize = 5 * 60;
-
 /// `pcm` is mono 16-bit little-endian samples, base64, as the renderer sends them.
 fn decode_pcm(pcm: &str) -> Result<Vec<f32>> {
-    let max_bytes = MAX_SPEECH_SECS * TARGET_SAMPLE_RATE as usize * 2;
-    if pcm.len() / 4 * 3 > max_bytes {
-        return Err(AppError::InvalidInput(format!(
-            "A recording can be at most {} minutes.",
-            MAX_SPEECH_SECS / 60
-        )));
-    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(pcm)
         .map_err(|e| AppError::InvalidInput(format!("The recording is not base64: {e}")))?;
@@ -50,7 +39,12 @@ impl TranscribeSpeechUseCase {
 
     /// What was said in `pcm`; the text is empty when it was not speech.
     pub async fn execute(&self, pcm: &str) -> Result<TranscribedSpeechDto> {
-        let samples = decode_pcm(pcm)?;
+        let pcm_owned = pcm.to_owned();
+        let samples = tokio::task::spawn_blocking(move || decode_pcm(&pcm_owned))
+            .await
+            .map_err(|e| {
+                AppError::InternalError(format!("Speech PCM decode task failed: {e}"))
+            })??;
         if !self.transcription.is_ready().await? {
             return Err(AppError::ServiceNotAvailable(
                 "No transcription model is downloaded.".to_string(),
@@ -147,13 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_recording_past_the_limit_before_decoding_it() {
-        let samples = MAX_SPEECH_SECS * TARGET_SAMPLE_RATE as usize + 1;
-        let too_long = "A".repeat((samples * 2).div_ceil(3) * 4);
-        assert!(matches!(
-            decode_pcm(&too_long),
-            Err(AppError::InvalidInput(_))
-        ));
+    fn decodes_long_recordings_beyond_five_minutes_without_arbitrary_cap() {
+        use crate::transcription::engine::audio_decode::TARGET_SAMPLE_RATE;
+        let samples = (5 * 60 + 1) * TARGET_SAMPLE_RATE as usize;
+        // 8 base64 chars decode to 6 bytes (3 complete 16-bit PCM samples).
+        let long_pcm = "AAAAAAAA".repeat((samples * 2).div_ceil(6));
+        let decoded = decode_pcm(&long_pcm).unwrap();
+        assert!(decoded.len() >= samples);
     }
 
     #[tokio::test]

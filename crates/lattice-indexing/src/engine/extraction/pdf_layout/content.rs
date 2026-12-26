@@ -267,17 +267,24 @@ fn show_text(
         for operand in operands {
             match operand {
                 Object::String(bytes, _) => {
-                    let before = text.chars().count();
+                    let before = text.len();
                     let _ = encoding.write_to_string(bytes, text);
                     let (width, glyphs, spaces) = if font.widths.measured {
                         font.widths.measure(bytes)
                     } else {
                         // No declared metrics: fall back to per-character
                         // averages over what the encoding actually produced.
-                        let written: Vec<char> = text.chars().skip(before).collect();
-                        let width = written.iter().copied().map(glyph_width).sum();
-                        let spaces = written.iter().filter(|c| **c == ' ').count();
-                        (width, written.len(), spaces)
+                        let mut width = 0.0_f32;
+                        let mut glyphs = 0usize;
+                        let mut spaces = 0usize;
+                        for ch in text.get(before..).unwrap_or("").chars() {
+                            width += glyph_width(ch);
+                            glyphs += 1;
+                            if ch == ' ' {
+                                spaces += 1;
+                            }
+                        }
+                        (width, glyphs, spaces)
                     };
                     *advance += (width * state.size
                         + glyphs as f32 * state.char_spacing

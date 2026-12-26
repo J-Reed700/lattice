@@ -324,7 +324,7 @@ impl ReindexDocumentUseCase {
         }
         embedding::ops::delete_by_document_id(&mut tx, &id).await?;
         document::ops::save(&mut tx, document).await?;
-        embedding::ops::save_batch(&mut tx, entries).await?;
+        embedding::ops::save_batch(&mut tx, &entries).await?;
         tx.commit().await?;
         Ok(())
     }
