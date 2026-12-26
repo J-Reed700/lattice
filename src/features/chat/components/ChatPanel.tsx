@@ -89,6 +89,7 @@ export function ChatPanel({
   const loadedModels = useLoadedModels();
   const activeConversationId = useConversationsStore((state) => state.activeConversationId);
   const conversations = useConversationsStore((state) => state.conversations);
+  const conversationsById = useConversationsStore((state) => state.conversationsById);
   const spaces = useConversationsStore((state) => state.spaces);
   const selectedSpaceId = useConversationsStore((state) => state.selectedSpaceId);
   const isSending = useConversationsStore((state) =>
@@ -184,8 +185,12 @@ export function ChatPanel({
   };
 
   const activeConversation = useMemo(
-    () => conversations.find((conversation) => conversation.id === activeConversationId) ?? null,
-    [conversations, activeConversationId]
+    () => (activeConversationId
+      ? (conversationsById?.get(activeConversationId)
+        ?? conversations.find((conversation) => conversation.id === activeConversationId)
+        ?? null)
+      : null),
+    [conversations, conversationsById, activeConversationId]
   );
   const conversationSpaceId = activeConversation?.spaceId ?? null;
   const isScopedToLinkedFiles = Boolean(
@@ -372,6 +377,51 @@ export function ChatPanel({
     </div>
   ) : null;
 
+  const renderMessageItem = useCallback((message: typeof messages[number], index: number) => {
+    const key = getMessageKey(message);
+    const previous = index > 0 ? messages[index - 1] : null;
+    const next = index < messages.length - 1 ? messages[index + 1] : null;
+    const showCompactionDivider =
+      Boolean(compactionRecord) &&
+      'id' in message &&
+      message.id === compactionRecord?.upToMessageId;
+    return (
+      <>
+        <Message
+          message={message}
+          isFresh={!prefersReducedMotion && freshMessageKeys.has(key)}
+          isLastTurn={index === messages.length - 1}
+          previousMessageId={
+            previous ? ('id' in previous ? previous.id : undefined) : threadStartsAfter
+          }
+          nextMessageId={next && 'id' in next ? next.id : undefined}
+          chatModelSeesImages={chatModelSeesImages}
+        />
+        {showCompactionDivider && compactionRecord && (
+          <div
+            className="chat-column mx-auto flex w-full items-center gap-3 px-3.5 py-2 @md:px-6"
+            role="separator"
+            aria-label="Context compacted"
+          >
+            <div className="h-px flex-1 bg-[hsl(var(--border-default))]" />
+            <span className="text-xxs uppercase tracking-wide text-[hsl(var(--text-muted))]">
+              Context compacted
+            </span>
+            <div className="h-px flex-1 bg-[hsl(var(--border-default))]" />
+          </div>
+        )}
+      </>
+    );
+  }, [
+    chatModelSeesImages,
+    compactionRecord,
+    freshMessageKeys,
+    getMessageKey,
+    messages,
+    prefersReducedMotion,
+    threadStartsAfter,
+  ]);
+
   if (!activeConversationId) {
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -465,42 +515,7 @@ export function ChatPanel({
                 getKey={getMessageKey}
                 getMessageId={getPersistedMessageId}
                 onVisibleIndexChange={handleVisibleMessage}
-                renderItem={(message, index) => {
-                const key = getMessageKey(message);
-                const previous = index > 0 ? messages[index - 1] : null;
-                const next = index < messages.length - 1 ? messages[index + 1] : null;
-                const showCompactionDivider =
-                  Boolean(compactionRecord) &&
-                  'id' in message &&
-                  message.id === compactionRecord?.upToMessageId;
-                return (
-                  <>
-                    <Message
-                      message={message}
-                      isFresh={!prefersReducedMotion && freshMessageKeys.has(key)}
-                      isLastTurn={index === messages.length - 1}
-                      previousMessageId={
-                        previous ? ('id' in previous ? previous.id : undefined) : threadStartsAfter
-                      }
-                      nextMessageId={next && 'id' in next ? next.id : undefined}
-                      chatModelSeesImages={chatModelSeesImages}
-                    />
-                    {showCompactionDivider && compactionRecord && (
-                      <div
-                        className="chat-column mx-auto flex w-full items-center gap-3 px-3.5 py-2 @md:px-6"
-                        role="separator"
-                        aria-label="Context compacted"
-                      >
-                        <div className="h-px flex-1 bg-[hsl(var(--border-default))]" />
-                        <span className="text-xxs uppercase tracking-wide text-[hsl(var(--text-muted))]">
-                          Context compacted
-                        </span>
-                        <div className="h-px flex-1 bg-[hsl(var(--border-default))]" />
-                      </div>
-                    )}
-                  </>
-                );
-              }}
+                renderItem={renderMessageItem}
               />
             </motion.div>
           )}

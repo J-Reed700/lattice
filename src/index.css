@@ -469,6 +469,12 @@
   .overlay-fade[data-state='open'] { animation: overlay-in 180ms var(--ease-out); }
   .overlay-fade[data-state='closed'] { animation: overlay-out 120ms var(--ease-in) forwards; }
 
+  /* Route surface entrance: short fade with 6px vertical travel, disabled under reduced motion. */
+  .route-enter { animation: sheet-in 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @media (prefers-reduced-motion: reduce) {
+    .route-enter { animation: none; }
+  }
+
   /* Citation chip. The text node still reads `[3]` (copy and export keep it);
      the brackets are collapsed and the number redrawn as a chip. */
   .cite-chip {

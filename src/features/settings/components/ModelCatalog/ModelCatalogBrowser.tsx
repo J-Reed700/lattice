@@ -9,6 +9,7 @@
 import { useCallback, useMemo, useState } from 'react';
 
 import { ChevronDown, Monitor } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useModelCatalog } from '@/features/model/hooks/useModelCatalog';
 import { useRecommendedChatModels } from '@/features/model/hooks/useRecommendedChatModels';
@@ -49,7 +50,11 @@ export function ModelCatalogBrowser({ routerModelId, onSetRouterModel }: ModelCa
     clearSelection,
     loadCompatibleModels,
   } = useModelCatalog({ loadCacheStats: true });
-  const { quantizationFilter, fitFilter, resetFilters } = useModelCatalogStore();
+  const { quantizationFilter, fitFilter, resetFilters } = useModelCatalogStore(useShallow((state) => ({
+    quantizationFilter: state.quantizationFilter,
+    fitFilter: state.fitFilter,
+    resetFilters: state.resetFilters,
+  })));
   const recommendations = useRecommendedChatModels().data;
   const [browseAll, setBrowseAll] = useState(false);
   const [pagination, setPagination] = useState({ key: '', page: 1 });

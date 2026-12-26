@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowUpRight, Check, CheckCircle2, ChevronDown, Combine, Loader2, RotateCcw, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
@@ -83,7 +84,13 @@ export function SynthesisProgress() {
   const api = useApi();
   const client = useQueryClient();
   const { data: syntheses = [] } = useJournalSyntheses();
-  const { minimized, setMinimized, saving, saved, autoSave } = useSynthesisPanel();
+  const { minimized, setMinimized, saving, saved, autoSave } = useSynthesisPanel(useShallow((state) => ({
+    minimized: state.minimized,
+    setMinimized: state.setMinimized,
+    saving: state.saving,
+    saved: state.saved,
+    autoSave: state.autoSave,
+  })));
   const navigate = useAppNavigate();
   const [now, setNow] = useState(Date.now);
   const toggleButton = useRef<HTMLButtonElement>(null);

@@ -48,4 +48,30 @@ describe('createFrameBatcher', () => {
     vi.advanceTimersByTime(1);
     expect(update).toHaveBeenCalledTimes(1);
   });
+
+  it('throttles subsequent flushes to minIntervalMs while flushing immediately on demand', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 16));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    const update = vi.fn();
+    const batcher = createFrameBatcher(update, 100, 70);
+
+    // First token flushes on the next animation frame.
+    batcher.schedule();
+    vi.advanceTimersByTime(16);
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Subsequent tokens within 70ms are deferred until minIntervalMs elapses.
+    batcher.schedule();
+    vi.advanceTimersByTime(50);
+    expect(update).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(40);
+    expect(update).toHaveBeenCalledTimes(2);
+
+    // Explicit flush bypasses the throttle window.
+    batcher.schedule();
+    batcher.flush();
+    expect(update).toHaveBeenCalledTimes(3);
+  });
 });

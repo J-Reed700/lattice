@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button, SidebarTabs } from '@/components/ui';
 import { useModelCatalogStore } from '@/features/model/stores/modelCatalogStore';
@@ -80,7 +81,17 @@ export function ModelFilterPanel({ quantizations = [] }: { quantizations?: strin
     fitFilter,
     setFitFilter,
     resetFilters,
-  } = useModelCatalogStore();
+  } = useModelCatalogStore(useShallow((state) => ({
+    filters: state.filters,
+    sortBy: state.sortBy,
+    setFilters: state.setFilters,
+    setSortBy: state.setSortBy,
+    quantizationFilter: state.quantizationFilter,
+    setQuantizationFilter: state.setQuantizationFilter,
+    fitFilter: state.fitFilter,
+    setFitFilter: state.setFitFilter,
+    resetFilters: state.resetFilters,
+  })));
   const isFiltered =
     hasActiveFilters(filters) || Boolean(quantizationFilter) || fitFilter !== 'all';
   const quantizationOptions = [

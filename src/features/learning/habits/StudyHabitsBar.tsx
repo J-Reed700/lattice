@@ -10,6 +10,7 @@ import {
   Play,
   RotateCcw,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -36,15 +37,60 @@ function formatSeconds(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+/** Isolated 1Hz leaf so ticking seconds never re-render the bar, popover, or modal. */
+function FocusTimerTriggerCountdown() {
+  const { remainingSeconds, untouched } = useFocusTimer(useShallow((state) => ({
+    remainingSeconds: state.remainingSeconds,
+    // A clock that was never started has nothing to read out, so the toolbar shows only its icon.
+    untouched: state.endsAt === null && PRESETS.some(
+      (preset) => preset.key === state.preset && preset.durationSeconds === state.remainingSeconds,
+    ),
+  })));
+  return (
+    <span className={untouched ? 'sr-only' : 'font-mono text-xs tabular-nums'}>
+      {formatSeconds(remainingSeconds)}
+    </span>
+  );
+}
+
+/** Isolated 1Hz leaf inside the open popover. */
+function FocusTimerPopoverCountdown() {
+  const remainingSeconds = useFocusTimer((state) => state.remainingSeconds);
+  return (
+    <span className="font-mono text-sm font-semibold tabular-nums text-text-primary">
+      {formatSeconds(remainingSeconds)}
+    </span>
+  );
+}
+
 /** The focus timer with the study-habits checklist, and the learning guide's button where the toolbar has room for it. */
 export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveCourse = true }: StudyHabitsBarProps) {
-  const timer = useFocusTimer();
-  const running = timer.endsAt !== null;
-  const finished = timer.remainingSeconds === 0;
-  // A clock that was never started has nothing to read out, so the toolbar shows only its icon.
-  const untouched = !running && PRESETS.some((preset) => preset.key === timer.preset && preset.durationSeconds === timer.remainingSeconds);
-  const studiedMinutes = Math.floor(timer.studiedSeconds / SECONDS_PER_MINUTE);
-  const showBreakSuggestion = studiedMinutes >= BREAK_SUGGESTION_MINUTES && !timer.breakSuggestionDismissed;
+  const {
+    running,
+    finished,
+    preset: activePreset,
+    studiedMinutes,
+    showBreakSuggestion,
+    select,
+    toggle,
+    reset,
+    takeBreak,
+    dismissBreakSuggestion,
+  } = useFocusTimer(useShallow((state) => {
+    const minutes = Math.floor(state.studiedSeconds / SECONDS_PER_MINUTE);
+    return {
+      running: state.endsAt !== null,
+      finished: state.remainingSeconds === 0,
+      preset: state.preset,
+      studiedMinutes: minutes,
+      showBreakSuggestion: minutes >= BREAK_SUGGESTION_MINUTES && !state.breakSuggestionDismissed,
+      select: state.select,
+      toggle: state.toggle,
+      reset: state.reset,
+      takeBreak: state.takeBreak,
+      dismissBreakSuggestion: state.dismissBreakSuggestion,
+    };
+  }));
 
   // Modal control
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -75,7 +121,7 @@ export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveC
             aria-label="Focus timer and study habits"
           >
             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className={untouched ? 'sr-only' : 'font-mono text-xs tabular-nums'}>{formatSeconds(timer.remainingSeconds)}</span>
+            <FocusTimerTriggerCountdown />
             {running && <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />}
             {showBreakSuggestion && <AlertTriangle className="size-3.5 text-warning-fg" aria-hidden="true" />}
           </Button>
@@ -83,18 +129,16 @@ export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveC
         <PopoverContent align="end" className="w-80 space-y-3 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-text-primary">Focus timer</span>
-            <span className="font-mono text-sm font-semibold tabular-nums text-text-primary">
-              {formatSeconds(timer.remainingSeconds)}
-            </span>
+            <FocusTimerPopoverCountdown />
           </div>
           <div className="grid grid-cols-4 gap-1 rounded-lg border border-border-subtle bg-surface-sunken p-0.5">
             {PRESETS.map((preset) => {
-              const isSelected = timer.preset === preset.key;
+              const isSelected = activePreset === preset.key;
               return (
                 <button
                   key={preset.key}
                   type="button"
-                  onClick={() => timer.select(preset.key)}
+                  onClick={() => select(preset.key)}
                   className={cn(
                     'rounded-md px-1.5 py-1 text-xxs font-medium transition-colors',
                     isSelected
@@ -112,7 +156,7 @@ export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveC
               size="sm"
               variant={running ? 'secondary' : 'default'}
               className="flex-1"
-              onClick={timer.toggle}
+              onClick={toggle}
               aria-label={running ? 'Pause focus timer' : 'Start focus timer'}
             >
               {running ? <><Pause className="size-3" /> Pause</> : <><Play className="size-3" /> Start</>}
@@ -120,7 +164,7 @@ export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveC
             <Button
               size="sm"
               variant="outline"
-              onClick={timer.reset}
+              onClick={reset}
               aria-label="Reset timer"
               title="Reset focus timer"
             >
@@ -131,10 +175,10 @@ export function StudyHabitsBar({ onSelectFramework, showGuide = true, hasActiveC
             <div role="alert" className="rounded-lg border border-warning/30 bg-warning-muted/40 p-2.5 text-xs text-warning-fg">
               <p className="font-semibold">Time for a break ({studiedMinutes}m continuous)</p>
               <div className="mt-2 flex gap-1.5">
-                <Button size="sm" variant="outline" onClick={timer.takeBreak}>
+                <Button size="sm" variant="outline" onClick={takeBreak}>
                   <Coffee className="size-3" /> 5-min Break
                 </Button>
-                <Button size="sm" variant="ghost" onClick={timer.dismissBreakSuggestion}>
+                <Button size="sm" variant="ghost" onClick={dismissBreakSuggestion}>
                   Dismiss
                 </Button>
               </div>

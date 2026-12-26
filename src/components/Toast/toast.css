@@ -9,12 +9,29 @@
   }
 }
 
+@keyframes toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 .animate-slide-in {
   animation: toast-slide-in 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
+.toast-progress-bar {
+  transform-origin: left center;
+  animation-name: toast-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-slide-in {
+  .animate-slide-in,
+  .toast-progress-bar {
     animation: none;
   }
 }

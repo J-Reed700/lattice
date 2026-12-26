@@ -67,6 +67,8 @@ export interface ConversationsState {
   filterMode: ConversationFilterMode;
   searchQuery: string;
   conversations: Conversation[];
+  /** O(1) lookup index for `conversations` by id. */
+  conversationsById: Map<string, Conversation>;
   messageBookmarks: ConversationMessageBookmark[];
   messageBookmarkMap: Map<string, ConversationMessageBookmark>;
   activeConversationId: string | null;

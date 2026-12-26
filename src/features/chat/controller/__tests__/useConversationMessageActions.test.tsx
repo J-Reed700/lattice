@@ -121,12 +121,24 @@ describe('useConversationMessageActions', () => {
       expect(h.api.deleteConversationMessage).not.toHaveBeenCalled();
     });
 
+    it('cancels in-flight message queries before applying optimistic removal', async () => {
+      const cancelSpy = vi.spyOn(queryClient, 'cancelQueries');
+      h.api.deleteConversationMessage.mockResolvedValueOnce({ ok: true, data: null });
+      const actions = setup();
+      await act(() => actions.deleteMessage('c1', 'm2'));
+      expect(cancelSpy).toHaveBeenCalledWith({ queryKey: conversationKeys.messages('c1') });
+      expect(cached()).toEqual(['m1', 'm3']);
+    });
+
     it('ignores a late answer for a conversation deleted meanwhile', async () => {
       const pending = deferred<unknown>();
       h.api.deleteConversationMessage.mockReturnValueOnce(pending.promise);
       const actions = setup();
       let run!: Promise<void>;
-      act(() => { run = actions.deleteMessage('c1', 'm2'); });
+      await act(async () => {
+        run = actions.deleteMessage('c1', 'm2');
+        await Promise.resolve();
+      });
       lifecycle.cleanupConversation('c1');
       await act(async () => { pending.resolve({ ok: false, error: 'late' }); await run; });
       expect(uiError()).toBeNull();

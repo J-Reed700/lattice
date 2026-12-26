@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useModelCatalogStore } from '@/features/model/stores/modelCatalogStore';
@@ -67,7 +68,17 @@ export function useModelCatalog(options: UseModelCatalogOptions = {}) {
     setSortBy,
     selectModel,
     clearSelection,
-  } = useModelCatalogStore();
+  } = useModelCatalogStore(useShallow((state) => ({
+    filters: state.filters,
+    searchQuery: state.searchQuery,
+    selectedModel: state.selectedModel,
+    sortBy: state.sortBy,
+    setFilters: state.setFilters,
+    setSearchQuery: state.setSearchQuery,
+    setSortBy: state.setSortBy,
+    selectModel: state.selectModel,
+    clearSelection: state.clearSelection,
+  })));
   const debouncedSearchQuery = useDebounce(searchQuery, searchDebounceMs).trim();
 
   const capabilitiesQuery = useQuery<SystemCapabilities>({

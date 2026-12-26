@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore, useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
@@ -50,7 +51,21 @@ export function useConversationsController(): ConversationsState {
       return { [field]: next };
     });
   }, []);
-  const ui = useConversationUiStore();
+  // Select only query-driving and low-frequency UI fields so high-frequency
+  // streaming updates (`optimisticMessages`, `liveRetrieval`, `liveSteps`,
+  // `liveModel`) do not re-render the root controller or re-evaluate queries.
+  const ui = useConversationUiStore(useShallow(state => ({
+    selectedSpaceId: state.selectedSpaceId,
+    filterMode: state.filterMode,
+    searchQuery: state.searchQuery,
+    activeConversationId: state.activeConversationId,
+    inFlightGenerations: state.inFlightGenerations,
+    error: state.error,
+    composerDraft: state.composerDraft,
+    requestedLinkedConversationIds: state.requestedLinkedConversationIds,
+    requestedWebSourceConversationIds: state.requestedWebSourceConversationIds,
+    requestedMembershipDocumentIds: state.requestedMembershipDocumentIds,
+  })));
   const listParams = useMemo<ConversationListParams>(() => ({
     spaceId: ui.selectedSpaceId,
     filterMode: ui.filterMode,
@@ -84,12 +99,6 @@ export function useConversationsController(): ConversationsState {
       return optimisticMessages === state.optimisticMessages ? state : { optimisticMessages };
     });
   }, [activeId, messagesQuery.data]);
-  const reconciledOptimisticMessages = useMemo(
-    () => (activeId && messagesQuery.data
-      ? reconcilePersistedMessages(ui.optimisticMessages, activeId, messagesQuery.data)
-      : ui.optimisticMessages),
-    [activeId, messagesQuery.data, ui.optimisticMessages],
-  );
   const bookmarksQuery = useQuery({
     queryKey: conversationKeys.bookmarks(activeId ?? ''),
     queryFn: () => fetchBookmarks(activeId!, undefined, api),
@@ -149,6 +158,10 @@ export function useConversationsController(): ConversationsState {
         }
       : conversation);
   }, [activeId, conversationsQuery.data, detailQuery.data, messagesQuery.data]);
+  const conversationsById = useMemo(
+    () => new Map(conversations.map(conversation => [conversation.id, conversation] as const)),
+    [conversations],
+  );
   const messageBookmarks = useMemo(
     () => bookmarksQuery.data ?? [],
     [bookmarksQuery.data]
@@ -187,7 +200,7 @@ export function useConversationsController(): ConversationsState {
     deleteMessage, deleteConversation, dismissFailedMessage, setComposerDraft, clearError,
   } = actions;
   const { sendMessage, retryFailedMessage, regenerateResponse, cancelGeneration } = useConversationTurnLifecycle({
-    queryClient, conversations, invalidateLists, addRequestedId, lifecycle,
+    queryClient, invalidateLists, addRequestedId, lifecycle,
   });
 
   const conversationsUnavailable = conversationsQuery.isError && conversationsQuery.data === undefined;
@@ -201,80 +214,87 @@ export function useConversationsController(): ConversationsState {
     }
   }, [clearError, queryError]);
 
-  return useMemo<ConversationsState>(() => ({
-    spaces: spacesQuery.data ?? [],
-    selectedSpaceId: ui.selectedSpaceId,
-    filterMode: ui.filterMode,
-    searchQuery: ui.searchQuery,
-    conversations,
-    messageBookmarks,
-    messageBookmarkMap,
-    activeConversationId: ui.activeConversationId,
-    isLoading: conversationsQuery.isLoading || messagesQuery.isLoading,
-    conversationsUnavailable,
-    isLoadingBookmarks: bookmarksQuery.isLoading,
-    inFlightGenerations: ui.inFlightGenerations,
-    error: ui.error ?? visibleQueryError?.message ?? null,
-    optimisticMessages: reconciledOptimisticMessages,
-    lastMessageSources: messageMetadata.sources,
-    messageVerification: messageMetadata.verification,
-    messageRetrieval: messageMetadata.retrieval,
-    messageTurn: messageMetadata.turn,
-    liveRetrieval: ui.liveRetrieval,
-    liveSteps: ui.liveSteps,
-    liveModel: ui.liveModel,
-    composerDraft: ui.composerDraft,
-    linkedDocumentsByConversationId,
-    webSourcesByConversationId,
-    documentSpaceMembershipsByDocumentId,
-    loadSpaces,
-    setSelectedSpace,
-    setFilterMode,
-    setSearchQuery,
-    loadConversations,
-    loadMessageBookmarks,
-    createConversation,
-    setConversationModelChoice,
-    setConversationSaved,
-    setConversationBookmarked,
-    setConversationPinned,
-    setConversationArchived,
-    renameConversation,
-    bookmarkMessage,
-    unbookmarkMessage,
-    moveConversationToSpace,
-    loadConversationLinkedDocuments,
-    loadConversationWebSources,
-    addConversationWebSource,
-    removeConversationWebSource,
-    removeConversationLinkedDocument,
-    loadDocumentSpaceMemberships,
-    setDocumentSpaceMembership,
-    selectConversation,
-    sendMessage,
-    retryFailedMessage,
-    regenerateResponse,
-    truncateAfter,
-    forkConversation,
-    continueInNewConversation,
-    compactConversation,
-    cancelCompaction,
-    setComposerDraft,
-    cancelGeneration,
-    deleteMessage,
-    deleteConversation,
-    dismissFailedMessage,
-    clearError: clearVisibleError,
-  }), [
-    addConversationWebSource, bookmarkMessage, bookmarksQuery.isLoading, cancelCompaction, cancelGeneration,
-    clearVisibleError, compactConversation, continueInNewConversation, conversations, conversationsQuery.isLoading,
-    conversationsUnavailable,
+  return useMemo<ConversationsState>(() => {
+    const liveUi = conversationUiStore.getState();
+    const optimisticMessages = activeId && messagesQuery.data
+      ? reconcilePersistedMessages(liveUi.optimisticMessages, activeId, messagesQuery.data)
+      : liveUi.optimisticMessages;
+    return {
+      spaces: spacesQuery.data ?? [],
+      selectedSpaceId: ui.selectedSpaceId,
+      filterMode: ui.filterMode,
+      searchQuery: ui.searchQuery,
+      conversations,
+      conversationsById,
+      messageBookmarks,
+      messageBookmarkMap,
+      activeConversationId: ui.activeConversationId,
+      isLoading: conversationsQuery.isLoading || messagesQuery.isLoading,
+      conversationsUnavailable,
+      isLoadingBookmarks: bookmarksQuery.isLoading,
+      inFlightGenerations: ui.inFlightGenerations,
+      error: ui.error ?? visibleQueryError?.message ?? null,
+      optimisticMessages,
+      lastMessageSources: messageMetadata.sources,
+      messageVerification: messageMetadata.verification,
+      messageRetrieval: messageMetadata.retrieval,
+      messageTurn: messageMetadata.turn,
+      liveRetrieval: liveUi.liveRetrieval,
+      liveSteps: liveUi.liveSteps,
+      liveModel: liveUi.liveModel,
+      composerDraft: ui.composerDraft,
+      linkedDocumentsByConversationId,
+      webSourcesByConversationId,
+      documentSpaceMembershipsByDocumentId,
+      loadSpaces,
+      setSelectedSpace,
+      setFilterMode,
+      setSearchQuery,
+      loadConversations,
+      loadMessageBookmarks,
+      createConversation,
+      setConversationModelChoice,
+      setConversationSaved,
+      setConversationBookmarked,
+      setConversationPinned,
+      setConversationArchived,
+      renameConversation,
+      bookmarkMessage,
+      unbookmarkMessage,
+      moveConversationToSpace,
+      loadConversationLinkedDocuments,
+      loadConversationWebSources,
+      addConversationWebSource,
+      removeConversationWebSource,
+      removeConversationLinkedDocument,
+      loadDocumentSpaceMemberships,
+      setDocumentSpaceMembership,
+      selectConversation,
+      sendMessage,
+      retryFailedMessage,
+      regenerateResponse,
+      truncateAfter,
+      forkConversation,
+      continueInNewConversation,
+      compactConversation,
+      cancelCompaction,
+      setComposerDraft,
+      cancelGeneration,
+      deleteMessage,
+      deleteConversation,
+      dismissFailedMessage,
+      clearError: clearVisibleError,
+    };
+  }, [
+    activeId, addConversationWebSource, bookmarkMessage, bookmarksQuery.isLoading, cancelCompaction, cancelGeneration,
+    clearVisibleError, compactConversation, continueInNewConversation, conversations, conversationsById,
+    conversationsQuery.isLoading, conversationsUnavailable,
     createConversation, deleteConversation, dismissFailedMessage, setConversationModelChoice,
     deleteMessage, documentSpaceMembershipsByDocumentId, linkedDocumentsByConversationId,
     loadConversationLinkedDocuments, loadConversationWebSources, loadConversations,
     loadDocumentSpaceMemberships, loadMessageBookmarks, loadSpaces, messageBookmarkMap,
     messageBookmarks, messageMetadata.retrieval, messageMetadata.sources,
-    messageMetadata.turn, messageMetadata.verification, messagesQuery.isLoading,
+    messageMetadata.turn, messageMetadata.verification, messagesQuery.data, messagesQuery.isLoading,
     moveConversationToSpace, visibleQueryError?.message, regenerateResponse, retryFailedMessage,
     removeConversationLinkedDocument,
     removeConversationWebSource, renameConversation, selectConversation, sendMessage,
@@ -282,7 +302,7 @@ export function useConversationsController(): ConversationsState {
     setConversationSaved, setDocumentSpaceMembership, setFilterMode, setSearchQuery,
     setSelectedSpace, spacesQuery.data, truncateAfter, forkConversation,
     ui.activeConversationId, ui.composerDraft, ui.error, ui.filterMode,
-    ui.inFlightGenerations, ui.liveRetrieval, ui.liveSteps, ui.liveModel, reconciledOptimisticMessages, ui.searchQuery,
+    ui.inFlightGenerations, ui.searchQuery,
     ui.selectedSpaceId, unbookmarkMessage, webSourcesByConversationId,
   ]);
 }

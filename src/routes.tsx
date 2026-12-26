@@ -1,6 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 
-import { motion, useReducedMotion } from 'framer-motion';
 import { createBrowserRouter, Navigate } from 'react-router';
 
 import {
@@ -29,14 +28,6 @@ const ReviewPage = lazy(() => import('./features/git-review').then((m) => ({ def
 const ComparePage = lazy(() => import('./features/compare').then((m) => ({ default: m.ComparePage })));
 const Settings = lazy(() => import('./features/settings').then((m) => ({ default: m.Settings })));
 
-/** Route transition: a short fade with a few pixels of travel. Nothing bounces. */
-const PAGE_VARIANTS = {
-  initial: { opacity: 0, y: 6 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -4 },
-};
-const PAGE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
-
 const PageLoading = () => (
   // Held back 200 ms: a page's chunk is on disk and usually beats it, and a
   // word that flashes past reads as a glitch.
@@ -52,20 +43,11 @@ interface PageProps {
 }
 
 function Page({ id, boundary: Boundary, children }: PageProps) {
-  const reduceMotion = useReducedMotion();
   const content = <Suspense fallback={<PageLoading />}>{children}</Suspense>;
   return (
-    <motion.div
-      key={id}
-      variants={PAGE_VARIANTS}
-      initial={reduceMotion ? false : "initial"}
-      animate="animate"
-      exit="exit"
-      transition={reduceMotion ? { duration: 0 } : PAGE_TRANSITION}
-      className="h-full min-h-0"
-    >
+    <div key={id} className="route-enter h-full min-h-0">
       {Boundary ? <Boundary>{content}</Boundary> : content}
-    </motion.div>
+    </div>
   );
 }
 

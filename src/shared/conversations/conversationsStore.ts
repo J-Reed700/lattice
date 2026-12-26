@@ -26,21 +26,46 @@ export function useThreadStartsAfter(): string | undefined {
 
 /** A transcript can project the shared controller onto a different conversation
  * without selecting it globally or starting a second generation lifecycle. */
-export function ConversationSnapshotProvider({ value, threadStartsAfter, children }: {
+export function ConversationSnapshotProvider({
+  value,
+  threadStartsAfter,
+  getLiveOverlay,
+  subscribeLive,
+  children,
+}: {
   value: ConversationsState;
   /** The message this view's thread begins after, when it leaves earlier messages out of sight. */
   threadStartsAfter?: string;
+  /** Optional fresh high-frequency slice merged into `value` on commit without re-rendering the provider. */
+  getLiveOverlay?: () => Partial<ConversationsState>;
+  /** Optional imperative subscription that pushes high-frequency slices directly into the store. */
+  subscribeLive?: (_store: ConversationsSnapshot) => (() => void) | void;
   children?: ReactNode;
 }) {
   const storeRef = useRef<ConversationsSnapshot | null>(null);
-  if (!storeRef.current) storeRef.current = createStore<ConversationsState>(() => value);
+  if (!storeRef.current) {
+    storeRef.current = createStore<ConversationsState>(() => (
+      getLiveOverlay ? { ...value, ...getLiveOverlay() } : value
+    ));
+  }
 
   // Keep the context value stable. Consumers subscribe to the external store
   // with a selector, so a streaming text change only wakes consumers whose
   // selected value actually changed.
   useLayoutEffect(() => {
-    storeRef.current?.setState(value, true);
-  }, [value]);
+    storeRef.current?.setState(
+      getLiveOverlay ? { ...value, ...getLiveOverlay() } : value,
+      true,
+    );
+  }, [value, getLiveOverlay]);
+
+  useLayoutEffect(() => {
+    if (!subscribeLive || !storeRef.current) return;
+    if (getLiveOverlay) {
+      storeRef.current.setState(getLiveOverlay());
+    }
+    return subscribeLive(storeRef.current);
+  }, [subscribeLive, getLiveOverlay]);
 
   return createElement(
     ConversationsContext.Provider,

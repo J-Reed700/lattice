@@ -31,10 +31,15 @@ import { useCitationDisplayStore } from '@/features/reading/stores/citationDispl
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
 import { useDrawnReply } from '@/shared/conversations/useDrawnReply';
 import { markHintSeen, useDiscoverabilityHint } from '@/shared/discoverability/hints';
 import type { DisplayMessage, SourceWithMetadata } from '@/types/conversation';
 import { withoutMarks } from '@/utils/replyPieces';
+
+const lookupConversation = (s: ConversationsState, id: string | undefined) => (
+  id ? (s.conversationsById?.get(id) ?? s.conversations.find((c) => c.id === id)) : undefined
+);
 
 const NO_SOURCES: SourceWithMetadata[] = [];
 
@@ -166,19 +171,19 @@ export const Message = memo(({
   const { attachmentNames, pictures, picturesSeen, continuedFrom } = useMessageMetadata(message, isUser);
 
   const conversationTitle = useConversationsStore(
-    (s) => s.conversations.find((c) => c.id === conversationId)?.title ?? null,
+    (s) => lookupConversation(s, conversationId)?.title ?? null,
   );
   const conversationSpaceId = useConversationsStore(
-    (s) => s.conversations.find((c) => c.id === conversationId)?.spaceId ?? null,
+    (s) => lookupConversation(s, conversationId)?.spaceId ?? null,
   );
   // An Explorer thread: its answers' line references open the folder's files.
   const explorerRoot = useConversationsStore(
-    (s) => s.conversations.find((c) => c.id === conversationId)?.explorerRoot ?? null,
+    (s) => lookupConversation(s, conversationId)?.explorerRoot ?? null,
   );
   // A review's thread is bound to its repository's folder as well, so it shows
   // the same chips; they open in the review, which the folder's surface isn't showing.
   const reviewId = useConversationsStore(
-    (s) => s.conversations.find((c) => c.id === conversationId)?.reviewId ?? null,
+    (s) => lookupConversation(s, conversationId)?.reviewId ?? null,
   );
   const showsCodeRefs = !isUser && Boolean(explorerRoot || reviewId);
 
