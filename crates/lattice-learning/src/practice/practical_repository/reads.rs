@@ -37,14 +37,26 @@ impl LearningPracticalRepository {
         .bind(program_id)
         .fetch_all(&mut *connection)
         .await?;
+        let mut files_by_activity: HashMap<String, Vec<sqlx::sqlite::SqliteRow>> = HashMap::new();
+        if !activity_rows.is_empty() {
+            let file_rows = sqlx::query(
+                "SELECT f.* FROM learning_practical_files f JOIN learning_practical_activities a ON a.id=f.activity_id WHERE a.program_id=? AND f.role IN ('starter','reference') ORDER BY f.activity_id, f.ordinal",
+            )
+            .bind(program_id)
+            .fetch_all(&mut *connection)
+            .await?;
+            for file in file_rows {
+                let activity_id: String = file.get("activity_id");
+                files_by_activity.entry(activity_id).or_default().push(file);
+            }
+        }
         let mut activities = Vec::with_capacity(activity_rows.len());
         let mut builtin_versions = HashMap::new();
         for row in activity_rows {
-            builtin_versions.insert(
-                row.get::<String, _>("id"),
-                row.get("builtin_runtime_version"),
-            );
-            activities.push(Self::parse_activity(connection, row).await?);
+            let id: String = row.get("id");
+            builtin_versions.insert(id.clone(), row.get("builtin_runtime_version"));
+            let file_rows = files_by_activity.remove(&id).unwrap_or_default();
+            activities.push(Self::parse_activity_rows(row, file_rows)?);
         }
         let run_rows = sqlx::query(
             "SELECT * FROM learning_practical_runs WHERE program_id=? ORDER BY created_at DESC,id",
@@ -52,9 +64,24 @@ impl LearningPracticalRepository {
         .bind(program_id)
         .fetch_all(&mut *connection)
         .await?;
+        let mut checks_by_run: HashMap<String, Vec<sqlx::sqlite::SqliteRow>> = HashMap::new();
+        if !run_rows.is_empty() {
+            let check_rows = sqlx::query(
+                "SELECT c.* FROM learning_practical_run_checks c JOIN learning_practical_runs r ON r.id=c.run_id WHERE r.program_id=? ORDER BY c.run_id, c.ordinal",
+            )
+            .bind(program_id)
+            .fetch_all(&mut *connection)
+            .await?;
+            for check in check_rows {
+                let run_id: String = check.get("run_id");
+                checks_by_run.entry(run_id).or_default().push(check);
+            }
+        }
         let mut runs = Vec::with_capacity(run_rows.len());
         for row in run_rows {
-            runs.push(Self::parse_run(connection, row).await?);
+            let id: String = row.get("id");
+            let check_rows = checks_by_run.remove(&id).unwrap_or_default();
+            runs.push(Self::parse_run_rows(row, check_rows)?);
         }
         let simulation_rows = sqlx::query(
             "SELECT * FROM learning_simulation_sessions WHERE program_id=? ORDER BY created_at DESC,id",
@@ -62,9 +89,31 @@ impl LearningPracticalRepository {
         .bind(program_id)
         .fetch_all(&mut *connection)
         .await?;
+        let mut turns_by_session: HashMap<String, Vec<sqlx::sqlite::SqliteRow>> = HashMap::new();
+        if !simulation_rows.is_empty() {
+            let turn_rows = sqlx::query(
+                "SELECT * FROM learning_simulation_turns WHERE program_id=? ORDER BY session_id, ordinal",
+            )
+            .bind(program_id)
+            .fetch_all(&mut *connection)
+            .await?;
+            for turn in turn_rows {
+                let session_id: String = turn.get("session_id");
+                turns_by_session.entry(session_id).or_default().push(turn);
+            }
+        }
+        // Load source full texts at most once per workspace (never once per simulation session).
+        let version_texts = if turns_by_session.is_empty() {
+            HashMap::new()
+        } else {
+            crate::references::source_library::version_texts_on(&mut *connection, program_id)
+                .await?
+        };
         let mut simulations = Vec::with_capacity(simulation_rows.len());
         for row in simulation_rows {
-            simulations.push(Self::parse_simulation(connection, row).await?);
+            let id: String = row.get("id");
+            let turn_rows = turns_by_session.remove(&id).unwrap_or_default();
+            simulations.push(Self::parse_simulation_rows(row, turn_rows, &version_texts)?);
         }
         Ok(PracticalWorkspaceSnapshot {
             workspace: LearningPracticalWorkspaceDto {
@@ -111,19 +160,19 @@ impl LearningPracticalRepository {
             .collect()
     }
 
-    async fn parse_activity(
-        connection: &mut sqlx::SqliteConnection,
+    fn parse_activity_rows(
         row: sqlx::sqlite::SqliteRow,
+        file_rows: Vec<sqlx::sqlite::SqliteRow>,
     ) -> Result<LearningPracticalActivityDto> {
         let id: String = row.get("id");
-        let file_rows = sqlx::query("SELECT * FROM learning_practical_files WHERE activity_id=? AND role IN ('starter','reference') ORDER BY ordinal")
-            .bind(&id).fetch_all(&mut *connection).await?;
         let mut files = Vec::new();
         let mut interview_plan = None;
         for file in file_rows {
             let path: String = file.get("path");
-            // A pack or older writer may mislabel this reserved private path.
-            if path == crate::practice::interview_answers::INTERVIEW_ANSWERS_FILE_PATH {
+            // A pack or older writer may mislabel reserved private paths.
+            if path == crate::practice::interview_answers::INTERVIEW_ANSWERS_FILE_PATH
+                || path == crate::practice::coding::problem::PROBLEM_FILE_PATH
+            {
                 continue;
             }
             let content: String = file.get("content");
@@ -226,36 +275,45 @@ impl LearningPracticalRepository {
         row: sqlx::sqlite::SqliteRow,
     ) -> Result<LearningPracticalRunDto> {
         let id: String = row.get("id");
-        let checks = sqlx::query(
+        let check_rows = sqlx::query(
             "SELECT * FROM learning_practical_run_checks WHERE run_id=? ORDER BY ordinal",
         )
         .bind(&id)
         .fetch_all(&mut *connection)
-        .await?
-        .into_iter()
-        .map(|check| {
-            let detail_json: Option<String> = check.get("detail_json");
-            let detail = match detail_json {
-                Some(text) if !text.trim().is_empty() => Some(
-                    serde_json::from_str::<CaseCheckDetailDto>(&text)
-                        .map_err(|error| {
-                            AppError::Database(format!(
-                                "Saved case check detail is invalid: {error}"
-                            ))
-                        })?
-                        .without_hidden_content(),
-                ),
-                _ => None,
-            };
-            Ok(LearningPracticalCheckResultDto {
-                name: check.get("name"),
-                status: parse_check_status(check.get("status"))?,
-                message: check.get("message"),
-                duration_ms: check.get("duration_ms"),
-                detail,
+        .await?;
+        Self::parse_run_rows(row, check_rows)
+    }
+
+    fn parse_run_rows(
+        row: sqlx::sqlite::SqliteRow,
+        check_rows: Vec<sqlx::sqlite::SqliteRow>,
+    ) -> Result<LearningPracticalRunDto> {
+        let id: String = row.get("id");
+        let checks = check_rows
+            .into_iter()
+            .map(|check| {
+                let detail_json: Option<String> = check.get("detail_json");
+                let detail = match detail_json {
+                    Some(text) if !text.trim().is_empty() => Some(
+                        serde_json::from_str::<CaseCheckDetailDto>(&text)
+                            .map_err(|error| {
+                                AppError::Database(format!(
+                                    "Saved case check detail is invalid: {error}"
+                                ))
+                            })?
+                            .without_hidden_content(),
+                    ),
+                    _ => None,
+                };
+                Ok(LearningPracticalCheckResultDto {
+                    name: check.get("name"),
+                    status: parse_check_status(check.get("status"))?,
+                    message: check.get("message"),
+                    duration_ms: check.get("duration_ms"),
+                    detail,
+                })
             })
-        })
-        .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?;
         Ok(LearningPracticalRunDto {
             id,
             program_id: row.get("program_id"),
@@ -293,20 +351,33 @@ impl LearningPracticalRepository {
         program_id: &str,
         session_id: &str,
     ) -> Result<Vec<LearningSimulationTurnDto>> {
+        let turn_rows = sqlx::query(
+            "SELECT * FROM learning_simulation_turns WHERE session_id=? ORDER BY ordinal",
+        )
+        .bind(session_id)
+        .fetch_all(&mut *connection)
+        .await?;
+        if turn_rows.is_empty() {
+            return Ok(Vec::new());
+        }
         let version_texts =
             crate::references::source_library::version_texts_on(&mut *connection, program_id)
                 .await?;
-        sqlx::query("SELECT * FROM learning_simulation_turns WHERE session_id=? ORDER BY ordinal")
-            .bind(session_id)
-            .fetch_all(&mut *connection)
-            .await?
+        Self::parse_turn_rows(turn_rows, &version_texts)
+    }
+
+    fn parse_turn_rows(
+        turn_rows: Vec<sqlx::sqlite::SqliteRow>,
+        version_texts: &HashMap<String, String>,
+    ) -> Result<Vec<LearningSimulationTurnDto>> {
+        turn_rows
             .into_iter()
             .map(|turn| {
                 let mut citations: Vec<crate::dto::LearningPracticeCitationDto> =
                     decode(turn.get("citations_json"))?;
                 crate::dto::LearningPracticeCitationDto::hydrate_list(
                     &mut citations,
-                    &version_texts,
+                    version_texts,
                 );
                 Ok(LearningSimulationTurnDto {
                     id: turn.get("id"),
@@ -319,6 +390,31 @@ impl LearningPracticalRepository {
                 })
             })
             .collect()
+    }
+
+    fn parse_simulation_rows(
+        row: sqlx::sqlite::SqliteRow,
+        turn_rows: Vec<sqlx::sqlite::SqliteRow>,
+        version_texts: &HashMap<String, String>,
+    ) -> Result<LearningSimulationSessionDto> {
+        let id: String = row.get("id");
+        let program_id: String = row.get("program_id");
+        let turns = Self::parse_turn_rows(turn_rows, version_texts)?;
+        Ok(LearningSimulationSessionDto {
+            id,
+            program_id,
+            activity_id: row.get("activity_id"),
+            activity_revision: row.get("activity_revision"),
+            practice_session_id: row.get("practice_session_id"),
+            learner_role: row.get("learner_role"),
+            counterpart_role: row.get("counterpart_role"),
+            status: simulation_status(row.get("status"))?,
+            revision: row.get("revision"),
+            turns,
+            created_at: row.get("created_at"),
+            updated_at: row.get("updated_at"),
+            submitted_at: row.get("submitted_at"),
+        })
     }
 
     async fn parse_simulation(

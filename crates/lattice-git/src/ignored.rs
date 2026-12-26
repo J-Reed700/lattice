@@ -43,7 +43,7 @@ pub(crate) fn of(repo: &GixRepository, paths: &[RepoPath]) -> Result<Vec<bool>> 
             if !files.within(path.as_str()) {
                 return Ok(false);
             }
-            let folder = files.is_folder(path.as_str());
+            let folder = files.is_folder(path);
             let tracked = if folder {
                 let prefix = format!("{}/", path.as_str());
                 index

@@ -76,9 +76,12 @@ pub fn validate_generation(request: &GenerateStudyDeckRequestDto) -> Result<()> 
             "Select at least one document".into(),
         ));
     }
-    if !(2..=12).contains(&request.count) {
-        return Err(AppError::InvalidInput("Choose 2–12 cards".into()));
+    if request.count == 0 {
+        return Err(AppError::InvalidInput("Choose at least 1 card".into()));
     }
+    // Upper card count is bounded dynamically by the active model's context
+    // window via `study_generation::deck_output_tokens` and `ask::leaves_least_room`
+    // rather than an arbitrary static cap.
     let mut seen = std::collections::HashSet::new();
     for id in &request.document_ids {
         uuid::Uuid::parse_str(id)
@@ -101,10 +104,15 @@ pub async fn passages(
     ids: &[String],
     focus: &str,
 ) -> Result<Vec<StudySourceDto>> {
+    const FOCUS_STOPWORDS: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have", "in",
+        "into", "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were",
+        "with", "about",
+    ];
     let terms: Vec<_> = focus
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| word.len() >= 4 && !["with", "from", "this", "that", "about"].contains(word))
         .map(str::to_lowercase)
+        .filter(|word| word.chars().count() >= 2 && !FOCUS_STOPWORDS.contains(&word.as_str()))
         .collect();
     let mut sources = Vec::new();
     for id in ids {
@@ -397,4 +405,75 @@ pub async fn reset_card_progress(repo: &StudyRepository, card_id: &str) -> Resul
     not_blank(card_id, "Card ID")?;
     repo.reset_card_progress(card_id, chrono::Utc::now().timestamp_millis())
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use lattice_core::application::ports::{LibraryChunk, LibraryDocumentText, LibraryPassageHit};
+    use std::collections::HashSet;
+
+    struct StubLibrary(LibraryDocumentText);
+
+    #[async_trait]
+    impl LibraryPassagesPort for StubLibrary {
+        fn model_identity(&self) -> String {
+            "stub".into()
+        }
+
+        async fn document_text(&self, _document_id: &str) -> Result<Option<LibraryDocumentText>> {
+            Ok(Some(self.0.clone()))
+        }
+
+        async fn search(
+            &self,
+            _query: &str,
+            _document_ids: &HashSet<String>,
+            _limit: usize,
+        ) -> Result<Vec<LibraryPassageHit>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn validate_generation_allows_any_positive_count_and_rejects_zero() {
+        let doc_id = uuid::Uuid::new_v4().to_string();
+        let make = |count| GenerateStudyDeckRequestDto {
+            title: "Deck".into(),
+            document_ids: vec![doc_id.clone()],
+            focus: String::new(),
+            study_goal: String::new(),
+            count,
+        };
+        assert!(validate_generation(&make(0)).is_err());
+        assert!(validate_generation(&make(1)).is_ok());
+        assert!(validate_generation(&make(12)).is_ok());
+        assert!(validate_generation(&make(25)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn passages_lowercases_stopwords_and_keeps_short_domain_acronyms() -> Result<()> {
+        let doc_id = uuid::Uuid::new_v4().to_string();
+        let library = StubLibrary(LibraryDocumentText {
+            title: "Systems".into(),
+            file_path: "systems.md".into(),
+            mime_type: "text/markdown".into(),
+            chunks: vec![
+                LibraryChunk {
+                    id: "c1".into(),
+                    text: "SQL joins combine rows across normalized tables.".into(),
+                },
+                LibraryChunk {
+                    id: "c2".into(),
+                    text: "Photosynthesis converts sunlight into chemical energy with water."
+                        .into(),
+                },
+            ],
+        });
+        let matched = passages(&library, std::slice::from_ref(&doc_id), "WITH SQL").await?;
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].chunk_id, "c1");
+        Ok(())
+    }
 }

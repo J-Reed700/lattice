@@ -43,16 +43,17 @@ pub use forge_links::{
 pub use forge_publish::{finish_submission, save_pending_review};
 pub use forge_records::{PendingReview, StoredValidators};
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
-pub use kept_blobs::{kept_text, kept_texts, store_kept_blobs_batch};
+pub use kept_blobs::{kept_texts, upsert_blobs_in as upsert_kept_blobs_in};
 pub use lenses::{delete_lens, list_lenses, save_lens, update_review_lens, SavedReviewLensRecord};
 pub use passes::queue_pass;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{
-    append_snapshot, create_review, delete_review, latest_folder_baseline_files, list_reviews,
-    rename_review, review_conversations, review_record, review_summary, review_with_latest,
-    set_review_state, set_viewed, snapshot_context, snapshot_file, snapshot_file_on,
-    snapshot_files, snapshot_files_by_sequence, snapshot_listing, update_fingerprint, update_stats,
-    FileStats, ReviewRecord, ReviewSummary, SnapshotAppend, SnapshotListing, SnapshotRecord,
+    append_snapshot, append_snapshot_with_spool, create_review, create_review_with_spool,
+    delete_review, latest_folder_baseline_files, list_reviews, rename_review, review_conversations,
+    review_record, review_summary, review_with_latest, set_review_state, set_viewed,
+    snapshot_context, snapshot_file, snapshot_file_on, snapshot_files, snapshot_files_by_sequence,
+    snapshot_listing, update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary,
+    SnapshotAppend, SnapshotListing, SnapshotRecord,
 };
 pub use rounds::round_head;
 pub use settings::{read_settings, save_settings, RepositorySettings};

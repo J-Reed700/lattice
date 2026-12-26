@@ -12,6 +12,7 @@
 use super::{
     hash_bytes, measure_text, BlobSink, FolderBaselineInput, NonGitCapture, MAX_FOLDER_FILE_BYTES,
 };
+use crate::kept::KeptTexts;
 use crate::repository;
 use crate::service::blocking;
 use ignore::WalkBuilder;
@@ -25,9 +26,10 @@ use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::{AppError, Result};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// Directories and OS metadata files always excluded from git-less folder walks.
 const EXCLUDED_NAMES: [&str; 4] = [".git", "node_modules", "target", ".DS_Store"];
@@ -62,17 +64,18 @@ impl WalkedFile {
 /// Captures a `FolderBaseline` round.
 ///
 /// - Baseline round (`previous_baseline: None`): every file in `root` is
-///   recorded as `Added` and its extracted text is streamed through `sink` in
-///   bounded batches.
-/// - Refresh (`previous_baseline: Some(...)`): streams the current folder,
-///   loading each modified or deleted file's baseline text on demand from
-///   `kept_blobs` and flushing updated blobs through `sink` in bounded batches.
+///   recorded as `Added` and its extracted text is measured in bounded
+///   blocking batches and streamed through `sink`.
+/// - Refresh (`previous_baseline: Some(...)`): streams the current folder in
+///   byte-bounded chunks, batch-loading modified and deleted baseline texts via
+///   `kept_texts`, measuring diffs on blocking threads, and spooling updated
+///   blobs through `sink`.
 pub(super) async fn capture_baseline(
     root: &str,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
+    diff: Arc<dyn TextDiffPort>,
     previous_baseline: Option<FolderBaselineInput<'_>>,
-    mut sink: BlobSink<'_>,
+    mut sink: BlobSink,
 ) -> Result<NonGitCapture> {
     let canonical = canonical_dir(root, "folder").await?;
     let walk_root = canonical.clone();
@@ -83,32 +86,32 @@ pub(super) async fn capture_baseline(
     let mut tree_hasher = Sha256::new();
     let files = match previous_baseline {
         None => {
-            let mut files = Vec::with_capacity(entries.len());
+            let mut batcher = ChangeBatcher::new(&diff, &mut sink, entries.len());
             for entry in entries {
                 let read = read_folder_entry(&entry, documents).await?;
                 update_tree_hash(&mut tree_hasher, &entry.rel_path, &read.id);
-                files.push(make_file_change(
-                    entry.rel_path,
-                    ChangeStatus::Added,
-                    None,
-                    Some(read.blob_ref()),
-                    None,
-                    read.text.as_deref(),
-                    read.binary,
-                    diff,
-                ));
-                if let Some(text) = read.text {
-                    sink.push(read.id, text).await?;
-                }
+                batcher
+                    .push(PendingChange {
+                        path: entry.rel_path,
+                        status: ChangeStatus::Added,
+                        old: None,
+                        new: Some(read.blob_ref()),
+                        old_text: None,
+                        new_text: read.text,
+                        binary: read.binary,
+                        keep_old: false,
+                        keep_new: true,
+                    })
+                    .await?;
             }
-            files
+            batcher.finish().await?
         }
         Some(baseline) => {
             diff_against_baseline_streaming(
                 baseline,
                 entries,
                 documents,
-                diff,
+                &diff,
                 &mut tree_hasher,
                 &mut sink,
             )
@@ -134,14 +137,15 @@ pub(super) async fn capture_baseline(
 }
 
 /// Captures a `FolderComparison` round between `base_root` and `head_root`,
-/// streaming both sorted directory walks side by side so at most two files are
-/// held in memory at once.
+/// streaming both sorted directory walks side by side and measuring text diffs
+/// in bounded blocking batches so Tokio workers stay responsive and peak RAM
+/// stays bounded by `sink.batch_bytes()`.
 pub(super) async fn capture_comparison(
     base_root: &str,
     head_root: &str,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
-    mut sink: BlobSink<'_>,
+    diff: Arc<dyn TextDiffPort>,
+    mut sink: BlobSink,
 ) -> Result<NonGitCapture> {
     let canonical_base = canonical_dir(base_root, "base folder").await?;
     let canonical_head = canonical_dir(head_root, "head folder").await?;
@@ -160,7 +164,7 @@ pub(super) async fn capture_comparison(
     let mut head_iter = head_entries.into_iter().peekable();
     let mut base_hasher = Sha256::new();
     let mut head_hasher = Sha256::new();
-    let mut files = Vec::new();
+    let mut batcher = ChangeBatcher::new(&diff, &mut sink, 0);
 
     loop {
         let ordering = match (base_iter.peek(), head_iter.peek()) {
@@ -170,25 +174,23 @@ pub(super) async fn capture_comparison(
             (None, None) => break,
         };
 
-        match ordering {
+        let item = match ordering {
             Ordering::Less => {
                 let Some(base_entry) = base_iter.next() else {
                     break;
                 };
                 let base = read_folder_entry(&base_entry, documents).await?;
                 update_tree_hash(&mut base_hasher, &base_entry.rel_path, &base.id);
-                files.push(make_file_change(
-                    base_entry.rel_path,
-                    ChangeStatus::Deleted,
-                    Some(base.blob_ref()),
-                    None,
-                    base.text.as_deref(),
-                    None,
-                    base.binary,
-                    diff,
-                ));
-                if let Some(text) = base.text {
-                    sink.push(base.id, text).await?;
+                PendingChange {
+                    path: base_entry.rel_path,
+                    status: ChangeStatus::Deleted,
+                    old: Some(base.blob_ref()),
+                    new: None,
+                    old_text: base.text,
+                    new_text: None,
+                    binary: base.binary,
+                    keep_old: true,
+                    keep_new: false,
                 }
             }
             Ordering::Greater => {
@@ -197,18 +199,16 @@ pub(super) async fn capture_comparison(
                 };
                 let head = read_folder_entry(&head_entry, documents).await?;
                 update_tree_hash(&mut head_hasher, &head_entry.rel_path, &head.id);
-                files.push(make_file_change(
-                    head_entry.rel_path,
-                    ChangeStatus::Added,
-                    None,
-                    Some(head.blob_ref()),
-                    None,
-                    head.text.as_deref(),
-                    head.binary,
-                    diff,
-                ));
-                if let Some(text) = head.text {
-                    sink.push(head.id, text).await?;
+                PendingChange {
+                    path: head_entry.rel_path,
+                    status: ChangeStatus::Added,
+                    old: None,
+                    new: Some(head.blob_ref()),
+                    old_text: None,
+                    new_text: head.text,
+                    binary: head.binary,
+                    keep_old: false,
+                    keep_new: true,
                 }
             }
             Ordering::Equal => {
@@ -223,25 +223,24 @@ pub(super) async fn capture_comparison(
                 if base.id == head.id {
                     continue;
                 }
-                files.push(make_file_change(
-                    head_entry.rel_path,
-                    ChangeStatus::Modified,
-                    Some(base.blob_ref()),
-                    Some(head.blob_ref()),
-                    base.text.as_deref(),
-                    head.text.as_deref(),
-                    base.binary || head.binary,
-                    diff,
-                ));
-                if let Some(text) = base.text {
-                    sink.push(base.id, text).await?;
-                }
-                if let Some(text) = head.text {
-                    sink.push(head.id, text).await?;
+                PendingChange {
+                    path: head_entry.rel_path,
+                    status: ChangeStatus::Modified,
+                    old: Some(base.blob_ref()),
+                    new: Some(head.blob_ref()),
+                    old_text: base.text,
+                    new_text: head.text,
+                    binary: base.binary || head.binary,
+                    keep_old: true,
+                    keep_new: true,
                 }
             }
-        }
+        };
+
+        batcher.push(item).await?;
     }
+
+    let files = batcher.finish().await?;
 
     let base_hash = hex::encode(base_hasher.finalize());
     let head_hash = hex::encode(head_hasher.finalize());
@@ -256,92 +255,329 @@ pub(super) async fn capture_comparison(
     })
 }
 
+struct PendingChange {
+    path: RepoPath,
+    status: ChangeStatus,
+    old: Option<BlobRef>,
+    new: Option<BlobRef>,
+    old_text: Option<String>,
+    new_text: Option<String>,
+    binary: bool,
+    keep_old: bool,
+    keep_new: bool,
+}
+
+fn pending_change_bytes(old_text: Option<&str>, new_text: Option<&str>) -> u64 {
+    let old_len = old_text.map_or(0, str::len);
+    let new_len = new_text.map_or(0, str::len);
+    let struct_bytes = std::mem::size_of::<PendingChange>();
+    u64::try_from(old_len.saturating_add(new_len).saturating_add(struct_bytes)).unwrap_or(u64::MAX)
+}
+
+struct ChangeBatcher<'a> {
+    diff: &'a Arc<dyn TextDiffPort>,
+    sink: &'a mut BlobSink,
+    batch_bytes: u64,
+    pending: Vec<PendingChange>,
+    pending_bytes: u64,
+    files: Vec<FileChange>,
+}
+
+impl<'a> ChangeBatcher<'a> {
+    fn new(diff: &'a Arc<dyn TextDiffPort>, sink: &'a mut BlobSink, capacity: usize) -> Self {
+        let batch_bytes = sink.batch_bytes();
+        Self {
+            diff,
+            sink,
+            batch_bytes,
+            pending: Vec::new(),
+            pending_bytes: 0,
+            files: Vec::with_capacity(capacity),
+        }
+    }
+
+    async fn push(&mut self, item: PendingChange) -> Result<()> {
+        let item_bytes = pending_change_bytes(item.old_text.as_deref(), item.new_text.as_deref());
+        if !self.pending.is_empty()
+            && self.pending_bytes.saturating_add(item_bytes) > self.batch_bytes
+        {
+            self.flush().await?;
+        }
+        self.pending_bytes = self.pending_bytes.saturating_add(item_bytes);
+        self.pending.push(item);
+        if self.pending_bytes >= self.batch_bytes {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let batch = std::mem::take(&mut self.pending);
+        self.pending_bytes = 0;
+        let diff = Arc::clone(self.diff);
+        let measured = blocking(move || {
+            let mut out = Vec::with_capacity(batch.len());
+            for item in batch {
+                let change = make_file_change(
+                    item.path,
+                    item.status,
+                    item.old,
+                    item.new,
+                    item.old_text.as_deref(),
+                    item.new_text.as_deref(),
+                    item.binary,
+                    diff.as_ref(),
+                );
+                let keep_old = item
+                    .keep_old
+                    .then(|| change.old.as_ref().map(|b| b.id.clone()).zip(item.old_text))
+                    .flatten();
+                let keep_new = item
+                    .keep_new
+                    .then(|| change.new.as_ref().map(|b| b.id.clone()).zip(item.new_text))
+                    .flatten();
+                out.push((change, keep_old, keep_new));
+            }
+            Ok(out)
+        })
+        .await?;
+
+        for (change, keep_old, keep_new) in measured {
+            self.files.push(change);
+            if let Some((id, text)) = keep_old {
+                self.sink.push(id, text).await?;
+            }
+            if let Some((id, text)) = keep_new {
+                self.sink.push(id, text).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn finish(mut self) -> Result<Vec<FileChange>> {
+        self.flush().await?;
+        Ok(self.files)
+    }
+}
+
+struct PendingBaselineItem {
+    path: RepoPath,
+    status: ChangeStatus,
+    old: Option<BlobRef>,
+    new: Option<BlobRef>,
+    new_text: Option<String>,
+    binary: bool,
+    reuse_new_as_old: bool,
+    load_old_blob: Option<BlobId>,
+    keep_new: bool,
+}
+
+fn pending_baseline_bytes(item: &PendingBaselineItem) -> u64 {
+    let new_len = item
+        .new_text
+        .as_deref()
+        .map_or(0, |text| u64::try_from(text.len()).unwrap_or(u64::MAX));
+    let old_est = if item.load_old_blob.is_some() {
+        item.old.as_ref().and_then(|blob| blob.size).unwrap_or(0)
+    } else {
+        0
+    };
+    let struct_bytes = u64::try_from(std::mem::size_of::<PendingBaselineItem>()).unwrap_or(0);
+    new_len.saturating_add(old_est).saturating_add(struct_bytes)
+}
+
+struct BaselineBatcher<'a, 'b> {
+    baseline: &'a FolderBaselineInput<'b>,
+    diff: &'a Arc<dyn TextDiffPort>,
+    sink: &'a mut BlobSink,
+    batch_bytes: u64,
+    pending: Vec<PendingBaselineItem>,
+    pending_bytes: u64,
+    files: Vec<FileChange>,
+}
+
+impl<'a, 'b> BaselineBatcher<'a, 'b> {
+    fn new(
+        baseline: &'a FolderBaselineInput<'b>,
+        diff: &'a Arc<dyn TextDiffPort>,
+        sink: &'a mut BlobSink,
+    ) -> Self {
+        let batch_bytes = sink.batch_bytes();
+        Self {
+            baseline,
+            diff,
+            sink,
+            batch_bytes,
+            pending: Vec::new(),
+            pending_bytes: 0,
+            files: Vec::new(),
+        }
+    }
+
+    async fn push(&mut self, item: PendingBaselineItem) -> Result<()> {
+        let item_bytes = pending_baseline_bytes(&item);
+        if !self.pending.is_empty()
+            && self.pending_bytes.saturating_add(item_bytes) > self.batch_bytes
+        {
+            self.flush().await?;
+        }
+        self.pending_bytes = self.pending_bytes.saturating_add(item_bytes);
+        self.pending.push(item);
+        if self.pending_bytes >= self.batch_bytes {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let batch = std::mem::take(&mut self.pending);
+        self.pending_bytes = 0;
+
+        let mut seen_ids = HashSet::new();
+        let old_ids: Vec<BlobId> = batch
+            .iter()
+            .filter_map(|item| item.load_old_blob.as_ref())
+            .filter(|id| seen_ids.insert((*id).clone()))
+            .cloned()
+            .collect();
+        let loaded_base = if old_ids.is_empty() {
+            KeptTexts::default()
+        } else {
+            repository::kept_texts(self.baseline.db, self.baseline.review_id, &old_ids).await?
+        };
+
+        let diff = Arc::clone(self.diff);
+        let measured = blocking(move || {
+            let mut out = Vec::with_capacity(batch.len());
+            for item in batch {
+                let old_text = if item.reuse_new_as_old {
+                    item.new_text.as_deref()
+                } else {
+                    item.load_old_blob
+                        .as_ref()
+                        .and_then(|id| loaded_base.text(id))
+                };
+                let change = make_file_change(
+                    item.path,
+                    item.status,
+                    item.old,
+                    item.new,
+                    old_text,
+                    item.new_text.as_deref(),
+                    item.binary,
+                    diff.as_ref(),
+                );
+                let keep_new = item
+                    .keep_new
+                    .then(|| change.new.as_ref().map(|b| b.id.clone()).zip(item.new_text))
+                    .flatten();
+                out.push((change, keep_new));
+            }
+            Ok(out)
+        })
+        .await?;
+
+        for (change, keep_new) in measured {
+            self.files.push(change);
+            if let Some((id, text)) = keep_new {
+                self.sink.push(id, text).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn finish(mut self) -> Result<Vec<FileChange>> {
+        self.flush().await?;
+        Ok(self.files)
+    }
+}
+
 async fn diff_against_baseline_streaming(
     baseline: FolderBaselineInput<'_>,
     entries: Vec<WalkedEntry>,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
+    diff: &Arc<dyn TextDiffPort>,
     tree_hasher: &mut Sha256,
-    sink: &mut BlobSink<'_>,
+    sink: &mut BlobSink,
 ) -> Result<Vec<FileChange>> {
     let mut baseline_by_path: BTreeMap<&RepoPath, &FileChange> = baseline
         .files
         .iter()
         .map(|file| (&file.path, file))
         .collect();
-    let mut files = Vec::new();
+    let mut batcher = BaselineBatcher::new(&baseline, diff, sink);
 
     for entry in entries {
         let curr = read_folder_entry(&entry, documents).await?;
         update_tree_hash(tree_hasher, &entry.rel_path, &curr.id);
 
-        match baseline_by_path.remove(&entry.rel_path) {
+        let item = match baseline_by_path.remove(&entry.rel_path) {
             Some(base_file) => {
                 let unchanged = base_file.new.as_ref().map(|blob| &blob.id) == Some(&curr.id);
                 if unchanged && !baseline.discussed_paths.contains(&entry.rel_path) {
                     continue;
                 }
-                let loaded_base_text = if unchanged {
+                let binary = base_file.binary || curr.binary;
+                let load_old_blob = if unchanged || binary {
                     None
-                } else if let Some(base_blob) = base_file.new.as_ref() {
-                    repository::kept_text(baseline.db, baseline.review_id, &base_blob.id).await?
                 } else {
-                    None
+                    base_file.new.as_ref().map(|blob| blob.id.clone())
                 };
-                let old_text = if unchanged {
-                    curr.text.as_deref()
-                } else {
-                    loaded_base_text.as_deref()
-                };
-                files.push(make_file_change(
-                    entry.rel_path,
-                    ChangeStatus::Modified,
-                    base_file.new.clone(),
-                    Some(curr.blob_ref()),
-                    old_text,
-                    curr.text.as_deref(),
-                    base_file.binary || curr.binary,
-                    diff,
-                ));
-                if let Some(text) = curr.text {
-                    sink.push(curr.id, text).await?;
+                PendingBaselineItem {
+                    path: entry.rel_path,
+                    status: ChangeStatus::Modified,
+                    old: base_file.new.clone(),
+                    new: Some(curr.blob_ref()),
+                    new_text: curr.text,
+                    binary,
+                    reuse_new_as_old: unchanged,
+                    load_old_blob,
+                    keep_new: true,
                 }
             }
-            None => {
-                files.push(make_file_change(
-                    entry.rel_path,
-                    ChangeStatus::Added,
-                    None,
-                    Some(curr.blob_ref()),
-                    None,
-                    curr.text.as_deref(),
-                    curr.binary,
-                    diff,
-                ));
-                if let Some(text) = curr.text {
-                    sink.push(curr.id, text).await?;
-                }
-            }
-        }
+            None => PendingBaselineItem {
+                path: entry.rel_path,
+                status: ChangeStatus::Added,
+                old: None,
+                new: Some(curr.blob_ref()),
+                new_text: curr.text,
+                binary: curr.binary,
+                reuse_new_as_old: false,
+                load_old_blob: None,
+                keep_new: true,
+            },
+        };
+        batcher.push(item).await?;
     }
 
     for (path, base_file) in baseline_by_path {
-        let base_text = match base_file.new.as_ref() {
-            Some(blob) => repository::kept_text(baseline.db, baseline.review_id, &blob.id).await?,
-            None => None,
+        let load_old_blob = if base_file.binary {
+            None
+        } else {
+            base_file.new.as_ref().map(|blob| blob.id.clone())
         };
-        files.push(make_file_change(
-            path.clone(),
-            ChangeStatus::Deleted,
-            base_file.new.clone(),
-            None,
-            base_text.as_deref(),
-            None,
-            base_file.binary,
-            diff,
-        ));
+        batcher
+            .push(PendingBaselineItem {
+                path: path.clone(),
+                status: ChangeStatus::Deleted,
+                old: base_file.new.clone(),
+                new: None,
+                new_text: None,
+                binary: base_file.binary,
+                reuse_new_as_old: false,
+                load_old_blob,
+                keep_new: false,
+            })
+            .await?;
     }
 
+    let mut files = batcher.finish().await?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }

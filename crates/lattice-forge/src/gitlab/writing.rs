@@ -105,18 +105,44 @@ impl GitlabForge {
                 "That comment is already on GitLab".into(),
             ));
         }
+        let marker = comment_marker(&comment.local_id);
         match &comment.target {
             OutgoingTarget::Reply {
                 thread,
                 resolve_thread,
             } => {
-                let text = text_of(comment, None)?;
+                let text = with_marker(&text_of(comment, None)?, &marker);
+                if let Some((discussion, note)) = self.find_posted(cr, &marker).await? {
+                    let resolve_error = if *resolve_thread && !is_resolved(&discussion.notes) {
+                        self.try_resolve(cr, thread).await
+                    } else {
+                        None
+                    };
+                    return Ok(PostedComment {
+                        comment: comment_from(&note, None, &self.mr_url(cr)),
+                        thread: Some(thread.clone()),
+                        resolve_error,
+                    });
+                }
                 self.reply_in_thread(cr, thread, &text, *resolve_thread)
                     .await
             }
             OutgoingTarget::Thread { position, head } => {
+                let text = with_marker(&text_of(comment, Some(position))?, &marker);
                 let refs = self.guard_head(cr, head).await?;
-                self.post_new_thread(cr, comment, position, &refs).await
+                if let Some((discussion, note)) = self.find_posted(cr, &marker).await? {
+                    let position = note
+                        .position
+                        .as_ref()
+                        .and_then(position_of)
+                        .map(|(position, _)| position);
+                    return Ok(PostedComment {
+                        comment: comment_from(&note, position.as_ref(), &self.mr_url(cr)),
+                        thread: Some(ForgeThreadId::new(discussion.id)),
+                        resolve_error: None,
+                    });
+                }
+                self.post_new_thread(cr, &text, position, &refs).await
             }
         }
     }
@@ -218,11 +244,10 @@ impl GitlabForge {
     async fn post_new_thread(
         &self,
         cr: &ChangeRequestRef,
-        comment: &OutgoingComment,
+        text: &str,
         position: &DiffPosition,
         refs: &CrRevisions,
     ) -> Result<PostedComment> {
-        let text = text_of(comment, Some(position))?;
         let number = cr.number.to_string();
         let url = self.client.url(&[
             "projects",
@@ -233,7 +258,7 @@ impl GitlabForge {
         ])?;
         let page = self.mr_url(cr);
         let page = page.as_str();
-        self.send_placed(position, &text, |placement| {
+        self.send_placed(position, text, |placement| {
             let url = url.clone();
             async move {
                 let body = thread_body("body", &placement, refs)?;
@@ -269,13 +294,7 @@ impl GitlabForge {
         // The reply is on GitLab whatever happens next, so a thread that won't
         // resolve is told apart from a reply that failed.
         let resolve_error = if resolve {
-            match self.put_resolved(cr, thread, true).await {
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::warn!(%error, "a thread could not be resolved after its reply");
-                    Some(error.to_string())
-                }
-            }
+            self.try_resolve(cr, thread).await
         } else {
             None
         };
@@ -284,6 +303,40 @@ impl GitlabForge {
             thread: Some(thread.clone()),
             resolve_error,
         })
+    }
+
+    /// Resolves `thread` and verifies GitLab actually set `resolved: true`.
+    async fn try_resolve(&self, cr: &ChangeRequestRef, thread: &ForgeThreadId) -> Option<String> {
+        match self.resolve_thread(cr, thread, true).await {
+            Ok(()) => None,
+            Err(error) => {
+                tracing::warn!(%error, "a thread could not be resolved after its reply");
+                Some(error.to_string())
+            }
+        }
+    }
+
+    /// Finds an existing non-system note on `cr` whose body carries `marker`
+    /// (from an earlier try whose response was lost).
+    async fn find_posted(
+        &self,
+        cr: &ChangeRequestRef,
+        marker: &str,
+    ) -> Result<Option<(Discussion, Note)>> {
+        let discussions = self.fetch_discussions(cr).await?;
+        for discussion in discussions.items {
+            if let Some(note) = discussion.notes.iter().find(|note| {
+                !note.system
+                    && note
+                        .body
+                        .as_deref()
+                        .is_some_and(|body| body.contains(marker))
+            }) {
+                let note = note.clone();
+                return Ok(Some((discussion, note)));
+            }
+        }
+        Ok(None)
     }
 
     /// Sends a comment at `position` through `send`. A comment on several

@@ -46,6 +46,7 @@ use reqwest::header::{HeaderMap, ACCEPT, CONTENT_TYPE, IF_NONE_MATCH, LOCATION};
 use reqwest::{Method, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::time::{sleep_until, Instant};
 
 use crate::failures::{self, rate_limit_wait, server_message};
@@ -383,8 +384,10 @@ impl ApiClient {
     }
 
     /// [`Self::get_pages`], with `seen` sent for the first page. A 304 there
-    /// means nothing changed, and no other page is asked for; otherwise the
-    /// ETag returned is the first page's.
+    /// means nothing changed, and no other page is asked for. An ETag is
+    /// returned only when the entire list fits on a single page (`next` is
+    /// absent), because page 1's ETag does not change when items on page 2+
+    /// are added or updated.
     pub(crate) async fn get_pages_etag<T: DeserializeOwned>(
         &self,
         url: Url,
@@ -431,6 +434,7 @@ impl ApiClient {
                     .and_then(|total| total.trim().parse::<u64>().ok());
             }
             let next = self.next_page(response.headers());
+            let has_next = next.is_some();
             let (mut batch, size): (Vec<T>, u64) = self.read_json_counted(response).await?;
             let batch_empty = batch.is_empty();
             items.append(&mut batch);
@@ -443,7 +447,8 @@ impl ApiClient {
                         more: false,
                         total,
                     },
-                    etag,
+                    // Only a complete single-page response's ETag covers the full list.
+                    etag: (fetched == 1 && !has_next).then_some(etag).flatten(),
                 });
             };
             if fetched >= max_pages || read >= body_limit {
@@ -453,7 +458,9 @@ impl ApiClient {
                         more: true,
                         total,
                     },
-                    etag,
+                    // Truncated multi-page list: omit page 1's ETag so subsequent
+                    // syncs do not miss changes on later pages.
+                    etag: None,
                 });
             }
             page_url = with_page(&url, next);
@@ -645,6 +652,19 @@ impl ApiClient {
             .map_err(|error| self.transport_error(&error))?;
         tracing::debug!(host = %self.host, status = response.status().as_u16(), "forge response");
         Ok(response)
+    }
+
+    /// SHA-256 digest of the host's current trimmed token, or `None` when no
+    /// token is configured. Keys cached user identity (`self.me`) across
+    /// dynamic token rotations without retaining the raw secret.
+    pub(crate) async fn token_digest(&self) -> Result<Option<[u8; 32]>> {
+        let token = self
+            .tokens
+            .token(&self.host)
+            .await?
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty());
+        Ok(token.map(|token| Sha256::digest(token.as_bytes()).into()))
     }
 
     /// The header that carries the token, built fresh from the token source.

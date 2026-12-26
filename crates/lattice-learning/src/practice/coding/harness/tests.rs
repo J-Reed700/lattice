@@ -1343,4 +1343,73 @@ def add(a, b):
         );
         Ok(())
     }
+
+    #[tokio::test]
+    async fn exact_scale_digest_is_order_independent_for_dicts_and_huge_returns_do_not_abort_later_cases(
+    ) -> Result<()> {
+        let harness = PythonHarness::new();
+        let scale_case = ProblemCase {
+            id: "scale_dict".into(),
+            category: "scale".into(),
+            args: vec!["0".into(), "0".into()],
+            expected: None,
+            compare: CaseCompare::Exact,
+            visibility: CaseVisibility::Hidden,
+            scale: true,
+            digest: None,
+        };
+        let code_a = "def add(a, b):\n    return {'a': 1, 'b': {2, 1}}\n";
+        let code_b = "def add(a, b):\n    return {'b': {1, 2}, 'a': 1}\n";
+        let nonce_a = new_nonce();
+        let mut files_a =
+            harness.evaluator(&sample_spec(), std::slice::from_ref(&scale_case), &nonce_a)?;
+        let ro_a: Vec<String> = files_a.iter().map(|f| f.path.clone()).collect();
+        files_a.push(LearningLabFile {
+            path: "solution.py".into(),
+            content: code_a.into(),
+        });
+        let (_, out_a) = runner()?
+            .run_capturing(&files_a, &ro_a, CancellationToken::new())
+            .await?;
+
+        let nonce_b = new_nonce();
+        let mut files_b =
+            harness.evaluator(&sample_spec(), std::slice::from_ref(&scale_case), &nonce_b)?;
+        let ro_b: Vec<String> = files_b.iter().map(|f| f.path.clone()).collect();
+        files_b.push(LearningLabFile {
+            path: "solution.py".into(),
+            content: code_b.into(),
+        });
+        let (_, out_b) = runner()?
+            .run_capturing(&files_b, &ro_b, CancellationToken::new())
+            .await?;
+
+        let digest_from = |out: &str, nonce: &str| -> String {
+            out.lines()
+                .find_map(|line| line.strip_prefix(nonce))
+                .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                .and_then(|val| {
+                    val.get("digest")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .expect("scale digest line")
+        };
+        assert_eq!(digest_from(&out_a, &nonce_a), digest_from(&out_b, &nonce_b));
+
+        // Returning a multi-megabyte list/string must truncate cleanly without OOMing later cases.
+        let huge_code =
+            "def add(a, b):\n    if a == 1:\n        return [0] * 500_000\n    return a + b\n";
+        let cases = vec![
+            case("huge", ["1", "0"], Some("[1]"), false),
+            case("after_huge", ["2", "3"], Some("5"), false),
+        ];
+        let (_, results) = run(huge_code, &cases).await?;
+        assert_eq!(statuses(&results), [CaseStatus::Failed, CaseStatus::Passed]);
+        assert!(results[0]
+            .actual
+            .as_deref()
+            .is_some_and(|actual| actual.ends_with("... [truncated]")));
+        Ok(())
+    }
 }

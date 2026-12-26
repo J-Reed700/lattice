@@ -39,27 +39,41 @@ type DirListing = HashMap<String, TreeEntry>;
 type Directories = HashMap<(Side, String), DirListing>;
 
 impl GitlabForge {
-    /// Who the token belongs to: asked of GitLab, and remembered for what
-    /// needs it (a list filtered by who is asked, whether a request waits on
-    /// this user).
+    /// Who the token belongs to: asked of GitLab, and remembered for the
+    /// current token digest (a list filtered by who is asked, whether a
+    /// request waits on this user).
     pub(super) async fn fetch_me(&self) -> Result<Me> {
+        let before = self.client.token_digest().await?;
         let url = self.client.url(&["user"])?;
         let user: User = self.client.get_json(url).await?;
         let me = Me {
             id: user.id,
             user: user.into(),
         };
-        *self.me.lock() = Some(me.clone());
+        let after = self.client.token_digest().await?;
+        if let (Some(before), Some(after)) = (before, after) {
+            if before == after {
+                *self.me.lock() = Some((before, me.clone()));
+            }
+        }
         Ok(me)
     }
 
-    /// The token's user as last asked, or asked now if never.
+    /// The token's user for the current token, or asked now if uncached or
+    /// after token rotation.
     pub(super) async fn me(&self) -> Result<Me> {
-        let known = self.me.lock().clone();
-        match known {
-            Some(me) => Ok(me),
-            None => self.fetch_me().await,
+        if let Some(digest) = self.client.token_digest().await? {
+            let cached = self
+                .me
+                .lock()
+                .as_ref()
+                .filter(|(cached_digest, _)| *cached_digest == digest)
+                .map(|(_, me)| me.clone());
+            if let Some(me) = cached {
+                return Ok(me);
+            }
         }
+        self.fetch_me().await
     }
 
     // --- The list -------------------------------------------------------

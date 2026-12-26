@@ -233,8 +233,18 @@ fn a_folder_that_leads_out_of_the_worktree_is_not_looked_into() {
     repo.symlink("linked", outside.path().to_str().unwrap());
     let port = repo.open();
 
+    // A bounce-back symlink (`linked/back -> repo/real`) must still be rejected
+    // because traversing `linked/` would visit the external `.gitignore`.
+    repo.write("real/inside.txt", "i\n");
+    std::os::unix::fs::symlink(repo.canonical().join("real"), outside.path().join("back")).unwrap();
+
     assert_answers(
         port.as_ref(),
-        &[("linked/secret.txt", false), ("linked", false)],
+        &[
+            ("linked/secret.txt", false),
+            ("linked/nonexistent/deep/secret.txt", false),
+            ("linked/back/inside.txt", false),
+            ("linked", false),
+        ],
     );
 }

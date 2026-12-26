@@ -219,7 +219,7 @@ pub(super) async fn bounded_read<R: AsyncRead + Unpin>(
         if let Some(retained) = chunk.get(..read.min(remaining)) {
             output.extend_from_slice(retained);
         }
-        if read > remaining || output.len() == limit {
+        if read > remaining {
             truncated = true;
             // Keep draining so a child cannot deadlock on a full pipe.
         }

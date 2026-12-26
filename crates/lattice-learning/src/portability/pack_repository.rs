@@ -179,7 +179,14 @@ impl LearningPackRepository {
             },
         };
         let snapshot = export::snapshot(&self.db, &req.program_id, &req.options).await?;
-        let (bytes, manifest) = encode_learning_pack_with_manifest(snapshot)?;
+        let (bytes, manifest) =
+            tokio::task::spawn_blocking(move || encode_learning_pack_with_manifest(snapshot))
+                .await
+                .map_err(|error| {
+                    AppError::InternalError(format!(
+                        "Learning pack compression task failed: {error}"
+                    ))
+                })??;
         files::atomic_write(&path, &bytes).await?;
         let destination = path.to_string_lossy().into_owned();
         records::record_export(&self.db, req, &payload, destination, manifest)
@@ -202,7 +209,12 @@ impl LearningPackRepository {
         {
             return self.workspace_for_preview(&req.preview_id).await;
         }
-        let decoded = decode_learning_pack(&read_untrusted(Path::new(&req.source_path)).await?)?;
+        let raw = read_untrusted(Path::new(&req.source_path)).await?;
+        let decoded = tokio::task::spawn_blocking(move || decode_learning_pack(&raw))
+            .await
+            .map_err(|error| {
+                AppError::InternalError(format!("Learning pack decode task failed: {error}"))
+            })??;
         let preview = match conflicts::schema_mismatch(&self.db, &decoded).await? {
             Some(blocked) => blocked,
             None => {
@@ -269,8 +281,12 @@ impl LearningPackRepository {
         }
         let preview = records::pending_preview(&self.db, &req.preview_id).await?;
         // Re-read current bytes; a preview never authorizes changed data.
-        let decoded =
-            decode_learning_pack(&read_untrusted(Path::new(&preview.source_path)).await?)?;
+        let raw = read_untrusted(Path::new(&preview.source_path)).await?;
+        let decoded = tokio::task::spawn_blocking(move || decode_learning_pack(&raw))
+            .await
+            .map_err(|error| {
+                AppError::InternalError(format!("Learning pack decode task failed: {error}"))
+            })??;
         if decoded.manifest.root_sha256 != preview.root_sha256
             || decoded.manifest.root_sha256 != req.expected_root_sha256
         {
@@ -283,11 +299,11 @@ impl LearningPackRepository {
         validate_program(&original)?;
         entries::check(&decoded, &original)?;
         let replaces = preview.policy.on_existing() == ExistingAction::Replace;
-        // Lock before capturing the backup, not merely before deleting rows.
-        // Background saves either precede that snapshot or wait for completion.
-        let mut tx = self.db.begin_write().await?;
-        let backup = replacement::prepare_apply(
-            &mut tx,
+        // Snapshot, compress, and fsync any replacement backup outside the global
+        // WriteTx, then verify under WriteTx that the replaced program did not
+        // change before deleting rows.
+        let (mut tx, backup) = replacement::prepare_apply(
+            &self.db,
             &self.managed_dir,
             &req.preview_id,
             &preview.target_id,
@@ -299,12 +315,7 @@ impl LearningPackRepository {
         if replaces {
             local_links =
                 Some(replacement::snapshot_local_links(&mut tx, &preview.target_id).await?);
-            sqlx::query("DELETE FROM study_decks WHERE id=(SELECT deck_id FROM learning_memory WHERE program_id=? AND deck_id IS NOT NULL)")
-                .bind(&preview.target_id).execute(&mut *tx).await?;
-            sqlx::query("DELETE FROM learning_programs WHERE id=?")
-                .bind(&preview.target_id)
-                .execute(&mut *tx)
-                .await?;
+            replacement::delete_replaced_program(&mut tx, &preview.target_id).await?;
         }
         let scope = ImportScope {
             pack: &decoded,

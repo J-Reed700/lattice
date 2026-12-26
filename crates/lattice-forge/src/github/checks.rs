@@ -145,6 +145,7 @@ impl GithubForge {
             }
         };
         let etag = page.etag;
+        let mut multi_page = page.next.is_some();
         let total = usize::try_from(page.value.total_count).unwrap_or(usize::MAX);
         let mut runs: Vec<CheckRun> = page.value.check_runs;
         let mut next = page.next;
@@ -157,6 +158,7 @@ impl GithubForge {
             if read >= PAGES_BODY_LIMIT {
                 break;
             }
+            multi_page = true;
             match self
                 .client
                 .get_json_page::<CheckRuns>(with_page(&url, next_page))
@@ -173,6 +175,9 @@ impl GithubForge {
         if runs.len() < total {
             return Source::Incomplete;
         }
+        // Only a single-page response's ETag covers every run; page 1's ETag
+        // stays unchanged when runs on page 2+ update with constant total_count.
+        let etag = (!multi_page).then_some(etag).flatten();
         Source::Read(counts_of_runs(&runs), etag)
     }
 
@@ -202,6 +207,7 @@ impl GithubForge {
             }
         };
         let etag = page.etag;
+        let mut multi_page = page.next.is_some();
         let total = usize::try_from(page.value.total_count).unwrap_or(usize::MAX);
         let mut statuses: Vec<StatusItem> = page.value.statuses;
         let mut next = page.next;
@@ -214,6 +220,7 @@ impl GithubForge {
             if read >= PAGES_BODY_LIMIT {
                 break;
             }
+            multi_page = true;
             match self
                 .client
                 .get_json_page::<CombinedStatus>(with_page(&url, next_page))
@@ -230,6 +237,7 @@ impl GithubForge {
         if statuses.len() < total {
             return Source::Incomplete;
         }
+        let etag = (!multi_page).then_some(etag).flatten();
         Source::Read(counts_of_statuses(&statuses), etag)
     }
 }

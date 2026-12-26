@@ -51,8 +51,9 @@ use crate::images;
 pub(crate) struct GithubForge {
     client: Arc<ApiClient>,
     cache: Arc<ContentCache>,
-    /// Who the token belongs to, as last asked.
-    me: parking_lot::Mutex<Option<ForgeUser>>,
+    /// Who the token belongs to, keyed by SHA-256 digest of the token it was
+    /// fetched for so token rotation invalidates the cached identity.
+    me: parking_lot::Mutex<Option<([u8; 32], ForgeUser)>>,
 }
 
 impl GithubForge {

@@ -11,8 +11,8 @@ pub use reads::{
     snapshot_files, snapshot_files_by_sequence, snapshot_listing,
 };
 pub use writes::{
-    append_snapshot, create_review, delete_review, rename_review, set_review_state, set_viewed,
-    update_fingerprint, update_stats,
+    append_snapshot, append_snapshot_with_spool, create_review, create_review_with_spool,
+    delete_review, rename_review, set_review_state, set_viewed, update_fingerprint, update_stats,
 };
 pub(super) use writes::{
     ensure_next_round_in, insert_files_in, insert_review_in, insert_snapshot_in, touch_review_in,

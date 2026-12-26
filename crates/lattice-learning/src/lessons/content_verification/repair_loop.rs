@@ -976,18 +976,7 @@ async fn hold(
 fn still_repairable(
     ledger: &ClaimLedger,
     policy: &dyn AcceptancePolicy,
-    mut context: Value,
+    context: Value,
 ) -> Option<Value> {
-    let keep = |item: &Value| {
-        item.get("claimId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| ledger.may_repair(policy, &ClaimId(id.to_owned())))
-    };
-    let examples = context
-        .get("exampleClaims")
-        .and_then(Value::as_array)
-        .is_some_and(|items| items.iter().any(keep));
-    let claims = context.get_mut("failedClaims")?.as_array_mut()?;
-    claims.retain(keep);
-    (!claims.is_empty() || examples).then_some(context)
+    repair_work::still_repairable(ledger, policy, context)
 }

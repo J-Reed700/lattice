@@ -649,3 +649,139 @@ fn a_merge_request_s_page_is_under_its_project_with_a_dash() {
         "https://gitlab.example.com/group/sub/project/-/merge_requests/12"
     );
 }
+
+#[tokio::test]
+async fn reply_in_thread_reports_resolve_error_when_gitlab_returns_unresolved_200() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let cr = ChangeRequestRef::new(
+        ForgeHost::parse("gitlab.test").unwrap(),
+        lattice_core::domain::git_review::ProjectPath::parse("acme/widgets").unwrap(),
+        12,
+    )
+    .unwrap();
+    let thread = ForgeThreadId::new("disc-1");
+    Mock::given(method("GET"))
+        .and(path(
+            "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions/disc-1/notes",
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": 77,
+            "body": "Done\n\n<!-- lattice-comment:local-1 -->",
+            "author": { "id": 1, "username": "alice" },
+            "created_at": "2026-12-01T10:00:00.000Z",
+            "updated_at": "2026-12-01T10:00:00.000Z",
+            "system": false,
+            "resolvable": true,
+            "resolved": false,
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions/disc-1",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "disc-1",
+            "individual_note": false,
+            "notes": [{
+                "id": 77,
+                "body": "Done",
+                "resolvable": true,
+                "resolved": false,
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = crate::test_support::gitlab_for(&server);
+    let reply = comment(
+        OutgoingTarget::Reply {
+            thread: thread.clone(),
+            resolve_thread: true,
+        },
+        "Done",
+        None,
+    );
+    let posted = forge.post_comment(&cr, &reply).await.unwrap();
+    assert_eq!(posted.comment.id, "77");
+    assert_eq!(posted.comment.body, "Done");
+    assert!(
+        posted
+            .resolve_error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("didn't change the thread")),
+        "expected resolve_error on HTTP 200 resolved:false, got {:?}",
+        posted.resolve_error
+    );
+}
+
+#[tokio::test]
+async fn post_comment_deduplicates_already_landed_marker_without_posting_twice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let cr = ChangeRequestRef::new(
+        ForgeHost::parse("gitlab.test").unwrap(),
+        lattice_core::domain::git_review::ProjectPath::parse("acme/widgets").unwrap(),
+        12,
+    )
+    .unwrap();
+    let head_sha = "c".repeat(40);
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests/12"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "diff_refs": {
+                "base_sha": "a".repeat(40),
+                "start_sha": "b".repeat(40),
+                "head_sha": head_sha,
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": "disc-existing",
+            "individual_note": false,
+            "notes": [{
+                "id": 91,
+                "body": "Why?\n\n<!-- lattice-comment:local-1 -->",
+                "author": { "id": 1, "username": "alice" },
+                "created_at": "2026-12-01T10:00:00.000Z",
+                "updated_at": "2026-12-01T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": false,
+            }]
+        }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions",
+        ))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = crate::test_support::gitlab_for(&server);
+    let outgoing = comment(on(lines(5, 5)), "Why?", None);
+    let posted = forge.post_comment(&cr, &outgoing).await.unwrap();
+    assert_eq!(posted.comment.id, "91");
+    assert_eq!(posted.comment.body, "Why?");
+    assert_eq!(posted.thread, Some(ForgeThreadId::new("disc-existing")));
+}

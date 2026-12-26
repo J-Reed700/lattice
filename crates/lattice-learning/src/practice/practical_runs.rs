@@ -213,7 +213,11 @@ async fn cleanup_orphan(run: RunCleanup, active: bool) -> Result<()> {
         lab_runtime::cleanup_interrupted_run(engine, &run.id).await?;
         if !active {
             if let Some(token) = run.owner_token {
-                remove_owned_workspace(&run.id, &token);
+                let run_id = run.id;
+                let _ = tokio::task::spawn_blocking(move || {
+                    remove_owned_workspace(&run_id, &token);
+                })
+                .await;
             }
         }
     }
@@ -269,31 +273,57 @@ async fn execute_run(
         match &prepared.execution {
             PreparedExecution::Builtin { spec, .. } => runtimes.execute(spec.clone(), token).await,
             PreparedExecution::Container { engine, spec } => {
-                if let Some(parent) = root.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                if root.exists() {
-                    return Err(AppError::Security(
-                        "A practical run workspace already exists unexpectedly.".into(),
-                    ));
-                }
-                lab_runtime::materialize_workspace(&root, spec)?;
-                // The workspace is ours only after materialization has
-                // atomically created the previously absent directory.
-                workspace_owned = true;
                 let owner_token = prepared.workspace_owner_token.as_deref().ok_or_else(|| {
                     AppError::InvalidState(
                         "Container run is missing its workspace ownership token.".into(),
                     )
                 })?;
-                create_workspace_owner_marker(&request.run_id, owner_token)?;
-                ownership_marker_created = true;
+                let setup_root = root.clone();
+                let setup_spec = spec.clone();
+                let setup_run_id = request.run_id.clone();
+                let setup_token = owner_token.to_owned();
+                let (owned, marker_created) =
+                    tokio::task::spawn_blocking(move || -> Result<(bool, bool)> {
+                        if let Some(parent) = setup_root.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        if setup_root.exists() {
+                            return Err(AppError::Security(
+                                "A practical run workspace already exists unexpectedly.".into(),
+                            ));
+                        }
+                        lab_runtime::materialize_workspace(&setup_root, &setup_spec)?;
+                        // The workspace is ours only after materialization has
+                        // atomically created the previously absent directory.
+                        if let Err(err) = create_workspace_owner_marker(&setup_run_id, &setup_token)
+                        {
+                            cleanup_invocation_workspace(&setup_run_id, true, false);
+                            return Err(err);
+                        }
+                        Ok((true, true))
+                    })
+                    .await
+                    .map_err(|error| {
+                        AppError::InternalError(format!("Workspace setup task failed: {error}"))
+                    })??;
+                workspace_owned = owned;
+                ownership_marker_created = marker_created;
                 lab_runtime::execute_container_lab(*engine, &root, spec, token).await
             }
         }
     }
     .await;
-    cleanup_invocation_workspace(&request.run_id, workspace_owned, ownership_marker_created);
+    if workspace_owned {
+        let cleanup_run_id = request.run_id.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            cleanup_invocation_workspace(
+                &cleanup_run_id,
+                workspace_owned,
+                ownership_marker_created,
+            );
+        })
+        .await;
+    }
     let execution = match outcome {
         Ok(result) => result,
         Err(error) => LearningLabExecutionResult {

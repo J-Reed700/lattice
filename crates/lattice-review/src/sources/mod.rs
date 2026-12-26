@@ -11,7 +11,7 @@ mod document;
 mod folder;
 mod spool;
 
-pub use spool::{BlobSink, CapturedBlobs};
+pub use spool::{BlobSink, BlobSpoolFile, CapturedBlobs};
 
 use crate::fingerprint::Sources;
 use crate::kept::KeptTexts;
@@ -25,6 +25,7 @@ use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Physical memory guard for a single file read during a folder review (16 MiB).
 ///
@@ -85,9 +86,9 @@ pub struct FolderBaselineInput<'a> {
 pub async fn capture_non_git(
     spec: &ComparisonSpec,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
+    diff: Arc<dyn TextDiffPort>,
     previous_baseline: Option<FolderBaselineInput<'_>>,
-    sink: BlobSink<'_>,
+    sink: BlobSink,
 ) -> Result<NonGitCapture> {
     match spec {
         ComparisonSpec::Document { head } => document::capture_single(head, documents, diff).await,

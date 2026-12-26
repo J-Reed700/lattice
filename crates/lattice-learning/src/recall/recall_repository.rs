@@ -92,6 +92,25 @@ impl LearningRecallRepository {
             .bind(&deck_id)
             .fetch_all(&mut *tx)
             .await?;
+        if rows.is_empty() {
+            tx.commit().await?;
+            return Ok(());
+        }
+        let origins_by_card: std::collections::HashMap<String, String> = sqlx::query_as(
+            "SELECT card_id,source_ids_json FROM learning_card_origins WHERE program_id=?",
+        )
+        .bind(program_id)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+        let valid_versions: std::collections::HashSet<String> =
+            sqlx::query_scalar("SELECT id FROM learning_source_versions WHERE program_id=?")
+                .bind(program_id)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
         for row in rows {
             let card_id: String = row.get("id");
             let study_format = StudyCardFormat::parse(row.get("format"))?;
@@ -112,9 +131,16 @@ impl LearningRecallRepository {
                 cloze_deletions: vec![],
             };
             validate_content(format, &content)?;
-            let source_ids = self
-                .card_source_versions(&mut tx, program_id, &card_id)
-                .await?;
+            let source_ids = if let Some(value) = origins_by_card.get(&card_id) {
+                let ids: Vec<String> = serde_json::from_str(value).map_err(|error| {
+                    AppError::InvalidState(format!("Invalid card source links: {error}"))
+                })?;
+                ids.into_iter()
+                    .filter(|id| valid_versions.contains(id))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let timestamp = now();
             card_text::NewCardProfile {
                 card_id: &card_id,
@@ -140,42 +166,6 @@ impl LearningRecallRepository {
             .await?;
         }
         tx.commit().await.map_err(AppError::from)
-    }
-
-    async fn card_source_versions(
-        &self,
-        tx: &mut SqliteConnection,
-        program_id: &str,
-        card_id: &str,
-    ) -> Result<Vec<String>> {
-        let origin: Option<String> = sqlx::query_scalar(
-            "SELECT source_ids_json FROM learning_card_origins WHERE program_id=? AND card_id=?",
-        )
-        .bind(program_id)
-        .bind(card_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let ids: Vec<String> = if let Some(value) = origin {
-            serde_json::from_str(&value).map_err(|error| {
-                AppError::InvalidState(format!("Invalid card source links: {error}"))
-            })?
-        } else {
-            vec![]
-        };
-        let mut result = Vec::new();
-        for id in ids {
-            let version_exists: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM learning_source_versions WHERE program_id=? AND id=?",
-            )
-            .bind(program_id)
-            .bind(&id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if version_exists.is_some() {
-                result.push(id);
-            }
-        }
-        Ok(result)
     }
 }
 

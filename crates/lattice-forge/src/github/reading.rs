@@ -57,23 +57,37 @@ const CHECKS: &str = "checks";
 const STATUS: &str = "status";
 
 impl GithubForge {
-    /// Who the token belongs to: asked of GitHub, and remembered for what
-    /// needs it (whether a request waits on this user).
+    /// Who the token belongs to: asked of GitHub, and remembered for the
+    /// current token digest (whether a request waits on this user).
     pub(super) async fn fetch_me(&self) -> Result<ForgeUser> {
+        let before = self.client.token_digest().await?;
         let url = self.client.url(&["user"])?;
         let user: wire::User = self.client.get_json(url).await?;
         let me = ForgeUser::from(user);
-        *self.me.lock() = Some(me.clone());
+        let after = self.client.token_digest().await?;
+        if let (Some(before), Some(after)) = (before, after) {
+            if before == after {
+                *self.me.lock() = Some((before, me.clone()));
+            }
+        }
         Ok(me)
     }
 
-    /// The token's user as last asked, or asked now if never.
+    /// The token's user for the current token, or asked now if uncached or
+    /// after token rotation.
     pub(super) async fn me(&self) -> Result<ForgeUser> {
-        let known = self.me.lock().clone();
-        match known {
-            Some(me) => Ok(me),
-            None => self.fetch_me().await,
+        if let Some(digest) = self.client.token_digest().await? {
+            let cached = self
+                .me
+                .lock()
+                .as_ref()
+                .filter(|(cached_digest, _)| *cached_digest == digest)
+                .map(|(_, me)| me.clone());
+            if let Some(me) = cached {
+                return Ok(me);
+            }
         }
+        self.fetch_me().await
     }
 
     // --- The list -------------------------------------------------------

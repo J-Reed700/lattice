@@ -3,6 +3,7 @@
 
 use super::{hash_bytes, measure_text, sanitize_display_path, CapturedBlobs, NonGitCapture};
 use crate::kept::KeptBlob;
+use crate::service::blocking;
 use lattice_core::application::ports::review_document::{
     ReviewDocumentContent, ReviewDocumentPort,
 };
@@ -12,29 +13,34 @@ use lattice_core::domain::git_review::{
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::Result;
+use std::sync::Arc;
 
 /// Captures a single document (`ComparisonSpec::Document`) as one `Added` file
 /// with its text stored in `kept_blobs` and fingerprint `doc:<blob_id>`.
 pub(super) async fn capture_single(
     head: &DocumentSource,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
+    diff: Arc<dyn TextDiffPort>,
 ) -> Result<NonGitCapture> {
     let doc = documents.read_source(head).await?;
     let head_hash = hash_document(&doc)?;
     let path = sanitize_display_path(&doc.display_path)?;
-    let (stats, whitespace_only) = measure_text(
-        diff,
-        None,
-        (!doc.binary).then_some(doc.text.as_str()),
-        doc.binary,
-    );
+    let (doc_text, stats, whitespace_only) = if doc.binary {
+        (doc.text, None, None)
+    } else {
+        let text = doc.text;
+        blocking(move || {
+            let (stats, whitespace_only) = measure_text(diff.as_ref(), None, Some(&text), false);
+            Ok((text, stats, whitespace_only))
+        })
+        .await?
+    };
     let kept = if doc.binary {
         Vec::new()
     } else {
         vec![KeptBlob {
             id: head_hash.clone(),
-            text: doc.text,
+            text: doc_text,
         }]
     };
     let file = FileChange {
@@ -70,7 +76,7 @@ pub(super) async fn capture_comparison(
     base: &DocumentSource,
     head: &DocumentSource,
     documents: &dyn ReviewDocumentPort,
-    diff: &dyn TextDiffPort,
+    diff: Arc<dyn TextDiffPort>,
 ) -> Result<NonGitCapture> {
     let base_doc = documents.read_source(base).await?;
     let head_doc = documents.read_source(head).await?;
@@ -81,24 +87,30 @@ pub(super) async fn capture_comparison(
     let base_path = sanitize_display_path(&base_doc.display_path)?;
     let old_path = (base_path != path).then_some(base_path);
     let binary = base_doc.binary || head_doc.binary;
-    let (stats, whitespace_only) = measure_text(
-        diff,
-        (!binary).then_some(base_doc.text.as_str()),
-        (!binary).then_some(head_doc.text.as_str()),
-        binary,
-    );
+    let (base_text, head_text, stats, whitespace_only) = if binary {
+        (base_doc.text, head_doc.text, None, None)
+    } else {
+        let base_text = base_doc.text;
+        let head_text = head_doc.text;
+        blocking(move || {
+            let (stats, whitespace_only) =
+                measure_text(diff.as_ref(), Some(&base_text), Some(&head_text), false);
+            Ok((base_text, head_text, stats, whitespace_only))
+        })
+        .await?
+    };
 
     let mut kept = Vec::new();
     if !base_doc.binary {
         kept.push(KeptBlob {
             id: base_hash.clone(),
-            text: base_doc.text,
+            text: base_text,
         });
     }
     if !head_doc.binary && head_hash != base_hash {
         kept.push(KeptBlob {
             id: head_hash.clone(),
-            text: head_doc.text,
+            text: head_text,
         });
     }
 

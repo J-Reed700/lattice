@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use super::repository::SnapshotRepository;
+use super::repository::{RemoveUnownedOutcome, SnapshotRepository};
 use super::store::{is_valid_id, SnapshotStore, HTML_SUFFIX, PART_SUFFIX};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::fs::SweepGate;
@@ -63,8 +63,7 @@ impl WebSnapshotGc {
             self.intents.forget(&records).await?;
             return Ok(SweepReport::default());
         }
-        let live = self.repository.live_ids().await?;
-        let failed = self.repository.failed_ids().await?;
+        let (live, failed) = self.repository.gc_snapshot_ids().await?;
         let mut kept_records: HashSet<String> = HashSet::new();
         let mut report = SweepReport::default();
         let root = self.store.root().to_path_buf();
@@ -105,20 +104,36 @@ impl WebSnapshotGc {
                     report.retained += 1;
                     continue;
                 }
-                match tokio::fs::remove_file(entry.path()).await {
-                    Ok(()) => {
-                        report.bytes_freed += meta.len();
-                        if page.is_some() {
+                if let Some(id) = page {
+                    let is_released = released.contains_key(id);
+                    match self
+                        .repository
+                        .remove_unowned_file(id, &entry.path(), is_released)
+                        .await?
+                    {
+                        RemoveUnownedOutcome::Removed => {
+                            report.bytes_freed += meta.len();
                             report.removed_orphans += 1;
-                        } else {
-                            report.removed_parts += 1;
+                        }
+                        RemoveUnownedOutcome::Retained => {
+                            report.retained += 1;
+                        }
+                        RemoveUnownedOutcome::Missing => {}
+                        RemoveUnownedOutcome::IoError(error) => {
+                            tracing::warn!(%error, file = name, "Could not remove a web snapshot file");
+                            report.retained += 1;
+                            kept_records.insert(id.to_string());
                         }
                     }
-                    Err(error) => {
-                        tracing::warn!(%error, file = name, "Could not remove a web snapshot file");
-                        report.retained += 1;
-                        if let Some(id) = page {
-                            kept_records.insert(id.to_string());
+                } else {
+                    match tokio::fs::remove_file(entry.path()).await {
+                        Ok(()) => {
+                            report.bytes_freed += meta.len();
+                            report.removed_parts += 1;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, file = name, "Could not remove a web snapshot file");
+                            report.retained += 1;
                         }
                     }
                 }

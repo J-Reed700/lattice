@@ -415,6 +415,7 @@ pub async fn published_already(server: &MockServer, _body: &str) {
 
 pub async fn comment_now(server: &MockServer) {
     head(server, HEAD).await;
+    get(server, &format!("{MR}/discussions"), ok(json!([]))).await;
     post(
         server,
         &format!("{MR}/discussions"),

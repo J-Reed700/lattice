@@ -35,6 +35,17 @@ pub trait ImageNetwork: Send + Sync {
         max_bytes: usize,
         deadline: Option<Instant>,
     ) -> Result<BoundedBody, BoundedFetchError>;
+
+    /// GET `url` requiring `https` on the initial request and every redirect hop.
+    async fn get_https(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        max_bytes: usize,
+        deadline: Option<Instant>,
+    ) -> Result<BoundedBody, BoundedFetchError> {
+        self.get(url, headers, max_bytes, deadline).await
+    }
 }
 
 #[async_trait]
@@ -47,6 +58,17 @@ impl ImageNetwork for WebService {
         deadline: Option<Instant>,
     ) -> Result<BoundedBody, BoundedFetchError> {
         self.fetch_bytes_bounded(url, headers, max_bytes, deadline)
+            .await
+    }
+
+    async fn get_https(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        max_bytes: usize,
+        deadline: Option<Instant>,
+    ) -> Result<BoundedBody, BoundedFetchError> {
+        self.fetch_bytes_bounded_https(url, headers, max_bytes, deadline)
             .await
     }
 }
@@ -128,6 +150,7 @@ impl std::fmt::Display for ImageRejected {
 impl From<BoundedFetchError> for ImageRejected {
     fn from(error: BoundedFetchError) -> Self {
         match error {
+            BoundedFetchError::Scheme => Self::Scheme,
             BoundedFetchError::Refused(reason) => Self::Blocked(reason),
             BoundedFetchError::Network(reason) => Self::Network(reason),
             BoundedFetchError::Status(status) => Self::Status(status),
@@ -204,7 +227,9 @@ pub async fn fetch_image(
     if !is_https(url) {
         return Err(ImageRejected::Scheme);
     }
-    let body = network.get(url, headers, MAX_IMAGE_BYTES, deadline).await?;
+    let body = network
+        .get_https(url, headers, MAX_IMAGE_BYTES, deadline)
+        .await?;
     if !is_https(&body.final_url) {
         return Err(ImageRejected::Scheme);
     }

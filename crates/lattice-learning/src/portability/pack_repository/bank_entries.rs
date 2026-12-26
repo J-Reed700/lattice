@@ -9,7 +9,7 @@ use super::{
     conflicts::IdClaim,
     entries::{decode, fresh, ExportScope, ImportScope, SectionRows},
     evidence_tables::{
-        checked_rows, insert_row, snapshot_table, AggregateTableSnapshot, AggregateTableSpec,
+        checked_rows, insert_rows, snapshot_table, AggregateTableSnapshot, AggregateTableSpec,
     },
     invalid, json, parse,
     review_entries::rewrite,
@@ -269,10 +269,11 @@ impl SectionRows for BankTableRows {
     async fn insert(&self, tx: &mut WriteTx, scope: &ImportScope<'_>) -> Result<()> {
         let program_id = &scope.program.summary.id;
         for (table, spec) in decode_bank(scope.pack)?.iter().zip(BANK_TABLES) {
-            for mut object in checked_rows(tx, spec, table).await? {
-                rewrite(&mut object, program_id, scope.ids);
-                insert_row(tx, "INSERT", spec.table, &table.columns, &object).await?;
+            let mut rows = checked_rows(tx, spec, table).await?;
+            for object in &mut rows {
+                rewrite(object, program_id, scope.ids);
             }
+            insert_rows(tx, "INSERT", spec.table, &table.columns, &rows).await?;
         }
         Ok(())
     }

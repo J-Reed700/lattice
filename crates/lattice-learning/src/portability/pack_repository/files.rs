@@ -241,18 +241,61 @@ pub(super) async fn managed_path(managed: &Path, title: &str) -> Result<PathBuf>
 }
 
 /// A pack to import: a regular file, never a link, within the size cap.
+/// Opens the file once with `O_NOFOLLOW | O_NONBLOCK` (via `ScopedPath::open_file`)
+/// inside a blocking worker and reads at most `MAX_PACK_BYTES + 1` bytes from that
+/// open descriptor to avoid symlink-swap TOCTOU and unbounded growth reads.
 pub(super) async fn read_untrusted(path: &Path) -> Result<Vec<u8>> {
-    let metadata = tokio::fs::symlink_metadata(path).await.map_err(io_error)?;
-    if metadata.file_type().is_symlink()
-        || !metadata.is_file()
-        || metadata.len() == 0
-        || metadata.len() > MAX_PACK_BYTES
-    {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || read_untrusted_sync(&path))
+        .await
+        .map_err(|error| {
+            lattice_core::shared::error::AppError::InternalError(format!(
+                "Learning pack read task failed: {error}"
+            ))
+        })?
+}
+
+fn read_untrusted_sync(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let pre_meta = std::fs::symlink_metadata(path).map_err(io_error)?;
+    if pre_meta.file_type().is_symlink() || !pre_meta.is_file() {
         return Err(invalid(
             "Import must be a regular learning-pack file no larger than 1 GiB.",
         ));
     }
-    tokio::fs::read(path).await.map_err(io_error)
+    let scoped = lattice_core::shared::fs::scope::ScopedPath {
+        relative: String::new(),
+        lexical: path.to_path_buf(),
+        canonical: path.to_path_buf(),
+    };
+    let file = match scoped.open_file() {
+        Ok(file) => file,
+        // Unix `O_NOFOLLOW` fails with ELOOP (40 on Linux, 62 on macOS/BSD).
+        Err(error) if cfg!(unix) && matches!(error.raw_os_error(), Some(40 | 62)) => {
+            return Err(invalid(
+                "Import must be a regular learning-pack file no larger than 1 GiB.",
+            ));
+        }
+        Err(error) => return Err(io_error(error)),
+    };
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_PACK_BYTES {
+        return Err(invalid(
+            "Import must be a regular learning-pack file no larger than 1 GiB.",
+        ));
+    }
+    // Cap initial reserve at 16 MiB as a growth hint only; Vec grows up to MAX_PACK_BYTES.
+    let initial_cap = usize::try_from(metadata.len().min(16 * 1024 * 1024)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    file.take(MAX_PACK_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_PACK_BYTES {
+        return Err(invalid(
+            "Import must be a regular learning-pack file no larger than 1 GiB.",
+        ));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -276,6 +319,30 @@ mod tests {
         names.sort();
         assert_eq!(names, ["course.lattice-learning"]);
         assert_eq!(tokio::fs::read(target.join("keep.txt")).await?, b"keep me");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn read_untrusted_rejects_empty_directories_and_symlinks() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let empty = dir.path().join("empty.lattice-learning");
+        tokio::fs::write(&empty, b"").await?;
+        assert!(read_untrusted(&empty).await.is_err());
+
+        let folder = dir.path().join("folder.lattice-learning");
+        tokio::fs::create_dir(&folder).await?;
+        assert!(read_untrusted(&folder).await.is_err());
+
+        let valid = dir.path().join("valid.lattice-learning");
+        tokio::fs::write(&valid, b"payload").await?;
+        assert_eq!(read_untrusted(&valid).await?, b"payload");
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.lattice-learning");
+            std::os::unix::fs::symlink(&valid, &link)?;
+            assert!(read_untrusted(&link).await.is_err());
+        }
         Ok(())
     }
 }

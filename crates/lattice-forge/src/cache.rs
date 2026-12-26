@@ -220,9 +220,12 @@ impl ContentCache {
             unix_ms()
         ));
         let written = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&temp)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
+            {
+                let mut file = fs::File::create(&temp)?;
+                file.write_all(bytes)?;
+            }
+            // Close the handle before renaming (required on Windows) and skip
+            // `sync_all()`: this is a disposable cache that verifies blob hashes on read.
             fs::rename(&temp, path)
         })();
         if let Err(error) = written {

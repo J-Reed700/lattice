@@ -804,6 +804,73 @@ fn synthesize_archival_html_produces_valid_enveloped_document() {
     );
 }
 
+#[test]
+fn css_string_newline_breakout_and_unsafe_preludes_are_dropped() {
+    // CSS Syntax Level 3 closes quoted strings on unescaped \r, \f, and \n.
+    // Escaped \75 rl(...) after an unclosed string + \r/\f/\n must be caught.
+    for sep in ["\r", "\x0c", "\n"] {
+        let html = format!(
+            "<style>.a{{--x: \"{sep}; background: \\75 rl(https://evil.example/leak.png); color: red}}.ok{{margin:0}}</style>"
+        );
+        let out = sanitize(&html, &none());
+        assert!(
+            !out.contains("evil.example"),
+            "escaped url after {sep:?} string breakout survived: {out}"
+        );
+        assert!(out.contains(".ok{margin:0}"), "{out}");
+    }
+
+    // Comment smuggling after \r string breakout must also be stripped and dropped.
+    let comment_smuggle =
+        "<style>.a{--x: \"\r; background: u/*c*/rl(https://evil.example/c.png);}</style>";
+    let out = sanitize(comment_smuggle, &none());
+    assert!(
+        !out.contains("evil.example"),
+        "comment-smuggled url after \\r survived: {out}"
+    );
+
+    // Escaped CRLF inside a string is a line continuation in browsers; scanners
+    // must not desync quote state and treat trailing escapes as inside the string.
+    let crlf_continuation =
+        "<style>.a{--x: \"abc\\\r\n\"; background: \\75 rl(https://evil.example/crlf.png);}</style>";
+    let out = sanitize(crlf_continuation, &none());
+    assert!(
+        !out.contains("evil.example"),
+        "escaped CRLF quote desync survived: {out}"
+    );
+
+    // @supports and unbalanced-parenthesis preludes must never emit external url()
+    // or outside-string escapes.
+    let supports_url = r#"<style>@supports (background: url("https://evil.example/s.png")) { .a { color: red; } } .ok { color: green; }</style>"#;
+    let out = sanitize(supports_url, &none());
+    assert!(
+        !out.contains("evil.example"),
+        "@supports url() survived: {out}"
+    );
+    assert!(out.contains(".ok { color: green; }"), "{out}");
+
+    let supports_escaped = r#"<style>@supports (background: \75 rl("https://evil.example/e.png")) { .a { color: red; } }</style>"#;
+    let out = sanitize(supports_escaped, &none());
+    assert!(
+        !out.contains("evil.example"),
+        "@supports escaped url() survived: {out}"
+    );
+
+    let unbalanced_paren = r#"<style>.a { --x: (; background: url("https://evil.example/p.png"); } .b ) .c { color: red; }</style>"#;
+    let out = sanitize(unbalanced_paren, &none());
+    assert!(
+        !out.contains("evil.example"),
+        "unbalanced-paren prelude url() survived: {out}"
+    );
+
+    // Legitimate preludes (including fragment url(#id) or [href^="javascript:"]) stay intact.
+    let legit = r#"<style>@media screen { a[href^="javascript:"] { display: none; } } @supports (clip-path: url(#mask)) { .m { opacity: 1; } }</style>"#;
+    let out = sanitize(legit, &none());
+    assert!(out.contains("@media screen"), "{out}");
+    assert!(out.contains("display: none"), "{out}");
+    assert!(out.contains("clip-path: url(#mask)"), "{out}");
+}
+
 #[tokio::test]
 #[ignore = "requires live network access"]
 async fn live_devblogs_capture_inlines_preload_stylesheets() {

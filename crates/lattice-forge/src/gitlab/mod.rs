@@ -68,8 +68,9 @@ pub(crate) struct GitlabForge {
     cache: Arc<ContentCache>,
     /// The website's address, for links the API doesn't give.
     web_base: String,
-    /// Who the token belongs to, as last asked.
-    me: parking_lot::Mutex<Option<Me>>,
+    /// Who the token belongs to, keyed by SHA-256 digest of the token it was
+    /// fetched for so token rotation invalidates the cached identity.
+    me: parking_lot::Mutex<Option<([u8; 32], Me)>>,
     /// Whether this host takes a comment on several lines. Turns false the
     /// first time it refuses one (design §11.5), and stays so.
     multi_line: AtomicBool,

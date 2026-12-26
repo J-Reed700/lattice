@@ -432,6 +432,95 @@ fn a_submodule_moved_inside_its_own_folder_is_a_change_of_the_worktree() {
 }
 
 #[test]
+fn a_submodule_moved_inside_a_linked_worktree_reports_its_new_head() {
+    let (Some(repo), Some(inner), Some(outside)) =
+        (Repo::init(false), Repo::init(false), Repo::init(false))
+    else {
+        return;
+    };
+    inner.write("x.txt", "x\n");
+    let first = inner.commit_all("inner one");
+    outside.write("o.txt", "o\n");
+    let _outside_head = outside.commit_all("outside");
+    repo.write("a.txt", "a\n");
+    let added = repo.run(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        inner.path().to_str().unwrap(),
+        "sub",
+    ]);
+    if !added.status.success() {
+        skip("this `git` couldn't add a submodule from a folder");
+        return;
+    }
+    let head = repo.commit_all("add the submodule");
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt_path = wt_parent.path().join("linked-wt");
+    let wt_str = wt_path.to_str().unwrap();
+    repo.git(&["worktree", "add", "-q", "-b", "wt-branch", wt_str]);
+    let init = repo.run(&[
+        "-C",
+        wt_str,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "update",
+        "--init",
+        "-q",
+    ]);
+    if !init.status.success() {
+        skip("this `git` couldn't initialize a submodule in a linked worktree");
+        return;
+    }
+
+    inner.write("x.txt", "x2\n");
+    let second = inner.commit_all("inner two");
+    let wt_sub = wt_path.join("sub");
+    let wt_sub_str = wt_sub.to_str().unwrap();
+    repo.git(&["-C", wt_sub_str, "fetch", "-q", "origin"]);
+    repo.git(&["-C", wt_sub_str, "checkout", "-q", &second]);
+
+    let port = GixOpener::new().open(&wt_path).unwrap();
+    let set = port
+        .changes(
+            &commit(&head),
+            &TreeSource::Worktree { untracked: false },
+            &options(),
+        )
+        .unwrap();
+    assert_eq!(
+        named(&set),
+        vec![("sub".to_string(), ChangeStatus::Submodule)]
+    );
+    let sub = find(&set, "sub");
+    assert_eq!(sub.old.as_ref().unwrap().id.as_str(), first);
+    assert_eq!(sub.new.as_ref().unwrap().id.as_str(), second);
+
+    // A gitfile pointing outside the worktree and the repository's git dirs is still refused.
+    std::fs::write(
+        wt_sub.join(".git"),
+        format!("gitdir: {}\n", outside.canonical().join(".git").display()),
+    )
+    .unwrap();
+    let escaped = port
+        .changes(
+            &commit(&head),
+            &TreeSource::Worktree { untracked: false },
+            &options(),
+        )
+        .unwrap();
+    assert!(
+        escaped.files.is_empty(),
+        "external submodule gitdir should be refused: {:?}",
+        named(&escaped)
+    );
+}
+
+#[test]
 fn a_repository_whose_files_are_kept_in_another_folder_is_not_opened() {
     let Some(repo) = Repo::init(false) else {
         return;

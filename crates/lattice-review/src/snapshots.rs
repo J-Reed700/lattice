@@ -116,11 +116,11 @@ impl GitReviewService {
         lens: ReviewLens,
     ) -> Result<GitReviewDto> {
         let documents = self.documents_port()?;
-        let sink = sources::BlobSink::for_new_review(self.kept_limits.folder_batch_bytes);
+        let sink = sources::BlobSink::new(self.kept_limits.folder_batch_bytes);
         let captured = sources::capture_non_git(
             &asked,
             documents.as_ref(),
-            self.diff_port().as_ref(),
+            Arc::clone(self.diff_port()),
             None,
             sink,
         )
@@ -153,17 +153,15 @@ impl GitReviewService {
             blobs: &inline_blobs,
             review_bytes: self.kept_limits.review_bytes,
         };
-        repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
-            .await?;
-        if let Some(spool) = spooled_blobs {
-            if let Err(error) = spool
-                .flush_to_database(&self.database, &review.id, now)
-                .await
-            {
-                let _ = repository::delete_review(&self.database, &review.id).await;
-                return Err(error);
-            }
-        }
+        repository::create_review_with_spool(
+            &self.database,
+            &review,
+            &snapshot,
+            &captured.files,
+            &keep,
+            spooled_blobs,
+        )
+        .await?;
         self.review_dto(&review.id, StalenessDto::FRESH).await
     }
 
@@ -371,16 +369,11 @@ impl GitReviewService {
                 review_id: &review.id,
             });
         let now = self.now();
-        let sink = sources::BlobSink::for_existing_review(
-            &self.database,
-            &review.id,
-            now,
-            self.kept_limits.folder_batch_bytes,
-        );
+        let sink = sources::BlobSink::new(self.kept_limits.folder_batch_bytes);
         let captured = sources::capture_non_git(
             &comparison,
             documents.as_ref(),
-            self.diff_port().as_ref(),
+            Arc::clone(self.diff_port()),
             baseline_ref,
             sink,
         )
@@ -396,7 +389,7 @@ impl GitReviewService {
             });
         }
 
-        let (inline_blobs, _) = captured.blobs.into_parts();
+        let (inline_blobs, mut spooled_blobs) = captured.blobs.into_parts();
         let read: Vec<DiscussionId> = stored
             .iter()
             .map(|discussion| discussion.id.clone())
@@ -432,6 +425,9 @@ impl GitReviewService {
             let needed_blobs: Vec<BlobId> = needed_set.iter().cloned().collect();
             let mut kept_texts =
                 repository::kept_texts(&self.database, &review.id, &needed_blobs).await?;
+            if let Some(spool) = spooled_blobs.as_mut() {
+                spool.load_matching(&needed_set, &mut kept_texts).await?;
+            }
             for blob in &inline_blobs {
                 if needed_set.contains(&blob.id) {
                     kept_texts.insert(blob.id.clone(), blob.text.clone());
@@ -471,7 +467,7 @@ impl GitReviewService {
             blobs: &inline_blobs,
             review_bytes: self.kept_limits.review_bytes,
         };
-        repository::append_snapshot(
+        repository::append_snapshot_with_spool(
             &self.database,
             &SnapshotAppend {
                 review: &review.id,
@@ -485,6 +481,7 @@ impl GitReviewService {
                 keep: &keep,
                 now,
             },
+            spooled_blobs,
         )
         .await?;
         Ok(RefreshOutcomeDto {
