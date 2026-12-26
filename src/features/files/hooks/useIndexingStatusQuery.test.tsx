@@ -6,6 +6,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { deferred } from '@/tests/deferred';
 
 import { INDEXED_FOLDERS_QUERY_KEY } from './useIndexedFoldersQuery';
@@ -133,6 +134,7 @@ describe('useIndexingStatusQuery', () => {
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: INDEXED_FOLDERS_QUERY_KEY });
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['dashboard'] });
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: CORPUS_SHAPE_QUERY_KEY });
+    expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: corpusKeys.all });
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY });
   });
 

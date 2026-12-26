@@ -27,7 +27,8 @@ export function useRenameConversation(): (id: string, title: string) => Promise<
       if (storeRename) {
         const renamed = await storeRename(id, nextTitle);
         if (!renamed) {
-          const reason = conversationUiStore.getState().error;
+          const uiState = conversationUiStore.getState();
+          const reason = uiState.scopedErrors.get(id) ?? uiState.error;
           if (reason) toast.error("Couldn't rename", { message: reason });
         }
         return renamed;

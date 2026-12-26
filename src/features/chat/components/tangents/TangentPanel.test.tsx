@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setUiError } from '@/features/chat/controller/conversationActionHelpers';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { ConversationSnapshotProvider, useConversationsStore, useThreadStartsAfter } from '@/shared/conversations/conversationsStore';
@@ -103,7 +104,7 @@ describe('TangentPanel', () => {
     h.fetchConversationDetail.mockResolvedValue({ id: 't1', title: 'Hansa' });
     h.fetchBookmarks.mockResolvedValue([]);
     h.promote.mockResolvedValue({ id: 'c-copy', title: 'Hansa' });
-    conversationUiStore.setState({ optimisticMessages: new Map(), error: null } as never);
+    conversationUiStore.setState({ optimisticMessages: new Map(), error: null, scopedErrors: new Map() } as never);
   });
 
   afterEach(() => {
@@ -275,9 +276,11 @@ describe('TangentPanel', () => {
       expect(onDeleted).toHaveBeenCalled();
     });
 
-    it('reports a delete the store refused, with its reason', async () => {
+    it('reports a delete the store refused, with its own reason and no other conversation’s', async () => {
+      conversationUiStore.setState({ error: 'another conversation failed' } as never);
       h.base.deleteConversation.mockImplementationOnce(async () => {
-        conversationUiStore.setState({ error: 'conversation is locked' } as never);
+        // As the controller files it: under the tangent, which is mounted.
+        setUiError('conversation is locked', 't1');
         return false;
       });
       renderPanel();
@@ -287,7 +290,7 @@ describe('TangentPanel', () => {
         fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
       });
       expect(h.toast.error).toHaveBeenCalledWith("Couldn't delete the tangent", { message: 'conversation is locked' });
-      conversationUiStore.setState({ error: null } as never);
+      conversationUiStore.setState({ scopedErrors: new Map() } as never);
       h.base.deleteConversation.mockResolvedValueOnce(false);
       fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
       await act(async () => {

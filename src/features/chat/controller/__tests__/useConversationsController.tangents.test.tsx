@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerScopedConversation } from '@/features/chat/controller/conversationActionHelpers';
 import { useConversationsController } from '@/features/chat/controller/useConversationsController';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { VaultAPI } from '@/lib/api';
@@ -24,7 +25,7 @@ describe('shared conversation lifecycle with tangents', () => {
     vi.clearAllMocks();
     conversationUiStore.setState({ activeConversationId: 'parent', selectedSpaceId: null, filterMode: 'all', searchQuery: '',
       requestedTangent: null,
-      composerDraft: 'Main draft', optimisticMessages: new Map(), inFlightGenerations: new Map(), liveRetrieval: new Map(), liveSteps: new Map(), error: null,
+      composerDraft: 'Main draft', optimisticMessages: new Map(), inFlightGenerations: new Map(), liveRetrieval: new Map(), liveSteps: new Map(), error: null, scopedErrors: new Map(),
       requestedLinkedConversationIds: new Set(), requestedWebSourceConversationIds: new Set(), requestedMembershipDocumentIds: new Set() });
     api.listConversationSpaces = vi.fn().mockResolvedValue({ ok: true, data: [] });
     api.listConversationsExplorer = vi.fn().mockResolvedValue({ ok: true, data: { conversations: [parent] } });
@@ -71,5 +72,35 @@ describe('shared conversation lifecycle with tangents', () => {
     expect(conversationUiStore.getState().requestedTangent).toEqual({ parentId: 'parent', tangentId: 'tangent' });
     expect(result.current.conversations.every(item => item.id !== 'tangent')).toBe(true);
     expect(conversationUiStore.getState().composerDraft).toBe('Main draft');
+  });
+
+  it('isolates scoped conversation send and delete failures from global /chat error state', async () => {
+    const unregister = registerScopedConversation('tangent');
+    try {
+      conversationUiStore.setState({ error: 'Global /chat error' });
+      api.getConversationMessages = vi.fn().mockResolvedValue({ ok: true, data: { messages: [message], total: 1 } });
+      api.chatWithConversation = vi.fn().mockResolvedValue({ ok: false, error: 'Scoped model offline' });
+      api.deleteConversationMessage = vi.fn().mockResolvedValue({ ok: false, error: 'Scoped delete refused' });
+      const { result, client } = setup();
+      client.setQueryData(conversationKeys.messages('tangent'), [message]);
+
+      await act(async () => {
+        expect(await result.current.sendMessage('Hello tangent', 'tangent')).toBe('failed');
+      });
+      expect(conversationUiStore.getState().scopedErrors.get('tangent')).toBe('Scoped model offline');
+      expect(conversationUiStore.getState().error).toBe('Global /chat error');
+
+      await act(async () => {
+        // Re-seed synchronously before deleteMessage because setup() uses gcTime: 0
+        // and tangent has no active messages observer on the root controller.
+        client.setQueryData(conversationKeys.messages('tangent'), [message]);
+        await result.current.deleteMessage('tangent', 'question');
+      });
+      expect(conversationUiStore.getState().scopedErrors.get('tangent')).toBe('Scoped delete refused');
+      expect(conversationUiStore.getState().error).toBe('Global /chat error');
+    } finally {
+      unregister();
+    }
+    expect(conversationUiStore.getState().scopedErrors.has('tangent')).toBe(false);
   });
 });

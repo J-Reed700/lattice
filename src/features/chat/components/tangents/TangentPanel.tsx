@@ -65,7 +65,8 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
         return;
       }
       // The shared delete action also cancels listeners and evicts caches.
-      if (!await deleteConversation(id)) throw new Error(conversationUiStore.getState().error ?? 'Please try again.');
+      // The tangent is mounted here, so its failure is filed under it. The global error is someone else's.
+      if (!await deleteConversation(id)) throw new Error(conversationUiStore.getState().scopedErrors.get(id) ?? 'Please try again.');
       queryClient.setQueryData<ConversationTangentDto[]>(conversationKeys.tangents(tangent.parentConversationId), current => current?.filter(item => item.conversationId !== id));
       onDeleted();
     } catch (error) {

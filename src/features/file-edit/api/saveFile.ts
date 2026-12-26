@@ -1,5 +1,6 @@
 import type { ApiClient } from '@/lib/api';
 import { folderFileKey } from '@/shared/files/folderFileKeys';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { toast } from '@/stores/toastStore';
 import { unwrapApiResult } from '@/types/api/result';
 
@@ -118,7 +119,10 @@ async function attempt(
   }
 
   buffers.setSaving(root, path, true);
-  const refreshReaders = () => void queryClient.invalidateQueries({ queryKey: folderFileKey(root, path) });
+  const refreshReaders = () => {
+    void queryClient.invalidateQueries({ queryKey: folderFileKey(root, path) });
+    void queryClient.invalidateQueries({ queryKey: corpusKeys.all });
+  };
   try {
     let expected = from ?? buffer.baseFingerprint;
     let sending = text;

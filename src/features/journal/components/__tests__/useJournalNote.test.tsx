@@ -4,8 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
+import {
+  WORKSPACE_NOTES_QUERY_KEY,
+  workspaceNotesQueryOptions,
+} from '@/features/journal/api/queries';
 import { useJournalNote } from '@/features/journal/hooks/useJournalNote';
+import { deferred } from '@/tests/deferred';
 import type { WorkspaceNote } from '@/types/api/dailyNotes';
 
 
@@ -16,7 +20,7 @@ const deleteWorkspaceNote = vi.fn();
 
 vi.mock('@/lib/api', () => {
   const api = {
-    listWorkspaceNotes: () => listWorkspaceNotes(),
+    listWorkspaceNotes: (...args: unknown[]) => listWorkspaceNotes(...args),
     createWorkspaceNote: (...args: unknown[]) => createWorkspaceNote(...args),
     updateWorkspaceNote: (...args: unknown[]) => updateWorkspaceNote(...args),
     deleteWorkspaceNote: (...args: unknown[]) => deleteWorkspaceNote(...args),
@@ -254,6 +258,186 @@ describe('useJournalNote pages', () => {
     await act(async () => { expect(await result.current.deletePage('note_week')).toBe(false); });
     expect(result.current.pages).toHaveLength(2);
     expect(result.current.saveError).toBe('Locked');
+  });
+
+  it('ignores out-of-order selectPage responses so newer clicks win', async () => {
+    const thirdPage = note({
+      id: 'note_third',
+      title: 'Third page',
+      content: 'third content',
+      updatedAt: '2026-09-06T12:00:00.000Z',
+    });
+    const allThree = [note(), weekPage, thirdPage];
+    listWorkspaceNotes.mockResolvedValue({ ok: true, data: { notes: allThree } });
+
+    const { result, queryClient } = mount();
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_journal'));
+
+    // Spy on queryClient.fetchQuery directly to simulate genuinely out-of-order
+    // page-refresh completions without TanStack Query deduplicating identical keys.
+    const slowRefresh = deferred<WorkspaceNote[]>();
+    const fastRefresh = deferred<WorkspaceNote[]>();
+    const fetchSpy = vi
+      .spyOn(queryClient, 'fetchQuery')
+      .mockReturnValueOnce(slowRefresh.promise)
+      .mockReturnValueOnce(fastRefresh.promise);
+
+    try {
+      let firstSelect!: Promise<void>;
+      let secondSelect!: Promise<void>;
+      act(() => {
+        firstSelect = result.current.selectPage('note_week');
+      });
+      // Wait for firstSelect to pass saveNow() and enter fetchQuery #1 (slowRefresh).
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        secondSelect = result.current.selectPage('note_third');
+      });
+      // Wait for secondSelect to pass saveNow() and enter fetchQuery #2 (fastRefresh).
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+
+      await act(async () => {
+        fastRefresh.resolve(allThree);
+        await secondSelect;
+      });
+      expect(result.current.activeNote?.id).toBe('note_third');
+
+      await act(async () => {
+        slowRefresh.resolve(allThree);
+        await firstSelect;
+      });
+      expect(result.current.activeNote?.id).toBe('note_third');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('flushes dirty edits into space A cache on space A -> B switch without polluting space B', async () => {
+    const noteA = note({ id: 'note_a', title: 'Space A page', content: 'initial A', journalId: 'space_a' });
+    const noteB = note({ id: 'note_b', title: 'Space B page', content: 'initial B', journalId: 'space_b' });
+    const storeBySpace: Record<string, WorkspaceNote[]> = {
+      space_a: [noteA],
+      space_b: [noteB],
+    };
+    listWorkspaceNotes.mockImplementation(async (spaceId?: string) => ({
+      ok: true,
+      data: { notes: storeBySpace[spaceId ?? 'space_a'] ?? [] },
+    }));
+    updateWorkspaceNote.mockImplementation(async (next: WorkspaceNote) => {
+      const saved = { ...next, revision: next.revision + 1 };
+      storeBySpace.space_a = [saved];
+      return { ok: true, data: saved };
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(
+      ({ spaceId, name }: { spaceId: string; name: string }) =>
+        useJournalNote({ journalSpaceId: spaceId, journalName: name }),
+      {
+        initialProps: { spaceId: 'space_a', name: 'Space A' },
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client: queryClient }, children),
+      },
+    );
+
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_a'));
+
+    act(() => {
+      result.current.updateNote((current) => ({ ...current, content: 'dirty edit in A' }));
+    });
+    expect(result.current.hasPendingChanges).toBe(true);
+
+    rerender({ spaceId: 'space_b', name: 'Space B' });
+
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_b'));
+    expect(updateWorkspaceNote).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'note_a', content: 'dirty edit in A' }),
+    );
+    const spaceACache = queryClient.getQueryData<WorkspaceNote[]>(
+      workspaceNotesQueryOptions('space_a').queryKey,
+    );
+    const spaceBCache = queryClient.getQueryData<WorkspaceNote[]>(
+      workspaceNotesQueryOptions('space_b').queryKey,
+    );
+    expect(spaceACache?.map((item) => item.id)).toEqual(['note_a']);
+    expect(spaceACache?.[0]?.content).toBe('dirty edit in A');
+    expect(spaceBCache?.map((item) => item.id)).toEqual(['note_b']);
+  });
+
+  it('loads space B instead of getting stuck on note A when dirty flush fails on space switch', async () => {
+    const noteA = note({ id: 'note_a', title: 'Space A page', content: 'initial A', journalId: 'space_a' });
+    const noteB = note({ id: 'note_b', title: 'Space B page', content: 'initial B', journalId: 'space_b' });
+    listWorkspaceNotes.mockImplementation(async (spaceId?: string) => ({
+      ok: true,
+      data: { notes: spaceId === 'space_b' ? [noteB] : [noteA] },
+    }));
+    updateWorkspaceNote.mockResolvedValue({ ok: false, error: 'Disk full on A' });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(
+      ({ spaceId, name }: { spaceId: string; name: string }) =>
+        useJournalNote({ journalSpaceId: spaceId, journalName: name }),
+      {
+        initialProps: { spaceId: 'space_a', name: 'Space A' },
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client: queryClient }, children),
+      },
+    );
+
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_a'));
+    act(() => {
+      result.current.updateNote((current) => ({ ...current, content: 'unsaved A' }));
+    });
+
+    rerender({ spaceId: 'space_b', name: 'Space B' });
+
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_b'));
+    expect(result.current.isLoadingNote).toBe(false);
+    expect(result.current.saveError).toBe('Disk full on A');
+  });
+
+  it('drains in-flight saveQueueRef before calling deleteWorkspaceNote', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.activeNote?.id).toBe('note_journal'));
+
+    const order: string[] = [];
+    const pendingSave = deferred<{ ok: true; data: WorkspaceNote }>();
+    updateWorkspaceNote.mockImplementationOnce(() => {
+      order.push('save:start');
+      return pendingSave.promise.then((res) => {
+        order.push('save:end');
+        return res;
+      });
+    });
+    deleteWorkspaceNote.mockImplementationOnce(async () => {
+      order.push('delete');
+      listWorkspaceNotes.mockResolvedValue({ ok: true, data: { notes: [weekPage] } });
+      return { ok: true, data: null };
+    });
+
+    act(() => {
+      result.current.updateNote((current) => ({ ...current, content: 'editing before delete' }));
+    });
+
+    let savePromise!: Promise<boolean>;
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      savePromise = result.current.saveNow();
+      deletePromise = result.current.deletePage('note_journal');
+    });
+
+    await waitFor(() => expect(order).toEqual(['save:start']));
+    expect(deleteWorkspaceNote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pendingSave.resolve({ ok: true, data: note({ content: 'editing before delete', revision: 1 }) });
+      await Promise.all([savePromise, deletePromise]);
+    });
+
+    expect(order).toEqual(['save:start', 'save:end', 'delete']);
+    expect(result.current.pages.map((page) => page.id)).toEqual(['note_week']);
+    expect(result.current.activeNote?.id).toBe('note_week');
   });
 
 });

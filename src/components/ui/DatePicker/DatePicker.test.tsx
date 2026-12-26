@@ -1,5 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 import { DatePicker } from './DatePicker';
 
@@ -55,26 +58,25 @@ describe('DatePicker', () => {
     expect(calendar()).not.toBeInTheDocument();
   });
 
-  it('closes from its button, Escape, the trigger or a click outside, but not a click inside', () => {
+  it('closes from its button, Escape, the trigger or a click outside, but not a click inside', async () => {
+    const user = userEvent.setup();
     render(<div><DatePicker onSelect={vi.fn()} /><p>Outside</p></div>);
-    fireEvent.click(trigger());
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(trigger());
+    await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(calendar()).not.toBeInTheDocument();
 
-    fireEvent.click(trigger());
-    fireEvent.keyDown(document, { key: 'Enter' });
+    await user.click(trigger());
+    await user.keyboard('{Escape}');
+    expect(calendar()).not.toBeInTheDocument();
+
+    await user.click(trigger());
+    await user.click(screen.getByRole('grid'));
     expect(calendar()).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
+    await user.click(screen.getByText('Outside'));
     expect(calendar()).not.toBeInTheDocument();
 
-    fireEvent.click(trigger());
-    fireEvent.mouseDown(calendar()!);
-    expect(calendar()).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByText('Outside'));
-    expect(calendar()).not.toBeInTheDocument();
-
-    fireEvent.click(trigger());
-    fireEvent.click(trigger());
+    await user.click(trigger());
+    await user.click(trigger());
     expect(calendar()).not.toBeInTheDocument();
   });
 
@@ -84,5 +86,65 @@ describe('DatePicker', () => {
     expect(day(/October 5th, 2026/)).toBeDisabled();
     expect(day(/October 28th, 2026/)).toBeDisabled();
     expect(day(/October 15th, 2026/)).toBeEnabled();
+  });
+
+  it('portals the calendar dialog to document.body, supports custom aria-label, uses v9 styling, and restores focus on close', async () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <div className="overflow-hidden">
+        <DatePicker onSelect={onSelect} aria-label="Valid until" />
+      </div>,
+    );
+    const customTrigger = screen.getByRole('button', { name: 'Valid until' });
+    fireEvent.click(customTrigger);
+
+    const dialog = calendar()!;
+    expect(dialog).toBeInTheDocument();
+    // Portaled outside the overflow-hidden container directly under document.body.
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+    // Uses react-day-picker v9 grid/caption/day_button classes (not ignored v8 keys).
+    expect(dialog.querySelector('table')).toHaveClass('border-collapse');
+
+    // Closing via Escape restores focus to the trigger button.
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(calendar()).not.toBeInTheDocument();
+    await waitFor(() => expect(customTrigger).toHaveFocus());
+
+    // Closing via day selection also restores focus to the trigger button.
+    fireEvent.click(customTrigger);
+    const dayBtn = day(/October 20th, 2026/);
+    dayBtn.focus();
+    fireEvent.click(dayBtn);
+    expect(calendar()).not.toBeInTheDocument();
+    await waitFor(() => expect(customTrigger).toHaveFocus());
+  });
+
+  // user-event refuses to click what `pointer-events: none` covers, as a browser would.
+  it('works inside a modal dialog, and Escape closes the calendar only', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent aria-describedby={undefined} hideClose>
+          <DialogTitle>Memory</DialogTitle>
+          <DatePicker onSelect={onSelect} />
+        </DialogContent>
+      </Dialog>,
+    );
+
+    await user.click(trigger());
+    await user.click(day(/October 20th, 2026/));
+    expect(onSelect).toHaveBeenCalledWith(new Date(2026, 9, 20));
+
+    await user.click(trigger());
+    await user.keyboard('{Escape}');
+    expect(calendar()).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger()).toHaveFocus());
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });

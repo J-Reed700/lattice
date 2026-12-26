@@ -35,6 +35,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
     citationHover,
     hoveredSource,
     handleBodyClick,
+    handleBodyKeyDown,
     handleBodyMouseOver,
     handleBodyMouseLeave,
   } = useCitationInteractions({
@@ -79,6 +80,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
       <div
         className="journal-insight-body max-w-none font-serif text-md leading-[1.65] wrap-anywhere"
         onClick={handleBodyClick}
+        onKeyDown={handleBodyKeyDown}
         onMouseOver={handleBodyMouseOver}
         onMouseLeave={handleBodyMouseLeave}
       >
