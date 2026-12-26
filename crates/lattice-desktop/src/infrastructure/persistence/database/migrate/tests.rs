@@ -554,7 +554,8 @@ async fn upgrading_through_established_fact_kind_preserves_conversation_memory_e
     run_migrations(&db).await.unwrap();
 
     // Every evidence span must survive verbatim with zero FK violations.
-    let rows: Vec<(String, i64, String, i64, String, i64, i64, String, String)> = sqlx::query_as(
+    type EvidenceRow = (String, i64, String, i64, String, i64, i64, String, String);
+    let rows: Vec<EvidenceRow> = sqlx::query_as(
         "SELECT item_id, ordinal, message_id, sequence, role, start_byte, end_byte, content_digest, purpose \
          FROM conversation_memory_evidence ORDER BY ordinal ASC",
     )
