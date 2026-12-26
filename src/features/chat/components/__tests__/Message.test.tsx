@@ -59,7 +59,7 @@ vi.mock('@/features/model/hooks/useLoadedModels', () => ({ useLoadedModels: () =
 // The chips the answer body draws are what the reader is opened from, so the
 // viewer stands in for tiptap by drawing them.
 vi.mock('@/components/TiptapEditor', () => ({
-  TiptapViewer: ({ content, marks, citationNumbers, claims, showEvidence = true, codeRefs }: { content?: string; marks?: number[]; citationNumbers?: number[]; claims?: { sentence: string }[]; showEvidence?: boolean; codeRefs?: boolean }) => (
+  TiptapViewer: ({ content, marks, citationNumbers, claims, claimsActivatable, showEvidence = true, codeRefs }: { content?: string; marks?: number[]; citationNumbers?: number[]; claims?: { sentence: string }[]; claimsActivatable?: boolean; showEvidence?: boolean; codeRefs?: boolean }) => (
     <div data-content={content} data-marks={JSON.stringify(marks ?? [])}>
       Answer body
       {codeRefs && (
@@ -80,7 +80,7 @@ vi.mock('@/components/TiptapEditor', () => ({
       )}
       {showEvidence && (claims ?? []).map((claim, index) => (
         // Marked, not repeated: the real viewer decorates text already in the answer.
-        <span key={claim.sentence} className="claim" data-claim={index}>checked sentence</span>
+        <span key={claim.sentence} className="claim" data-claim={index} tabIndex={claimsActivatable ? 0 : undefined}>checked sentence</span>
       ))}
     </div>
   ),
@@ -480,6 +480,8 @@ describe('a checked sentence of the answer', () => {
     try {
       renderAnswer([source(1)]);
 
+      // The keyboard reaches a sentence only where the viewer was asked to make it a button.
+      expect(document.querySelector('[data-claim="0"]')).toHaveAttribute('tabindex', '0');
       fireEvent.keyDown(document.querySelector('[data-claim="0"]')!, { key: 'Enter' });
       expect(screen.getByRole('dialog', { name: 'Claim actions' })).toHaveTextContent('Canopy cools streets');
 

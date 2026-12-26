@@ -397,6 +397,7 @@ export const Message = memo(({
             citationNumbers={citationNumbers}
             marks={drawn?.numbers}
             claims={isUser ? undefined : claimVerdicts}
+            claimsActivatable
             showEvidence={showCitations}
             codeRefs={showsCodeRefs}
             files={drawn?.files}

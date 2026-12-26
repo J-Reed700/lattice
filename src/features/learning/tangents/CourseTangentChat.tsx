@@ -78,7 +78,8 @@ export function CourseTangentChat({
     setMutating(true);
     try {
       const deleted = await deleteConversation(id);
-      if (!deleted) throw new Error(conversationUiStore.getState().error ?? 'Please try again.');
+      // The tangent is mounted here, so its failure is filed under it. The global error is someone else's.
+      if (!deleted) throw new Error(conversationUiStore.getState().scopedErrors.get(id) ?? 'Please try again.');
       void invalidateLearningTangents(queryClient, tangent.programId);
       toast.success('Tangent deleted');
       onBackToList();
@@ -188,7 +189,7 @@ export function CourseTangentChat({
       </div>
 
       <TangentConversation conversationId={id} inheritedCount={Math.max(1, tangent.contextMessageCount)}>
-        <ChatPanel embedded autoFocus starters={STARTER_PROMPTS} startersNote={STARTERS_NOTE} />
+        <ChatPanel embedded showErrorBanner autoFocus starters={STARTER_PROMPTS} startersNote={STARTERS_NOTE} />
       </TangentConversation>
 
       <ConfirmDialog
