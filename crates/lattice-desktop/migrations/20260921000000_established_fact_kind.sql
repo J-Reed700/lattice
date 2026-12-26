@@ -12,12 +12,19 @@
 -- * FK checks are deferred to commit, so a superseded row never lands before
 --   its replacement and the drop of the old parent is validated against the
 --   new one.
+-- * `PRAGMA defer_foreign_keys = ON` defers constraint errors but does NOT
+--   suppress `ON DELETE CASCADE`: dropping `conversation_memory_items` cascades
+--   into `conversation_memory_evidence`. We snapshot those evidence rows into a
+--   temp table before the drop and restore them verbatim after the rename.
+-- * Nor does it suppress `ON DELETE SET NULL`: the new table's
+--   `superseded_by` names the old one until the rename, so the same drop
+--   empties every supersession link. They are saved and restored too.
 -- * The memory-invalidation triggers name the table in their bodies, and
 --   RENAME re-parses every trigger — they are dropped first and recreated
 --   verbatim afterwards so no statement ever runs with the name missing.
 --
 -- Ids are preserved verbatim, so evidence spans, supersession links and event
--- logs are untouched.
+-- logs survive intact.
 PRAGMA defer_foreign_keys = ON;
 
 DROP TRIGGER trg_conversation_memory_invalidate_au;
@@ -63,9 +70,38 @@ SELECT
     revision, review, related_item_ids, created_at, updated_at
 FROM conversation_memory_items;
 
+CREATE TEMP TABLE _saved_conversation_memory_evidence AS
+SELECT
+    item_id, ordinal, message_id, sequence, role,
+    start_byte, end_byte, content_digest, purpose
+FROM conversation_memory_evidence;
+
+CREATE TEMP TABLE _saved_conversation_memory_supersession AS
+SELECT id, superseded_by
+FROM conversation_memory_items
+WHERE superseded_by IS NOT NULL;
+
 DROP TABLE conversation_memory_items;
 
 ALTER TABLE conversation_memory_items_new RENAME TO conversation_memory_items;
+
+INSERT INTO conversation_memory_evidence (
+    item_id, ordinal, message_id, sequence, role,
+    start_byte, end_byte, content_digest, purpose
+)
+SELECT
+    item_id, ordinal, message_id, sequence, role,
+    start_byte, end_byte, content_digest, purpose
+FROM _saved_conversation_memory_evidence;
+
+DROP TABLE _saved_conversation_memory_evidence;
+
+UPDATE conversation_memory_items
+SET superseded_by = saved.superseded_by
+FROM _saved_conversation_memory_supersession AS saved
+WHERE conversation_memory_items.id = saved.id;
+
+DROP TABLE _saved_conversation_memory_supersession;
 
 CREATE INDEX IF NOT EXISTS idx_conversation_memory_items_active
     ON conversation_memory_items(conversation_id, state, kind);

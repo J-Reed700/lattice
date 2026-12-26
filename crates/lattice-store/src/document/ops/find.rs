@@ -160,6 +160,7 @@ pub async fn find_by_checksum(
             word_count, source_context
         FROM documents
         WHERE checksum = ?
+          AND owner_conversation_id IS NULL
         "#,
     )
     .bind(checksum.as_str())
@@ -259,6 +260,7 @@ pub async fn find_aggregate_by_checksum_tx(
                access_count, CAST(last_accessed_at AS TEXT) AS last_accessed_at, word_count, source_context
         FROM documents
         WHERE checksum = ?
+          AND owner_conversation_id IS NULL
         LIMIT 1
         "#,
     )
@@ -277,6 +279,82 @@ pub async fn find_aggregate_by_checksum_tx(
         }
         None => Ok(None),
     }
+}
+
+/// Finds a document aggregate by checksum across both library documents and
+/// conversation-owned attachments, preferring a library document when both
+/// exist. Used only by chat-attachment import flows so attaching a file
+/// already owned by another chat preserves single-owner transfer semantics
+/// without letting chat attachments shadow library imports.
+pub async fn find_any_aggregate_by_checksum_tx(
+    conn: &mut SqliteConnection,
+    checksum: &str,
+) -> Result<Option<DocumentEntity>> {
+    let doc_model: Option<DocumentModel> = sqlx::query_as::<_, DocumentModel>(
+        r#"
+        SELECT id, file_path, file_name, file_type, mime_type, size_bytes, modified_at,
+               indexed_at, checksum, status, error_message, language, category, quality_score,
+               access_count, CAST(last_accessed_at AS TEXT) AS last_accessed_at, word_count, source_context
+        FROM documents
+        WHERE checksum = ?
+        ORDER BY (owner_conversation_id IS NOT NULL) ASC
+        LIMIT 1
+        "#,
+    )
+    .bind(checksum)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| AppError::Database(format!("Failed to find document by checksum: {}", e)))?;
+
+    match doc_model {
+        Some(model) => {
+            let doc_entity = DocumentMapper::to_entity(&model)?;
+            let chunks = fetch_chunks_for_document(conn, doc_entity.id().as_str()).await?;
+            let tags = fetch_tags_for_document(conn, doc_entity.id().as_str()).await?;
+            let aggregate = doc_entity.from_parts(chunks, tags)?;
+            Ok(Some(aggregate))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Returns `true` when `file_path` is already occupied by a private
+/// conversation-owned attachment (`owner_conversation_id IS NOT NULL`).
+pub async fn is_path_owned_by_conversation(
+    conn: &mut SqliteConnection,
+    file_path: &str,
+) -> Result<bool> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM documents WHERE file_path = ? AND owner_conversation_id IS NOT NULL)",
+    )
+    .bind(file_path)
+    .fetch_one(conn)
+    .await
+    .map_err(|e| {
+        AppError::Database(format!(
+            "Failed to check conversation ownership for path '{}': {}",
+            file_path, e
+        ))
+    })?;
+    Ok(owned)
+}
+
+/// The document filed at `file_path`: its id, and the conversation owning it
+/// when it is a private attachment.
+pub async fn find_holder_of_path(
+    conn: &mut SqliteConnection,
+    file_path: &str,
+) -> Result<Option<(String, Option<String>)>> {
+    sqlx::query_as("SELECT id, owner_conversation_id FROM documents WHERE file_path = ?")
+        .bind(file_path)
+        .fetch_optional(conn)
+        .await
+        .map_err(|e| {
+            AppError::Database(format!(
+                "Failed to find the document filed at '{}': {}",
+                file_path, e
+            ))
+        })
 }
 
 async fn hydrate(conn: &mut SqliteConnection, document: DocumentEntity) -> Result<DocumentEntity> {

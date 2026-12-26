@@ -16,6 +16,7 @@ pub mod memory_writer;
 pub mod plugin;
 pub mod provenance_lookup;
 pub mod pull_sync;
+mod reindex_queue;
 pub mod repository;
 pub mod review_queue;
 pub mod runtime_host;

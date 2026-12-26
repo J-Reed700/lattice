@@ -10,6 +10,8 @@ import {
   INDEXING_STATUS_QUERY_KEY,
   useIndexingStatusQuery,
 } from '@/features/files/hooks/useIndexingStatusQuery';
+import { useToastStore } from '@/stores/toastStore';
+import { ErrorCode } from '@/types/api/errorCodes';
 import type { IndexingFailure, IndexingSnapshot } from '@/types/api/indexing';
 
 import { FailedItemsList } from './FailedItemsList';
@@ -123,6 +125,40 @@ describe('FailedItemsList', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(mockIndexFile).toHaveBeenCalledWith('/vault/q3-summary.pdf'));
+  });
+
+  const noModel = {
+    ok: false,
+    error: 'Service not available',
+    details: {
+      code: ErrorCode.SERVICE_NOT_AVAILABLE,
+      message: 'Service not available',
+      details: 'No embedding model is active.',
+    },
+  };
+  const notIndexed = {
+    ok: false,
+    error: 'Not found',
+    details: { code: ErrorCode.NOT_FOUND, message: 'Not found', details: 'Document not found for path' },
+  };
+
+  it.each([
+    ['indexed before', { ok: false, error: 'Already indexed' }, noModel],
+    ['never indexed', noModel, notIndexed],
+  ])('says why retrying a file %s failed, with the detail behind the message', async (_case, indexed, reindexed) => {
+    const user = userEvent.setup();
+    useToastStore.setState({ toasts: [] });
+    mockIndexFile.mockResolvedValue(indexed);
+    mockReindexFile.mockResolvedValue(reindexed);
+    render(<FailedItemsList failures={[failure()]} />, { wrapper: wrapperFor(makeClient()) });
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+        'Service not available: No embedding model is active.',
+      ]),
+    );
   });
 
   it('removes through removeIndexedFile with the failure path', async () => {

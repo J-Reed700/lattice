@@ -45,6 +45,7 @@ import {
 } from '@/features/files/hooks/useLibraryDocumentActions';
 import { useSpacesQuery } from '@/features/spaces/api/queries';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
+import { describeError } from '@/lib/errorHandling';
 import { toast } from '@/stores/toastStore';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 import { isSupportedFileType } from '@/utils/fileTypeDetector';
@@ -284,7 +285,7 @@ export function ContextMenu({
           await reindex.mutateAsync(doc);
           toast.success(`Reindexing ${doc.fileName}`);
         } catch (error) {
-          toast.error(`Couldn't reindex ${doc.fileName}`, { message: errorMessage(error) });
+          toast.error(`Couldn't reindex ${doc.fileName}`, { message: describeError(error) });
         }
         onClose();
       },
@@ -306,7 +307,7 @@ export function ContextMenu({
           await removeFromIndex.mutateAsync(doc);
           toast.success(`Removed ${doc.fileName} from the index`);
         } catch (error) {
-          toast.error(`Couldn't remove ${doc.fileName} from the index`, { message: errorMessage(error) });
+          toast.error(`Couldn't remove ${doc.fileName} from the index`, { message: describeError(error) });
         }
         onClose();
       },

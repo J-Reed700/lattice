@@ -7,8 +7,10 @@ import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFold
 import { INDEXING_ACTIVITIES_QUERY_KEY, INDEXING_STATUS_QUERY_KEY } from '@/features/files/hooks/useIndexingStatusQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import VaultAPI, { type ApiClient } from '@/lib/api';
+import { describeFailure } from '@/lib/errorHandling';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { fetchMemberships } from '@/shared/conversations/memberships';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import { LEARNING_SPACE_DOCUMENTS_ROOT } from '@/shared/queryKeys/learningQueryKeys';
 import { unwrapApiResult } from '@/types/api/result';
@@ -28,6 +30,7 @@ const DOCUMENT_VIEW_KEYS = [
   THEMES_QUERY_KEY,
   INDEXED_FOLDERS_QUERY_KEY,
   CORPUS_SHAPE_QUERY_KEY,
+  corpusKeys.all,
   dashboardKeys.all,
   ['chat-empty-state-stats'],
   ['search'],
@@ -110,6 +113,7 @@ export function useLibraryDocumentActions() {
       client.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY }),
       client.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY }),
       client.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
+      client.invalidateQueries({ queryKey: corpusKeys.all }),
       client.invalidateQueries({ queryKey: ['search'] }),
     ]),
   });
@@ -145,7 +149,7 @@ export function useLibraryDocumentActions() {
         if (shouldStop?.()) break;
         const result = await api.deleteDocument(id);
         if (result.ok) outcome.deleted += 1;
-        else outcome.errors.push(result.error || 'Unknown error');
+        else outcome.errors.push(describeFailure(result) || 'Unknown error');
         onProgress?.(index + 1);
       }
       return outcome;

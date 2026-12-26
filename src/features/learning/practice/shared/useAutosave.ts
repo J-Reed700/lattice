@@ -20,6 +20,24 @@ export interface UseAutosaveOptions<T> {
   delayMs?: number;
   /** While false nothing is saved. Turning it on takes the current value as already saved. */
   enabled?: boolean;
+  /**
+   * Logical scope identifier (for example, a practice session ID).
+   * Switching scopes flushes any pending debounced edit for the previous scope
+   * and isolates in-flight completions so they never overwrite the new scope.
+   */
+  scopeKey?: string | null;
+}
+
+interface ScopeState<T> {
+  generation: number;
+  revision: number;
+  saved: T;
+}
+
+interface PendingSnapshot<T> {
+  scopeKey: string | null | undefined;
+  value: T;
+  save: (value: T, expectedRevision: number) => Promise<{ revision: number }>;
 }
 
 export interface UseAutosaveResult {
@@ -40,14 +58,16 @@ export function useAutosave<T>({
   save,
   delayMs = AUTOSAVE_DELAY_MS,
   enabled = true,
+  scopeKey,
 }: UseAutosaveOptions<T>): UseAutosaveResult {
   const [state, setState] = useState<AutosaveState>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  const latest = useRef({ value, save });
-  latest.current = { value, save };
-  const revisionRef = useRef(revision);
-  const savedRef = useRef(value);
+  const latest = useRef({ value, revision, save });
+  latest.current = { value, revision, save };
+  const scopeRef = useRef<ScopeState<T>>({ generation: 0, revision, saved: value });
+  const prevScopeKeyRef = useRef<string | null | undefined>(scopeKey);
+  const pendingEditRef = useRef<PendingSnapshot<T> | null>(null);
   const stateRef = useRef<AutosaveState>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chainRef = useRef<Promise<void>>(Promise.resolve());
@@ -65,21 +85,38 @@ export function useAutosave<T>({
     timerRef.current = null;
   }, []);
 
-  const saveIfChanged = useCallback(async (): Promise<void> => {
+  const saveDetached = useCallback(async (targetScope: ScopeState<T>, snapshot: PendingSnapshot<T>): Promise<void> => {
+    if (Object.is(snapshot.value, targetScope.saved)) return;
+    try {
+      const saved = await snapshot.save(snapshot.value, targetScope.revision);
+      targetScope.saved = snapshot.value;
+      targetScope.revision = saved.revision;
+    } catch {
+      // The user already left this scope; do not pollute the new scope's error state.
+    }
+  }, []);
+
+  const saveIfChanged = useCallback(async (targetScope: ScopeState<T>): Promise<void> => {
     for (;;) {
+      if (targetScope.generation !== scopeRef.current.generation) return;
       const current = latest.current.value;
-      if (Object.is(current, savedRef.current)) return;
+      if (Object.is(current, targetScope.saved)) return;
+      pendingEditRef.current = null;
       report('saving', null);
-      const madeAt = revisionRef.current;
+      const madeAt = targetScope.revision;
+      const saveFn = latest.current.save;
       try {
-        const saved = await latest.current.save(current, madeAt);
-        savedRef.current = current;
-        revisionRef.current = saved.revision;
-        report('saved', null);
+        const saved = await saveFn(current, madeAt);
+        targetScope.saved = current;
+        targetScope.revision = saved.revision;
+        if (targetScope.generation === scopeRef.current.generation) {
+          report('saved', null);
+        }
         return;
       } catch (cause) {
+        if (targetScope.generation !== scopeRef.current.generation) return;
         const conflict = isConflict(cause);
-        if (conflict && revisionRef.current !== madeAt) continue;
+        if (conflict && targetScope.revision !== madeAt) continue;
         report(conflict ? 'conflict' : 'error', getErrorMessage(cause, 'Your work could not be saved.'));
         return;
       }
@@ -88,8 +125,10 @@ export function useAutosave<T>({
 
   const flush = useCallback((atRevision?: number) => {
     clearTimer();
-    if (atRevision !== undefined) revisionRef.current = atRevision;
-    chainRef.current = chainRef.current.then(saveIfChanged);
+    const targetScope = scopeRef.current;
+    if (atRevision !== undefined) targetScope.revision = atRevision;
+    pendingEditRef.current = null;
+    chainRef.current = chainRef.current.then(() => saveIfChanged(targetScope));
     return chainRef.current;
   }, [clearTimer, saveIfChanged]);
 
@@ -102,8 +141,28 @@ export function useAutosave<T>({
   }, [clearTimer]);
 
   useEffect(() => {
+    if (prevScopeKeyRef.current === scopeKey) return;
+    const prevKey = prevScopeKeyRef.current;
+    const prevScope = scopeRef.current;
+    const pending = pendingEditRef.current;
+    pendingEditRef.current = null;
+    prevScopeKeyRef.current = scopeKey;
+    clearTimer();
+    scopeRef.current = {
+      generation: prevScope.generation + 1,
+      revision: latest.current.revision,
+      saved: latest.current.value,
+    };
+    if (pending && pending.scopeKey === prevKey && !Object.is(pending.value, prevScope.saved)) {
+      chainRef.current = chainRef.current.then(() => saveDetached(prevScope, pending));
+    }
+    report('idle', null);
+  }, [scopeKey, clearTimer, report, saveDetached]);
+
+  useEffect(() => {
     if (!enabled) return;
-    savedRef.current = latest.current.value;
+    scopeRef.current.saved = latest.current.value;
+    pendingEditRef.current = null;
     report('idle', null);
   }, [enabled, report]);
 
@@ -111,19 +170,23 @@ export function useAutosave<T>({
     if (enabled && stateRef.current === 'conflict') void flush();
   });
   useEffect(() => {
-    revisionRef.current = revision;
+    scopeRef.current.revision = revision;
     saveOverConflict();
   }, [revision]);
 
   useEffect(() => {
-    if (!enabled || Object.is(value, savedRef.current)) return;
+    if (!enabled || Object.is(value, scopeRef.current.saved)) {
+      if (enabled) pendingEditRef.current = null;
+      return;
+    }
+    pendingEditRef.current = { scopeKey, value, save: latest.current.save };
     clearTimer();
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       void flush();
     }, delayMs);
     return clearTimer;
-  }, [value, enabled, delayMs, clearTimer, flush]);
+  }, [value, enabled, delayMs, scopeKey, clearTimer, flush]);
 
   return { state, error, flush };
 }

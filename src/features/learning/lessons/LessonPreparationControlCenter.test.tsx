@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -494,6 +494,56 @@ describe('LessonPreparationControlCenter', () => {
     await waitFor(() => expect(useQuizStopStore.getState().stoppedJobsByForm['form-99']).toBe('j-grading'));
     const updated = client.getQueryData<LearningAssessmentFormDto>(learningQuizFormKey('form-99'));
     expect(updated?.submission?.gradingJobId).toBeNull();
+
+    unmount();
+    client.clear();
+  });
+
+  it('dismisses only the inline reset confirmation on Escape, then closes the drawer and restores opener focus on the next Escape', async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <QueryClientProvider client={client}>
+          <button type="button" onClick={() => setOpen(true)}>
+            Manage preparation
+          </button>
+          <LessonPreparationControlCenter
+            open={open}
+            onOpenChange={setOpen}
+            program={program}
+            planJobs={jobs}
+            programRevision={15}
+            onOpenLesson={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    const { unmount } = render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Manage preparation' });
+    opener.focus();
+    await user.click(opener);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // Open the inline reset confirmation alertdialog.
+    await user.click(screen.getByRole('button', { name: 'Reset Logical Clocks' }));
+    expect(screen.getByRole('alertdialog', { name: 'Confirm preparation reset' })).toBeVisible();
+
+    // First Escape dismisses ONLY the confirmation dialog; outer drawer stays open.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog', { name: 'Confirm preparation reset' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // Second Escape closes the outer drawer and restores focus to the opener button.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
 
     unmount();
     client.clear();

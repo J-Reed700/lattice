@@ -15,6 +15,12 @@ export interface ClaimMark {
 export interface ClaimMarksOptions {
   /** Read at draw time, so verdicts that arrive after the text still mark it. */
   getClaims: () => readonly ClaimMark[];
+  /**
+   * The host does something when a claim is clicked, so each one is a button.
+   * Off otherwise: a button that does nothing misleads, and `Editable` leaves
+   * clicks on buttons alone, so the sentence could not be clicked to edit it.
+   */
+  activatable: boolean;
 }
 
 // Spelled out, not assembled: Tailwind keeps only the class names it can read.
@@ -78,21 +84,38 @@ function comparableDocument(doc: ProseMirrorNode): { text: string; positions: nu
  * reading order, and a sentence that cannot be found is left unmarked rather
  * than guessed at. Decorations, like the citation chips: the text is untouched.
  * Each mark carries `data-claim="<index into getClaims()>"` for the host.
+ * With `activatable`, it can also be focused and is clicked by Enter or Space.
  */
 export const ClaimMarks = Extension.create<ClaimMarksOptions>({
   name: 'claimMarks',
 
   addOptions() {
-    return { getClaims: () => [] };
+    return { getClaims: () => [], activatable: false };
   },
 
   addProseMirrorPlugins() {
-    const { getClaims } = this.options;
+    const { getClaims, activatable } = this.options;
     let cache: { doc: ProseMirrorNode; claims: readonly ClaimMark[]; set: DecorationSet } | null = null;
     return [
       new Plugin({
         key: claimMarksKey,
         props: {
+          handleDOMEvents: {
+            keydown(_view, event) {
+              if (
+                !activatable || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+                (event.key !== 'Enter' && event.key !== ' ')
+              ) return false;
+              const target = event.target as Element | null;
+              // Let inner citation or code-ref chips handle their own activation.
+              if (target?.closest?.('[data-cite][data-cite-at], [data-code-ref]')) return false;
+              const claim = target?.closest?.<HTMLElement>('[data-claim]');
+              if (!claim) return false;
+              event.preventDefault();
+              if (!event.repeat) claim.click();
+              return true;
+            },
+          },
           decorations(state) {
             const claims = getClaims();
             if (claims.length === 0) return DecorationSet.empty;
@@ -115,6 +138,7 @@ export const ClaimMarks = Extension.create<ClaimMarksOptions>({
                 Decoration.inline(from, last + 1, {
                   class: VERDICT_CLASS[claim.verdict],
                   'data-claim': String(index),
+                  ...(activatable ? { role: 'button', tabindex: '0' } : {}),
                 }),
               );
             });

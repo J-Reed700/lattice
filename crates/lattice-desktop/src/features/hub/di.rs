@@ -15,6 +15,9 @@ use crate::features::hub::memory_recall::HubMemoryRecall;
 use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
 use crate::features::hub::memory_writer::SqlMemoryWriter;
 use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
+use crate::features::hub::reindex_queue::{
+    ReindexQueue, ReindexRunner, HUB_REINDEX_MAX_CONCURRENCY, HUB_REINDEX_SHUTDOWN_DRAIN_TIMEOUT,
+};
 use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
 use crate::features::hub::repository::grant_store::SqlGrantStore;
 use crate::features::hub::repository::manifest_repo;
@@ -37,6 +40,7 @@ use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, Upli
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 /// Configuration for mounting the Memory Hub HTTP router.
@@ -93,7 +97,8 @@ pub struct HubHandle {
     pub staging: FsBlobStaging,
     /// Cancellation token callers can signal on shutdown.
     pub shutdown_token: CancellationToken,
-    sweep_task: tokio::task::JoinHandle<()>,
+    sweep_task: JoinHandle<()>,
+    reindex: Option<Arc<ContainerReindexAdapter>>,
     audit: BatchedAuditLog,
 }
 
@@ -114,16 +119,27 @@ impl HubHandle {
             staging,
             shutdown_token,
             sweep_task,
+            reindex: None,
             audit,
         }
     }
 
-    /// Triggers cancellation, stops the periodic staging sweep, and drains all
-    /// queued audit records to SQLite.
+    /// Returns the default supervised reindex adapter owned by this hub handle,
+    /// when `HubConfig::indexer` was not overridden.
+    pub(crate) fn reindex_adapter(&self) -> Option<Arc<ContainerReindexAdapter>> {
+        self.reindex.clone()
+    }
+
+    /// Triggers cancellation, stops the periodic staging sweep, drains
+    /// in-flight adopted-document indexing tasks up to the shutdown timeout,
+    /// and drains all queued audit records to SQLite.
     pub async fn shutdown(self) {
         self.shutdown_token.cancel();
         if let Err(err) = self.sweep_task.await {
             tracing::warn!(error = %err, "Hub staging sweep task exited abnormally");
+        }
+        if let Some(reindex) = self.reindex {
+            reindex.shutdown().await;
         }
         self.audit.shutdown().await;
     }
@@ -163,12 +179,20 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         .unwrap_or_else(|| BlobStagingConfig::for_data_dir(container.core.data_dir()));
     let staging_store = FsBlobStaging::new(database.clone(), staging_config);
     let shutdown_token = CancellationToken::new();
-    let indexer: Arc<dyn AdoptedDocumentIndexer> = config.indexer.unwrap_or_else(|| {
-        Arc::new(ContainerReindexAdapter {
-            container: container.clone(),
-            shutdown: shutdown_token.clone(),
-        })
-    });
+    let (indexer, owned_reindex): (
+        Arc<dyn AdoptedDocumentIndexer>,
+        Option<Arc<ContainerReindexAdapter>>,
+    ) = match config.indexer {
+        Some(custom) => (custom, None),
+        None => {
+            let adapter = Arc::new(ContainerReindexAdapter::new(
+                container,
+                shutdown_token.clone(),
+            ));
+            let trait_obj: Arc<dyn AdoptedDocumentIndexer> = adapter.clone();
+            (trait_obj, Some(adapter))
+        }
+    };
     let ingestor_impl = CasHubIngestor::new(
         database.clone(),
         content_storage,
@@ -237,6 +261,7 @@ pub fn mount_hub(container: &Container, config: HubConfig) -> HubHandle {
         staging: staging_store,
         shutdown_token,
         sweep_task,
+        reindex: owned_reindex,
         audit: audit_writer,
     }
 }
@@ -300,20 +325,46 @@ impl EmbeddingPort for LazyContainerEmbedder {
     }
 }
 
+struct ContainerReindexRunner {
+    container: Container,
+}
+
+#[async_trait]
+impl ReindexRunner for ContainerReindexRunner {
+    async fn reindex(&self, document_id: &str) -> Result<()> {
+        self.container
+            .reindex_document_use_case()
+            .execute(document_id.to_owned())
+            .await
+            .map(|_| ())
+    }
+}
+
 /// Default [`AdoptedDocumentIndexer`] delegating newly adopted hub documents
 /// to Lattice's existing `ReindexDocumentUseCase` via `Container` (no direct
 /// `features::indexing` dependency).
+#[derive(Clone)]
 pub(crate) struct ContainerReindexAdapter {
-    container: Container,
-    shutdown: CancellationToken,
+    queue: ReindexQueue,
 }
 
 impl ContainerReindexAdapter {
     pub(crate) fn new(container: &Container, shutdown: CancellationToken) -> Self {
-        Self {
+        let runner: Arc<dyn ReindexRunner> = Arc::new(ContainerReindexRunner {
             container: container.clone(),
+        });
+        let queue = ReindexQueue::start(
+            container.core.background(),
             shutdown,
-        }
+            runner,
+            HUB_REINDEX_MAX_CONCURRENCY,
+            HUB_REINDEX_SHUTDOWN_DRAIN_TIMEOUT,
+        );
+        Self { queue }
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.queue.shutdown().await;
     }
 }
 
@@ -325,30 +376,27 @@ impl AdoptedDocumentIndexer for ContainerReindexAdapter {
         _library_path: &std::path::Path,
         _target_vault: Option<&str>,
     ) -> bool {
-        if self.shutdown.is_cancelled() {
-            return false;
-        }
-        let reindex = self.container.reindex_document_use_case();
-        let shutdown = self.shutdown.clone();
-        let doc_id = document_id.to_owned();
-        // raw-spawn: index newly adopted hub document asynchronously so `import` returns immediately without blocking on extraction/embedding
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => {}
-                result = reindex.execute(doc_id.clone()) => {
-                    if let Err(err) = result {
-                        tracing::warn!(
-                            document_id = %doc_id,
-                            error = %err,
-                            "Failed to index adopted hub document"
-                        );
-                    }
-                }
-            }
-        });
-        true
+        self.queue.enqueue(document_id)
     }
+}
+
+/// The one indexer the app uses for documents that arrive through the Hub, by
+/// its own server or by sync, so [`HUB_REINDEX_MAX_CONCURRENCY`] covers both.
+///
+/// It lasts as long as the app and is not the server's own: restarting the
+/// server for a changed setting must not drop documents waiting to be indexed,
+/// and quitting must not spend the server's two seconds on indexing before the
+/// audit records are saved.
+pub fn app_indexer(
+    container: &Container,
+    controller: &HubHostController,
+) -> Arc<dyn AdoptedDocumentIndexer> {
+    controller.indexer_or_init(|| {
+        Arc::new(ContainerReindexAdapter::new(
+            container,
+            container.core.background().token().child_token(),
+        ))
+    })
 }
 
 /// Starts (or restarts) the optional in-app Memory Hub HTTP server from persisted
@@ -468,7 +516,7 @@ async fn start_with_saved_settings(
             security,
             settings: HubSettings::default(),
             staging: None,
-            indexer: None,
+            indexer: Some(app_indexer(container, controller)),
         },
     );
 
@@ -511,4 +559,45 @@ pub fn load_or_create_instance_id(
         .and_then(|()| file.flush())
         .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
+
+    #[tokio::test]
+    async fn stopping_the_apps_server_leaves_its_indexer_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let database = DatabaseConnection::new(tmp.path().join("app.db"))
+            .await
+            .unwrap();
+        initialize_database(database.database()).await.unwrap();
+        let container = Container::new(
+            database.database().clone(),
+            None,
+            tmp.path().to_path_buf(),
+            Arc::default(),
+        )
+        .await
+        .unwrap();
+        let controller = HubHostController::new();
+        let indexer = app_indexer(&container, &controller);
+        let server = mount_hub(
+            &container,
+            HubConfig {
+                indexer: Some(Arc::clone(&indexer)),
+                ..HubConfig::default()
+            },
+        );
+
+        server.shutdown().await;
+
+        let path = std::path::Path::new("saved.txt");
+        assert!(indexer.queue_indexing("saved", path, None).await);
+        assert!(Arc::ptr_eq(&indexer, &app_indexer(&container, &controller)));
+        container.core.background().close();
+        container.core.background().wait().await;
+        assert!(!indexer.queue_indexing("too-late", path, None).await);
+    }
 }

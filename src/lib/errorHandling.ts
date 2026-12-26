@@ -195,16 +195,23 @@ export function parseApiError(error: unknown): ApiError {
   };
 }
 
+/** A message, then its detail when the message does not already carry it. */
+function withDetail(message: string, detail: string | null | undefined): string {
+  return detail && !message.includes(detail) ? `${message}: ${detail}` : message;
+}
+
 /**
- * One line for the user from a failed call: the backend's message, then its
- * detail when the message does not already carry it. A generic message such
- * as "Network error" only helps with the reason after it.
+ * One line for the user from a failed call: the backend's message and detail.
+ * A generic message such as "Network error" only helps with the reason after it.
  */
 export function describeFailure(failure: ApiFailure): string {
-  const detail = failure.details?.details;
-  return detail && !failure.error.includes(detail)
-    ? `${failure.error}: ${detail}`
-    : failure.error;
+  return withDetail(failure.error, failure.details?.details);
+}
+
+/** The same line for a failure that was thrown, where `ApiRequestError` holds the detail apart. */
+export function describeError(error: unknown): string {
+  if (error instanceof ApiRequestError) return withDetail(error.message, error.details);
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The error a failed call carries to a component, keeping its code and the backend's own text. */

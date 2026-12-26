@@ -42,6 +42,7 @@ export function ReferenceBody({ bookmark, payload, resolutionFailed, onViewSourc
     citationHover,
     hoveredSource,
     handleBodyClick,
+    handleBodyKeyDown,
     handleBodyMouseOver,
     handleBodyMouseLeave,
   } = useCitationInteractions({
@@ -60,6 +61,7 @@ export function ReferenceBody({ bookmark, payload, resolutionFailed, onViewSourc
           ref={articleRef}
           className="max-w-none wrap-break-word text-sm text-[hsl(var(--text-secondary))] wrap-anywhere"
           onClick={handleBodyClick}
+          onKeyDown={handleBodyKeyDown}
           onMouseOver={handleBodyMouseOver}
           onMouseLeave={handleBodyMouseLeave}
         >
@@ -89,6 +91,7 @@ export function ReferenceBody({ bookmark, payload, resolutionFailed, onViewSourc
       <article
         ref={articleRef}
         onClick={handleBodyClick}
+        onKeyDown={handleBodyKeyDown}
         onMouseOver={handleBodyMouseOver}
         onMouseLeave={handleBodyMouseLeave}
         className={

@@ -5,6 +5,7 @@
 //! when running inside Lattice Desktop. Serializes `start()`/`stop()` transitions
 //! via a dedicated lifecycle lock while keeping `status()` non-blocking.
 
+use crate::features::hub::ingestor::AdoptedDocumentIndexer;
 use crate::features::hub::HubHandle;
 use axum::body::{Body, HttpBody};
 use axum::extract::Request;
@@ -15,7 +16,7 @@ use chrono::Utc;
 use futures::{stream, StreamExt};
 use lattice_core::shared::error::{AppError, Result};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -112,11 +113,21 @@ pub struct HubHostController {
     /// Serializes `start()` and `stop()` calls so concurrent transitions never
     /// race or leak a bound TCP listener / audit drainer.
     lifecycle_op: Arc<Mutex<()>>,
+    /// Indexes what the servers take in. Outlives each of them.
+    indexer: Arc<OnceLock<Arc<dyn AdoptedDocumentIndexer>>>,
 }
 
 impl HubHostController {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The indexer every server started here shares, made on first use.
+    pub(crate) fn indexer_or_init(
+        &self,
+        make: impl FnOnce() -> Arc<dyn AdoptedDocumentIndexer>,
+    ) -> Arc<dyn AdoptedDocumentIndexer> {
+        Arc::clone(self.indexer.get_or_init(make))
     }
 
     /// Returns the current runtime state snapshot without blocking active HTTP traffic.

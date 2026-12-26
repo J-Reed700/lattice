@@ -5,6 +5,7 @@ import {
   INDEXED_FOLDERS_QUERY_KEY,
   SETTINGS_QUERY_KEY,
 } from '@/lib/queryClient';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import type { IndexedFolder } from '@/types/api/files';
 
 export { INDEXED_FOLDERS_QUERY_KEY };
@@ -46,6 +47,7 @@ export function useSetWatchFolderEnabledMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
       ]);
     },
   });

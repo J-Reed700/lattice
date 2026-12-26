@@ -343,6 +343,18 @@ export async function installTauriMock(page: Page) {
       };
     },
     corpus_reveal_entry: () => null,
+    hub_accept_proposal: (args) => ({
+      proposalId: String(args.proposalId ?? ''),
+      state: 'accepted',
+      alreadyDecided: false,
+      memoryId: null,
+    }),
+    hub_reject_proposal: (args) => ({
+      proposalId: String(args.proposalId ?? ''),
+      state: 'rejected',
+      alreadyDecided: false,
+      memoryId: null,
+    }),
   }), undefined);
   return { unsupported };
 }

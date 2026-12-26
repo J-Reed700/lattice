@@ -69,7 +69,7 @@ pub async fn download_model(
 pub async fn check_first_run_status(container: State<'_, Container>) -> Result<String, ApiError> {
     check_first_run_status_impl(container.inner())
         .await
-        .map_err(|e| ApiError::from(AppError::internal(&e)))
+        .map_err(ApiError::from)
 }
 
 /// Start downloading the default embedding model used during first run.
@@ -82,7 +82,7 @@ pub async fn download_default_embedding_model(
 ) -> Result<String, ApiError> {
     download_default_embedding_model_impl(container.inner())
         .await
-        .map_err(|e| ApiError::from(AppError::internal(&e)))
+        .map_err(ApiError::from)
 }
 
 /// Files a safetensors-era embedding download left in a curated embedding

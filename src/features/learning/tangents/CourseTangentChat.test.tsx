@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApiProvider } from '@/contexts/ApiContext';
 import { fetchConversationDetail, fetchMessages } from '@/features/chat/api/conversationQueryData';
+import { setUiError } from '@/features/chat/controller/conversationActionHelpers';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import type { LearningTangentDto } from '@/lib/bindings';
 import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
@@ -106,7 +107,7 @@ beforeEach(() => {
   };
   vi.mocked(fetchMessages).mockReset().mockResolvedValue([seed, message('a1', 'assistant', 'They checked each other.')] as never);
   vi.mocked(fetchConversationDetail).mockReset().mockResolvedValue({ id: 'tangent-1', title: 'Why two?', spaceId: 'space-history', messages: [] } as never);
-  conversationUiStore.setState({ optimisticMessages: new Map(), error: null } as never);
+  conversationUiStore.setState({ optimisticMessages: new Map(), error: null, scopedErrors: new Map() } as never);
   vi.spyOn(toast, 'success');
   vi.spyOn(toast, 'error');
 });
@@ -120,7 +121,7 @@ describe('CourseTangentChat', () => {
     expect(chat).toHaveAttribute('data-conversation', 'tangent-1');
     expect(within(chat).getByText('They checked each other.')).toBeInTheDocument();
     expect(screen.queryByText('Context about the Senate')).not.toBeInTheDocument();
-    expect(mocks.chatProps).toMatchObject({ embedded: true, autoFocus: true });
+    expect(mocks.chatProps).toMatchObject({ embedded: true, autoFocus: true, showErrorBanner: true });
     expect(screen.getByText('Why two?')).toBeInTheDocument();
     expect(screen.getByText('Ancient Rome · The Republic · Consuls')).toBeInTheDocument();
     expect(screen.getByText('The Republic › The Senate › Consuls')).toBeInTheDocument();
@@ -231,9 +232,13 @@ describe('CourseTangentChat', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: LEARNING_ALL_TANGENTS_KEY });
   });
 
-  it('says why a tangent could not be deleted', async () => {
-    mocks.store.deleteConversation.mockResolvedValue(false);
-    conversationUiStore.setState({ error: 'Conversation is generating' } as never);
+  it('says why a tangent could not be deleted, not why another conversation failed', async () => {
+    mocks.store.deleteConversation.mockImplementation(async () => {
+      // As the controller files it: under the tangent, which is mounted.
+      setUiError('Conversation is generating', 'tangent-1');
+      return false;
+    });
+    conversationUiStore.setState({ error: 'another conversation failed' } as never);
     const { onBackToList } = renderChat();
     fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));

@@ -473,3 +473,185 @@ async fn the_rewrites_are_one_transaction_and_are_logged_only_once_committed() {
         "{lines:#?}"
     );
 }
+
+#[tokio::test]
+async fn upgrading_through_established_fact_kind_preserves_memory_evidence_and_supersession() {
+    use sqlx::sqlite::SqliteConnectOptions;
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .in_memory(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+
+    // Apply ONLY migrations strictly prior to `20260921000000_established_fact_kind.sql`.
+    let full = embedded();
+    let pre_upgrade_migrations: Vec<Migration> = full
+        .iter()
+        .filter(|migration| migration.version < super::ESTABLISHED_FACT_KIND_VERSION)
+        .map(|migration| {
+            Migration::new(
+                migration.version,
+                migration.description.clone(),
+                migration.migration_type,
+                sqlx::AssertSqlSafe(migration.sql.as_str().to_owned()).into_sql_str(),
+                migration.no_tx,
+            )
+        })
+        .collect();
+    assert!(
+        !pre_upgrade_migrations.is_empty(),
+        "expected init schema migration before 20260921000000"
+    );
+    let pre_migrator = Migrator {
+        migrations: Cow::Owned(pre_upgrade_migrations),
+        ..Migrator::DEFAULT
+    };
+    pre_migrator.run(&pool).await.unwrap();
+
+    // Seed a conversation, message, memory item, and evidence spans on the pre-20260921 schema.
+    sqlx::query(
+        "INSERT INTO conversations (id, title, model_name) \
+         VALUES ('conv-upgrade', 'Upgrade Test', 'test-model')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, sequence) \
+         VALUES ('msg-1', 'conv-upgrade', 'user', 'My project uses Rust 2024.', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, state, label, created_at_sequence, changed_at_sequence) \
+         VALUES ('mem-1', 'conv-upgrade', 'user_fact', 'active', 'Uses Rust 2024', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, state, label, created_at_sequence, changed_at_sequence, superseded_by) \
+         VALUES ('mem-0', 'conv-upgrade', 'user_fact', 'superseded', 'Uses Rust 2021', 0, 1, 'mem-1')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_memory_evidence \
+            (item_id, ordinal, message_id, sequence, role, start_byte, end_byte, content_digest, purpose) \
+         VALUES \
+            ('mem-1', 0, 'msg-1', 1, 'user', 0, 10, 'digest-a', 'assertion'), \
+            ('mem-1', 1, 'msg-1', 1, 'user', 11, 24, 'digest-b', 'antecedent')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Run full upgrade through `20260921000000` and all later migrations.
+    let db = Database::new(pool.clone());
+    run_migrations(&db).await.unwrap();
+
+    // Every evidence span must survive verbatim with zero FK violations.
+    type EvidenceRow = (String, i64, String, i64, String, i64, i64, String, String);
+    let rows: Vec<EvidenceRow> = sqlx::query_as(
+        "SELECT item_id, ordinal, message_id, sequence, role, start_byte, end_byte, content_digest, purpose \
+         FROM conversation_memory_evidence ORDER BY ordinal ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "mem-1".into(),
+                0,
+                "msg-1".into(),
+                1,
+                "user".into(),
+                0,
+                10,
+                "digest-a".into(),
+                "assertion".into(),
+            ),
+            (
+                "mem-1".into(),
+                1,
+                "msg-1".into(),
+                1,
+                "user".into(),
+                11,
+                24,
+                "digest-b".into(),
+                "antecedent".into(),
+            ),
+        ]
+    );
+
+    // A replaced memory still says what replaced it, and only it does.
+    let links: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id, superseded_by FROM conversation_memory_items ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            ("mem-0".into(), Some("mem-1".into())),
+            ("mem-1".into(), None)
+        ]
+    );
+
+    // Widened `established_fact` kind must be accepted post-upgrade.
+    sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, state, label, created_at_sequence, changed_at_sequence) \
+         VALUES ('mem-2', 'conv-upgrade', 'established_fact', 'active', 'Verified source', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let fk_violations: Vec<sqlx::sqlite::SqliteRow> = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(fk_violations.is_empty());
+}
+
+#[tokio::test]
+async fn legacy_established_fact_kind_checksums_reconcile_while_tampered_checksums_fail() {
+    let migrator = embedded();
+
+    for legacy in [
+        super::LEGACY_ESTABLISHED_FACT_KIND_LF_SHA384.as_slice(),
+        super::LEGACY_ESTABLISHED_FACT_KIND_CRLF_SHA384.as_slice(),
+    ] {
+        let pool = migrated_database().await;
+        let db = Database::new(pool.clone());
+        set_checksum(&pool, super::ESTABLISHED_FACT_KIND_VERSION, legacy).await;
+
+        run_migrations(&db).await.unwrap();
+        assert_eq!(recorded(&pool).await, embedded_rows(&migrator));
+    }
+
+    // An unrecognized checksum on `20260921000000` must still be refused.
+    let pool = migrated_database().await;
+    let db = Database::new(pool.clone());
+    set_checksum(&pool, super::ESTABLISHED_FACT_KIND_VERSION, &[0x99u8; 48]).await;
+    let error = run_migrations(&db).await.unwrap_err().to_string();
+    assert!(
+        error.contains(&refusal(super::ESTABLISHED_FACT_KIND_VERSION)),
+        "{error}"
+    );
+}

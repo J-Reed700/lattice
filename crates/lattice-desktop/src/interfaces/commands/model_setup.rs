@@ -40,7 +40,7 @@ struct DownloadDefaultModelResponse {
 /// Called by gateway - async dispatch.
 pub async fn check_first_run_status_impl(
     container: &Container,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<String, AppError> {
     tracing::info!("Command: check_first_run_status - ENTRY");
 
     let repository = container.downloaded_models();
@@ -50,9 +50,9 @@ pub async fn check_first_run_status_impl(
     let response = use_case
         .execute()
         .await
-        .map_err(|e| format!("First run check failed: {}", e))?;
+        .map_err(|e| e.with_context("First run check failed"))?;
 
-    serde_json::to_string(&response).map_err(|e| format!("Serialization error: {}", e))
+    serde_json::to_string(&response).map_err(|e| AppError::Serialization(e.to_string()))
 }
 
 /// Download default embedding model implementation.
@@ -63,7 +63,7 @@ pub async fn check_first_run_status_impl(
 /// Called by gateway - async dispatch.
 pub async fn download_default_embedding_model_impl(
     container: &Container,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<String, AppError> {
     tracing::info!("Command: download_default_embedding_model - ENTRY");
 
     let default = default_embedding_model();
@@ -76,7 +76,7 @@ pub async fn download_default_embedding_model_impl(
             model_id: model_id.clone(),
         })
         .await
-        .map_err(|e| format!("Download failed: {}", e))?;
+        .map_err(|e| e.with_context("Download failed"))?;
 
     let file_size_bytes = match response.state {
         DownloadOperationState::DownloadStarted {
@@ -85,9 +85,12 @@ pub async fn download_default_embedding_model_impl(
         | DownloadOperationState::AlreadyDownloaded {
             total_size_bytes, ..
         } => total_size_bytes,
-        DownloadOperationState::NetworkError { ref error_message }
-        | DownloadOperationState::OperationFailed { ref error_message } => {
-            return Err(format!("Download failed: {}", error_message));
+        DownloadOperationState::NetworkError { ref error_message } => {
+            return Err(AppError::Network(error_message.clone()));
+        }
+        DownloadOperationState::OperationFailed { ref error_message } => {
+            let msg = format!("Download failed: {error_message}");
+            return Err(AppError::Other(msg));
         }
     };
 
@@ -102,7 +105,7 @@ pub async fn download_default_embedding_model_impl(
         file_size_bytes,
     };
 
-    serde_json::to_string(&payload).map_err(|e| format!("Serialization error: {}", e))
+    serde_json::to_string(&payload).map_err(|e| AppError::Serialization(e.to_string()))
 }
 
 /// Downloads an LLM model with progress tracking and integrity verification

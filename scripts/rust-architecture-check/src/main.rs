@@ -614,6 +614,15 @@ fn check_core(root: &Path, failures: &mut usize) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+/// Every crate source root checked against `crate_boundaries::RULES`: both
+/// `--core` (`lattice-core`) and every `--library` crate.
+fn crate_boundary_roots(options: &Options) -> Vec<PathBuf> {
+    let mut roots = Vec::with_capacity(options.libraries.len() + 1);
+    roots.push(options.core.clone());
+    roots.extend(options.libraries.iter().cloned());
+    roots
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_args(std::env::args_os().skip(1))?;
     let checker = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -643,7 +652,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     data_access::check(&data_roots, &mut failures)?;
     check_app(&options.app, &options.libraries, &mut failures)?;
     check_core(&options.core, &mut failures)?;
-    crate_boundaries::check(&options.libraries, &mut failures)?;
+    crate_boundaries::check(&crate_boundary_roots(&options), &mut failures)?;
     if let Some(api) = &options.api {
         for part in ["sync", "error.rs"] {
             scan(
@@ -935,5 +944,27 @@ mod tests {
         .unwrap();
         assert_eq!(failures, 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn crate_boundary_roots_include_core_and_all_libraries() {
+        let parse = |arguments: &[&str]| parse_args(arguments.iter().map(OsString::from)).unwrap();
+        let options = parse(&[
+            "crates/lattice-desktop/src",
+            "--core",
+            "crates/lattice-core/src",
+            "--library",
+            "crates/lattice-chat/src",
+            "--library",
+            "crates/lattice-review/src",
+        ]);
+        assert_eq!(
+            crate_boundary_roots(&options),
+            vec![
+                PathBuf::from("crates/lattice-core/src"),
+                PathBuf::from("crates/lattice-chat/src"),
+                PathBuf::from("crates/lattice-review/src"),
+            ]
+        );
     }
 }

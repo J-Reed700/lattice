@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 
 import type { CitationHover } from '@/features/reading/components/CitationHoverCard';
 import type { ClaimHover } from '@/features/reading/components/SentenceHoverCard';
@@ -194,24 +202,30 @@ export function useCitationInteractions({
   // sentence leaves the chat.
   const [claimActions, setClaimActions] = useState<{ index: number; rect: DOMRect; maxRight: number } | null>(null);
 
-  const handleBodyClick = (event: ReactMouseEvent<HTMLElement>) => {
-    const chip = showCitations ? chipFromEvent(event) : null;
+  const activateBodyTarget = (
+    target: EventTarget | null,
+    currentTarget: HTMLElement,
+    clientY: number | null,
+    preventDefault: () => void,
+  ): boolean => {
+    const chip =
+      showCitations && target instanceof Element ? target.closest<HTMLElement>('[data-cite]') : null;
     if (chip) {
       const source = citationMap.get(Number(chip.dataset.cite));
-      if (!source) return;
-      event.preventDefault();
+      if (!source) return false;
+      preventDefault();
       setCitationHover(null);
       openSource(source, chipOccurrence(chip));
-      return;
+      return true;
     }
 
     const codeRef =
-      codeRefs && event.target instanceof Element ? event.target.closest<HTMLElement>('[data-code-ref]') : null;
+      codeRefs && target instanceof Element ? target.closest<HTMLElement>('[data-code-ref]') : null;
     if (codeRefs && codeRef) {
       const path = codeRef.dataset.codeRef;
-      if (!path) return;
+      if (!path) return false;
       // A chip may sit inside a link whose address is the file; never follow it.
-      event.preventDefault();
+      preventDefault();
       const startLine = Number(codeRef.dataset.codeRefStart);
       const endLine = Number(codeRef.dataset.codeRefEnd);
       const named = Boolean(codeRef.dataset.codeRefStart) && Number.isInteger(startLine) && Number.isInteger(endLine);
@@ -223,23 +237,46 @@ export function useCitationInteractions({
       } else {
         codeRefs.open(path);
       }
-      return;
+      return true;
     }
 
     // A click that ends a text selection is a selection, not a request.
-    if (!showCitations || window.getSelection()?.toString()) return;
+    if (!showCitations || (clientY !== null && window.getSelection()?.toString())) return false;
     const claim =
-      event.target instanceof Element ? event.target.closest<HTMLElement>('[data-claim]') : null;
-    if (!claim) return;
+      target instanceof Element ? target.closest<HTMLElement>('[data-claim]') : null;
+    if (!claim) return false;
     const index = Number(claim.dataset.claim);
-    if (!claims[index]) return;
+    if (!claims[index]) return false;
+    if (clientY === null) preventDefault();
     cancelPendingClaim();
     setClaimHover(null);
     const lines = Array.from(claim.getClientRects());
     const rect =
-      lines.find((line) => event.clientY >= line.top && event.clientY <= line.bottom) ??
+      (clientY !== null && clientY > 0
+        ? lines.find((line) => clientY >= line.top && clientY <= line.bottom)
+        : lines[0]) ??
       claim.getBoundingClientRect();
-    setClaimActions({ index, rect, maxRight: event.currentTarget.getBoundingClientRect().right });
+    setClaimActions({ index, rect, maxRight: currentTarget.getBoundingClientRect().right });
+    return true;
+  };
+
+  const handleBodyClick = (event: ReactMouseEvent<HTMLElement>) => {
+    activateBodyTarget(event.target, event.currentTarget, event.clientY, () => event.preventDefault());
+  };
+
+  const handleBodyKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing ||
+      (event.key !== 'Enter' && event.key !== ' ')
+    ) {
+      return;
+    }
+    activateBodyTarget(event.target, event.currentTarget, null, () => event.preventDefault());
   };
 
   const handleBodyMouseOver = (event: ReactMouseEvent<HTMLElement>) => {
@@ -302,7 +339,7 @@ export function useCitationInteractions({
   return {
     citationMap, citationNumbers, openCitation, openSource,
     articleRef, citationHover, claimHover, claimActions, setClaimActions,
-    handleBodyClick, handleBodyMouseOver, handleBodyMouseLeave,
+    handleBodyClick, handleBodyKeyDown, handleBodyMouseOver, handleBodyMouseLeave,
     hoveredSource, activeEvidence, hasEvidenceMargin, setLit,
   };
 }

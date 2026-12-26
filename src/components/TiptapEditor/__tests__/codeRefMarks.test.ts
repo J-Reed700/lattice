@@ -1,6 +1,6 @@
 import { Editor } from '@tiptap/core';
 import { Markdown } from 'tiptap-markdown';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { RevisionTargetDto } from '@/lib/bindings';
 import { filePiece, said } from '@/tests/replyFixtures';
@@ -104,7 +104,45 @@ describe('CodeRefMarks', () => {
     expect(drawn.files).toEqual(files);
     const [first, second] = chipAttributes(drawn.markdown, drawn.files);
     expect(JSON.parse(first?.['data-code-ref-revision'] ?? 'null')).toEqual(revision);
-    expect(first).toMatchObject({ 'data-code-ref': 'src/a.rs', 'data-code-ref-start': '11', 'data-code-ref-end': '12' });
+    expect(first).toMatchObject({ 'data-code-ref': 'src/a.rs', 'data-code-ref-start': '11', 'data-code-ref-end': '12', role: 'button', tabindex: '0' });
     expect(second).not.toHaveProperty('data-code-ref-revision');
+  });
+
+  it('adds tabindex=0 and activates code-ref chips via Enter and Space keys', () => {
+    const drawn = drawReply([said('See '), filePiece(1, 'src/main.rs', 3, 6)], true);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: [
+        ...createExtensions(),
+        CodeRefMarks.configure({ isEnabled: () => true, getFiles: () => drawn.files }),
+        Markdown.configure({ html: false }),
+      ],
+      content: drawn.markdown,
+      editable: false,
+    });
+    try {
+      const chip = editor.view.dom.querySelector<HTMLElement>('[data-code-ref="src/main.rs"]');
+      expect(chip).not.toBeNull();
+      expect(chip).toHaveAttribute('role', 'button');
+      expect(chip).toHaveAttribute('tabindex', '0');
+
+      const onClick = vi.fn();
+      chip!.addEventListener('click', onClick);
+
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      chip!.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(true);
+      expect(onClick).toHaveBeenCalledTimes(1);
+
+      const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      chip!.dispatchEvent(space);
+      expect(space.defaultPrevented).toBe(true);
+      expect(onClick).toHaveBeenCalledTimes(2);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });

@@ -152,6 +152,49 @@ fn only_one_speech_idle_unload_timer_can_be_active() {
     assert!(claim_idle_timer(&active));
 }
 
+#[tokio::test]
+async fn blocking_synthesis_keeps_single_flight_permit_when_async_caller_is_dropped() {
+    let speech = Arc::new(speech(&[(SPEECH_MODEL_ID, "first")]));
+    let permit = speech.acquire_turn().await.unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+    let caller_speech = Arc::clone(&speech);
+    let caller = tokio::spawn(async move {
+        caller_speech
+            .run_blocking_with_permit(permit, move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+                Ok(vec![0.0_f32])
+            })
+            .await
+    });
+
+    started_rx.await.unwrap();
+    // Cancelling/dropping the async caller must not release the semaphore
+    // while the blocking synthesis closure is still executing.
+    caller.abort();
+    let _ = caller.await;
+
+    assert!(
+        Arc::clone(&speech.speaking).try_acquire_owned().is_err(),
+        "single-flight permit must remain held until blocking synthesis exits"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), speech.acquire_turn())
+            .await
+            .is_err(),
+        "second turn or idle unloader must wait until blocking synthesis finishes"
+    );
+
+    release_tx.send(()).unwrap();
+    let next_permit = tokio::time::timeout(Duration::from_secs(1), speech.acquire_turn())
+        .await
+        .expect("permit must be released once blocking synthesis exits")
+        .unwrap();
+    drop(next_permit);
+}
+
 #[test]
 #[ignore = "needs the downloaded speech bundle in LATTICE_KOKORO_DIR"]
 fn the_first_download_alone_loads_and_speaks() {

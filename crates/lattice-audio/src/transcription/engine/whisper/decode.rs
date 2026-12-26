@@ -5,8 +5,89 @@ use candle_core::{IndexOp, Tensor, D};
 use candle_transformers::models::whisper::{self as whisper};
 
 use super::{DecodeResult, LoadedWhisper};
+use crate::transcription::engine::audio_decode::{TARGET_SAMPLE_RATE, WHISPER_WINDOW_SAMPLES};
 use lattice_core::application::ports::transcription_port::TranscriptSegment;
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::runtime::with_autorelease_pool;
+
+/// Incremental source of mono 16 kHz PCM windows, each bounded to at most one
+/// 30-second Whisper encoder window ([`WHISPER_WINDOW_SAMPLES`]).
+pub(super) trait PcmWindowSource {
+    /// Returns the next window of mono 16 kHz samples, or `Ok(None)` at EOF.
+    fn next_window(&mut self) -> Result<Option<Vec<f32>>, AppError>;
+
+    /// Total duration of audio represented by this source, in milliseconds.
+    fn duration_ms(&self) -> u64;
+}
+
+/// Streams an owned in-memory PCM buffer in bounded 30-second Whisper windows.
+pub(super) struct SliceWindowSource {
+    samples: Vec<f32>,
+    offset: usize,
+}
+
+impl SliceWindowSource {
+    pub(super) fn new(samples: Vec<f32>) -> Self {
+        Self { samples, offset: 0 }
+    }
+}
+
+impl PcmWindowSource for SliceWindowSource {
+    fn next_window(&mut self) -> Result<Option<Vec<f32>>, AppError> {
+        if self.offset >= self.samples.len() {
+            return Ok(None);
+        }
+        let end = self
+            .offset
+            .saturating_add(WHISPER_WINDOW_SAMPLES)
+            .min(self.samples.len());
+        let window = self
+            .samples
+            .get(self.offset..end)
+            .ok_or_else(|| AppError::InvalidData("audio window out of range".into()))?
+            .to_vec();
+        self.offset = end;
+        Ok(Some(window))
+    }
+
+    fn duration_ms(&self) -> u64 {
+        (self.samples.len() as u64).saturating_mul(1_000) / u64::from(TARGET_SAMPLE_RATE)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct BorrowedSliceWindowSource<'a> {
+    samples: &'a [f32],
+    offset: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl PcmWindowSource for BorrowedSliceWindowSource<'_> {
+    fn next_window(&mut self) -> Result<Option<Vec<f32>>, AppError> {
+        if self.offset >= self.samples.len() {
+            return Ok(None);
+        }
+        let end = self
+            .offset
+            .saturating_add(WHISPER_WINDOW_SAMPLES)
+            .min(self.samples.len());
+        let window = self
+            .samples
+            .get(self.offset..end)
+            .ok_or_else(|| AppError::InvalidData("audio window out of range".into()))?
+            .to_vec();
+        self.offset = end;
+        Ok(Some(window))
+    }
+
+    fn duration_ms(&self) -> u64 {
+        (self.samples.len() as u64).saturating_mul(1_000) / u64::from(TARGET_SAMPLE_RATE)
+    }
+}
+
+fn cancelled_error() -> AppError {
+    AppError::Cancelled("Transcription cancelled".to_string())
+}
 
 fn inference_error(e: candle_core::Error) -> AppError {
     AppError::Other(format!("whisper inference failed: {e}"))
@@ -33,20 +114,9 @@ pub(super) fn compression_ratio(text: &str) -> f64 {
     bytes.len() as f64 / distinct.len().max(1) as f64
 }
 
-/// Compute the mel spectrogram for one window of PCM as a `(1, n_mel, frames)`
-/// tensor.
-fn mel_window(
-    loaded: &LoadedWhisper,
-    pcm: &[f32],
-    seek: usize,
-    segment_frames: usize,
-) -> Result<Tensor, AppError> {
-    let start = seek * whisper::HOP_LENGTH;
-    let end = (seek + segment_frames) * whisper::HOP_LENGTH;
-    let samples = pcm
-        .get(start..end.min(pcm.len()))
-        .ok_or_else(|| AppError::InvalidData("audio window out of range".into()))?;
-
+/// Compute the mel spectrogram for one bounded window of mono 16 kHz PCM as a
+/// `(1, n_mel, N_FRAMES)` tensor.
+fn mel_window_samples(loaded: &LoadedWhisper, samples: &[f32]) -> Result<Tensor, AppError> {
     let mel = whisper::audio::pcm_to_mel(&loaded.config, samples, &loaded.mel_filters);
     let n_mel = loaded.config.num_mel_bins;
     let frames = mel.len() / n_mel.max(1);
@@ -115,12 +185,14 @@ fn detect_language(loaded: &mut LoadedWhisper, audio: &Tensor) -> Result<(u32, S
     Ok((*id, tag.clone()))
 }
 
-/// Decode one encoded window at one temperature.
+/// Decode one encoded window at one temperature, stopping cooperatively if
+/// `is_cancelled` triggers between autoregressive token steps.
 fn decode_window(
     loaded: &mut LoadedWhisper,
     audio: &Tensor,
     temperature: f64,
     language_token: Option<u32>,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Result<DecodeResult, AppError> {
     loaded.model.reset_kv_cache();
 
@@ -136,6 +208,9 @@ fn decode_window(
 
     let max_steps = loaded.config.max_target_positions / 2;
     for step in 0..max_steps {
+        if is_cancelled() {
+            return Err(cancelled_error());
+        }
         let input = Tensor::new(tokens.as_slice(), &loaded.device)
             .and_then(|tensor| tensor.unsqueeze(0))
             .map_err(inference_error)?;
@@ -224,11 +299,15 @@ fn decode_with_fallback(
     loaded: &mut LoadedWhisper,
     audio: &Tensor,
     language_token: Option<u32>,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Result<DecodeResult, AppError> {
     let mut last: Option<DecodeResult> = None;
 
     for (index, temperature) in whisper::TEMPERATURES.iter().enumerate() {
-        let result = decode_window(loaded, audio, *temperature, language_token)?;
+        if is_cancelled() {
+            return Err(cancelled_error());
+        }
+        let result = decode_window(loaded, audio, *temperature, language_token, is_cancelled)?;
 
         let plausible = result.avg_logprob >= whisper::LOGPROB_THRESHOLD
             && result.compression_ratio <= whisper::COMPRESSION_RATIO_THRESHOLD;
@@ -313,61 +392,127 @@ fn segments_from_tokens(
     Ok(segments)
 }
 
-/// Transcribe already-decoded PCM. Runs on a blocking thread.
-pub(super) fn transcribe_pcm(
-    loaded: &mut LoadedWhisper,
-    pcm: &[f32],
-) -> Result<(Vec<TranscriptSegment>, String), AppError> {
-    let content_frames = pcm.len() / whisper::HOP_LENGTH;
-    if content_frames == 0 {
-        return Ok((Vec::new(), "en".to_string()));
+/// Streams bounded 30-second PCM windows from `source`, checking `is_cancelled`
+/// before and after every window decode so long recordings stop promptly on
+/// cancellation while holding only one window in memory at a time.
+pub(super) fn run_window_loop<S, F>(
+    source: &mut S,
+    is_cancelled: &dyn Fn() -> bool,
+    mut on_window: F,
+) -> Result<(), AppError>
+where
+    S: PcmWindowSource + ?Sized,
+    F: FnMut(&[f32], u64, u64) -> Result<(), AppError>,
+{
+    let mut processed_samples: u64 = 0;
+
+    loop {
+        if is_cancelled() {
+            return Err(cancelled_error());
+        }
+        let Some(window) = source.next_window()? else {
+            break;
+        };
+        if is_cancelled() {
+            return Err(cancelled_error());
+        }
+
+        let segment_frames = (window.len() / whisper::HOP_LENGTH).min(whisper::N_FRAMES);
+        let window_samples = segment_frames * whisper::HOP_LENGTH;
+        if segment_frames > 0 {
+            let time_offset_ms =
+                processed_samples.saturating_mul(1_000) / u64::from(TARGET_SAMPLE_RATE);
+            let window_end_ms = processed_samples
+                .saturating_add(window_samples as u64)
+                .saturating_mul(1_000)
+                / u64::from(TARGET_SAMPLE_RATE);
+            let slice = window
+                .get(..window_samples)
+                .ok_or_else(|| AppError::InvalidData("audio window out of range".into()))?;
+            on_window(slice, time_offset_ms, window_end_ms)?;
+        }
+
+        processed_samples = processed_samples.saturating_add(window.len() as u64);
     }
 
+    Ok(())
+}
+
+/// Transcribe an incremental stream of bounded 30-second PCM windows.
+///
+/// Window decoding via `source.next_window()` stays on the caller's blocking
+/// thread (so non-`Send` container/codec readers never cross threads), while
+/// `pool`, when provided, runs each window's Whisper encoder/decoder pass on
+/// the bounded Rayon inference pool inside its own autorelease pool.
+pub(super) fn transcribe_stream<S: PcmWindowSource + ?Sized>(
+    loaded: &mut LoadedWhisper,
+    source: &mut S,
+    pool: Option<&rayon::ThreadPool>,
+    is_cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<(Vec<TranscriptSegment>, String), AppError> {
     let mut segments: Vec<TranscriptSegment> = Vec::new();
     // Language: detected once from the first window, then pinned for the file.
     let mut language: Option<(Option<u32>, String)> = None;
-    let mut seek = 0usize;
 
-    while seek < content_frames {
-        let segment_frames = (content_frames - seek).min(whisper::N_FRAMES);
-        let time_offset_ms = (seek * whisper::HOP_LENGTH * 1000 / whisper::SAMPLE_RATE) as u64;
-        let window_end_ms =
-            ((seek + segment_frames) * whisper::HOP_LENGTH * 1000 / whisper::SAMPLE_RATE) as u64;
-
-        let mel = mel_window(loaded, pcm, seek, segment_frames)?;
-        let audio = encode_window(loaded, &mel)?;
-        let language_token = match &language {
-            Some((token, _)) => *token,
-            None => {
-                let (token, tag) = if loaded.language_tokens.is_empty() {
-                    (None, "en".to_string())
-                } else {
-                    let (token, tag) = detect_language(loaded, &audio)?;
-                    (Some(token), tag)
+    run_window_loop(
+        source,
+        is_cancelled,
+        |samples, time_offset_ms, window_end_ms| {
+            let run_window = || -> Result<Vec<TranscriptSegment>, AppError> {
+                let mel = mel_window_samples(loaded, samples)?;
+                let audio = encode_window(loaded, &mel)?;
+                if is_cancelled() {
+                    return Err(cancelled_error());
+                }
+                let language_token = match &language {
+                    Some((token, _)) => *token,
+                    None => {
+                        let (token, tag) = if loaded.language_tokens.is_empty() {
+                            (None, "en".to_string())
+                        } else {
+                            let (token, tag) = detect_language(loaded, &audio)?;
+                            (Some(token), tag)
+                        };
+                        language = Some((token, tag));
+                        token
+                    }
                 };
-                language = Some((token, tag));
-                token
-            }
-        };
-        let result = decode_with_fallback(loaded, &audio, language_token)?;
+                let result = decode_with_fallback(loaded, &audio, language_token, is_cancelled)?;
 
-        let is_silence = result.no_speech_prob > whisper::NO_SPEECH_THRESHOLD
-            && result.avg_logprob < whisper::LOGPROB_THRESHOLD;
+                let is_silence = result.no_speech_prob > whisper::NO_SPEECH_THRESHOLD
+                    && result.avg_logprob < whisper::LOGPROB_THRESHOLD;
 
-        if !is_silence {
-            segments.extend(segments_from_tokens(
-                loaded,
-                &result,
-                time_offset_ms,
-                window_end_ms,
-            )?);
-        }
+                if is_silence {
+                    Ok(Vec::new())
+                } else {
+                    segments_from_tokens(loaded, &result, time_offset_ms, window_end_ms)
+                }
+            };
 
-        seek += segment_frames;
-    }
+            let window_segments = match pool {
+                Some(threads) => threads.install(|| with_autorelease_pool(run_window))?,
+                None => with_autorelease_pool(run_window)?,
+            };
+            segments.extend(window_segments);
+            Ok(())
+        },
+    )?;
 
     Ok((
         segments,
         language.map_or_else(|| "en".to_string(), |(_, tag)| tag),
     ))
+}
+
+/// Transcribe already-decoded PCM in memory (used by tests and e2e helpers).
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn transcribe_pcm(
+    loaded: &mut LoadedWhisper,
+    pcm: &[f32],
+) -> Result<(Vec<TranscriptSegment>, String), AppError> {
+    let mut source = BorrowedSliceWindowSource {
+        samples: pcm,
+        offset: 0,
+    };
+    transcribe_stream(loaded, &mut source, None, &|| false)
 }

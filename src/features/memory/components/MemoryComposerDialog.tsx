@@ -244,7 +244,7 @@ function MemoryComposerForm({
             Valid from <span className="font-normal text-text-muted">(optional)</span>
           </span>
           <DatePicker
-            ariaLabel="Valid from"
+            aria-label="Valid from"
             selected={dayToDate(validFrom)}
             onSelect={(d) => setValidFrom(dateToDay(d))}
             placeholder="Start date"
@@ -256,7 +256,7 @@ function MemoryComposerForm({
             Valid until <span className="font-normal text-text-muted">(optional)</span>
           </span>
           <DatePicker
-            ariaLabel="Valid until"
+            aria-label="Valid until"
             selected={dayToDate(validUntil)}
             onSelect={(d) => setValidUntil(dateToDay(d))}
             minDate={dayToDate(validFrom) ?? new Date()}

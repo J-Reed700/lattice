@@ -45,4 +45,16 @@ describe('TiptapViewer lifecycle', () => {
     const remounted = render(<TiptapViewer content="Returned to the lesson." />);
     await waitFor(() => expect(remounted.container).toHaveTextContent('Returned to the lesson.'));
   });
+
+  it.each<[boolean, string | null]>([
+    [false, null],
+    [true, '0'],
+  ])('passes claimsActivatable=%s to the claims drawn on the first render', async (claimsActivatable, tabIndex) => {
+    const sentence = 'Canopy cover lowers air temperature across the pooled studies.';
+    const view = render(
+      <TiptapViewer content={sentence} claims={[{ sentence, verdict: 'supported' }]} claimsActivatable={claimsActivatable} />,
+    );
+    await waitFor(() => expect(view.container.querySelector('[data-claim="0"]')).not.toBeNull());
+    expect(view.container.querySelector('[data-claim="0"]')?.getAttribute('tabindex')).toBe(tabIndex);
+  });
 });

@@ -43,6 +43,8 @@ export interface ConversationUiState {
   /** Text the composer should adopt on its next render (deep links, retries). */
   composerDraft: string | null;
   error: string | null;
+  /** Per-conversation action errors for scoped panes (Explorer/Review/Tutor/Tangent). */
+  scopedErrors: Map<string, string>;
   requestedLinkedConversationIds: Set<string>;
   requestedWebSourceConversationIds: Set<string>;
   requestedMembershipDocumentIds: Set<string>;
@@ -61,6 +63,7 @@ export const useConversationUiStore = create<ConversationUiState>(() => ({
   liveModel: new Map(),
   composerDraft: null,
   error: null,
+  scopedErrors: new Map(),
   requestedLinkedConversationIds: new Set(),
   requestedWebSourceConversationIds: new Set(),
   requestedMembershipDocumentIds: new Set(),

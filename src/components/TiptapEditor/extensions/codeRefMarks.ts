@@ -16,7 +16,12 @@ export interface CodeRefMarksOptions {
 }
 
 function chipAttrs(path: string, lines: LineRange | null, revision?: FileTarget['revision']): Record<string, string> {
-  const attrs: Record<string, string> = { class: 'code-ref-chip', 'data-code-ref': path, role: 'button' };
+  const attrs: Record<string, string> = {
+    class: 'code-ref-chip',
+    'data-code-ref': path,
+    role: 'button',
+    tabindex: '0',
+  };
   // The version of the file a review's thread points at; whoever hosts the viewer opens it.
   if (revision) attrs['data-code-ref-revision'] = JSON.stringify(revision);
   if (lines) {
@@ -52,6 +57,19 @@ export const CodeRefMarks = Extension.create<CodeRefMarksOptions>({
       new Plugin({
         key: codeRefMarksKey,
         props: {
+          handleDOMEvents: {
+            keydown(_view, event) {
+              if (
+                event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+                (event.key !== 'Enter' && event.key !== ' ')
+              ) return false;
+              const chip = (event.target as Element | null)?.closest?.<HTMLElement>('[data-code-ref]');
+              if (!chip) return false;
+              event.preventDefault();
+              if (!event.repeat) chip.click();
+              return true;
+            },
+          },
           decorations(state) {
             const decorations: Decoration[] = [];
             const files = getFiles();

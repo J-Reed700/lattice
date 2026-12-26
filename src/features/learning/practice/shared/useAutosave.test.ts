@@ -23,11 +23,13 @@ interface Props {
   value: string;
   revision?: number;
   enabled?: boolean;
+  scopeKey?: string | null;
 }
 
 function setup(save: (value: string, revision: number) => Promise<{ revision: number }>, initial: Props = { value: 'first' }) {
   return renderHook(
-    ({ value, revision = 1, enabled = true }: Props) => useAutosave({ value, revision, save, delayMs: DELAY, enabled }),
+    ({ value, revision = 1, enabled = true, scopeKey }: Props) =>
+      useAutosave({ value, revision, save, delayMs: DELAY, enabled, scopeKey }),
     { initialProps: initial },
   );
 }
@@ -244,6 +246,44 @@ describe('useAutosave', () => {
       await vi.advanceTimersByTimeAsync(DELAY);
     });
     expect(save).toHaveBeenCalledWith('third', 1);
+  });
+
+  it('flushes pending debounced edits when switching scopeKey and isolates in-flight completions', async () => {
+    const slowS1 = deferred<{ revision: number }>();
+    const save = vi.fn().mockReturnValueOnce(slowS1.promise).mockResolvedValueOnce({ revision: 11 });
+    const { result, rerender } = setup(save, { value: 's1-initial', revision: 1, scopeKey: 's1' });
+
+    // Edit S1 without waiting for the debounce timer to fire.
+    rerender({ value: 's1-edited', revision: 1, scopeKey: 's1' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELAY / 2);
+    });
+    expect(save).not.toHaveBeenCalled();
+
+    // Switching to S2 flushes S1's pending edit immediately against S1's revision.
+    rerender({ value: 's2-initial', revision: 10, scopeKey: 's2' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith('s1-edited', 1);
+    expect(result.current.state).toBe('idle');
+
+    // S1's in-flight save resolves after S2 is active; S2's state and revision must stay intact.
+    await act(async () => {
+      slowS1.resolve({ revision: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.state).toBe('idle');
+
+    // Subsequent edit on S2 saves against S2's revision (10), never S1's (2).
+    rerender({ value: 's2-edited', revision: 10, scopeKey: 's2' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELAY);
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith('s2-edited', 10);
+    expect(result.current.state).toBe('saved');
   });
 });
 

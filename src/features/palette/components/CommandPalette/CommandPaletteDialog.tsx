@@ -149,7 +149,7 @@ export function CommandPaletteDialog({
           const result = await indexFile(file)
           if (!result.ok) {
             logger.error('Failed to index file:', { file, error: result.error })
-            failures.push(result.error)
+            failures.push(describeFailure(result))
           }
         }
         if (failures.length > 0) {
@@ -173,7 +173,7 @@ export function CommandPaletteDialog({
         const result = await indexFolder(selected)
         if (!result.ok) {
           logger.error('Failed to index directory:', { path: selected, error: result.error })
-          toast.error("Couldn't add this folder", { message: result.error })
+          toast.error("Couldn't add this folder", { message: describeFailure(result) })
         }
       } catch (error) {
         logger.error('Failed to add folder:', { error })

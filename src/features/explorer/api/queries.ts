@@ -18,6 +18,7 @@ import type { ExplorerFolderListDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { folderFileKey } from '@/shared/files/folderFileKeys';
 import { isJobFinished, useJobs, useJobStatus, type JobDto } from '@/shared/jobs/jobs';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import type { ApiResult } from '@/types';
 import { unwrapApiResult } from '@/types/api/result';
 
@@ -61,7 +62,11 @@ export const bindThreadToFolder = (conversationId: string, root: string, api: Ap
 export function useExplorerFolderMutations() {
   const api = useApi();
   const client = useQueryClient();
-  const refreshFolders = () => client.invalidateQueries({ queryKey: explorerKeys.folders });
+  const refreshFolders = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: explorerKeys.folders }),
+      client.invalidateQueries({ queryKey: corpusKeys.all }),
+    ]);
   const rename = useMutation({
     mutationFn: async ({ root, name }: { root: string; name: string }) =>
       unwrapApiResult(await api.explorerFolderRename(root, name)),
@@ -162,6 +167,7 @@ export const FOLDER_CHANGED_EVENT = 'explorer://folder-changed';
 export function applyFolderChange(client: QueryClient, status: FolderIndexStatus): void {
   client.setQueryData(explorerKeys.indexStatus(status.root), status);
   void client.invalidateQueries({ queryKey: explorerKeys.folders });
+  void client.invalidateQueries({ queryKey: corpusKeys.all });
 }
 
 /**
@@ -180,6 +186,9 @@ export function useExplorerIndexStatusEvents(): void {
       const status = buildStatus(job);
       if (status) {
         client.setQueryData(explorerKeys.indexStatus(status.root), status);
+        if (isJobFinished(job) || status.state === 'ready') {
+          void client.invalidateQueries({ queryKey: corpusKeys.all });
+        }
         return;
       }
       const root = buildRoot(job);
@@ -274,21 +283,25 @@ export function useExplorerIndexCommands() {
     open: async (root: string, stillWanted: () => boolean = () => true) => {
       await runIndexCommand(client, () => api.explorerIndexOpen(root), root, stillWanted);
       void client.invalidateQueries({ queryKey: explorerKeys.folders });
+      void client.invalidateQueries({ queryKey: corpusKeys.all });
     },
     /** Wipes the index and builds it again; `retry` resumes a failed one instead. */
-    rebuild: (root: string, retry: boolean) =>
-      runIndexCommand(
+    rebuild: async (root: string, retry: boolean) => {
+      await runIndexCommand(
         client,
         () => (retry ? api.explorerIndexOpen(root) : api.explorerIndexRebuild(root)),
         root,
         () => true
-      ),
+      );
+      void client.invalidateQueries({ queryKey: corpusKeys.all });
+    },
     /** Closes the open folder's index, waiting for the batch in flight and a save. */
     close: async (root: string | null) => {
       await api.explorerIndexClose();
       // A closed index reports nothing more; the folders list reads it from disk.
       if (root) client.removeQueries({ queryKey: explorerKeys.indexStatus(root), exact: true });
       void client.invalidateQueries({ queryKey: explorerKeys.folders });
+      void client.invalidateQueries({ queryKey: corpusKeys.all });
     },
   }), [api, client]);
 }

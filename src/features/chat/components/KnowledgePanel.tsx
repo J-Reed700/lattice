@@ -153,21 +153,21 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-from">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid from</span>
             <DatePicker
-              ariaLabel="Valid from"
               selected={dayToDate(from)}
               onSelect={(selected) => setFrom(dateToDay(selected))}
               placeholder="Start date"
+              aria-label="Valid from"
               className="w-full"
             />
           </div>
           <div data-testid="knowledge-valid-until">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid until</span>
             <DatePicker
-              ariaLabel="Valid until"
               selected={dayToDate(until)}
               minDate={dayToDate(from)}
               onSelect={(selected) => setUntil(dateToDay(selected))}
               placeholder="End date"
+              aria-label="Valid until"
               className="w-full"
             />
             {until && (

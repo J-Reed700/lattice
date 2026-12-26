@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -317,5 +319,37 @@ describe('LocalModelConfigModal', () => {
       }),
     });
     mockSettings = makeAppSettings();
+  });
+
+  it('constrains height with a scrollable body and restores focus to the opener on close', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setOpen(true)}>
+            Configure model
+          </button>
+          <LocalModelConfigModal
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            model={sampleModel()}
+          />
+        </TooltipProvider>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Configure model' });
+    opener.focus();
+    await user.click(opener);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[85vh]');
+    expect(dialog.querySelector('.overflow-y-auto')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
   });
 });

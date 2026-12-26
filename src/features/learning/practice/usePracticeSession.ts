@@ -94,10 +94,14 @@ export function usePracticeSession({
   } | null>(null);
   const [hintUsed, setHintUsed] = useState<LearningPracticeHintLevel[]>([]);
 
+  const activeSessionIdRef = useRef<string | null>(sessionId);
+  activeSessionIdRef.current = sessionId;
   const revisionRef = useRef(0);
   const textRef = useRef('');
   const savedTextRef = useRef('');
-  const saveRequestRef = useRef<{ fingerprint: string; request: SaveLearningPracticeArtifactRequestDto } | null>(null);
+  const saveRequestsRef = useRef<
+    Map<string, { fingerprint: string; request: SaveLearningPracticeArtifactRequestDto }>
+  >(new Map());
 
   const summary = session?.summary;
   const active = summary?.status === 'active';
@@ -147,7 +151,7 @@ export function usePracticeSession({
     if (session?.summary.id !== sessionId || hydratedFor === sessionId) return;
     textRef.current = session.artifact.text;
     savedTextRef.current = session.artifact.text;
-    saveRequestRef.current = null;
+    saveRequestsRef.current.delete(session.summary.id);
     setTextState(session.artifact.text);
     setHydratedFor(session.summary.id);
   }, [session, sessionId, hydratedFor]);
@@ -159,21 +163,28 @@ export function usePracticeSession({
 
   const saveArtifact = async (value: string, expectedRevision: number) => {
     if (!summary) throw new Error('There is no attempt to save.');
-    const fingerprint = `${summary.id}:${expectedRevision}:${value}`;
-    if (saveRequestRef.current?.fingerprint !== fingerprint) {
-      saveRequestRef.current = {
+    const targetSessionId = summary.id;
+    const fingerprint = `${targetSessionId}:${expectedRevision}:${value}`;
+    const existing = saveRequestsRef.current.get(targetSessionId);
+    if (existing?.fingerprint !== fingerprint) {
+      saveRequestsRef.current.set(targetSessionId, {
         fingerprint,
-        request: { operationId: newId(), programId, sessionId: summary.id, expectedRevision, text: value },
-      };
+        request: { operationId: newId(), programId, sessionId: targetSessionId, expectedRevision, text: value },
+      });
     }
-    const request = saveRequestRef.current.request;
+    const request = saveRequestsRef.current.get(targetSessionId)!.request;
     const updated = await save.mutateAsync(request);
     const updatedSummary = updated.sessions.find((item) => item.id === request.sessionId);
     const revision = updatedSummary?.revision ?? expectedRevision;
-    revisionRef.current = revision;
-    savedTextRef.current = value;
-    saveRequestRef.current = null;
-    await sessionQuery.refetch();
+    if (saveRequestsRef.current.get(targetSessionId)?.fingerprint === fingerprint) {
+      saveRequestsRef.current.delete(targetSessionId);
+    }
+    // Never let an older session's in-flight save overwrite the newly active session's refs.
+    if (activeSessionIdRef.current === targetSessionId) {
+      revisionRef.current = revision;
+      savedTextRef.current = value;
+      await sessionQuery.refetch();
+    }
     return { revision };
   };
 
@@ -182,6 +193,7 @@ export function usePracticeSession({
     revision: summary?.revision ?? 0,
     save: saveArtifact,
     enabled: Boolean(active) && hydratedFor === sessionId,
+    scopeKey: sessionId,
   });
 
   const saveNow = async (): Promise<boolean> => {

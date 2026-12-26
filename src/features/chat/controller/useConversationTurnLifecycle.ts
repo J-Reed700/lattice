@@ -17,6 +17,7 @@ import type {
 import { createFrameBatcher } from '@/utils/frameBatcher';
 import { extendReply, writtenOf, type ReplyPiece } from '@/utils/replyPieces';
 
+import { isScopedConversation, setUiError } from './conversationActionHelpers';
 import { markVerificationInterrupted, VERIFICATION_WAIT_MS } from './messageMetadata';
 import { prepareOptimisticMessages } from './optimisticMessages';
 import { withSurfaceFocus } from './turnFocus';
@@ -35,10 +36,6 @@ import type { ConversationLifecycleRegistry } from './lifecycleRegistry';
 import type { QueryClient } from '@tanstack/react-query';
 
 const pendingCancellationRequests = new Set<string>();
-
-const setUiError = (error: unknown): void => {
-  conversationUiStore.setState({ error: error instanceof Error ? error.message : String(error) });
-};
 
 const isUserInitiatedCancellation = (requestId: string, errorCode?: string): boolean =>
   pendingCancellationRequests.has(requestId)
@@ -69,12 +66,13 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       retryContext, replacesFailedTempId, ownsComposerWhenActiveNull = false,
     } = options;
     const state = conversationUiStore.getState();
+    const startedAsScoped = isScopedConversation(requestConversationId);
     const ownsComposer = () => {
       const activeId = conversationUiStore.getState().activeConversationId;
       return activeId === requestConversationId || (activeId === null && ownsComposerWhenActiveNull);
     };
     if (state.inFlightGenerations.has(requestConversationId)) {
-      setUiError('A response is already being generated for this conversation.');
+      setUiError('A response is already being generated for this conversation.', requestConversationId, { scopedAtStart: startedAsScoped });
       return 'busy';
     }
 
@@ -85,7 +83,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
           state.optimisticMessages, requestConversationId, content, replacesFailedTempId
         );
       } catch (error) {
-        setUiError(error);
+        setUiError(error, requestConversationId, { scopedAtStart: startedAsScoped });
         // The submitter clears its input while awaiting us; return this unsent text.
         if (ownsComposer()) {
           conversationUiStore.setState({ composerDraft: content });
@@ -131,6 +129,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       userMessage,
       assistantTempId,
       assistantMessage,
+      scoped: startedAsScoped,
     });
 
     const settleOptimisticMessages = (error?: string, refreshed?: ConversationMessage[]) => {
@@ -146,10 +145,18 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
           optimisticMessages.delete(userTempId);
         }
         optimisticMessages.delete(assistantTempId);
-        return {
-          optimisticMessages,
-          ...(error ? { error } : {}),
-        };
+        if (!error) {
+          return { optimisticMessages };
+        }
+        if (isScopedConversation(requestConversationId)) {
+          const scopedErrors = new Map(current.scopedErrors);
+          scopedErrors.set(requestConversationId, error);
+          return { optimisticMessages, scopedErrors };
+        }
+        if (startedAsScoped) {
+          return { optimisticMessages };
+        }
+        return { optimisticMessages, error };
       });
       if (error) onFailure?.(error, refreshed);
     };
@@ -240,6 +247,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
             ownsTurn,
             ownsComposer,
             settleOptimisticMessages,
+            scoped: startedAsScoped,
           });
           return 'cancelled';
         }
@@ -427,11 +435,12 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
     if (!id) return;
     const requestId = state.inFlightGenerations.get(id);
     if (!requestId) return;
+    const startedAsScoped = isScopedConversation(id);
     pendingCancellationRequests.add(requestId);
     const result = await api.cancelConversationGeneration(id, requestId);
     if (!result.ok) {
       pendingCancellationRequests.delete(requestId);
-      setUiError(result.error);
+      setUiError(result.error, id, { scopedAtStart: startedAsScoped });
     }
   }, [api]);
 

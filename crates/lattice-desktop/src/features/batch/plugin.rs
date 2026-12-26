@@ -164,7 +164,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             let container = app.state::<Container>().inner().clone();
             let files = FileImporter {
                 index_file: Arc::clone(container.indexing.index_file_use_case()),
-                database: container.database().clone(),
                 document_scope: Arc::new(SqliteDocumentScope::new(container.database().clone())),
                 load_embedding: embedding_loader(&container),
             };

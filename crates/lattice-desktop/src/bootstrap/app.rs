@@ -471,7 +471,11 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
 
     match super::load_or_create_instance_id(container.core.data_dir()) {
         Ok(instance_id) => {
-            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone()).await
+            let indexer = app_handle
+                .try_state::<crate::features::hub::runtime_host::HubHostController>()
+                .map(|controller| crate::features::hub::di::app_indexer(&container, &controller));
+            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone(), indexer)
+                .await
         }
         Err(error) => {
             tracing::warn!(%error, "Could not load instance id; hub.uplink job handler not registered");
