@@ -8,6 +8,12 @@ use lattice_hub::domain::{
 use lattice_hub::policy::WriteScope;
 use sqlx::Row;
 
+/// Returns `true` only for hub-grantable sensitivities (`public`, `personal`,
+/// `sensitive`), failing closed on `restricted` or any unrecognized label.
+fn is_grantable_sensitivity(raw: &str) -> bool {
+    matches!(raw, "public" | "personal" | "sensitive")
+}
+
 /// Metadata persisted atomically with a newly adopted hub document.
 #[derive(Debug, Clone)]
 pub struct AdoptDocumentParams {
@@ -135,20 +141,42 @@ async fn adopt_document_attempts(
         // Capture timestamp AFTER acquiring SQLite's write lock.
         let now = now_utc_millis();
 
-        // Verify target space exists before mutating anything.
+        // Verify target space exists and is not `restricted` before mutating anything.
         if let Some(ref vault_id) = params.target_vault {
-            let space_exists: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM conversation_spaces WHERE id = ?")
+            let sensitivity: Option<String> =
+                sqlx::query_scalar("SELECT sensitivity FROM conversation_spaces WHERE id = ?")
                     .bind(vault_id)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(|err| {
                         HubError::Internal(format!("failed to verify target space: {err}"))
                     })?;
-            if space_exists.is_none() {
+            let Some(sensitivity) = sensitivity else {
                 return Err(HubError::InvalidQuery(format!(
                     "target vault does not exist: {vault_id}"
                 )));
+            };
+            if !is_grantable_sensitivity(&sensitivity) {
+                let denied = VaultId::new(vault_id.clone())
+                    .map(Denied::ForbiddenVault)
+                    .unwrap_or(Denied::NoWriteAccess);
+                return Err(HubError::Denied(denied));
+            }
+        } else {
+            let default_sens: Option<String> =
+                sqlx::query_scalar("SELECT default_sensitivity FROM hub_scope_state WHERE id = 1")
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(|err| {
+                        HubError::Internal(format!(
+                            "failed to verify default hub sensitivity: {err}"
+                        ))
+                    })?
+                    .flatten();
+            if let Some(ref sens) = default_sens {
+                if !is_grantable_sensitivity(sens) {
+                    return Err(HubError::Denied(Denied::NoWriteAccess));
+                }
             }
         }
 
@@ -176,6 +204,50 @@ async fn adopt_document_attempts(
             inserted_new_row,
         ) = if let Some(row) = existing {
             let existing_id: String = row.get("id");
+
+            // Max-sensitivity dominance: unconditionally fail closed if the
+            // colliding document belongs to ANY `restricted` (or unrecognized)
+            // space, or is unfiled under a `restricted` default sensitivity.
+            let has_restricted_space: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM document_space_memberships m_deny \
+                 JOIN conversation_spaces s_deny ON s_deny.id = m_deny.space_id \
+                 WHERE m_deny.document_id = ? \
+                   AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+                 LIMIT 1",
+            )
+            .bind(&existing_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!(
+                    "failed to verify existing document sensitivity: {err}"
+                ))
+            })?;
+            if has_restricted_space.is_some() {
+                return Err(HubError::Denied(Denied::NoWriteAccess));
+            }
+
+            let unfiled_and_restricted: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 \
+                 WHERE NOT EXISTS ( \
+                     SELECT 1 FROM document_space_memberships WHERE document_id = ? \
+                 ) \
+                   AND COALESCE( \
+                       (SELECT default_sensitivity FROM hub_scope_state WHERE id = 1), \
+                       'personal' \
+                   ) NOT IN ('public', 'personal', 'sensitive')",
+            )
+            .bind(&existing_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| {
+                HubError::Internal(format!(
+                    "failed to verify unfiled document sensitivity: {err}"
+                ))
+            })?;
+            if unfiled_and_restricted.is_some() {
+                return Err(HubError::Denied(Denied::NoWriteAccess));
+            }
 
             // Enforce strict write-scope isolation before touching memberships or
             // returning any metadata for an existing document. If the colliding
@@ -424,7 +496,17 @@ pub async fn find_existing_document_for_import(
                 "SELECT d.id, d.file_name, d.file_path, d.canonical_url, d.status \
                  FROM documents d \
                  JOIN document_space_memberships m ON m.document_id = d.id \
-                 WHERE d.owner_conversation_id IS NULL AND d.checksum = ? AND m.space_id = ? \
+                 JOIN conversation_spaces s_target ON s_target.id = m.space_id \
+                 WHERE d.owner_conversation_id IS NULL \
+                   AND d.checksum = ? \
+                   AND m.space_id = ? \
+                   AND s_target.sensitivity IN ('public', 'personal', 'sensitive') \
+                   AND NOT EXISTS ( \
+                       SELECT 1 FROM document_space_memberships m_deny \
+                       JOIN conversation_spaces s_deny ON s_deny.id = m_deny.space_id \
+                       WHERE m_deny.document_id = d.id \
+                         AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+                   ) \
                  LIMIT 1",
             )
             .bind(sha256)
@@ -436,7 +518,21 @@ pub async fn find_existing_document_for_import(
             sqlx::query(
                 "SELECT d.id, d.file_name, d.file_path, d.canonical_url, d.status \
                  FROM documents d \
-                 WHERE d.owner_conversation_id IS NULL AND d.checksum = ? \
+                 WHERE d.owner_conversation_id IS NULL \
+                   AND d.checksum = ? \
+                   AND NOT EXISTS ( \
+                       SELECT 1 FROM document_space_memberships m_deny \
+                       JOIN conversation_spaces s_deny ON s_deny.id = m_deny.space_id \
+                       WHERE m_deny.document_id = d.id \
+                         AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+                   ) \
+                   AND ( \
+                       EXISTS (SELECT 1 FROM document_space_memberships m_any WHERE m_any.document_id = d.id) \
+                       OR COALESCE( \
+                           (SELECT default_sensitivity FROM hub_scope_state WHERE id = 1), \
+                           'personal' \
+                       ) IN ('public', 'personal', 'sensitive') \
+                   ) \
                  LIMIT 1",
             )
             .bind(sha256)

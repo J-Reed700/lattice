@@ -32,6 +32,8 @@ mod proposal_tests;
 #[cfg(test)]
 mod pull_sync_tests;
 #[cfg(test)]
+mod restricted_security_tests;
+#[cfg(test)]
 mod round2_tests;
 #[cfg(test)]
 mod round3_tests;

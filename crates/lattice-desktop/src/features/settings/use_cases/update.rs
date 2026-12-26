@@ -7,12 +7,14 @@ use lattice_core::application::ports::{
 };
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::error::{AppError, Result};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use url::Url;
 
 pub struct UpdateSettingsUseCase {
     repository: Arc<dyn SettingsRepositoryPort>,
     side_effects: Arc<dyn SettingsSideEffectsPort>,
+    app_data_dir: Option<PathBuf>,
 }
 
 impl UpdateSettingsUseCase {
@@ -20,6 +22,7 @@ impl UpdateSettingsUseCase {
         Self {
             repository,
             side_effects: Arc::new(NoopSettingsSideEffects),
+            app_data_dir: None,
         }
     }
 
@@ -30,19 +33,34 @@ impl UpdateSettingsUseCase {
         Self {
             repository,
             side_effects,
+            app_data_dir: None,
         }
+    }
+
+    pub fn with_app_data_dir(mut self, app_data_dir: PathBuf) -> Self {
+        self.app_data_dir = Some(app_data_dir);
+        self
     }
 
     pub async fn execute(&self, request: UpdateSettingsRequestDto) -> Result<SettingsDto> {
         // Validate before merge so hostile values never reach the repository.
-        validate_security_constraints(&request)?;
+        validate_security_constraints(&request, self.app_data_dir.as_deref())?;
 
         let previous = self.repository.get_all().await.ok();
         let previous_vault_enabled = previous.as_ref().map(|s| s.vault.enabled).unwrap_or(false);
 
-        // Pre-flight vault writability on enable flip.
+        // Pre-flight vault writability and sensitive-root confinement on enable flip.
         if let Some(proposed) = compute_proposed_vault(&request, previous.as_ref()) {
             if !previous_vault_enabled && proposed.enabled {
+                if !proposed.vault_path.trim().is_empty() {
+                    InputValidator::new()
+                        .validate_directory_path_with_app_data(
+                            &proposed.vault_path,
+                            false,
+                            self.app_data_dir.as_deref(),
+                        )
+                        .map_err(|e| AppError::InvalidInput(format!("Invalid vaultPath: {e}")))?;
+                }
                 self.side_effects
                     .check_vault_enable(&proposed.vault_path)
                     .await?;
@@ -104,7 +122,10 @@ impl UpdateSettingsUseCase {
     }
 }
 
-fn validate_security_constraints(request: &UpdateSettingsRequestDto) -> Result<()> {
+fn validate_security_constraints(
+    request: &UpdateSettingsRequestDto,
+    app_data_dir: Option<&Path>,
+) -> Result<()> {
     match request.category {
         Some(SettingsCategory::Llm) => {
             if let Some(url) = request
@@ -133,12 +154,12 @@ fn validate_security_constraints(request: &UpdateSettingsRequestDto) -> Result<(
         }
         Some(SettingsCategory::Indexing) => {
             if let Some(value) = request.updates.get("indexedPaths") {
-                validate_indexed_paths_payload(value)?;
+                validate_indexed_paths_payload(value, app_data_dir)?;
             }
         }
         Some(SettingsCategory::Vault) => {
             if let Some(value) = request.updates.get("vaultPath") {
-                validate_vault_path_payload(value)?;
+                validate_vault_path_payload(value, app_data_dir)?;
             }
         }
         None => {
@@ -156,12 +177,12 @@ fn validate_security_constraints(request: &UpdateSettingsRequestDto) -> Result<(
             }
             if let Some(indexing) = request.updates.get("indexing") {
                 if let Some(paths) = indexing.get("indexedPaths") {
-                    validate_indexed_paths_payload(paths)?;
+                    validate_indexed_paths_payload(paths, app_data_dir)?;
                 }
             }
             if let Some(vault) = request.updates.get("vault") {
                 if let Some(path) = vault.get("vaultPath") {
-                    validate_vault_path_payload(path)?;
+                    validate_vault_path_payload(path, app_data_dir)?;
                 }
             }
         }
@@ -224,7 +245,10 @@ fn compute_proposed_vault(
     }
 }
 
-fn validate_vault_path_payload(value: &serde_json::Value) -> Result<()> {
+fn validate_vault_path_payload(
+    value: &serde_json::Value,
+    app_data_dir: Option<&Path>,
+) -> Result<()> {
     let path_str = value
         .as_str()
         .ok_or_else(|| AppError::InvalidInput("vaultPath must be a string".to_string()))?;
@@ -234,13 +258,16 @@ fn validate_vault_path_payload(value: &serde_json::Value) -> Result<()> {
     }
 
     InputValidator::new()
-        .validate_directory_path(path_str, false)
+        .validate_directory_path_with_app_data(path_str, false, app_data_dir)
         .map_err(|e| AppError::InvalidInput(format!("Invalid vaultPath: {e}")))?;
 
     Ok(())
 }
 
-fn validate_indexed_paths_payload(value: &serde_json::Value) -> Result<()> {
+fn validate_indexed_paths_payload(
+    value: &serde_json::Value,
+    app_data_dir: Option<&Path>,
+) -> Result<()> {
     let arr = value.as_array().ok_or_else(|| {
         AppError::InvalidInput("indexedPaths must be an array of absolute path strings".to_string())
     })?;
@@ -251,7 +278,7 @@ fn validate_indexed_paths_payload(value: &serde_json::Value) -> Result<()> {
             AppError::InvalidInput("indexedPaths entries must be strings".to_string())
         })?;
         validator
-            .validate_directory_path(path_str, false)
+            .validate_directory_path_with_app_data(path_str, false, app_data_dir)
             .map_err(|e| AppError::InvalidInput(format!("Invalid path in indexedPaths: {e}")))?;
     }
 
@@ -741,5 +768,60 @@ mod tests {
             SettingsCategory::Onboarding
         );
         assert!(SettingsCategory::all().contains(&SettingsCategory::Onboarding));
+    }
+
+    #[tokio::test]
+    async fn vault_path_and_indexed_paths_reject_app_data_dir() {
+        let outer = tempfile::tempdir().unwrap();
+        let app_data = outer.path().join("app-data");
+        let sibling_vault = outer.path().join("my-vault");
+        std::fs::create_dir_all(&app_data).unwrap();
+        std::fs::create_dir_all(&sibling_vault).unwrap();
+
+        let repository = Arc::new(MockSettingsRepository::new());
+        let use_case = UpdateSettingsUseCase::new(repository).with_app_data_dir(app_data.clone());
+
+        for bad_target in [
+            outer.path().to_path_buf(),
+            app_data.clone(),
+            app_data.join("sub"),
+        ] {
+            let updates = HashMap::from([(
+                "vaultPath".to_string(),
+                json!(bad_target.to_string_lossy().into_owned()),
+            )]);
+            assert!(
+                use_case
+                    .update_category(SettingsCategory::Vault, updates)
+                    .await
+                    .is_err(),
+                "vaultPath must reject {} when app_data_dir is {}",
+                bad_target.display(),
+                app_data.display()
+            );
+
+            let idx_updates = HashMap::from([(
+                "indexedPaths".to_string(),
+                json!([bad_target.to_string_lossy().into_owned()]),
+            )]);
+            assert!(
+                use_case
+                    .update_category(SettingsCategory::Indexing, idx_updates)
+                    .await
+                    .is_err(),
+                "indexedPaths must reject {} when app_data_dir is {}",
+                bad_target.display(),
+                app_data.display()
+            );
+        }
+
+        let good_updates = HashMap::from([(
+            "vaultPath".to_string(),
+            json!(sibling_vault.to_string_lossy().into_owned()),
+        )]);
+        assert!(use_case
+            .update_category(SettingsCategory::Vault, good_updates)
+            .await
+            .is_ok());
     }
 }

@@ -198,6 +198,12 @@ impl JobHandler for HubUplinkJobHandler {
                 message: "Private chat attachments are never uplinked to the hub".to_owned(),
             });
         }
+        if doc.has_restricted_space {
+            return Ok(JobOutcome::Failed {
+                code: "restricted_space_excluded".to_owned(),
+                message: "Documents in restricted spaces are never uplinked to the hub".to_owned(),
+            });
+        }
 
         let token = self
             .tokens
@@ -224,6 +230,13 @@ impl JobHandler for HubUplinkJobHandler {
             meta = meta.with_source_url(url);
         }
         if let Some(vault_raw) = payload.target_vault {
+            if spoke_store::is_space_restricted(&self.database, &vault_raw).await? {
+                return Ok(JobOutcome::Failed {
+                    code: "restricted_space_excluded".to_owned(),
+                    message: "Restricted spaces cannot be used as Memory Hub uplink targets"
+                        .to_owned(),
+                });
+            }
             let mapped = spoke_store::resolve_remote_vault_id(&self.database, &vault_raw).await?;
             let vault = VaultId::new(mapped)
                 .map_err(|err| AppError::InvalidInput(format!("Invalid target vault: {err}")))?;

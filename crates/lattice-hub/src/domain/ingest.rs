@@ -47,9 +47,36 @@ pub enum InvalidFilenameError {
     /// Filename contained `/` or `\`.
     #[error("filename cannot contain path separators")]
     PathSeparator,
-    /// Filename was `.` or `..`.
-    #[error("filename cannot be '.' or '..'")]
+    /// Filename contained a character forbidden on Windows/NTFS (`:`, `<`, `>`, `"`, `|`, `?`, `*`).
+    #[error("filename cannot contain ':', '<', '>', '\"', '|', '?', or '*'")]
+    ForbiddenChar,
+    /// Filename ended with `.`.
+    #[error("filename cannot end with '.'")]
+    TrailingDot,
+    /// Filename was `.`, `..`, or did not parse as a single normal path segment.
+    #[error("filename must be a single normal path segment and cannot be '.' or '..'")]
     ReservedSegment,
+    /// Filename used a Windows reserved device name (e.g. `CON`, `NUL`, `COM1`, `LPT1`).
+    #[error("filename cannot use a reserved Windows device name")]
+    ReservedDeviceName,
+}
+
+/// Returns `true` when `name` matches a Windows reserved DOS device name
+/// (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), case-insensitively,
+/// either bare or with any extension (including trailing spaces before the dot).
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = match name.split_once('.') {
+        Some((before_dot, _)) => before_dot,
+        None => name,
+    }
+    .trim_end();
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    RESERVED
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
 }
 
 /// Validated single-segment filename safe for Content-Addressed Storage paths.
@@ -58,7 +85,8 @@ pub enum InvalidFilenameError {
 pub struct ImportFilename(String);
 
 impl ImportFilename {
-    /// Validates a single-segment filename with no traversal or control bytes.
+    /// Validates a single-segment filename with no traversal, drive prefix,
+    /// Windows-forbidden character, reserved device name, or control bytes.
     pub fn new(value: impl Into<String>) -> Result<Self, InvalidFilenameError> {
         let value = value.into();
         if value.trim().is_empty() || value.trim() != value {
@@ -73,7 +101,23 @@ impl ImportFilename {
         if value.contains('/') || value.contains('\\') {
             return Err(InvalidFilenameError::PathSeparator);
         }
+        if value.contains([':', '<', '>', '"', '|', '?', '*']) {
+            return Err(InvalidFilenameError::ForbiddenChar);
+        }
         if value == "." || value == ".." {
+            return Err(InvalidFilenameError::ReservedSegment);
+        }
+        if value.ends_with('.') {
+            return Err(InvalidFilenameError::TrailingDot);
+        }
+        if is_windows_reserved_device_name(&value) {
+            return Err(InvalidFilenameError::ReservedDeviceName);
+        }
+        let mut components = std::path::Path::new(&value).components();
+        if !matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        ) {
             return Err(InvalidFilenameError::ReservedSegment);
         }
         Ok(Self(value))

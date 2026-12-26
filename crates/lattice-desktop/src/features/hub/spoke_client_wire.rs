@@ -7,7 +7,7 @@ use super::spoke_client::{
 use crate::features::hub::repository::pull_sync_store::{
     RemoteManifestDoc, RemoteMemorySyncEntry, RemoteVaultSummary,
 };
-use lattice_hub::domain::{GrantableSensitivity, Trust};
+use lattice_hub::domain::{GrantableSensitivity, ImportFilename, Trust};
 use lattice_mcp::{
     WireFactScope, WireManifestEntry, WireManifestPage, WireMemorySyncEntry, WireMemorySyncPage,
     WireWithdrawReceipt,
@@ -160,8 +160,11 @@ fn convert_manifest_doc(
         });
     }
 
+    let filename = ImportFilename::new(entry.filename)
+        .map_err(|err| SpokeError::Protocol(format!("invalid manifest filename: {err}")))?
+        .into_inner();
     let title = if entry.title.is_empty() {
-        entry.filename.clone()
+        filename.clone()
     } else {
         entry.title
     };
@@ -184,7 +187,7 @@ fn convert_manifest_doc(
     Ok(RemoteManifestDoc {
         document_id: entry.document_id,
         sha256: entry.sha256,
-        filename: entry.filename,
+        filename,
         title,
         mime_type: entry.mime_type,
         source_url: entry.source_url,

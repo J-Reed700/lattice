@@ -736,12 +736,36 @@ fn import_filename_rejects_traversal_separators_control_blank_and_oversize() {
         "trail.pdf ",
         ".",
         "..",
+        "...",
+        "trail.",
         "../secret.pdf",
         "dir/file.pdf",
         "dir\\file.pdf",
         "a\0b.pdf",
         "line\nbreak.pdf",
         "tab\there.pdf",
+        "C:evil.dll",
+        "D:foo",
+        "file:ads",
+        "file:stream:$DATA",
+        "bad<name.txt",
+        "bad>name.txt",
+        "bad\"name.txt",
+        "bad|name.txt",
+        "bad?name.txt",
+        "bad*name.txt",
+        "CON",
+        "con",
+        "CON.txt",
+        "CON .txt",
+        "PRN.pdf",
+        "AUX.log",
+        "NUL",
+        "nul.md",
+        "COM1",
+        "com9.txt",
+        "LPT1.bin",
+        "lpt9",
     ] {
         assert!(
             ImportFilename::new(bad).is_err(),
@@ -749,8 +773,13 @@ fn import_filename_rejects_traversal_separators_control_blank_and_oversize() {
         );
     }
 
+    for good in [".gitignore", "COM10.txt", "console.txt", "my.notes.v2.pdf"] {
+        assert_eq!(ImportFilename::new(good).unwrap().as_str(), good);
+    }
+
     assert!(ImportFilename::new("a".repeat(MAX_FILENAME_BYTES + 1)).is_err());
     assert!(serde_json::from_str::<ImportFilename>("\"../escape\"").is_err());
+    assert!(serde_json::from_str::<ImportFilename>("\"C:evil.dll\"").is_err());
 }
 
 fn sample_evidence() -> EvidenceRef {

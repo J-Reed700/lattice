@@ -140,7 +140,22 @@ pub async fn find_doc_blob_in_write_vaults(
          WHERE d.checksum = ",
     );
     qb.push_bind(sha256);
-    qb.push(" AND d.owner_conversation_id IS NULL");
+    qb.push(
+        " AND d.owner_conversation_id IS NULL \
+          AND NOT EXISTS ( \
+              SELECT 1 FROM document_space_memberships m_deny \
+              JOIN conversation_spaces s_deny ON s_deny.id = m_deny.space_id \
+              WHERE m_deny.document_id = d.id \
+                AND s_deny.sensitivity NOT IN ('public', 'personal', 'sensitive') \
+          ) \
+          AND ( \
+              EXISTS (SELECT 1 FROM document_space_memberships m_any WHERE m_any.document_id = d.id) \
+              OR COALESCE( \
+                  (SELECT default_sensitivity FROM hub_scope_state WHERE id = 1), \
+                  'personal' \
+              ) IN ('public', 'personal', 'sensitive') \
+          )",
+    );
 
     match scope.vaults() {
         VaultSelector::All => {}

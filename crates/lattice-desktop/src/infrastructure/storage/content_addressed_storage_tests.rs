@@ -449,3 +449,58 @@ async fn sweep_stale_tmp_files_removes_only_aged_temp_files() {
     );
     assert!(!stale.exists() && fresh.exists() && keep.exists());
 }
+
+#[tokio::test]
+async fn import_file_named_rejects_windows_prefix_ads_and_reserved_names() {
+    let temp_dir = TempDir::new().unwrap();
+    let library_root = temp_dir.path().join("library");
+    let source_file = write_source(temp_dir.path(), "payload.bin", "payload bytes").await;
+    let storage = ContentAddressedStorage::with_root(library_root.clone());
+    let expected_hash = compute_file_sha256_async(&source_file).await.unwrap();
+
+    for unsafe_name in [
+        "C:evil.dll",
+        "D:drive.txt",
+        "file:ads",
+        "CON.txt",
+        "con",
+        "NUL.pdf",
+        "PRN",
+        "AUX.log",
+        "COM1",
+        "LPT9.bin",
+        "CON .txt",
+        "trailing.",
+        "...",
+        "bad<char.txt",
+        "bad>char.txt",
+        "bad\"char.txt",
+        "bad|char.txt",
+        "bad?char.txt",
+        "bad*char.txt",
+        "../escape.txt",
+    ] {
+        assert!(
+            !ContentAddressedStorage::is_safe_single_segment_filename(unsafe_name),
+            "expected is_safe_single_segment_filename to reject {unsafe_name:?}"
+        );
+        let result = storage
+            .import_file_named(&source_file, &expected_hash, unsafe_name)
+            .await;
+        assert!(
+            matches!(result, Err(AppError::InvalidInput(_))),
+            "expected import_file_named to reject {unsafe_name:?}, got {result:?}"
+        );
+    }
+
+    // Valid cross-platform filename succeeds and lands strictly under hash_dir.
+    let imported = storage
+        .import_file_named(&source_file, &expected_hash, "report-2026.pdf")
+        .await
+        .unwrap();
+    assert_eq!(
+        imported.path.parent(),
+        Some(library_root.join(&expected_hash).as_path())
+    );
+    assert_eq!(imported.path.file_name().unwrap(), "report-2026.pdf");
+}

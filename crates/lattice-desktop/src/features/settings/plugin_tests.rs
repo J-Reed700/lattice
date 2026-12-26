@@ -246,4 +246,24 @@ async fn custom_tool_probe_does_not_follow_redirects_and_strips_url_credentials(
         .unwrap();
     assert!(!response.final_url.contains("alice"));
     assert!(!response.final_url.contains("hunter2"));
+
+    // Network errors must also strip URLs so embedded credentials and API-key
+    // query params never leak into returned error messages.
+    let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed_listener.local_addr().unwrap().port();
+    drop(closed_listener);
+    let net_err = test_custom_tool(tool(
+        &format!(
+            "http://alice:supersecretpass@127.0.0.1:{closed_port}/search?api_key=tok_live_secret123"
+        ),
+        "q",
+        "test",
+    ))
+    .await
+    .expect_err("connection to closed port must fail");
+    let rendered = format!("{net_err:?}");
+    assert!(
+        !rendered.contains("supersecretpass") && !rendered.contains("tok_live_secret123"),
+        "network error must not leak URL credentials or API keys: {rendered}"
+    );
 }

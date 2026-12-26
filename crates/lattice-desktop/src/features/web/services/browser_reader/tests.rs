@@ -268,3 +268,36 @@ fn windows_given_no_arguments_give_the_reader_none() {
     assert_eq!(shared_browser_args(&windows), None);
     assert_eq!(shared_browser_args(&[]), None);
 }
+
+#[test]
+fn navigation_allowed_resolved_rejects_credentials_private_ips_and_unresolvable_domains() {
+    assert!(navigation_allowed_resolved(
+        &Url::parse("https://93.184.216.34/").unwrap()
+    ));
+    assert!(navigation_allowed_resolved(
+        &Url::parse("about:blank").unwrap()
+    ));
+    for blocked in [
+        "https://user:pass@93.184.216.34/",
+        "http://127.0.0.1:8080/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/",
+        "http://localhost/",
+        "https://nonexistent.invalid/",
+    ] {
+        assert!(
+            !navigation_allowed_resolved(&Url::parse(blocked).unwrap()),
+            "expected navigation_allowed_resolved to refuse {blocked}"
+        );
+    }
+}
+
+#[test]
+fn subresource_guard_script_covers_fetch_xhr_ws_eventsource_beacon_and_popups() {
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("window.fetch"));
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("XMLHttpRequest.prototype.open"));
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("window.WebSocket"));
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("window.EventSource"));
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("navigator.sendBeacon"));
+    assert!(SUBRESOURCE_GUARD_SCRIPT.contains("window.open = () => null"));
+}

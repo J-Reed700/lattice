@@ -51,10 +51,13 @@ impl Container {
     /// `Container` (never stored without side effects on `SystemModule`) so
     /// no caller can accidentally bypass `settings_side_effects`.
     pub fn update_settings_use_case(&self) -> Arc<UpdateSettingsUseCase> {
-        Arc::new(UpdateSettingsUseCase::with_side_effects(
-            self.system.settings_repo().clone(),
-            self.settings_side_effects.clone(),
-        ))
+        Arc::new(
+            UpdateSettingsUseCase::with_side_effects(
+                self.system.settings_repo().clone(),
+                self.settings_side_effects.clone(),
+            )
+            .with_app_data_dir(self.core.data_dir().clone()),
+        )
     }
 
     /// Settings reset use case, wired with the side-effects port so a reset
