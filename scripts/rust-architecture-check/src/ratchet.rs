@@ -102,10 +102,11 @@ const SUPERVISOR: &str = "shared/runtime/";
 const PROCESS_MARKER: &str = "detached-process:";
 /// The one place that builds commands: `shared/process.rs` and `shared/process/`.
 const PROCESS_BUILDER: &str = "shared/process";
-/// Review's adapter crates (design §5.5 rule 2), as a library root's findings
-/// name them (`<crate directory>/`).
+/// Review's adapter crates and engine crate (design §5.5 rule 2), as a library
+/// root's findings name them (`<crate directory>/`).
 const GIT_ADAPTER: &str = "lattice-git/";
 const FORGE_ADAPTER: &str = "lattice-forge/";
+const REVIEW_CRATE: &str = "lattice-review/";
 /// The crates the adapters own, and the crates that name the adapters, as
 /// they are written in Rust paths.
 const ADAPTER_NAMED: [&str; 5] = [
@@ -219,12 +220,12 @@ const HEADER: &str = "\
 #                                                         write `legacy::...`
 #   adapter-crate-import <file> <crate>                   gix or imara_diff named outside
 #                                                         crates/lattice-git; reqwest named in
-#                                                         Review's forge code (features/git_review,
-#                                                         core's git_review modules and ports)
-#                                                         outside crates/lattice-forge; lattice_git
-#                                                         or lattice_forge named outside
-#                                                         interfaces/di; held at zero, so never
-#                                                         listed here
+#                                                         Review's forge code (crates/lattice-review,
+#                                                         features/git_review, core's git_review
+#                                                         modules and ports) outside
+#                                                         crates/lattice-forge; lattice_git or
+#                                                         lattice_forge named outside interfaces/di;
+#                                                         held at zero, so never listed here
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -534,6 +535,9 @@ pub fn file_length(prefix: &str, relative: &str, source: &str) -> Option<Finding
 /// A path the file names, resolved to the library crate where possible.
 struct Reference {
     path: Vec<String>,
+    /// Original path segments for display when `path` was mapped from an
+    /// extracted feature crate (otherwise `None`, displaying `path`).
+    written: Option<Vec<String>>,
     glob: bool,
     line: usize,
 }
@@ -545,6 +549,7 @@ pub fn file_findings(file: &SourceFile, modules: &HashSet<Vec<String>>) -> Vec<F
     let mut collector = Collector {
         module: file.module.clone(),
         library: file.library,
+        desktop_library: file.library && file.prefix.is_empty(),
         modules,
         aliases: &aliases.0,
         lines: &lines,
@@ -571,10 +576,11 @@ pub fn file_findings(file: &SourceFile, modules: &HashSet<Vec<String>>) -> Vec<F
                 |feature| format!("features::{feature}"),
             );
             // The site and the path it names, so a list shows what to move.
+            let display_path = reference.written.as_deref().unwrap_or(path);
             let named = format!(
                 "{} {}{}",
                 at(reference.line),
-                path.join("::"),
+                display_path.join("::"),
                 if reference.glob { "::*" } else { "" }
             );
             if file.module.first().is_some_and(|s| s == "infrastructure") {
@@ -669,19 +675,65 @@ fn adapter_named_outside_its_place(name: &str, prefix: &str, relative: &str) -> 
     }
 }
 
-/// Review's own code in the app and core roots: the feature, core's
-/// `git_review` modules, and the ports Review adds to core.
+/// Review's own code: the extracted `lattice-review` crate, the desktop
+/// `features/git_review` shell, core's `git_review` modules, and the ports
+/// Review adds to core.
 fn is_review_code(prefix: &str, relative: &str) -> bool {
     const REVIEW_PORTS: [&str; 3] = [
         "application/ports/forge.rs",
         "application/ports/git_repository.rs",
         "application/ports/text_diff.rs",
     ];
-    prefix.is_empty()
-        && (relative
-            .split('/')
-            .any(|part| part == "git_review" || part.trim_end_matches(".rs") == "git_review")
-            || REVIEW_PORTS.contains(&relative))
+    prefix == REVIEW_CRATE
+        || (prefix.is_empty()
+            && (relative
+                .split('/')
+                .any(|part| part == "git_review" || part.trim_end_matches(".rs") == "git_review")
+                || REVIEW_PORTS.contains(&relative)))
+}
+
+/// Maps an extracted feature crate path (`lattice_{audio,chat,indexing,learning,
+/// llm,review,web}::...`) to the desktop `features::<name>` it owns, or `None`
+/// for shared infrastructure modules housed in those crates (`compute_device`,
+/// `metadata_extraction`, `file_cleanup`, `llama_server`, `ml`, `model_paths`).
+///
+/// Desktop code in `features/` or `infrastructure/` naming an extracted feature
+/// crate directly participates in `feature-edge`, `feature-cycle`,
+/// `infrastructure-imports-feature`, and `feature-reexport` just like
+/// `crate::features::<name>`.
+fn extracted_feature(segments: &[String]) -> Option<&'static str> {
+    let crate_name = segments.first()?.as_str();
+    let second = segments.get(1).map(String::as_str);
+    match crate_name {
+        "lattice_audio" => match second {
+            Some("compute_device") => None,
+            Some("speech") => Some("speech"),
+            Some("transcription") => Some("transcription"),
+            _ => Some("audio"),
+        },
+        "lattice_chat" => match second {
+            Some("conversation") => Some("conversation"),
+            Some("search") => Some("search"),
+            Some("function_calling") => Some("function_calling"),
+            _ => Some("chat"),
+        },
+        "lattice_indexing" => match second {
+            Some("metadata_extraction") => None,
+            Some("ocr") => Some("ocr"),
+            _ => Some("indexing"),
+        },
+        "lattice_learning" => Some("learning"),
+        "lattice_llm" => match second {
+            Some("file_cleanup" | "llama_server" | "ml" | "model_paths") => None,
+            Some("download") => Some("download"),
+            Some("embedding") => Some("embedding"),
+            Some("llm") => Some("llm"),
+            _ => Some("llm"),
+        },
+        "lattice_review" => Some("git_review"),
+        "lattice_web" => Some("web"),
+        _ => None,
+    }
 }
 
 /// Whether a static of this type is a constant: a scalar, or a reference,
@@ -888,6 +940,7 @@ pub(crate) fn trait_item_attrs(item: &TraitItem) -> Option<&[Attribute]> {
 struct Collector<'a> {
     module: Vec<String>,
     library: bool,
+    desktop_library: bool,
     modules: &'a HashSet<Vec<String>>,
     aliases: &'a HashMap<String, Vec<String>>,
     lines: &'a [&'a str],
@@ -947,16 +1000,54 @@ impl Collector<'_> {
         }
     }
 
-    fn reference(&mut self, segments: &[String], leading_colon: bool, glob: bool, line: usize) {
-        if let Some(path) = self.resolve(segments, leading_colon) {
-            self.references.push(Reference { path, glob, line });
+    /// Resolves a path to the library crate, also mapping extracted feature
+    /// crates (`lattice_{audio,chat,indexing,learning,llm,review,web}`) into
+    /// their logical `features::<name>` path when referenced from the desktop
+    /// library crate. Returns `(resolved_path, from_extracted)`.
+    fn resolve_with_extracted(
+        &self,
+        segments: &[String],
+        leading_colon: bool,
+        in_use: bool,
+    ) -> Option<(Vec<String>, bool)> {
+        if self.desktop_library && (in_use || leading_colon || segments.len() >= 2) {
+            if let Some(feature) = extracted_feature(segments) {
+                let mut path = Vec::with_capacity(segments.len() + 1);
+                path.push("features".to_string());
+                path.push(feature.to_string());
+                path.extend(segments.iter().skip(1).cloned());
+                return Some((path, true));
+            }
+        }
+        self.resolve(segments, leading_colon)
+            .map(|path| (path, false))
+    }
+
+    fn reference(
+        &mut self,
+        segments: &[String],
+        leading_colon: bool,
+        glob: bool,
+        in_use: bool,
+        line: usize,
+    ) {
+        if let Some((path, from_extracted)) =
+            self.resolve_with_extracted(segments, leading_colon, in_use)
+        {
+            let written = from_extracted.then(|| segments.to_vec());
+            self.references.push(Reference {
+                path,
+                written,
+                glob,
+                line,
+            });
         }
     }
 
     /// A name a `use` imports: a reference, and a re-export when the `use` is
     /// visible outside the owning feature and names core or another feature.
     fn use_leaf(&mut self, segments: &[String], leading_colon: bool, glob: bool, line: usize) {
-        self.reference(segments, leading_colon, glob, line);
+        self.reference(segments, leading_colon, glob, true, line);
         self.process_command(segments, glob, line);
         self.adapter_crate(segments, true, line);
         if !self.reexporting {
@@ -965,16 +1056,17 @@ impl Collector<'_> {
         let target = if segments.first().is_some_and(|s| s == CORE_LIBRARY) {
             Some(CORE_LIBRARY.to_string())
         } else {
-            self.resolve(segments, leading_colon).and_then(|path| {
-                match (path.as_slice(), feature_of(&self.module)) {
+            match self.resolve_with_extracted(segments, leading_colon, true) {
+                Some((path, _)) => match (path.as_slice(), feature_of(&self.module)) {
                     ([features, other, ..], Some(owner))
                         if features == "features" && other != owner =>
                     {
                         Some(format!("features::{other}"))
                     }
                     _ => None,
-                }
-            })
+                },
+                None => None,
+            }
         };
         if let Some(target) = target {
             let named = format!("{}{}", segments.join("::"), if glob { "::*" } else { "" });
@@ -1007,14 +1099,25 @@ impl Collector<'_> {
 
     /// A non-`use` path: a reference, and possibly a spawn call.
     fn expression_path(&mut self, segments: &[String], leading_colon: bool, line: usize) {
-        self.reference(segments, leading_colon, false, line);
-        let expanded = match segments.split_first() {
+        self.reference(segments, leading_colon, false, false, line);
+        let (expanded, single_crate_alias) = match segments.split_first() {
             Some((first, rest)) if !leading_colon => match self.aliases.get(first) {
-                Some(alias) => [alias.as_slice(), rest].concat(),
-                None => segments.to_vec(),
+                Some(alias) => {
+                    let expanded = [alias.as_slice(), rest].concat();
+                    let expanded_feature = extracted_feature(&expanded);
+                    let cross_feature_crate_alias = alias.len() == 1
+                        && expanded.len() >= 2
+                        && expanded_feature.is_some()
+                        && expanded_feature != extracted_feature(alias);
+                    (expanded, cross_feature_crate_alias)
+                }
+                None => (segments.to_vec(), false),
             },
-            _ => segments.to_vec(),
+            _ => (segments.to_vec(), false),
         };
+        if single_crate_alias {
+            self.reference(&expanded, false, false, false, line);
+        }
         self.process_command(&expanded, false, line);
         self.adapter_crate(&expanded, false, line);
         let Some(spawn) = RAW_SPAWNS.iter().find(|spawn| {
@@ -1188,6 +1291,12 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         }
         let line = stmt.span().start().line;
         self.anchored(line, |this| visit::visit_stmt(this, stmt));
+    }
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        let segments = [item.ident.to_string()];
+        let line = item.ident.span().start().line;
+        self.reference(&segments, false, false, true, line);
+        self.adapter_crate(&segments, true, line);
     }
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         self.reexporting = self.visible_outside_feature(&item.vis);
@@ -2294,6 +2403,16 @@ fn go() { reqwest::get(\"u\"); }";
         }
         assert!(adapter_imports("lattice-forge/", "client.rs", text).is_empty());
         assert!(adapter_imports("lattice-learning/", "lib.rs", text).is_empty());
+        for review_file in ["forge/sync.rs", "lib.rs"] {
+            assert_eq!(
+                adapter_imports("lattice-review/", review_file, text),
+                vec![
+                    format!("reqwest lattice-review/{review_file}:1"),
+                    format!("reqwest lattice-review/{review_file}:2"),
+                ],
+                "lattice-review/{review_file}"
+            );
+        }
     }
 
     #[test]
@@ -2652,6 +2771,7 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
         let mut collector = Collector {
             module: Vec::new(),
             library: true,
+            desktop_library: true,
             modules: &known,
             aliases: &aliases.0,
             lines: &[],
@@ -3096,6 +3216,213 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
         assert!(file_findings(&outside, &HashSet::new())
             .iter()
             .all(|finding| finding.key.rule != FEATURE_REEXPORT));
+    }
+
+    #[test]
+    fn extracted_feature_crates_enforce_feature_edges_and_reexports_while_allowing_own_facades() {
+        // Cross-feature direct imports and re-exports of extracted crates must be caught.
+        let hub = source(
+            "features/hub/service.rs",
+            &["features", "hub", "service"],
+            r#"
+            use lattice_indexing::use_cases::IndexFileUseCase;
+            use ::lattice_web::dto::WebPage;
+            pub use lattice_review::service::ReviewService;
+            use lattice_chat::conversation::dto::MessageDto;
+            use lattice_audio::speech::engine::KokoroSpeech;
+            use lattice_learning::dto::LearningProgramDto;
+            use lattice_llm::embedding::dto::EmbeddingDto;
+            extern crate lattice_web;
+            fn run() {
+                let lattice_web = 1;
+                let _ = lattice_web;
+                let _ = lattice_chat::search::dto::SearchResult;
+                let _ = format!("{:?}", lattice_indexing::ocr::OcrEngine);
+                // Shared infrastructure modules inside extracted crates stay allowed.
+                let _ = lattice_llm::llama_server::RunningLlamaServer;
+                let _ = lattice_audio::compute_device::Device;
+                let _ = lattice_indexing::metadata_extraction::MetadataExtractor;
+            }
+            "#,
+        );
+        assert_eq!(
+            counted(&hub, &HashSet::new()),
+            vec![
+                row(FEATURE_EDGE, "features::hub", "features::conversation", 1),
+                row(FEATURE_EDGE, "features::hub", "features::embedding", 1),
+                row(FEATURE_EDGE, "features::hub", "features::git_review", 1),
+                row(FEATURE_EDGE, "features::hub", "features::indexing", 1),
+                row(FEATURE_EDGE, "features::hub", "features::learning", 1),
+                row(FEATURE_EDGE, "features::hub", "features::ocr", 1),
+                row(FEATURE_EDGE, "features::hub", "features::search", 1),
+                row(FEATURE_EDGE, "features::hub", "features::speech", 1),
+                row(FEATURE_EDGE, "features::hub", "features::web", 2),
+                row(
+                    FEATURE_REEXPORT,
+                    "features/hub/service.rs",
+                    "features::git_review",
+                    1,
+                ),
+            ]
+        );
+
+        // Owning desktop shells may re-export their own extracted feature crate.
+        for (relative, module, code) in [
+            (
+                "features/conversation/mod.rs",
+                &["features", "conversation"][..],
+                "pub use lattice_chat::conversation::{dto, service};",
+            ),
+            (
+                "features/search/mod.rs",
+                &["features", "search"],
+                "pub use lattice_chat::search::engine;",
+            ),
+            (
+                "features/learning/mod.rs",
+                &["features", "learning"],
+                "pub use lattice_learning::*;",
+            ),
+            (
+                "features/ocr/mod.rs",
+                &["features", "ocr"],
+                "pub use lattice_indexing::ocr::*;",
+            ),
+            (
+                "features/indexing/mod.rs",
+                &["features", "indexing"],
+                "pub use lattice_indexing::{activity, use_cases};",
+            ),
+            (
+                "features/git_review/mod.rs",
+                &["features", "git_review"],
+                "pub use lattice_review::{forge, service};",
+            ),
+            (
+                "features/web/mod.rs",
+                &["features", "web"],
+                "pub use lattice_web::{domain, dto};",
+            ),
+            (
+                "features/llm/mod.rs",
+                &["features", "llm"],
+                "pub use lattice_llm::llm::engine;",
+            ),
+            (
+                "features/speech/mod.rs",
+                &["features", "speech"],
+                "pub use lattice_audio::speech::{dto, engine};",
+            ),
+        ] {
+            assert!(
+                counted(&source(relative, module, code), &HashSet::new()).is_empty(),
+                "{relative}"
+            );
+        }
+
+        // Sibling features inside the same extracted crate cannot cross over either,
+        // including via a crate alias.
+        let sibling_bypass = source(
+            "features/llm/mod.rs",
+            &["features", "llm"],
+            r#"
+            pub use lattice_llm::embedding::dto;
+            use lattice_llm as l;
+            fn sneak() { let _ = l::download::manager::DownloadManager; }
+            "#,
+        );
+        assert_eq!(
+            counted(&sibling_bypass, &HashSet::new()),
+            vec![
+                row(FEATURE_EDGE, "features::llm", "features::download", 1),
+                row(FEATURE_EDGE, "features::llm", "features::embedding", 1),
+                row(
+                    FEATURE_REEXPORT,
+                    "features/llm/mod.rs",
+                    "features::embedding",
+                    1,
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn infrastructure_cannot_import_extracted_feature_crates_but_keeps_shared_infra_shims() {
+        let allowed_shims = source(
+            "infrastructure/mod.rs",
+            &["infrastructure"],
+            r#"
+            pub use lattice_audio::compute_device;
+            pub use lattice_indexing::metadata_extraction;
+            pub use lattice_llm::file_cleanup;
+            pub use lattice_llm::llama_server;
+            pub use lattice_llm::ml::artifact_identity;
+            pub use lattice_llm::model_paths;
+            "#,
+        );
+        assert!(counted(&allowed_shims, &HashSet::new()).is_empty());
+
+        let violations = source(
+            "infrastructure/events/bridge.rs",
+            &["infrastructure", "events", "bridge"],
+            r#"
+            use lattice_audio::speech::engine::KokoroSpeech;
+            use lattice_chat::conversation::dto::MessageDto;
+            use lattice_indexing::use_cases::IndexFileUseCase;
+            use lattice_learning::dto::LearningProgramDto;
+            use lattice_llm::llm::engine::LlmEngine;
+            use lattice_review::service::ReviewService;
+            use lattice_web::dto::WebPage;
+            use lattice_llm::*;
+            "#,
+        );
+        assert_eq!(
+            counted(&violations, &HashSet::new()),
+            vec![
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::conversation",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::git_review",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::indexing",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::learning",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::llm",
+                    2,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::speech",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::web",
+                    1,
+                ),
+            ]
+        );
     }
 
     /// An allowlist covering every edge of `graph_tree` but `c -> a`.
