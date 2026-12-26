@@ -13,7 +13,7 @@ use chrono::Utc;
 use lattice_core::application::contracts::images::{ChatImageDto, ImageOrigin};
 use lattice_core::application::ports::chat_images::DRAFT_REQUEST_PREFIX;
 use lattice_core::shared::persistence::Database;
-use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
+use sqlx::SqliteConnection;
 
 use lattice_core::shared::error::Result;
 use lattice_store::file_intents::{record_releases_sql, run_id, FileIntents, FileStore};
@@ -345,19 +345,17 @@ impl ImageRepository {
     ) -> Result<Vec<ImageRow>> {
         let mut tx = self.db.begin_write().await?;
         if !refs.is_empty() {
-            let mut update: QueryBuilder<Sqlite> =
-                QueryBuilder::new("UPDATE chat_images SET message_id = ");
-            update
-                .push_bind(message_id)
-                .push(" WHERE request_id = ")
-                .push_bind(request_id)
-                .push(" AND message_id IS NULL AND ref IN (");
-            let mut list = update.separated(", ");
-            for r in refs {
-                list.push_bind(r);
-            }
-            list.push_unseparated(")");
-            update.build().execute(&mut *tx).await?;
+            let refs_json = serde_json::to_string(refs)?;
+            sqlx::query(
+                "UPDATE chat_images SET message_id = ? \
+                 WHERE request_id = ? AND message_id IS NULL \
+                 AND ref IN (SELECT value FROM json_each(?))",
+            )
+            .bind(message_id)
+            .bind(request_id)
+            .bind(refs_json)
+            .execute(&mut *tx)
+            .await?;
         }
         let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM chat_images WHERE request_id = ? AND message_id = ? {BY_REF}"
@@ -424,24 +422,25 @@ impl ImageRepository {
         if ids.is_empty() {
             return Ok(0);
         }
-        let placeholders = vec!["?"; ids.len()].join(", ");
+        let ids_json = serde_json::to_string(ids)?;
         let mut tx = self.db.begin_write().await?;
         let record_sql = record_releases_sql(
             FileStore::ChatImage,
             "id || '.' || ext",
-            &format!("chat_images WHERE id IN ({placeholders}){condition}"),
+            &format!("chat_images WHERE id IN (SELECT value FROM json_each(?)){condition}"),
         );
-        let mut record = sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str())).bind(run_id());
-        for id in ids {
-            record = record.bind(id);
-        }
-        record.execute(&mut *tx).await?;
-        let delete_sql = format!("DELETE FROM chat_images WHERE id IN ({placeholders}){condition}");
-        let mut delete = sqlx::query(sqlx::AssertSqlSafe(delete_sql.as_str()));
-        for id in ids {
-            delete = delete.bind(id);
-        }
-        let done = delete.execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(record_sql.as_str()))
+            .bind(run_id())
+            .bind(&ids_json)
+            .execute(&mut *tx)
+            .await?;
+        let delete_sql = format!(
+            "DELETE FROM chat_images WHERE id IN (SELECT value FROM json_each(?)){condition}"
+        );
+        let done = sqlx::query(sqlx::AssertSqlSafe(delete_sql.as_str()))
+            .bind(&ids_json)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(done.rows_affected())
     }
@@ -505,16 +504,14 @@ async fn rows_in_conversation(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut select: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
-        "SELECT {COLUMNS} FROM chat_images WHERE conversation_id = "
-    ));
-    select.push_bind(conversation_id).push(" AND id IN (");
-    let mut list = select.separated(", ");
-    for id in ids {
-        list.push_bind(id);
-    }
-    list.push_unseparated(")");
-    let rows: Vec<ImageRow> = select.build_query_as().fetch_all(connection).await?;
+    let ids_json = serde_json::to_string(ids)?;
+    let rows: Vec<ImageRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM chat_images WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))"
+    )))
+    .bind(conversation_id)
+    .bind(ids_json)
+    .fetch_all(connection)
+    .await?;
     Ok(in_order(rows, ids))
 }
 

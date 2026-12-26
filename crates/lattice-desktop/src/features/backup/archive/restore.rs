@@ -143,7 +143,16 @@ impl ArchiveRestorer {
             _ => match secret {
                 // WrongSecret propagates: "that is not the right passphrase"
                 // is a different message from "needs a secret".
-                Some(secret) => (crypto::unwrap_master_key(&header.envelope, secret)?, true),
+                Some(secret) => {
+                    let envelope = header.envelope.clone();
+                    let secret = secret.to_owned();
+                    let unwrapped = tokio::task::spawn_blocking(move || {
+                        crypto::unwrap_master_key(&envelope, &secret)
+                    })
+                    .await
+                    .map_err(|e| ArchiveError::Other(format!("key unwrap task failed: {e}")))??;
+                    (unwrapped, true)
+                }
                 None => return Ok(RestoreOutcome::NeedsSecret),
             },
         };

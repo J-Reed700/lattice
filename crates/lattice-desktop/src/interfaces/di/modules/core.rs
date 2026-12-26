@@ -49,9 +49,14 @@ impl CoreModule {
         let library_root =
             crate::infrastructure::storage::ContentAddressedStorage::default_library_root()?;
         let web_archive_root = lattice_core::shared::fs::roots::web_archive_root()?;
+        // Never expose root `data_dir` (which holds `lattice.db`, `backup/master.key`,
+        // `settings.json`, and `credentials.json`) to file-read IPC or `asset://`.
+        // Scope app-owned readable roots strictly to dedicated content directories.
+        let exports_root = data_dir.join("exports");
         for (name, root) in [
             ("library", &library_root),
             ("web archive", &web_archive_root),
+            ("exports", &exports_root),
         ] {
             tokio::fs::create_dir_all(root).await.map_err(|error| {
                 lattice_core::shared::error::AppError::FileStorage(format!(
@@ -59,7 +64,7 @@ impl CoreModule {
                 ))
             })?;
         }
-        let app_owned_roots = vec![data_dir.clone(), library_root, web_archive_root];
+        let app_owned_roots = vec![library_root, web_archive_root, exports_root];
         // The user's vault and indexed folders are added by refresh_allowed_roots.
         let file_access_config = Arc::new(FileAccessConfig::new(app_owned_roots.clone()));
 

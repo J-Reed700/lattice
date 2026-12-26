@@ -34,7 +34,8 @@ async fn main() -> anyhow::Result<()> {
         sync_service,
         config.auth.clone(),
         config.cors_allowed_origins.clone(),
-    );
+    )
+    .with_loopback_host_check(lattice_sync::http::is_loopback_bind(&config.host));
     let app = router(state);
 
     let socket: SocketAddr = format!("{}:{}", config.host, config.port)

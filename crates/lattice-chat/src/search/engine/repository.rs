@@ -130,31 +130,22 @@ pub(super) async fn document_updated_at(
     db: &Database,
     document_ids: &[String],
 ) -> Result<Vec<(String, String)>> {
-    let placeholders = document_ids
-        .iter()
-        .map(|_| "?")
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let query = format!(
+    if document_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids_json = serde_json::to_string(document_ids)?;
+    let mut read = db.begin_read().await?;
+    let rows = sqlx::query(
         r#"
         SELECT id, updated_at
         FROM documents
-        WHERE id IN ({})
+        WHERE id IN (SELECT value FROM json_each(?))
         "#,
-        placeholders
-    );
-
-    let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(query.as_str()));
-    for id in document_ids {
-        query_builder = query_builder.bind(id);
-    }
-
-    let mut read = db.begin_read().await?;
-    let rows = query_builder
-        .fetch_all(&mut *read)
-        .await
-        .map_err(|e| AppError::Database(format!("Failed to fetch timestamps: {}", e)))?;
+    )
+    .bind(ids_json)
+    .fetch_all(&mut *read)
+    .await
+    .map_err(|e| AppError::Database(format!("Failed to fetch timestamps: {}", e)))?;
     read.commit().await?;
 
     rows.into_iter()

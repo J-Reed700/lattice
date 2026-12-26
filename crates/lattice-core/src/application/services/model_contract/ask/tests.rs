@@ -17,6 +17,20 @@ const REFUSAL: &str = "refusal";
 const BAD_REASON: &str = "Bad is not a colour.";
 const BAD_TOLD: &str = "Bad is not a colour. Answer again.";
 
+/// A reason written without a full stop must not run into the instruction after it.
+#[test]
+fn a_correction_ends_the_reason_before_it_asks_again() {
+    let told = |why: Why| super::diagnostics::told(&why, "").map(|correction| correction.told);
+    assert_eq!(
+        told(Why::Refused("the reply holds no verdict".into())).as_deref(),
+        Some("the reply holds no verdict. Answer again.")
+    );
+    assert_eq!(
+        told(Why::Refused("Which one?".into())).as_deref(),
+        Some("Which one? Answer again.")
+    );
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Tile(u32);
 
@@ -804,6 +818,7 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
             text: bad_reply,
             finish: Finish::Complete,
             usage: Usage::default(),
+            first_token_logprobs: None,
         },
         &correction,
         None,

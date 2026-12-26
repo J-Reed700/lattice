@@ -76,6 +76,12 @@ impl Schema {
         Self(json)
     }
 
+    /// Wraps a caller-supplied JSON schema for contracts whose schema is
+    /// determined dynamically from input (such as generic document rewrites).
+    pub fn from_json(json: serde_json::Value) -> Self {
+        Self(json)
+    }
+
     /// The schema as a provider's translator reads it.
     pub fn as_json(&self) -> &serde_json::Value {
         &self.0
@@ -130,6 +136,8 @@ pub enum Ended {
 pub struct Written<'a> {
     pub text: &'a str,
     pub ended: Ended,
+    /// First-token log-probabilities when requested by the call.
+    pub first_token_logprobs: Option<&'a [(String, f32)]>,
 }
 
 /// What the backend holds an answer to, so how a schema is written: pointers
@@ -267,6 +275,14 @@ pub struct Keeps<K, C>(PhantomData<(K, C)>);
 /// (`none` is a member). A text form: its verdict's confidence is read from
 /// the probabilities of the first token.
 pub struct Lead<W, K>(PhantomData<(W, K)>);
+
+/// Freeform prose with no schema. Settles when the answer completes; cut-off
+/// or declined answers stay unanswered.
+pub struct Prose;
+
+/// A single closed JSON value returned verbatim as a string, paired with a
+/// contract's [`Answered::dynamic_schema`](super::ask::Answered::dynamic_schema).
+pub struct RawJson;
 
 /// What a [`Lead`] answer said.
 #[derive(Debug, Clone, PartialEq)]
@@ -439,5 +455,50 @@ impl<W: Vocabulary, K: Kind> Shape for Lead<W, K> {
 impl<W: Vocabulary, K: Kind> Single for Lead<W, K> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<Led<W, K>> {
         shapes::read_lead(written, showing)
+    }
+}
+
+impl Shape for Prose {
+    type Statement = String;
+
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
+    }
+}
+
+impl Single for Prose {
+    fn read(written: &Written<'_>, _showing: &Showing<'_>) -> Settled<String> {
+        match written.ended {
+            Ended::Complete => Settled::Answered(written.text.to_owned()),
+            Ended::CutOff => Settled::Unanswered(Why::CutOff),
+            Ended::Declined => Settled::Unanswered(Why::Declined),
+        }
+    }
+}
+
+impl Shape for RawJson {
+    type Statement = String;
+
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
+    }
+}
+
+impl Single for RawJson {
+    fn read(written: &Written<'_>, _showing: &Showing<'_>) -> Settled<String> {
+        match written.ended {
+            Ended::Declined => return Settled::Unanswered(Why::Declined),
+            Ended::CutOff => {
+                if !document::read(written.text).is_some_and(|doc| doc.closed) {
+                    return Settled::Unanswered(Why::CutOff);
+                }
+            }
+            Ended::Complete => {}
+        }
+        if document::read(written.text).is_some_and(|doc| doc.closed) {
+            Settled::Answered(written.text.to_owned())
+        } else {
+            Settled::Unanswered(Why::NotRead)
+        }
     }
 }

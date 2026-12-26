@@ -2,6 +2,7 @@
 //! These are stored as hidden practical files and frozen into each attempt.
 use super::practical_generation::{invalid, with_snapshots};
 use crate::field_checks::require_not_blank;
+use crate::lessons::structured_call::Asking;
 use crate::{
     dto::{LearningPracticeCitationDto, LearningSourceVersionDto},
     practical_dto::{
@@ -12,7 +13,15 @@ use crate::{
 use lattice_core::{
     application::{
         ports::LLMPort,
-        services::model_contract::{Contract, ContractCall, ContractId, PromptInput},
+        services::{
+            grounded_generation::CallOptions,
+            model_contract::{
+                ask::{self, Alone, Answered, Refusal, Says, Settled},
+                shape::{RawJson, Schema},
+                shown::{Scope, Showing},
+                Contract, ContractId,
+            },
+        },
     },
     shared::error::Result,
 };
@@ -31,11 +40,73 @@ pub mod interview_answer_review;
 #[path = "interview_answers_test_support.rs"]
 pub mod test_support;
 
+#[derive(Serialize, Deserialize)]
+struct AnswerStandardInput {
+    system: String,
+    prompt: String,
+    round: LearningInterviewRoundKind,
+    evidence: EvidenceBank,
+    sources: Vec<LearningSourceVersionDto>,
+}
+
 struct AnswerStandardAuthor;
 
 impl Contract for AnswerStandardAuthor {
     const ID: ContractId = ContractId::new("interview-answer-standard");
-    type Input = PromptInput;
+    type Input = AnswerStandardInput;
+}
+
+impl Answered for AnswerStandardAuthor {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &AnswerStandardInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(2_200))
+    }
+
+    fn dynamic_schema(input: &AnswerStandardInput) -> Option<Schema> {
+        Some(Schema::from_json(standard_schema(&input.evidence.ids())))
+    }
+
+    fn accept(input: &AnswerStandardInput, raw: &String) -> std::result::Result<(), Refusal> {
+        validate_raw_standard(raw, &input.evidence, &input.sources, input.round)
+            .map(|_| ())
+            .map_err(|err| Refusal(err.to_string()))
+    }
+}
+
+fn validate_raw_standard(
+    raw: &str,
+    evidence: &EvidenceBank,
+    sources: &[LearningSourceVersionDto],
+    round: LearningInterviewRoundKind,
+) -> Result<AnswerStandard> {
+    let standard = evidence.read_standard(raw)?;
+    check_standard(&standard, sources)?;
+    if round == LearningInterviewRoundKind::Behavioral
+        && standard.reference_answer.lines().any(|line| {
+            let line = line
+                .trim_start_matches([' ', '\t', '*', '-', '#', '>'])
+                .to_ascii_lowercase();
+            [
+                "i led ",
+                "i implemented ",
+                "i designed ",
+                "i built ",
+                "i worked ",
+                "in my previous role",
+                "in my last role",
+                "we built ",
+                "we implemented ",
+                "we designed ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+        })
+    {
+        return Err(invalid("A behavioral standard must be a conditional evidence outline, not a fabricated first-person candidate history. Describe the learner's own example without inventing a past role, action or result."));
+    }
+    Ok(standard)
 }
 
 pub const INTERVIEW_ANSWERS_FILE_PATH: &str = "interview/answer-guides.json";
@@ -297,15 +368,11 @@ async fn standard_for_question(
         "question":&task,
         "sourceSnapshots":[],"sourceEvidence":[],"sourceCatalog":catalog,"reviewToAddress":null,
     });
-    // Measure the actual instructions, question, catalog, output reservation
-    // and the schema without evidence IDs before selecting any captured evidence;
-    // each choice then pays for its own ID in the schema.
-    let request = crate::model_call::structured(
-        &author_system,
-        skeleton.to_string(),
-        standard_schema(&[]),
-        2_200,
-    );
+    // Measure the actual instructions, question, catalog and output reservation
+    // before selecting any captured evidence; each choice then pays for its own ID.
+    let request = Says::new(&author_system, skeleton.to_string())
+        .with_output_tokens(2_200)
+        .in_prose(CallOptions::default());
     let room = crate::model_call::source_room(llm, &request, usize::MAX);
     let evidence =
         EvidenceBank::gather(llm, sources, &question.question, (room / 2).min(4_000)).await?;
@@ -330,36 +397,29 @@ async fn standard_for_question(
             2_200,
         )
         .await?;
-        let request = crate::model_call::structured(
-            &author_system,
+        let input = AnswerStandardInput {
+            system: author_system.clone(),
             prompt,
-            standard_schema(&evidence.ids()),
-            2_200,
-        );
-        let call = ContractCall::of::<AnswerStandardAuthor>(&PromptInput {
-            system: request.instructions().to_owned(),
-            prompt: request.task().to_owned(),
-        })?;
-        let standard = crate::lessons::structured_call::complete_checked_request(
+            round: question.round,
+            evidence: evidence.clone(),
+            sources: sources.to_vec(),
+        };
+        let raw = match ask::ask::<AnswerStandardAuthor>(
             llm,
-            &call,
-            request,
-            None,
-            None,
-            |raw| {
-                let standard = evidence.read_standard(raw)?;
-                check_standard(&standard, sources)?;
-                if question.round == LearningInterviewRoundKind::Behavioral && standard.reference_answer.lines().any(|line| {
-                    let line = line.trim_start_matches([' ', '\t', '*', '-', '#', '>']).to_ascii_lowercase();
-                    ["i led ", "i implemented ", "i designed ", "i built ", "i worked ", "in my previous role", "in my last role", "we built ", "we implemented ", "we designed "]
-                        .iter().any(|prefix| line.starts_with(prefix))
-                }) {
-                    return Err(invalid("A behavioral standard must be a conditional evidence outline, not a fabricated first-person candidate history. Describe the learner's own example without inventing a past role, action or result."));
-                }
-                Ok(standard)
+            &Asking {
+                progress: None,
+                reasoning: None,
             },
+            &mut Scope::for_question(),
+            &input,
+            &crate::model_call::answer_options(),
         )
-        .await?;
+        .await?
+        {
+            Settled::Answered(raw) => raw,
+            Settled::Unanswered(why) => return Err(ask::failed(&why)),
+        };
+        let standard = validate_raw_standard(&raw, &evidence, sources, question.round)?;
         let candidate =
             serde_json::to_value(&standard).map_err(|error| invalid(error.to_string()))?;
         // The question, evidence, independent solution and deterministic review

@@ -1,9 +1,12 @@
 //! Account for every lossless lesson passage, not just a section-level summary.
 use super::*;
-use crate::lessons::structured_call::{CallKind, ReasonFirst};
-use lattice_core::application::services::model_contract::{
-    Contract, ContractCall, ContractId, PromptInput,
+use crate::lessons::structured_call::{Asking, CallKind, ReasonFirst};
+use lattice_core::application::services::model_contract::ask::{
+    self, Alone, Answered, Refusal, Says, Settled,
 };
+use lattice_core::application::services::model_contract::shape::{RawJson, Schema};
+use lattice_core::application::services::model_contract::shown::{Scope, Showing};
+use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::protocol;
 use lattice_core::shared::protocol::Protocol;
 use lattice_core::shared::text::same_text;
@@ -143,12 +146,51 @@ fn fidelity_request(unit: &Value, passage: &Value) -> Value {
     fidelity_request_with_listed(unit, claim_sentences::listed(passage))
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct FidelityInput {
+    prompt: String,
+    sentences: Vec<String>,
+}
+
 /// The call that lists the assertions of a passage its claims leave unrepresented.
 pub(super) struct FidelityAudit;
 
 impl Contract for FidelityAudit {
     const ID: ContractId = ContractId::new("fidelity-audit");
-    type Input = PromptInput;
+    type Input = FidelityInput;
+}
+
+impl Answered for FidelityAudit {
+    type Answer = RawJson;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &FidelityInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(FIDELITY_SYSTEM, &input.prompt).with_output_tokens(1500))
+    }
+
+    fn dynamic_schema(input: &FidelityInput) -> Option<Schema> {
+        Some(Schema::from_json(fidelity_schema(&input.sentences)))
+    }
+
+    fn accept(input: &FidelityInput, raw: &String) -> std::result::Result<(), Refusal> {
+        let finding = Self::read(raw).map_err(|err| Refusal(err.to_string()))?;
+        if !finding.valid() {
+            return Err(Refusal(
+                "Each missing assertion needs a nonempty statement.".into(),
+            ));
+        }
+        if let Some(gap) = finding
+            .missing_assertions
+            .iter()
+            .find(|gap| !input.sentences.contains(&gap.sentence_id))
+        {
+            return Err(Refusal(format!(
+                "Unknown sentence ID {}: name a sentence of targetPassage.",
+                gap.sentence_id
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl FidelityAudit {
@@ -179,45 +221,29 @@ async fn judge(
     request: &Value,
     sentences: &[String],
 ) -> Result<FidelityFinding> {
-    let prompt = PromptInput {
-        system: FIDELITY_SYSTEM.into(),
+    let input = FidelityInput {
         prompt: request.to_string(),
+        sentences: sentences.to_vec(),
     };
-    let call = ContractCall::of::<FidelityAudit>(&prompt)?;
-    crate::generation::complete_checked(
+    let settled = ask::ask::<FidelityAudit>(
         llm,
-        &call,
-        &prompt.system,
-        prompt.prompt.clone(),
-        fidelity_schema(sentences),
-        1500,
-        None,
-        Some(ReasonFirst {
-            kind: CallKind::Classifier,
-            subject: "the statement coverage check",
-            brief: FIDELITY_DRAFT_BRIEF,
-        }),
-        |raw| {
-            let finding = FidelityAudit::read(raw)?;
-            if !finding.valid() {
-                return Err(invalid(
-                    "Each missing assertion needs a nonempty statement.",
-                ));
-            }
-            if let Some(gap) = finding
-                .missing_assertions
-                .iter()
-                .find(|gap| !sentences.contains(&gap.sentence_id))
-            {
-                return Err(invalid(format!(
-                    "Unknown sentence ID {}: name a sentence of targetPassage.",
-                    gap.sentence_id
-                )));
-            }
-            Ok(finding)
+        &Asking {
+            progress: None,
+            reasoning: Some(ReasonFirst {
+                kind: CallKind::Classifier,
+                subject: "the statement coverage check",
+                brief: FIDELITY_DRAFT_BRIEF,
+            }),
         },
+        &mut Scope::for_question(),
+        &input,
+        &crate::model_call::answer_options(),
     )
-    .await
+    .await?;
+    match settled {
+        Settled::Answered(raw) => FidelityAudit::read(&raw),
+        Settled::Unanswered(why) => Err(ask::failed(&why)),
+    }
 }
 
 /// Judge each passage of the unit (or the filtered `judged` subset) against

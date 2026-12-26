@@ -30,7 +30,7 @@ Inspect every supplied passage before deciding. In the Reason line, briefly iden
     "presence_penalty": 0.0
   },
   "thinking": "off",
-  "max_output_tokens": 31092,
+  "max_output_tokens": 29441,
   "stop": [],
   "want_logprobs": false,
   "priority": "verification",

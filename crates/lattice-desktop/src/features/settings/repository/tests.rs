@@ -1025,3 +1025,60 @@ async fn deleting_llm_map_entries_removes_them_while_structured_subobjects_still
     assert_eq!(loaded.llm.llama_cpp.url, "http://localhost:9090");
     assert_eq!(loaded.llm.llama_cpp.model, "updated.gguf");
 }
+
+/// A repository connected to `http://old:8080` with a saved header value.
+async fn connected_repository() -> (
+    SettingsRepository,
+    Arc<lattice_core::application::services::credentials::memory::InMemoryCredentials>,
+    TempDir,
+) {
+    let (repo, keyring, dir) = create_keyring_repository().await;
+    repo.store_header_value(RemoteServer::LlamaCpp, Some("old-key"))
+        .await
+        .unwrap();
+    save_llama_url(&repo, "http://old:8080").await;
+    (repo, keyring, dir)
+}
+
+async fn save_llama_url(repo: &SettingsRepository, url: &str) {
+    repo.update(
+        Some(SettingsCategory::Llm),
+        HashMap::from([(
+            "llamaCpp".into(),
+            serde_json::json!({ "url": url, "authHeaderName": "Authorization" }),
+        )]),
+    )
+    .await
+    .unwrap();
+}
+
+fn llama_value(
+    keyring: &lattice_core::application::services::credentials::memory::InMemoryCredentials,
+) -> Option<String> {
+    use lattice_core::application::services::credentials::CredentialKey;
+    keyring.stored(CredentialKey::LlamaCppAuthHeader.as_str())
+}
+
+#[tokio::test]
+async fn a_new_address_does_not_get_the_old_servers_key() {
+    let (repo, keyring, _dir) = connected_repository().await;
+    save_llama_url(&repo, "http://old:8080/").await;
+    assert_eq!(llama_value(&keyring).as_deref(), Some("old-key"));
+
+    save_llama_url(&repo, "http://new:8080").await;
+    assert_eq!(llama_value(&keyring), None);
+}
+
+/// The settings screen saves the value first and the address second.
+#[tokio::test]
+async fn a_key_entered_with_a_new_address_is_kept() {
+    let (repo, keyring, _dir) = connected_repository().await;
+    repo.store_header_value(RemoteServer::LlamaCpp, Some("new-key"))
+        .await
+        .unwrap();
+    save_llama_url(&repo, "http://new:8080").await;
+    assert_eq!(llama_value(&keyring).as_deref(), Some("new-key"));
+
+    save_llama_url(&repo, "http://newer:8080").await;
+    assert_eq!(llama_value(&keyring), None, "it was for the server before");
+}

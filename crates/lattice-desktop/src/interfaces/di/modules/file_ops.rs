@@ -2,6 +2,7 @@
 
 use super::CoreModule;
 use crate::infrastructure::persistence::repositories::file_library::SqliteFileLibrary;
+use crate::infrastructure::security::FileAccessConfig;
 use lattice_core::shared::persistence::Database;
 use std::sync::Arc;
 
@@ -63,6 +64,16 @@ impl FileOpsModule {
         let file_system = Arc::new(FileSystemAdapter::new()) as Arc<dyn FileSystemPort>;
         let file_storage = Arc::new(SecureFileStorage::new()) as Arc<dyn FileStoragePort>;
         let file_access_config = Arc::clone(core.file_access_config());
+        // Settings and Learning Studio offer to show these files in the file
+        // manager. A backup is the whole database, so they are not readable.
+        // The folders may not exist yet, so the one that holds them is resolved.
+        let data_dir = tokio::fs::canonicalize(core.data_dir())
+            .await
+            .unwrap_or_else(|_| core.data_dir().clone());
+        let reveal_only = FileAccessConfig::new(vec![
+            data_dir.join("backups"),
+            data_dir.join("learning-packs"),
+        ]);
         let vault_path = core
             .data_dir()
             .parent()
@@ -86,6 +97,7 @@ impl FileOpsModule {
             file_storage,
             tag_service,
             file_access_config,
+            reveal_only,
             vault_path,
             database,
             preview_extractor,

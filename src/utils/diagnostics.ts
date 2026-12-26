@@ -20,7 +20,7 @@ function serialize(value: unknown): string {
   const seen = new WeakSet<object>();
   try {
     return redact(JSON.stringify(value, (key, item: unknown) => {
-      if (/password|secret|token|authorization|api.?key|content|prompt|query|body/i.test(key)) return '[REDACTED]';
+      if (/password|passphrase|recovery|secret|token|authorization|auth[_-]?header|credential|api.?key|\bpat\b|content|prompt|query|body/i.test(key)) return '[REDACTED]';
       if (typeof item === 'bigint') return String(item);
       if (item && typeof item === 'object') {
         if (seen.has(item)) return '[Circular]';

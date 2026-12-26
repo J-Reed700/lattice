@@ -53,48 +53,6 @@ impl ClaimChecker<'_> {
             system
         }
     }
-
-    /// The request that asks `system` and `prompt`. `reasoned`: the check
-    /// reasons before it answers, so no first-token probabilities are asked.
-    pub(super) fn request(&self, system: &str, prompt: &str, reasoned: bool) -> CompletionRequest {
-        legacy::completion(legacy::Completion {
-            input: vec![
-                CompletionInput::Message {
-                    role: "system".into(),
-                    content: system.to_owned(),
-                },
-                CompletionInput::Message {
-                    role: "user".into(),
-                    content: prompt.to_owned(),
-                },
-            ],
-            // Keep the model's reasoning enabled. Durable publication
-            // checks ask for deliberation; chat uses the model default.
-            reasoning_effort: self.policy.strict().then(|| ANSWER_EFFORT.into()),
-            sampling: Some(self.sampling),
-            // A durable lesson check must not fail merely because a
-            // reasoning provider needs more than the chat-sized reply
-            // allowance. Its configured provider/context limit still
-            // applies, and incomplete output can never approve a claim.
-            max_output_tokens: Some(if self.policy.strict() {
-                self.llm
-                    .max_context_tokens()
-                    .saturating_sub(self.llm.count_tokens(system))
-                    .saturating_sub(self.llm.count_tokens(prompt))
-                    .min(u32::MAX as usize) as u32
-            } else {
-                self.max_output_tokens
-            }),
-            want_logprobs: !reasoned,
-            // A slow model is not a failed one: stall detection and the
-            // caller's cancellation end a call that will not finish.
-            no_time_limit: true,
-            // Checking what an answer or a lesson already says: behind
-            // whoever is waiting on the model, ahead of upkeep.
-            priority: InferencePriority::Verification,
-            ..Default::default()
-        })
-    }
 }
 
 #[cfg(test)]

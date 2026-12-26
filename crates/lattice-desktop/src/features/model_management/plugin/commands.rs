@@ -382,10 +382,13 @@ pub async fn get_model_download_path<R: tauri::Runtime>(
 ) -> Result<String, ApiError> {
     use tauri::Manager;
 
-    let internal = |message: String| ApiError {
-        code: ErrorCode::InternalError,
-        message: "Couldn't read the models folder".to_string(),
-        details: Some(message),
+    let internal = |message: String| {
+        tracing::warn!(error = %message, "Failed to read the models folder");
+        ApiError {
+            code: ErrorCode::InternalError,
+            message: "Couldn't read the models folder".to_string(),
+            details: None,
+        }
     };
 
     let app_data_dir = app_handle

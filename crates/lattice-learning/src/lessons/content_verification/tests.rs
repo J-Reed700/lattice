@@ -9,9 +9,7 @@ use crate::lessons::teaching::repair_script::{
     finding_labels, key_item, quote_label, sentence_label, task_of,
 };
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::services::model_contract::{
-    Contract as _, CORRECTION_LEAD, CUT_OFF_REFUSAL,
-};
+use lattice_core::application::services::model_contract::Contract as _;
 use lattice_core::domain::learning::acceptance::{Outcome, Reading, StandardPolicy};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::JobStore;
@@ -26,6 +24,8 @@ pub(in crate::lessons) mod batch_scheduler_tests;
 #[path = "incremental_tests.rs"]
 mod incremental_tests;
 
+/// Marks, in a fixture prompt, what a request asking again says after its task.
+const ASKED_AGAIN: &str = "Asked again:";
 const BAD: &str = "DictReader strips field-name whitespace by default.";
 const GOOD: &str = "DictReader preserves field-name whitespace by default.";
 /// What a repair writes for [`BAD`]: the same fact in the lesson's own words,
@@ -92,7 +92,7 @@ pub(crate) fn fixture_task(prompt: &str) -> Option<Value> {
         return Some(task);
     }
     let task = prompt
-        .split_once(&format!("\n\n{CORRECTION_LEAD}"))
+        .split_once(&format!("\n\n{ASKED_AGAIN}"))
         .map_or(prompt, |(task, _)| task);
     serde_json::from_str(task.rsplit("\n\n").next()?).ok()
 }
@@ -177,22 +177,8 @@ pub(crate) fn audited_unit(prompt: &str) -> Option<usize> {
 /// The correction a request asks again with, as the text that follows its task
 /// prompt: nothing for a first ask.
 fn fixture_correction(request: &CompletionRequest) -> String {
-    if let Some((_, told)) = asked_again_with(request) {
-        return format!("\n\n{CORRECTION_LEAD} {told}");
-    }
-    request
-        .input()
-        .iter()
-        .rev()
-        .find_map(|item| match item {
-            lattice_core::application::ports::llm_port::CompletionInput::Message {
-                role,
-                content,
-            } if role == "user" && content.starts_with(CORRECTION_LEAD) => {
-                Some(format!("\n\n{content}"))
-            }
-            _ => None,
-        })
+    asked_again_with(request)
+        .map(|(_, told)| format!("\n\n{ASKED_AGAIN} {told}"))
         .unwrap_or_default()
 }
 
@@ -962,7 +948,7 @@ impl Model {
             return Ok(json!({"items":resolved}).to_string());
         }
         if prompt.starts_with("Source passages:") {
-            if !prompt.contains(CORRECTION_LEAD) {
+            if !prompt.contains(ASKED_AGAIN) {
                 *self.judge_calls.lock().unwrap() += 1;
             }
             if self.failing_judge {
@@ -2443,8 +2429,8 @@ async fn durable_judge_recovers_truncated_output_without_using_it_as_approval() 
                 });
             }
             let sent = serde_json::to_string(request.input())?;
-            assert!(sent.contains(CORRECTION_LEAD));
-            assert!(sent.contains(CUT_OFF_REFUSAL));
+            assert!(sent
+                .contains("Your answer was cut off before it ended. Answer again, more briefly."));
             Ok(CompletionResponse {
                 text: "Reason: The reference does not state the claimed date.\nSource passage: none\nVerdict: unsupported".into(),
                 finish_reason: "stop".into(),
@@ -2721,7 +2707,12 @@ async fn malformed_verdict_gets_one_format_correction_without_approving_missing_
         let prompts = model.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 2);
         assert!(prompts[1].contains(SOURCE));
-        assert!(prompts[1].contains(CORRECTION_LEAD));
+        let told = "the reply holds no verdict. Answer again.";
+        assert!(
+            prompts[1].contains(&format!("{ASKED_AGAIN} {told}")),
+            "{}",
+            prompts[1]
+        );
     }
     use lattice_core::application::services::claim_verification::parse_verdict_word;
     assert_eq!(

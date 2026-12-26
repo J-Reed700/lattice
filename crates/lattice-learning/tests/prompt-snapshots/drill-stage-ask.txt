@@ -10,20 +10,19 @@ Objective: Explain why spreading study over several sessions improves recall
 === schema ===
 {
   "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "reason",
-    "lessonTeachesWhatCodeCanShow"
-  ],
   "properties": {
     "reason": {
-      "type": "string",
-      "minLength": 1
+      "type": "string"
     },
     "lessonTeachesWhatCodeCanShow": {
       "type": "boolean"
     }
-  }
+  },
+  "required": [
+    "reason",
+    "lessonTeachesWhatCodeCanShow"
+  ],
+  "additionalProperties": false
 }
 
 === sent with ===

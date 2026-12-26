@@ -3,18 +3,18 @@ use super::{AnswerEvidence, AnswerStandard};
 use crate::field_checks::require_not_blank;
 use crate::{
     dto::LearningSourceVersionDto,
-    lessons::structured_call::{self, Asking, CallKind, ReasonFirst},
+    lessons::structured_call::{Asking, CallKind, ReasonFirst},
     model_call,
 };
 use lattice_core::{
     application::{
         ports::LLMPort,
         services::model_contract::{
-            ask::{ask_new, Alone, Answered, Refusal, Says},
-            shape::{Authored, Fields, Form, New},
+            ask::{self, ask_new, Alone, Answered, Refusal, Says, Settled},
+            shape::{Authored, Fields, Form, New, Prose},
             shown::{Internal, Picked, Scope, Showing, Told},
             units::{Grain, Texts, Unit},
-            Contract, ContractCall, ContractId, PromptInput,
+            Contract, ContractId, PromptInput,
         },
     },
     shared::error::Result,
@@ -49,6 +49,20 @@ struct IndependentSolution;
 impl Contract for IndependentSolution {
     const ID: ContractId = ContractId::new("interview-independent-solution");
     type Input = PromptInput;
+}
+
+impl Answered for IndependentSolution {
+    type Answer = Prose;
+    const ALONE: Alone = Alone::Fails;
+
+    fn says(input: &PromptInput, _showing: &mut Showing<'_>) -> Result<Says> {
+        Ok(Says::new(&input.system, &input.prompt).with_output_tokens(1_800))
+    }
+
+    fn accept(_input: &PromptInput, raw: &String) -> std::result::Result<(), Refusal> {
+        require_not_blank(raw, "Independent interview solution")
+            .map_err(|err| Refusal(err.to_string()))
+    }
 }
 
 pub(super) struct GuideReview;
@@ -187,18 +201,25 @@ pub async fn independent_solution(
     let context = json!({
         "question":question,"sourceCatalog":catalog,"sourceEvidence":evidence,
     });
-    let independent = Says::new(INDEPENDENT_SOLUTION, context.to_string())
-        .with_output_tokens(1_800)
-        .in_prose(model_call::answer_options());
-    let call = ContractCall::of::<IndependentSolution>(&PromptInput {
-        system: independent.instructions().to_owned(),
-        prompt: independent.task().to_owned(),
-    })?;
-    structured_call::complete_checked_request(llm, &call, independent, None, None, |raw| {
-        require_not_blank(raw, "Independent interview solution")?;
-        Ok(raw.to_owned())
-    })
-    .await
+    let input = PromptInput {
+        system: INDEPENDENT_SOLUTION.to_owned(),
+        prompt: context.to_string(),
+    };
+    let settled = ask::ask::<IndependentSolution>(
+        llm,
+        &Asking {
+            progress: None,
+            reasoning: None,
+        },
+        &mut Scope::for_question(),
+        &input,
+        &model_call::answer_options(),
+    )
+    .await?;
+    match settled {
+        Settled::Answered(text) => Ok(text),
+        Settled::Unanswered(why) => Err(ask::failed(&why)),
+    }
 }
 
 pub async fn review(

@@ -61,6 +61,26 @@ pub async fn git_review_read_rubric_file(
     path: String,
     container: State<'_, Container>,
 ) -> Result<String, ApiError> {
+    let file_path = std::path::Path::new(&path);
+    lattice_core::shared::fs::confinement::reject_sensitive_path(
+        file_path,
+        Some(container.core.data_dir()),
+    )
+    .map_err(ApiError::from)?;
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !matches!(
+        ext.as_deref(),
+        Some("md" | "markdown" | "txt" | "docx" | "pdf")
+    ) {
+        return Err(ApiError::from(
+            lattice_core::shared::error::AppError::InvalidInput(
+                "Rubric files must be .md, .txt, .docx, or .pdf.".to_string(),
+            ),
+        ));
+    }
     Ok(container
         .git_review()
         .lenses()
