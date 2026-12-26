@@ -11,7 +11,7 @@ use std::sync::Arc;
 struct RetriesOnce;
 
 #[async_trait::async_trait]
-impl LLMPort for RetriesOnce {
+impl lattice_core::application::ports::CompletionPort for RetriesOnce {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text("unused"))
     }
@@ -29,6 +29,12 @@ impl LLMPort for RetriesOnce {
         Ok(CompletionResponse::from_text("all it takes."))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RetriesOnce {
     fn model_name(&self) -> &str {
         "retrying"
     }
@@ -37,9 +43,6 @@ impl LLMPort for RetriesOnce {
         8192
     }
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -47,6 +50,12 @@ impl LLMPort for RetriesOnce {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RetriesOnce {}
+
+impl lattice_core::application::ports::BackendTelemetry for RetriesOnce {}
+
+impl lattice_core::application::ports::PromptCacheControl for RetriesOnce {}
 
 #[tokio::test]
 async fn a_retry_after_a_held_partial_call_marker_does_not_prepend_it_to_the_retried_text() {

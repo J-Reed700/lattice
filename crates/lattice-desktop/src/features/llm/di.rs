@@ -153,11 +153,14 @@ impl WarmupEventSink for TauriWarmupEventSink {
 impl Container {
     /// Returns the stored AppHandle, if any.
     fn app_handle(&self) -> Option<tauri::AppHandle> {
-        self.app_handle.clone()
+        self.runtime().app_handle.clone()
     }
 
     pub(crate) fn sidecar_runtime(&self) -> Option<SidecarRuntime> {
-        self.app_handle.as_ref().map(sidecar_runtime_from_app)
+        self.runtime()
+            .app_handle
+            .as_ref()
+            .map(sidecar_runtime_from_app)
     }
 
     fn model_loader(&self) -> ModelLoader {
@@ -165,18 +168,18 @@ impl Container {
             self.ai.downloaded_models(),
             self.ai.active_models(),
             self.sidecar_runtime(),
-            self.llm_runtime.clone(),
+            self.engines().llm_runtime.clone(),
             self.credentials(),
         )
     }
 
     fn role_models(&self) -> RoleModels {
         RoleModels {
-            instances: Arc::clone(&self.llm_instances),
+            instances: Arc::clone(&self.engines().llm_instances),
             loader: Arc::new(self.model_loader()),
             budget: Arc::new(SidecarBudget::new(
                 self.sidecar_runtime(),
-                self.llm_runtime.clone(),
+                self.engines().llm_runtime.clone(),
             )),
             settings: Arc::clone(self.system.settings_repo()),
         }
@@ -322,30 +325,35 @@ impl Container {
     /// Stop handing out the loaded models `cause` makes stale. Work that holds
     /// one keeps it until it ends; nothing in Settings changes.
     pub fn invalidate_llm_instances(&self, cause: InvalidationCause) {
-        self.llm_instances.invalidate(&cause);
+        self.engines().llm_instances.invalidate(&cause);
     }
 
     /// Every model loaded now, with who holds it.
     pub(crate) fn loaded_models(&self) -> Vec<LoadedInstance> {
-        self.llm_instances.snapshot()
+        self.engines().llm_instances.snapshot()
     }
 
     /// Manually offload every idle loaded instance of local `model_id`.
     pub(crate) fn unload_local_model(&self, model_id: &str) -> Result<bool> {
-        self.llm_instances.unload_local_model(model_id)
+        self.engines().llm_instances.unload_local_model(model_id)
     }
 
     /// The last learning work refused because the Learning model's window
     /// was too small, while that model has not covered the window since.
     pub(crate) fn learning_shortfall(&self) -> Option<LearningShortfall> {
-        self.llm_instances.learning_shortfall()
+        self.engines().llm_instances.learning_shortfall()
+    }
+
+    /// Latest warm-up status for every model role.
+    pub(crate) fn warmup_snapshot(&self) -> Vec<RoleWarmupDto> {
+        self.engines().warmups.snapshot()
     }
 
     /// The largest window the local model at `path` fits this machine's
     /// memory at now, beside the models loaded. A hint shown next to its
     /// context setting; a saved window is never changed from it.
     pub(crate) async fn context_fit(&self, path: &std::path::Path) -> ContextFit {
-        SidecarBudget::new(self.sidecar_runtime(), self.llm_runtime.clone())
+        SidecarBudget::new(self.sidecar_runtime(), self.engines().llm_runtime.clone())
             .context_fit(path)
             .await
     }
@@ -383,7 +391,7 @@ impl Container {
         let sink = self
             .app_handle()
             .map(|app| Arc::new(TauriWarmupEventSink(app)) as Arc<dyn WarmupEventSink>);
-        WarmupTicket::begin(Arc::clone(&self.warmups), sink, role)
+        WarmupTicket::begin(Arc::clone(&self.engines().warmups), sink, role)
     }
 
     /// Loads the embedding model in the background at boot, reporting
@@ -404,7 +412,7 @@ impl Container {
         let sidecar_runtime = sidecar_runtime_from_app(&app_handle);
         crate::features::llm::engine::sidecar_manager::spawn_binary_preflight(
             &sidecar_runtime,
-            Arc::clone(&self.llm_runtime.devices),
+            Arc::clone(&self.engines().llm_runtime.devices),
             background,
         );
         let cancel = background.token();

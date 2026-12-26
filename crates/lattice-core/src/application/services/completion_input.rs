@@ -2,7 +2,7 @@
 use crate::application::ports::llm_port::{
     CompletionInput, ContentPart, ImagePart, InferencePriority,
 };
-use crate::application::ports::LLMPort;
+use crate::application::ports::CompletionPort;
 use crate::application::services::model_contract::conversation::Conversation;
 use crate::shared::error::{AppError, Result};
 use tokio_util::sync::CancellationToken;
@@ -31,7 +31,7 @@ impl TextCall {
 /// says: the typed request carries its priority, cancellation and cache key
 /// to the backend's scheduler.
 pub async fn complete_text(
-    llm: &dyn LLMPort,
+    llm: &dyn CompletionPort,
     prompt: &str,
     context: &[String],
     call: TextCall,
@@ -170,25 +170,13 @@ mod tests {
     struct Recorder(std::sync::Mutex<Option<CompletionRequest>>);
 
     #[async_trait]
-    impl LLMPort for Recorder {
+    impl CompletionPort for Recorder {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             *self.0.lock().unwrap() = Some(request.clone());
             Ok(CompletionResponse::from_text("answer"))
         }
-        fn model_name(&self) -> &str {
-            "recorder"
-        }
-        fn max_context_tokens(&self) -> usize {
-            4096
-        }
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
-        }
-        fn enforces(
-            &self,
-            _schema: &crate::application::services::model_contract::shape::Schema,
-        ) -> bool {
-            false
         }
     }
 

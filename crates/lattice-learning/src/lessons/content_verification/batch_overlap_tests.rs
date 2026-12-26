@@ -48,7 +48,7 @@ impl Flaky {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Flaky {
+impl lattice_core::application::ports::CompletionPort for Flaky {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -63,18 +63,21 @@ impl LLMPort for Flaky {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Flaky {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -82,6 +85,16 @@ impl LLMPort for Flaky {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Flaky {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Flaky {}
+
+impl lattice_core::application::ports::PromptCacheControl for Flaky {}
 
 #[tokio::test]
 async fn inventory_asks_its_batches_of_sections_at_once() -> Result<()> {
@@ -166,7 +179,7 @@ struct FidelityAudits<'m> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for FidelityAudits<'_> {
+impl lattice_core::application::ports::CompletionPort for FidelityAudits<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let fidelity = fixture_prompts(request)
             .iter()
@@ -191,18 +204,21 @@ impl LLMPort for FidelityAudits<'_> {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for FidelityAudits<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -210,6 +226,16 @@ impl LLMPort for FidelityAudits<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for FidelityAudits<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for FidelityAudits<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for FidelityAudits<'_> {}
 
 #[tokio::test]
 async fn each_unit_is_asked_about_on_its_own() -> Result<()> {
@@ -249,7 +275,7 @@ async fn each_unit_is_asked_about_on_its_own() -> Result<()> {
 struct Represented;
 
 #[async_trait::async_trait]
-impl LLMPort for Represented {
+impl lattice_core::application::ports::CompletionPort for Represented {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let replies = fixture_prompts(request)
             .into_iter()
@@ -260,18 +286,21 @@ impl LLMPort for Represented {
             .collect();
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "represented-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        32000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Represented {
+    fn model_name(&self) -> &str {
+        "represented-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -279,6 +308,16 @@ impl LLMPort for Represented {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Represented {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Represented {}
+
+impl lattice_core::application::ports::PromptCacheControl for Represented {}
 
 #[tokio::test]
 async fn fidelity_checks_every_passage_of_a_section_at_once() -> Result<()> {

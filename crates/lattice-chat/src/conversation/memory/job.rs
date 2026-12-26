@@ -792,11 +792,17 @@ mod tests {
     struct DummyLlm;
 
     #[async_trait]
-    impl LLMPort for DummyLlm {
+    impl lattice_core::application::ports::CompletionPort for DummyLlm {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
             unreachable!()
         }
 
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for DummyLlm {
         fn model_name(&self) -> &str {
             "dummy"
         }
@@ -805,21 +811,23 @@ mod tests {
             8192
         }
 
-        fn count_tokens(&self, text: &str) -> usize {
-            text.split_whitespace().count()
-        }
-
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             false
         }
+    }
 
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
+    impl lattice_core::application::ports::TokenCounting for DummyLlm {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.split_whitespace().count()
         }
     }
+
+    impl lattice_core::application::ports::BackendTelemetry for DummyLlm {}
+
+    impl lattice_core::application::ports::PromptCacheControl for DummyLlm {}
 
     #[tokio::test]
     async fn dropping_in_flight_run_future_removes_conversation_from_slots() {

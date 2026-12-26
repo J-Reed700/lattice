@@ -18,7 +18,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::learning::practice::work::{
     Brief, Case, CaseResult, CaseStatus, CaseVisibility, Change, ChangeKind, CheckReport,
     Difficulty, Draft, Exercise, Form, KindId, MarkState, Misreading, PartMark, PartRef, Piece,
@@ -923,7 +922,7 @@ impl ScriptedModel {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedModel {
+impl lattice_core::application::ports::CompletionPort for ScriptedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if let Ok(mut sent) = self.requests.lock() {
             sent.push(request.clone());
@@ -937,6 +936,12 @@ impl LLMPort for ScriptedModel {
             .ok_or_else(|| AppError::InternalError("Unexpected extra model call".into()))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedModel {
     fn model_name(&self) -> &str {
         "scripted-model"
     }
@@ -945,9 +950,6 @@ impl LLMPort for ScriptedModel {
         128_000
     }
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -955,3 +957,9 @@ impl LLMPort for ScriptedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedModel {}

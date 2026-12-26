@@ -24,6 +24,6 @@ pub fn build(
 /// Review's registrar surface on `Container`.
 impl Container {
     pub fn git_review(&self) -> &Arc<GitReviewService> {
-        &self.git_review
+        &self.services().git_review
     }
 }

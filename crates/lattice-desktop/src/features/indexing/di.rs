@@ -20,9 +20,9 @@ use crate::infrastructure::storage::FileIntents;
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::{
     ChunkRepositoryPort, ContentAddressedStoragePort, ContentExtractionPort, DocumentIndexObserver,
-    DocumentRepository, DocumentRepositoryPort, EmbeddingPort, EmbeddingRepositoryPort,
-    FileStoragePort, FileSystemPort, OcrPort, SearchResultCachePort, TranscriptionPort,
-    VectorSearchPort,
+    DocumentMetadataRepository, DocumentRepository, DocumentRepositoryPort, EmbeddingPort,
+    EmbeddingRepositoryPort, FileStoragePort, FileSystemPort, OcrPort, SearchResultCachePort,
+    TranscriptionPort, VectorSearchPort,
 };
 use lattice_core::domain::ports::article_archive::ArticleArchive;
 use lattice_core::shared::error::Result;
@@ -95,8 +95,8 @@ pub fn build(
         embedding_repo,
         transcription,
     } = ports;
-    let document_repo =
-        Arc::new(DocumentRepositoryImpl::new(database.clone())) as Arc<dyn DocumentRepository>;
+    let sqlite_document_repo = Arc::new(DocumentRepositoryImpl::new(database.clone()));
+    let document_repo = Arc::clone(&sqlite_document_repo) as Arc<dyn DocumentRepository>;
     let chunk_repo =
         Arc::new(ChunkRepositoryImpl::new(database.clone())) as Arc<dyn ChunkRepositoryPort>;
     let file_intents = FileIntents::new(database.clone());
@@ -167,7 +167,7 @@ pub fn build(
         .with_index_observer(index_observer),
     );
     let rename_document_use_case = Arc::new(RenameDocumentUseCase::new(
-        document_repo.clone() as Arc<dyn DocumentRepositoryPort>
+        sqlite_document_repo as Arc<dyn DocumentMetadataRepository>,
     ));
 
     Ok(IndexingDi {

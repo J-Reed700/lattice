@@ -85,7 +85,7 @@ impl ScriptedLlm {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedLlm {
+impl lattice_core::application::ports::CompletionPort for ScriptedLlm {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         if !self.delay.is_zero() {
@@ -99,18 +99,25 @@ impl LLMPort for ScriptedLlm {
             .unwrap_or_default();
         Ok(CompletionResponse::from_text(next))
     }
-    fn model_name(&self) -> &str {
-        "scripted"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8192
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedLlm {
+    fn model_name(&self) -> &str {
+        "scripted"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8192
+    }
+
     fn provider_name(&self) -> &str {
         "scripted"
     }
+
     fn enforces(
         &self,
         _: &lattice_core::application::services::model_contract::shape::Schema,
@@ -118,6 +125,12 @@ impl LLMPort for ScriptedLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedLlm {}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedLlm {}
 
 #[tokio::test]
 #[ignore = "requires LATTICE_LLAMACPP_SETTINGS and a reachable model"]

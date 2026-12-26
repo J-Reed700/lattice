@@ -1,3 +1,5 @@
+use lattice_core::application::ports::CompletionPort as _;
+
 use super::*;
 
 #[test]

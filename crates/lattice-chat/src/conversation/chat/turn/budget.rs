@@ -137,19 +137,25 @@ mod tests {
     struct Window(usize);
 
     #[async_trait::async_trait]
-    impl LLMPort for Window {
+    impl lattice_core::application::ports::CompletionPort for Window {
         async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
             Ok(CompletionResponse::from_text(String::new()))
         }
-        fn model_name(&self) -> &str {
-            "window"
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.0
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Window {
+        fn model_name(&self) -> &str {
+            "window"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.0
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -157,6 +163,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Window {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Window {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Window {}
 
     /// A long chat whose string history fills the window.
     fn long_history(llm: &dyn LLMPort) -> Vec<String> {

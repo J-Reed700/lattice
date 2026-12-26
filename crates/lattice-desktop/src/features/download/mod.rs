@@ -31,7 +31,6 @@
 //! No use cases here — download is orchestrated *through* the LLM and
 //! model-management features, which own the model-download use cases.
 
-pub use lattice_llm::download::activity;
 pub mod commands;
 pub use lattice_llm::download::download_repository;
 pub use lattice_llm::download::engine;

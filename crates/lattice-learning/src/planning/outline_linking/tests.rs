@@ -1,3 +1,5 @@
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use super::spans::{last_sentence_end, sentence_ends};
 use super::*;
 use crate::dto::{GenerateLearningProgramRequestDto, LearningCourseDepth};
@@ -100,7 +102,7 @@ fn answering(reply: impl Fn(&Value, usize) -> Value + Send + Sync + 'static) -> 
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Answering {
+impl lattice_core::application::ports::CompletionPort for Answering {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -114,18 +116,21 @@ impl LLMPort for Answering {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "scripted-review"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Answering {
+    fn model_name(&self) -> &str {
+        "scripted-review"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -133,6 +138,16 @@ impl LLMPort for Answering {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Answering {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Answering {}
+
+impl lattice_core::application::ports::PromptCacheControl for Answering {}
 
 #[tokio::test]
 async fn the_chooser_links_items_to_the_apps_own_passage_text() {
@@ -858,7 +873,7 @@ fn notation_model(window: usize, exact: fn(&str) -> usize, picks: Value) -> Nota
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Notation {
+impl lattice_core::application::ports::CompletionPort for Notation {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -886,24 +901,21 @@ impl LLMPort for Notation {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "notation"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok((self.exact)(text))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Notation {
+    fn model_name(&self) -> &str {
+        "notation"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -911,6 +923,25 @@ impl LLMPort for Notation {
         self.inner.enforces(schema)
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Notation {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok((self.exact)(text))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Notation {}
+
+impl lattice_core::application::ports::PromptCacheControl for Notation {}
 
 /// A paragraph of about 1,100 characters of reaction notation, prose by the
 /// quote rules, that the iron-oxide item retrieves.
@@ -1028,7 +1059,7 @@ struct Watching<'a> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Watching<'_> {
+impl lattice_core::application::ports::CompletionPort for Watching<'_> {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1037,18 +1068,21 @@ impl LLMPort for Watching<'_> {
         self.seen.lock().unwrap().push((now.stage, now.detail));
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Watching<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1056,6 +1090,16 @@ impl LLMPort for Watching<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Watching<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Watching<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Watching<'_> {}
 
 fn two_modules() -> OutlineDraft {
     let summary = |text: &str| json!({"text":text,"sourceIndex":null,"quote":""});
@@ -1193,26 +1237,28 @@ struct Measuring {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Measuring {
+impl lattice_core::application::ports::CompletionPort for Measuring {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.measured.lock().unwrap().push(text.to_owned());
-        self.inner.count_tokens(text)
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Measuring {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1220,6 +1266,17 @@ impl LLMPort for Measuring {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Measuring {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.measured.lock().unwrap().push(text.to_owned());
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Measuring {}
+
+impl lattice_core::application::ports::PromptCacheControl for Measuring {}
 
 #[tokio::test]
 async fn each_passage_is_measured_once_for_an_item() {

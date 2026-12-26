@@ -24,25 +24,28 @@ struct Recorder {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recorder {
+impl lattice_core::application::ports::CompletionPort for Recorder {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if let Ok(mut sent) = self.sent.lock() {
             sent.push(request.clone());
         }
         Ok(CompletionResponse::from_text("{}"))
     }
-    fn model_name(&self) -> &str {
-        "recorder"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recorder {
+    fn model_name(&self) -> &str {
+        "recorder"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -50,6 +53,16 @@ impl LLMPort for Recorder {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recorder {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recorder {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recorder {}
 
 fn recorder(window: usize) -> Recorder {
     Recorder {
@@ -136,7 +149,7 @@ const NUMBERED_REFUSAL: &str = "This request's prompt is 8500 tokens (counted ex
      which leaves no room for an answer; the configured context window is 8192. It was not sent.";
 
 #[async_trait::async_trait]
-impl LLMPort for Refusing {
+impl lattice_core::application::ports::CompletionPort for Refusing {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Err(AppError::PromptExceedsWindow {
             prompt_tokens: 8_500,
@@ -145,18 +158,21 @@ impl LLMPort for Refusing {
             message: NUMBERED_REFUSAL.into(),
         })
     }
-    fn model_name(&self) -> &str {
-        "refusing"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_000
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Refusing {
+    fn model_name(&self) -> &str {
+        "refusing"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -164,6 +180,16 @@ impl LLMPort for Refusing {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Refusing {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Refusing {}
+
+impl lattice_core::application::ports::PromptCacheControl for Refusing {}
 
 #[tokio::test]
 async fn the_backends_numbered_refusal_reaches_the_learner_once_and_unchanged() {
@@ -200,28 +226,25 @@ struct Dense {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Dense {
+impl lattice_core::application::ports::CompletionPort for Dense {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text("{}"))
     }
-    fn model_name(&self) -> &str {
-        "dense"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok(text.chars().count() / 2)
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Dense {
+    fn model_name(&self) -> &str {
+        "dense"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -229,6 +252,25 @@ impl LLMPort for Dense {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Dense {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok(text.chars().count() / 2)
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Dense {}
+
+impl lattice_core::application::ports::PromptCacheControl for Dense {}
 
 /// A request carrying `room` estimate tokens of material.
 fn carrying(room: usize) -> GroundedRequest {
@@ -256,22 +298,25 @@ struct Windowed {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Windowed {
+impl lattice_core::application::ports::CompletionPort for Windowed {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "Ornith-1.5-9B"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Windowed {
+    fn model_name(&self) -> &str {
+        "Ornith-1.5-9B"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -279,6 +324,16 @@ impl LLMPort for Windowed {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Windowed {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Windowed {}
+
+impl lattice_core::application::ports::PromptCacheControl for Windowed {}
 
 /// The error an outline for `goal` fails with on a model with `window` tokens.
 async fn outline_error(window: usize, goal: String) -> String {

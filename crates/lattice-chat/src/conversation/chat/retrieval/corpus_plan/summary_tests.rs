@@ -3,7 +3,6 @@
 
 use super::*;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
@@ -39,12 +38,19 @@ impl SummaryPlannerStub {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for SummaryPlannerStub {
+impl lattice_core::application::ports::CompletionPort for SummaryPlannerStub {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(
             self.respond(request.user_text()).await?,
         ))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SummaryPlannerStub {
     fn model_name(&self) -> &str {
         "summary-planner-stub"
     }
@@ -53,13 +59,6 @@ impl LLMPort for SummaryPlannerStub {
         self.window
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -67,6 +66,16 @@ impl LLMPort for SummaryPlannerStub {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SummaryPlannerStub {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SummaryPlannerStub {}
+
+impl lattice_core::application::ports::PromptCacheControl for SummaryPlannerStub {}
 impl SummaryPlannerStub {
     async fn respond(&self, prompt: &str) -> Result<String> {
         self.prompts

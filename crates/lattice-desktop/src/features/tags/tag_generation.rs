@@ -161,20 +161,26 @@ mod tests {
     struct Recorder(Mutex<Vec<CompletionRequest>>);
 
     #[async_trait]
-    impl lattice_core::application::ports::LLMPort for Recorder {
+    impl lattice_core::application::ports::CompletionPort for Recorder {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             self.0.lock().await.push(request.clone());
             Ok(CompletionResponse::from_text("rust, ownership"))
         }
-        fn model_name(&self) -> &str {
-            "recorder"
-        }
-        fn max_context_tokens(&self) -> usize {
-            4096
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Recorder {
+        fn model_name(&self) -> &str {
+            "recorder"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            4096
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -182,6 +188,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Recorder {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Recorder {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Recorder {}
 
     #[tokio::test]
     #[allow(clippy::unwrap_used, clippy::indexing_slicing)]

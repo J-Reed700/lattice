@@ -3,9 +3,9 @@
 //! nothing.
 use super::Container;
 use crate::features::conversation::chat::ports::ChatStorage;
-use crate::features::conversation::code_tangent::{CodeAnchor, CodeAnchorParts, CodeSurface};
 use crate::features::conversation::repository::ConversationRepository;
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
+use lattice_chat::conversation::code_tangent::{CodeAnchor, CodeAnchorParts, CodeSurface};
 use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::tools::FunctionCall;
 use lattice_core::application::contracts::turn_focus::TurnFocus;

@@ -1,26 +1,18 @@
 use super::*;
 use crate::planning::course_depth::tests::every_depth;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use lattice_core::application::services::context_assembler::{
     BudgetAllocation, BudgetRequest, ModelCapacity,
 };
 
-/// A model that is only a window: the checks make no model call.
+/// A capability-only double: the window checks depend only on [`ModelCapabilities`].
 struct Window(usize);
 
-#[async_trait::async_trait]
-impl LLMPort for Window {
-    async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
-        unreachable!("the window check makes no model call")
-    }
+impl ModelCapabilities for Window {
     fn model_name(&self) -> &str {
         "Ornith-1.5-9B"
     }
     fn max_context_tokens(&self) -> usize {
         self.0
-    }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
     }
     fn enforces(
         &self,

@@ -233,7 +233,10 @@ pub fn retrieval_depth(
 const PASSAGE_SEPARATOR_TOKENS: usize = 1;
 
 /// The cost a passage is charged when carried, its separator included.
-pub fn passage_tokens(llm: &dyn LLMPort, passage: &EvidencePassage) -> usize {
+pub fn passage_tokens(
+    llm: &dyn crate::application::ports::TokenCounting,
+    passage: &EvidencePassage,
+) -> usize {
     llm.count_tokens(&passage.render()) + PASSAGE_SEPARATOR_TOKENS
 }
 
@@ -245,7 +248,11 @@ struct Planned {
     history_tokens: usize,
 }
 
-fn message_tokens(llm: &dyn LLMPort, role: &str, content: &str) -> usize {
+fn message_tokens(
+    llm: &dyn crate::application::ports::TokenCounting,
+    role: &str,
+    content: &str,
+) -> usize {
     llm.count_tokens(role) + llm.count_tokens(content) + MESSAGE_FRAMING_TOKENS
 }
 

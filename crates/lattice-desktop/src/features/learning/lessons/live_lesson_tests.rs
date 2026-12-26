@@ -11,7 +11,9 @@ use super::*;
 use crate::features::learning::review_findings::ReviewFinding;
 use crate::features::llm::llama_cpp::LlamaCppLlm;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{
+    BackendTelemetry as _, CompletionPort as _, LLMPort, ModelCapabilities as _,
+};
 use lattice_core::application::services::model_contract::legacy;
 
 #[path = "live_claim_pairs_eval.rs"]
@@ -338,13 +340,14 @@ impl ObservedModel {
     }
 }
 #[async_trait::async_trait]
-impl LLMPort for ObservedModel {
+impl lattice_core::application::ports::CompletionPort for ObservedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.call.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let response = self.inner.complete(request).await?;
         self.record(call, request, &response)?;
         Ok(response)
     }
+
     async fn complete_with_progress(
         &self,
         request: &CompletionRequest,
@@ -371,45 +374,66 @@ impl LLMPort for ObservedModel {
         Ok(response)
     }
 
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn chars_per_token(&self) -> f64 {
-        self.inner.chars_per_token()
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        self.inner.count_tokens_exact(text).await
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        self.inner.counts_tokens_exactly()
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        self.inner.pace()
-    }
-    fn requests(&self) -> Option<lattice_core::application::ports::llm_port::RequestLoad> {
-        self.inner.requests()
-    }
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ObservedModel {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
         self.inner.enforces(schema)
     }
+
     fn thinks_before_answering(&self) -> bool {
         self.inner.thinks_before_answering()
     }
+
     fn supports_native_thinking(&self) -> bool {
         self.inner.supports_native_thinking()
     }
+}
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for ObservedModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+
+    fn chars_per_token(&self) -> f64 {
+        self.inner.chars_per_token()
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        self.inner.count_tokens_exact(text).await
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.inner.counts_tokens_exactly()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ObservedModel {
+    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
+        self.inner.pace()
+    }
+
+    fn requests(&self) -> Option<lattice_core::application::ports::llm_port::RequestLoad> {
+        self.inner.requests()
+    }
+}
+
+impl lattice_core::application::ports::PromptCacheControl for ObservedModel {
     fn keeps_read_prompts(&self) -> bool {
         self.inner.keeps_read_prompts()
     }
@@ -420,7 +444,7 @@ impl LLMPort for ObservedModel {
 struct TimedBackend;
 
 #[async_trait::async_trait]
-impl LLMPort for TimedBackend {
+impl lattice_core::application::ports::CompletionPort for TimedBackend {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse {
             timing: Some(lattice_core::application::ports::llm_port::ServedTiming {
@@ -432,15 +456,21 @@ impl LLMPort for TimedBackend {
             ..CompletionResponse::from_text("supported")
         })
     }
-    fn model_name(&self) -> &str {
-        "timed"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TimedBackend {
+    fn model_name(&self) -> &str {
+        "timed"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -448,6 +478,12 @@ impl LLMPort for TimedBackend {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TimedBackend {}
+
+impl lattice_core::application::ports::BackendTelemetry for TimedBackend {}
+
+impl lattice_core::application::ports::PromptCacheControl for TimedBackend {}
 
 /// The model measures its pace from its first answer, and the page that pace
 /// sizes is a small part of the window.

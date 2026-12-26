@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CacheHold, CompletionRequest, CompletionResponse, Pace, RequestLoad,
 };
-use lattice_core::application::ports::LLMPort;
+use lattice_core::application::ports::{LLMPort, ModelCapabilities as _};
 use lattice_core::domain::models::vision::VisionGeometry;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
@@ -176,7 +176,7 @@ impl Recording {
 }
 
 #[async_trait]
-impl LLMPort for Recording {
+impl lattice_core::application::ports::CompletionPort for Recording {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let started = Instant::now();
         let answer = self.inner.complete(request).await;
@@ -226,32 +226,18 @@ impl LLMPort for Recording {
         answer
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.inner.is_ready().await
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recording {
     fn model_name(&self) -> &str {
         self.inner.model_name()
     }
 
     fn max_context_tokens(&self) -> usize {
         self.inner.max_context_tokens()
-    }
-
-    fn chars_per_token(&self) -> f64 {
-        self.inner.chars_per_token()
-    }
-
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        self.inner.count_tokens_exact(text).await
-    }
-
-    fn counts_tokens_exactly(&self) -> bool {
-        self.inner.counts_tokens_exactly()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        self.inner.is_ready().await
     }
 
     fn supports_tool_calling(&self) -> bool {
@@ -270,6 +256,34 @@ impl LLMPort for Recording {
         self.inner.provider_name()
     }
 
+    fn enforces(
+        &self,
+        schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        self.inner.enforces(schema)
+    }
+}
+
+#[async_trait]
+impl lattice_core::application::ports::TokenCounting for Recording {
+    fn chars_per_token(&self) -> f64 {
+        self.inner.chars_per_token()
+    }
+
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        self.inner.count_tokens_exact(text).await
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.inner.counts_tokens_exactly()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recording {
     fn is_alive(&self) -> bool {
         self.inner.is_alive()
     }
@@ -281,19 +295,15 @@ impl LLMPort for Recording {
     fn requests(&self) -> Option<RequestLoad> {
         self.inner.requests()
     }
+}
 
+impl lattice_core::application::ports::PromptCacheControl for Recording {
     fn hold_cache(&self, key: &str) -> Option<CacheHold> {
         self.inner.hold_cache(key)
     }
 
     fn keeps_read_prompts(&self) -> bool {
         self.inner.keeps_read_prompts()
-    }
-    fn enforces(
-        &self,
-        schema: &lattice_core::application::services::model_contract::shape::Schema,
-    ) -> bool {
-        self.inner.enforces(schema)
     }
 }
 

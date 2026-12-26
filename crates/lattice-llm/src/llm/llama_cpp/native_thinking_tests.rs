@@ -1,3 +1,5 @@
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use super::*;
 use crate::llm::scheduler::{BackendCapacity, InferenceScheduler, ScheduledLlm};
 use lattice_core::application::contracts::settings::ThinkingOverrideDto;

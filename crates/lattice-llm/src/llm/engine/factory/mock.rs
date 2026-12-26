@@ -7,7 +7,6 @@ use tracing::warn;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::Result;
 
 /// Mock LLM port for testing and fallback.
@@ -43,7 +42,7 @@ impl MockLLMPort {
 }
 
 #[async_trait]
-impl LLMPort for MockLLMPort {
+impl lattice_core::application::ports::CompletionPort for MockLLMPort {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         warn!("Using mock LLM - returning intelligent response");
 
@@ -102,6 +101,12 @@ impl LLMPort for MockLLMPort {
         Ok(CompletionResponse::from_text(response))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for MockLLMPort {
     fn model_name(&self) -> &str {
         &self.model_name
     }
@@ -114,13 +119,10 @@ impl LLMPort for MockLLMPort {
         4096
     }
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-
     fn provider_name(&self) -> &str {
         "mock"
     }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -128,3 +130,9 @@ impl LLMPort for MockLLMPort {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for MockLLMPort {}
+
+impl lattice_core::application::ports::BackendTelemetry for MockLLMPort {}
+
+impl lattice_core::application::ports::PromptCacheControl for MockLLMPort {}

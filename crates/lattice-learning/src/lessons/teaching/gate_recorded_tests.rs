@@ -29,7 +29,7 @@ struct Routed {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Routed {
+impl lattice_core::application::ports::CompletionPort for Routed {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         let drafting = crate::lessons::structured_call::is_draft_request(request);
@@ -56,18 +56,21 @@ impl LLMPort for Routed {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Routed {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -75,6 +78,16 @@ impl LLMPort for Routed {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Routed {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Routed {}
+
+impl lattice_core::application::ports::PromptCacheControl for Routed {}
 
 fn routed(outputs: Vec<String>, plan: Vec<String>) -> Routed {
     Routed {

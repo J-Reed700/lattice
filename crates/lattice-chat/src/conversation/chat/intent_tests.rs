@@ -25,7 +25,7 @@ impl MockLLM {
 }
 
 #[async_trait]
-impl LLMPort for MockLLM {
+impl lattice_core::application::ports::CompletionPort for MockLLM {
     async fn complete(
         &self,
         request: &CompletionRequest,
@@ -34,6 +34,13 @@ impl LLMPort for MockLLM {
             self.respond(request.user_text()).await?,
         ))
     }
+
+    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for MockLLM {
     fn model_name(&self) -> &str {
         "mock-llm"
     }
@@ -42,13 +49,6 @@ impl LLMPort for MockLLM {
         self.window
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -56,6 +56,16 @@ impl LLMPort for MockLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for MockLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for MockLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for MockLLM {}
 impl MockLLM {
     async fn respond(&self, _prompt: &str) -> lattice_core::shared::error::Result<String> {
         Ok(self.response.clone())
@@ -144,7 +154,7 @@ struct RecordingLLM {
 }
 
 #[async_trait]
-impl LLMPort for RecordingLLM {
+impl lattice_core::application::ports::CompletionPort for RecordingLLM {
     async fn complete(
         &self,
         request: &CompletionRequest,
@@ -154,18 +164,21 @@ impl LLMPort for RecordingLLM {
             r#"{"confidence":0.9,"isFollowup":false,"needsKnowledgeBase":true,"needsWeb":false}"#,
         ))
     }
-    fn model_name(&self) -> &str {
-        "recording-llm"
-    }
-    fn max_context_tokens(&self) -> usize {
-        4096
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RecordingLLM {
+    fn model_name(&self) -> &str {
+        "recording-llm"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        4096
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -173,6 +186,16 @@ impl LLMPort for RecordingLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RecordingLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for RecordingLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for RecordingLLM {}
 
 #[tokio::test]
 async fn the_schema_travels_with_the_request_and_the_prompt_demands_no_format() {
@@ -338,7 +361,7 @@ struct SlowLLM {
 }
 
 #[async_trait]
-impl LLMPort for SlowLLM {
+impl lattice_core::application::ports::CompletionPort for SlowLLM {
     async fn complete(
         &self,
         _request: &CompletionRequest,
@@ -348,18 +371,21 @@ impl LLMPort for SlowLLM {
             r#"{"needsKnowledgeBase":true,"needsWeb":false,"isFollowup":true,"confidence":0.9}"#,
         ))
     }
-    fn model_name(&self) -> &str {
-        "slow-llm"
-    }
-    fn max_context_tokens(&self) -> usize {
-        4096
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SlowLLM {
+    fn model_name(&self) -> &str {
+        "slow-llm"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        4096
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -367,6 +393,16 @@ impl LLMPort for SlowLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SlowLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SlowLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for SlowLLM {}
 
 /// A model that answers after 20 s is slow, not dead: its answer is used.
 #[tokio::test(start_paused = true)]

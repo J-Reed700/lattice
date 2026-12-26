@@ -42,7 +42,7 @@ fn scripted(outputs: Vec<String>) -> ScriptedModel {
 struct ConcurrentFidelityModel(std::sync::atomic::AtomicUsize);
 
 #[async_trait::async_trait]
-impl LLMPort for ConcurrentFidelityModel {
+impl lattice_core::application::ports::CompletionPort for ConcurrentFidelityModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -54,18 +54,21 @@ impl LLMPort for ConcurrentFidelityModel {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "concurrent-fidelity-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        32000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ConcurrentFidelityModel {
+    fn model_name(&self) -> &str {
+        "concurrent-fidelity-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -73,6 +76,16 @@ impl LLMPort for ConcurrentFidelityModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ConcurrentFidelityModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ConcurrentFidelityModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ConcurrentFidelityModel {}
 
 fn judged_of(ids: &[&str]) -> BTreeSet<String> {
     ids.iter().map(|id| (*id).to_owned()).collect()
@@ -101,7 +114,7 @@ async fn audit_fails_fast_when_one_section_errors_instead_of_draining_slow_sibli
     struct FailFastModel;
 
     #[async_trait::async_trait]
-    impl LLMPort for FailFastModel {
+    impl lattice_core::application::ports::CompletionPort for FailFastModel {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             if crate::lessons::structured_call::is_draft_request(request) {
                 return Ok(CompletionResponse::from_text(
@@ -119,18 +132,21 @@ async fn audit_fails_fast_when_one_section_errors_instead_of_draining_slow_sibli
             }
             Err(AppError::AnswerCutOff("fixture cut off".into()))
         }
-        fn model_name(&self) -> &str {
-            "fail-fast-coverage-fixture"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            32_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for FailFastModel {
+        fn model_name(&self) -> &str {
+            "fail-fast-coverage-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            32_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -138,6 +154,16 @@ async fn audit_fails_fast_when_one_section_errors_instead_of_draining_slow_sibli
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for FailFastModel {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for FailFastModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for FailFastModel {}
 
     let content = vec![
         json!({"kind": "teaching", "body": "Section zero states a fact."}),
@@ -451,7 +477,7 @@ async fn fidelity_passages_run_concurrently_regardless_of_keeps_read_prompts() {
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for LocalPromptCacheModel {
+    impl lattice_core::application::ports::CompletionPort for LocalPromptCacheModel {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -465,24 +491,38 @@ async fn fidelity_passages_run_concurrently_regardless_of_keeps_read_prompts() {
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            "local-cache-fixture"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            32_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for LocalPromptCacheModel {
+        fn model_name(&self) -> &str {
+            "local-cache-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            32_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             false
         }
+    }
+
+    impl lattice_core::application::ports::TokenCounting for LocalPromptCacheModel {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for LocalPromptCacheModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for LocalPromptCacheModel {
         fn keeps_read_prompts(&self) -> bool {
             true
         }

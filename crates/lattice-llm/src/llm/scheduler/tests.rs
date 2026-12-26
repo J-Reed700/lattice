@@ -1,3 +1,7 @@
+use lattice_core::application::ports::{
+    BackendTelemetry as _, CompletionPort as _, TokenCounting as _,
+};
+
 use super::*;
 use crate::llama_server::ServerTokenizer;
 use crate::llm::backend::{ModelBackend, Progress};
@@ -6,7 +10,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse, InferencePriority, ServedTiming,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::legacy;
 use lattice_core::domain::models::vision::VisionGeometry;
 use lattice_core::shared::runtime::jobs::{RankScope, RankTicket};
@@ -581,7 +584,7 @@ fn the_pace_learns_each_rate_from_reported_timing() {
 struct TimedModel(ServedTiming);
 
 #[async_trait]
-impl LLMPort for TimedModel {
+impl lattice_core::application::ports::CompletionPort for TimedModel {
     async fn complete(
         &self,
         _request: &CompletionRequest,
@@ -591,15 +594,21 @@ impl LLMPort for TimedModel {
             ..CompletionResponse::from_text("ok")
         })
     }
-    fn model_name(&self) -> &str {
-        "timed"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8_192
-    }
+
     async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TimedModel {
+    fn model_name(&self) -> &str {
+        "timed"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8_192
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -607,6 +616,12 @@ impl LLMPort for TimedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TimedModel {}
+
+impl lattice_core::application::ports::BackendTelemetry for TimedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for TimedModel {}
 
 #[tokio::test]
 async fn a_scheduled_backend_measures_its_pace_from_its_own_answers() {

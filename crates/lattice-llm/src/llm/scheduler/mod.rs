@@ -236,6 +236,8 @@ pub struct SlotHold {
     key: String,
 }
 
+impl lattice_core::application::ports::llm_port::CacheLease for SlotHold {}
+
 impl Drop for SlotHold {
     fn drop(&mut self) {
         let mut state = self.scheduler.state.lock();

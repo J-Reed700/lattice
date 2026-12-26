@@ -132,7 +132,7 @@ fn fault(prompt: &str, section: usize, sentence: &str) -> String {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Rounds {
+impl lattice_core::application::ports::CompletionPort for Rounds {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -140,18 +140,21 @@ impl LLMPort for Rounds {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "rounds-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Rounds {
+    fn model_name(&self) -> &str {
+        "rounds-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -159,6 +162,16 @@ impl LLMPort for Rounds {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Rounds {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Rounds {}
+
+impl lattice_core::application::ports::PromptCacheControl for Rounds {}
 
 fn block(index: usize, body: &str) -> Value {
     json!({"kind":"explanation","title":format!("Section {index}"),"body":body,"rubric":[],"quote":""})

@@ -33,22 +33,25 @@ impl Drop for FakeLlm {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for FakeLlm {
+impl lattice_core::application::ports::CompletionPort for FakeLlm {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(self.name.clone()))
     }
-    fn model_name(&self) -> &str {
-        &self.name
-    }
-    fn max_context_tokens(&self) -> usize {
-        8_704
-    }
-    fn pace(&self) -> Option<Pace> {
-        Some(FAKE_PACE)
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for FakeLlm {
+    fn model_name(&self) -> &str {
+        &self.name
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8_704
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -56,6 +59,16 @@ impl LLMPort for FakeLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for FakeLlm {}
+
+impl lattice_core::application::ports::BackendTelemetry for FakeLlm {
+    fn pace(&self) -> Option<Pace> {
+        Some(FAKE_PACE)
+    }
+}
+
+impl lattice_core::application::ports::PromptCacheControl for FakeLlm {}
 
 /// A budget that answers from `answer`, given whether the watched model has
 /// been unloaded, and counts how often it was asked.

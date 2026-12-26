@@ -26,16 +26,7 @@ struct BatchModel {
     batch_sizes: Mutex<Vec<usize>>,
 }
 #[async_trait::async_trait]
-impl LLMPort for BatchModel {
-    fn model_name(&self) -> &str {
-        "batch-scheduler-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        64000
-    }
+impl lattice_core::application::ports::CompletionPort for BatchModel {
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
@@ -104,6 +95,7 @@ impl LLMPort for BatchModel {
             ..Default::default()
         })
     }
+
     async fn complete_with_retry_progress(
         &self,
         request: &CompletionRequest,
@@ -128,6 +120,17 @@ impl LLMPort for BatchModel {
         on_text(response.text.clone())?;
         Ok(response)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for BatchModel {
+    fn model_name(&self) -> &str {
+        "batch-scheduler-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        64000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -135,6 +138,16 @@ impl LLMPort for BatchModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for BatchModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for BatchModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for BatchModel {}
 
 #[tokio::test]
 async fn failing_groups_split_and_remember_the_plan_after_reopen() -> Result<()> {

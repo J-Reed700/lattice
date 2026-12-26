@@ -96,7 +96,7 @@ impl PagingModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for PagingModel {
+impl lattice_core::application::ports::CompletionPort for PagingModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompts = fixture_prompts(request);
         let comparisons = prompts
@@ -115,21 +115,21 @@ impl LLMPort for PagingModel {
         response.output_tokens = self.answer_tokens * comparisons as u64;
         Ok(response)
     }
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        self.pace
-    }
-    fn model_name(&self) -> &str {
-        "paging-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for PagingModel {
+    fn model_name(&self) -> &str {
+        "paging-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -137,6 +137,20 @@ impl LLMPort for PagingModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for PagingModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for PagingModel {
+    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
+        self.pace
+    }
+}
+
+impl lattice_core::application::ports::PromptCacheControl for PagingModel {}
 
 pub(super) fn reference(id: String, excerpt: String) -> LearningSourceDto {
     LearningSourceDto {
@@ -446,7 +460,7 @@ struct BrokenJudge {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for BrokenJudge {
+impl lattice_core::application::ports::CompletionPort for BrokenJudge {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         if user.contains("Claim: ")
@@ -461,18 +475,21 @@ impl LLMPort for BrokenJudge {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "broken-judge"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_000
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for BrokenJudge {
+    fn model_name(&self) -> &str {
+        "broken-judge"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_000
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -480,6 +497,16 @@ impl LLMPort for BrokenJudge {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for BrokenJudge {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for BrokenJudge {}
+
+impl lattice_core::application::ports::PromptCacheControl for BrokenJudge {}
 
 #[tokio::test]
 async fn an_unusable_check_leaves_the_claim_with_its_cause_and_an_outage_defers_it() -> Result<()> {
@@ -662,7 +689,7 @@ struct DenseModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for DenseModel {
+impl lattice_core::application::ports::CompletionPort for DenseModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         use lattice_core::application::ports::llm_port::CompletionInput;
         let estimate: usize = request
@@ -690,18 +717,21 @@ impl LLMPort for DenseModel {
         }
         self.paging.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "dense-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.paging.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.paging.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for DenseModel {
+    fn model_name(&self) -> &str {
+        "dense-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.paging.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -709,6 +739,16 @@ impl LLMPort for DenseModel {
         self.paging.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for DenseModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.paging.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for DenseModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for DenseModel {}
 
 #[tokio::test]
 async fn a_page_counted_past_the_window_is_sent_again_with_fewer_passages() -> Result<()> {
@@ -772,7 +812,7 @@ impl CountingDenseModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for CountingDenseModel {
+impl lattice_core::application::ports::CompletionPort for CountingDenseModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         use lattice_core::application::ports::llm_port::CompletionInput;
         let text = request
@@ -801,24 +841,21 @@ impl LLMPort for CountingDenseModel {
         self.sent.lock().unwrap().push(counted);
         self.paging.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "counting-dense-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.paging.count_tokens(text)
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok(self.exact(text))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.paging.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CountingDenseModel {
+    fn model_name(&self) -> &str {
+        "counting-dense-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.paging.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -826,6 +863,25 @@ impl LLMPort for CountingDenseModel {
         self.paging.enforces(schema)
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for CountingDenseModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.paging.count_tokens(text)
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok(self.exact(text))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for CountingDenseModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for CountingDenseModel {}
 
 /// The single-claim judge's checker.
 fn strict_checker(

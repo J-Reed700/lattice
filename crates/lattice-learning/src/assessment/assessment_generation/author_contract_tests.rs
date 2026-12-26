@@ -336,7 +336,7 @@ fn enforcing(replies: Vec<(String, &'static str)>) -> Queued {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Queued {
+impl lattice_core::application::ports::CompletionPort for Queued {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         let schema = request
@@ -358,15 +358,21 @@ impl LLMPort for Queued {
             ..CompletionResponse::from_text(text)
         })
     }
-    fn model_name(&self) -> &str {
-        "queued"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Queued {
+    fn model_name(&self) -> &str {
+        "queued"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -374,6 +380,12 @@ impl LLMPort for Queued {
         self.holds
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Queued {}
+
+impl lattice_core::application::ports::BackendTelemetry for Queued {}
+
+impl lattice_core::application::ports::PromptCacheControl for Queued {}
 
 fn collection_of(need: &AuthoringNeed) -> Vec<LearningSourceDto> {
     need.material

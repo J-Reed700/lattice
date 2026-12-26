@@ -36,7 +36,7 @@ pub async fn get_conversation_memory_impl(
         .await
         .map(|settings| settings.llm.bounded_conversation_memory)
         .unwrap_or(false);
-    crate::features::conversation::memory_details::load_memory_details(
+    lattice_chat::conversation::memory_details::load_memory_details(
         &repository,
         conversation_id,
         request.include_history.unwrap_or(false),

@@ -19,11 +19,11 @@ impl Container {
     }
 
     pub fn jobs(&self) -> &Arc<lattice_core::shared::runtime::jobs::JobRuntime> {
-        &self.jobs
+        &self.runtime().jobs
     }
 
     pub fn content_edits(&self) -> &Arc<lattice_core::shared::edits::ContentEdits> {
-        &self.content_edits
+        &self.services().content_edits
     }
 
     /// Trigger notifying the Memory Hub spoke uplink and memory-forwarding
@@ -31,7 +31,7 @@ impl Container {
     pub fn hub_spoke_trigger(
         &self,
     ) -> Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort> {
-        self.hub_spoke_trigger.current()
+        self.runtime().hub_spoke_trigger.current()
     }
 
     /// Installs the live [`HubSpokeTriggerPort`] implementation during startup.
@@ -39,14 +39,14 @@ impl Container {
         &self,
         trigger: Arc<dyn lattice_core::application::ports::HubSpokeTriggerPort>,
     ) {
-        self.hub_spoke_trigger.replace(trigger);
+        self.runtime().hub_spoke_trigger.replace(trigger);
     }
 
     /// Shut until startup finds that this database owns the files under the
     /// lattice home. Every sweep that deletes a file because no row names it
     /// reads this one gate.
     pub fn sweep_gate(&self) -> &Arc<lattice_core::shared::fs::SweepGate> {
-        &self.sweep_gate
+        &self.runtime().sweep_gate
     }
 
     /// The one registry of in-flight learning outline runs: the commands
@@ -54,7 +54,7 @@ impl Container {
     pub fn outline_run_registry(
         &self,
     ) -> Arc<crate::features::learning::outline_progress::OutlineRunRegistry> {
-        Arc::clone(&self.outline_run_registry)
+        Arc::clone(&self.runtime().outline_run_registry)
     }
 
     /// The one registry of learning outline drafts in use: generation,
@@ -62,7 +62,7 @@ impl Container {
     pub fn draft_run_registry(
         &self,
     ) -> Arc<crate::features::learning::outline_draft::DraftRunRegistry> {
-        Arc::clone(&self.draft_run_registry)
+        Arc::clone(&self.runtime().draft_run_registry)
     }
 
     /// The one registry of executing learning practical runs: the commands
@@ -70,20 +70,20 @@ impl Container {
     pub fn practical_run_registry(
         &self,
     ) -> Arc<crate::features::learning::practical_runs::PracticalRunRegistry> {
-        Arc::clone(&self.practical_run_registry)
+        Arc::clone(&self.runtime().practical_run_registry)
     }
 
     pub fn folder_index(
         &self,
     ) -> Option<&Arc<crate::features::explorer::index::manager::FolderIndexManager>> {
-        self.folder_index.as_ref()
+        self.services().folder_index.as_ref()
     }
 
     /// Every course's evidence index; `None` in test fixtures.
     pub fn course_indexes(
         &self,
     ) -> Option<&Arc<crate::features::learning::references::course_index::CourseIndexes>> {
-        self.course_indexes.as_ref()
+        self.services().course_indexes.as_ref()
     }
 
     pub fn security_context(&self) -> &Arc<SecurityContext> {
@@ -118,8 +118,8 @@ impl Container {
     ) -> std::sync::Arc<dyn crate::features::model_management::recommend::MachineProfileProbe> {
         std::sync::Arc::new(
             crate::features::model_management::machine_probe::SidecarMachineProfileProbe::new(
-                std::sync::Arc::clone(&self.llm_runtime.devices),
-                self.app_handle.clone(),
+                std::sync::Arc::clone(&self.engines().llm_runtime.devices),
+                self.runtime().app_handle.clone(),
                 self.models_path(),
             ),
         )
@@ -175,6 +175,6 @@ impl Container {
     /// folder. Run at startup; every settings write runs it through
     /// `ContainerSettingsSideEffects`.
     pub async fn refresh_allowed_roots(&self) -> lattice_core::shared::error::Result<()> {
-        self.allowed_roots.refresh().await
+        self.runtime().allowed_roots.refresh().await
     }
 }

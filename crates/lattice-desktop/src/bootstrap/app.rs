@@ -481,7 +481,7 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
     let summaries_enabled = read_summary_tier_flag(container.settings_repository().as_ref()).await;
 
     let embedding_state = crate::features::embedding::commands::EmbeddingState::new(
-        container.embedding_runtime.clone(),
+        container.embedding_runtime().clone(),
     );
     app_handle.manage(container);
     tracing::info!("DI container registered in Tauri state");

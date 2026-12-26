@@ -5,7 +5,6 @@
 //! nowhere but the keychain.
 
 use super::args;
-use crate::features::git_review::forge::OpenTarget;
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{
     ChangeRequestDto, ChangeRequestQueryDto, ChangeRequestRefDto, ChangeRequestSummaryDto,
@@ -15,6 +14,7 @@ use lattice_core::application::contracts::git_review::{
 use lattice_core::domain::git_review::{ChangeRequestRef, ForgeKind};
 use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::AppError;
+use lattice_review::forge::OpenTarget;
 use tauri::State;
 
 /// The code hosts: those the person added, and github.com and gitlab.com

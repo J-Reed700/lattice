@@ -15,7 +15,7 @@ struct PlansThenStops {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for PlansThenStops {
+impl lattice_core::application::ports::CompletionPort for PlansThenStops {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         let task = serde_json::from_str::<serde_json::Value>(user)
@@ -28,18 +28,21 @@ impl LLMPort for PlansThenStops {
             None => Err(AppError::InvalidState("stopped after the plan".into())),
         }
     }
-    fn model_name(&self) -> &str {
-        "plan-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for PlansThenStops {
+    fn model_name(&self) -> &str {
+        "plan-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -47,6 +50,16 @@ impl LLMPort for PlansThenStops {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for PlansThenStops {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for PlansThenStops {}
+
+impl lattice_core::application::ports::PromptCacheControl for PlansThenStops {}
 
 #[tokio::test]
 async fn a_lesson_job_makes_the_course_plan_before_the_lesson_is_written() {
@@ -107,7 +120,7 @@ struct AnswersEvidenceThenStops {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for AnswersEvidenceThenStops {
+impl lattice_core::application::ports::CompletionPort for AnswersEvidenceThenStops {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         if !user.contains("coursePlan") {
@@ -119,18 +132,21 @@ impl LLMPort for AnswersEvidenceThenStops {
         self.asked.lock().unwrap().push(user.to_owned());
         Err(AppError::InvalidState("stopped at the writer".into()))
     }
-    fn model_name(&self) -> &str {
-        "persistence-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for AnswersEvidenceThenStops {
+    fn model_name(&self) -> &str {
+        "persistence-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -138,6 +154,16 @@ impl LLMPort for AnswersEvidenceThenStops {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for AnswersEvidenceThenStops {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for AnswersEvidenceThenStops {}
+
+impl lattice_core::application::ports::PromptCacheControl for AnswersEvidenceThenStops {}
 
 #[tokio::test]
 async fn a_lesson_job_writes_from_the_entry_the_learner_edited() {

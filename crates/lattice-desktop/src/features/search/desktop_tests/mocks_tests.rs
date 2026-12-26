@@ -1,4 +1,3 @@
-use crate::features::conversation::mocks::MockConversationService;
 use crate::features::conversation::ConversationServiceTrait;
 use crate::features::embedding::mocks::MockEmbeddingService;
 use crate::features::search::mocks::*;
@@ -6,6 +5,7 @@ use crate::features::search::trait_def::SearchEnrichmentServiceTrait;
 use crate::features::tags::mocks::MockTagService;
 use crate::features::web::mocks::MockWebIngestionService;
 use crate::features::web::{WebIngestionResult, WebIngestionServiceTrait};
+use lattice_chat::conversation::mocks::MockConversationService;
 use lattice_core::application::ports::{EmbeddingPort, SearchServiceTrait};
 
 #[tokio::test]

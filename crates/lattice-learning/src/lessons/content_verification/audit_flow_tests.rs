@@ -97,7 +97,7 @@ impl AuditingModel {
 }
 
 #[async_trait]
-impl LLMPort for AuditingModel {
+impl lattice_core::application::ports::CompletionPort for AuditingModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let mut response = CompletionResponse::from_text(self.answer(request.user_text()));
@@ -105,18 +105,21 @@ impl LLMPort for AuditingModel {
         response.output_tokens = 50;
         Ok(response)
     }
-    fn model_name(&self) -> &str {
-        "verifier-model"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-    fn max_context_tokens(&self) -> usize {
-        VERIFIER_WINDOW
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for AuditingModel {
+    fn model_name(&self) -> &str {
+        "verifier-model"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        VERIFIER_WINDOW
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -124,6 +127,16 @@ impl LLMPort for AuditingModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for AuditingModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for AuditingModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for AuditingModel {}
 
 /// The Verifier as Settings would hold it, without web tools.
 pub(super) struct FakeVerifier {

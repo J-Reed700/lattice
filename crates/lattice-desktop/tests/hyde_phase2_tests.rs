@@ -16,7 +16,6 @@
 use async_trait::async_trait;
 use lattice::features::search::hyde::{HyDEGenerator, HyDEService, QueryClassifier};
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::qa::hyde::{HyDEInterpretation, QueryType, SearchStrategy};
 use lattice_core::shared::error::Result;
 use std::sync::Arc;
@@ -34,11 +33,17 @@ impl MockLLM {
 }
 
 #[async_trait]
-impl LLMPort for MockLLM {
+impl lattice_core::application::ports::CompletionPort for MockLLM {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(self.response.clone()))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for MockLLM {
     fn model_name(&self) -> &str {
         "mock-llm"
     }
@@ -47,13 +52,6 @@ impl LLMPort for MockLLM {
         4096
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -61,6 +59,16 @@ impl LLMPort for MockLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for MockLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for MockLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for MockLLM {}
 
 #[test]
 fn test_classifier_greeting_detection() {
@@ -259,11 +267,17 @@ async fn test_greeting_fast_path_performance() {
     struct PanicLLM;
 
     #[async_trait]
-    impl LLMPort for PanicLLM {
+    impl lattice_core::application::ports::CompletionPort for PanicLLM {
         async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
             panic!("LLM should not be called for greetings!");
         }
 
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for PanicLLM {
         fn model_name(&self) -> &str {
             "panic-llm"
         }
@@ -272,13 +286,6 @@ async fn test_greeting_fast_path_performance() {
             4096
         }
 
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len()
-        }
-
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -286,6 +293,16 @@ async fn test_greeting_fast_path_performance() {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for PanicLLM {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len()
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for PanicLLM {}
+
+    impl lattice_core::application::ports::PromptCacheControl for PanicLLM {}
 
     let panic_llm = Arc::new(PanicLLM);
     let service = HyDEService::new(panic_llm);

@@ -1,3 +1,5 @@
+use lattice_core::application::ports::TokenCounting as _;
+
 use super::*;
 use crate::content_verification::research::{self, tests as research_tests};
 use crate::lessons::course_generation_tests::ScriptedModel;
@@ -89,7 +91,7 @@ fn topic(name: &str) -> Topic {
 struct CutOff;
 
 #[async_trait::async_trait]
-impl LLMPort for CutOff {
+impl lattice_core::application::ports::CompletionPort for CutOff {
     async fn complete(
         &self,
         _: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -103,15 +105,21 @@ impl LLMPort for CutOff {
             },
         )
     }
-    fn model_name(&self) -> &str {
-        "cut-off"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CutOff {
+    fn model_name(&self) -> &str {
+        "cut-off"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -119,6 +127,12 @@ impl LLMPort for CutOff {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CutOff {}
+
+impl lattice_core::application::ports::BackendTelemetry for CutOff {}
+
+impl lattice_core::application::ports::PromptCacheControl for CutOff {}
 
 #[tokio::test]
 async fn a_plan_cut_off_falls_back_to_one_topic_and_coverage_to_none() -> Result<()> {

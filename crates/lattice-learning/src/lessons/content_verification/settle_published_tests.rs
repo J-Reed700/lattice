@@ -26,7 +26,7 @@ use lattice_core::application::contracts::web::{
 use lattice_core::application::ports::claim_review::ClaimReviewStore;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use lattice_core::application::ports::{
-    LLMPort, LibraryDocumentText, LibraryPassageHit, LibraryPassagesPort, ReferenceSnapshot,
+    LibraryDocumentText, LibraryPassageHit, LibraryPassagesPort, ReferenceSnapshot,
     ReferenceSnapshotPort, WebServiceTrait,
 };
 use lattice_core::domain::learning::claim_review::{
@@ -611,7 +611,7 @@ impl LibraryPassagesPort for NoLibrary {
 struct Supports;
 
 #[async_trait]
-impl LLMPort for Supports {
+impl lattice_core::application::ports::CompletionPort for Supports {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let replies = fixture_prompts(request)
             .into_iter()
@@ -622,18 +622,21 @@ impl LLMPort for Supports {
             .collect();
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "supports-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Supports {
+    fn model_name(&self) -> &str {
+        "supports-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -641,6 +644,16 @@ impl LLMPort for Supports {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Supports {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Supports {}
+
+impl lattice_core::application::ports::PromptCacheControl for Supports {}
 
 #[tokio::test]
 async fn a_source_the_user_attaches_that_supports_a_published_not_verified_statement_makes_it_read_verified(

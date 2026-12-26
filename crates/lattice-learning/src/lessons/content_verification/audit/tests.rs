@@ -393,7 +393,7 @@ impl ScriptedVerifier {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedVerifier {
+impl lattice_core::application::ports::CompletionPort for ScriptedVerifier {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = {
             let mut sent = self.sent.lock().unwrap();
@@ -402,21 +402,25 @@ impl LLMPort for ScriptedVerifier {
         };
         (self.reply)(request, call)
     }
-    fn model_name(&self) -> &str {
-        "claude-x"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-    fn supports_tool_calling(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedVerifier {
+    fn model_name(&self) -> &str {
+        "claude-x"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
+    fn supports_tool_calling(&self) -> bool {
+        true
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -424,6 +428,16 @@ impl LLMPort for ScriptedVerifier {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedVerifier {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedVerifier {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedVerifier {}
 
 pub(super) fn usage(mut response: CompletionResponse) -> CompletionResponse {
     response.input_tokens = 1_000;

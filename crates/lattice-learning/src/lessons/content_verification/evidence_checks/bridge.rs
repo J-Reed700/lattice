@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for Said {
+    impl lattice_core::application::ports::CompletionPort for Said {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let (_, user) = crate::lessons::structured_call::task_messages(request);
             self.heard.lock().unwrap().push(user.to_owned());
@@ -241,15 +241,21 @@ mod tests {
                 self.replies.lock().unwrap().pop_front().unwrap_or_default(),
             ))
         }
-        fn model_name(&self) -> &str {
-            "said-fixture"
-        }
-        fn max_context_tokens(&self) -> usize {
-            8_192
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Said {
+        fn model_name(&self) -> &str {
+            "said-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            8_192
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -257,6 +263,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Said {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Said {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Said {}
 
     fn passage(source: &str, text: &str, start_byte: usize) -> EvidencePassage {
         EvidencePassage {

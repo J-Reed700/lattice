@@ -42,7 +42,7 @@ struct JudgingModel {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for JudgingModel {
+impl lattice_core::application::ports::CompletionPort for JudgingModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -50,18 +50,21 @@ impl LLMPort for JudgingModel {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for JudgingModel {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -69,6 +72,16 @@ impl LLMPort for JudgingModel {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for JudgingModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for JudgingModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for JudgingModel {}
 
 impl JudgingModel {
     fn new(proposed_passage: &'static str, missing: &[&str], watched_claim: &'static str) -> Self {

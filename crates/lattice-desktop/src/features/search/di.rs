@@ -19,8 +19,8 @@ use crate::infrastructure::persistence::repositories::DocumentRepositoryImpl;
 use crate::infrastructure::vector_index::{USearchVectorIndex, VectorIndexCompression};
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::{
-    BM25SearchTrait, ChunkRepositoryPort, DocumentRepository, EmbeddingPort, SearchServiceTrait,
-    TextSearchPort, VectorSearchPort,
+    BM25SearchTrait, ChunkRepositoryPort, DocumentMetadataMutationPort, DocumentRepository,
+    EmbeddingPort, SearchServiceTrait, TextSearchPort, VectorSearchPort,
 };
 use lattice_core::domain::models::embedding_defaults::DEFAULT_EMBEDDING_DIM;
 use lattice_core::shared::error::{AppError, Result};
@@ -42,6 +42,7 @@ pub struct SearchDi {
     // Ports (exported so IndexingModule can write to the same USearch index)
     pub vector_search: Arc<dyn VectorSearchPort>,
     pub document_repo: Arc<dyn DocumentRepository>,
+    pub document_metadata_mutator: Arc<dyn DocumentMetadataMutationPort>,
 }
 
 /// Opens the active embedding model for the backfill. It runs at most once,
@@ -229,8 +230,9 @@ pub async fn build_with_compression(
     let search_service = runtime_index.clone() as Arc<dyn SearchServiceTrait>;
 
     let text_search = Arc::new(SqliteTextSearch::new(database.clone())) as Arc<dyn TextSearchPort>;
-    let document_repo =
-        Arc::new(DocumentRepositoryImpl::new(database.clone())) as Arc<dyn DocumentRepository>;
+    let sqlite_document_repo = Arc::new(DocumentRepositoryImpl::new(database.clone()));
+    let document_repo = Arc::clone(&sqlite_document_repo) as Arc<dyn DocumentRepository>;
+    let document_metadata_mutator = sqlite_document_repo as Arc<dyn DocumentMetadataMutationPort>;
 
     let bm25_search = Arc::new(BM25Search::new(database.clone())) as Arc<dyn BM25SearchTrait>;
     let search_enrichment_service = Arc::new(SearchEnrichmentService::new(database.clone()))
@@ -265,6 +267,7 @@ pub async fn build_with_compression(
         search_enrichment_service,
         vector_search,
         document_repo,
+        document_metadata_mutator,
     })
 }
 
@@ -273,7 +276,7 @@ impl Container {
     /// The app's search result cache: the search commands read it, the cache
     /// commands report and clear it, and every indexer invalidates it.
     pub fn query_cache(&self) -> &Arc<crate::features::search::query_cache::QueryCache> {
-        &self.query_cache
+        &self.engines().query_cache
     }
 
     // Search (from SearchModule)
@@ -295,9 +298,14 @@ impl Container {
         Arc::clone(self.search.search_enrichment_service())
     }
 
-    /// Repository accessor for access tracking (from SearchModule)
+    /// Repository accessor for document queries (from SearchModule)
     pub fn document_repository(&self) -> Arc<dyn DocumentRepository> {
         Arc::clone(self.search.document_repo())
+    }
+
+    /// Narrow metadata-only document mutator (access tracking, rename) from SearchModule.
+    pub fn document_metadata_mutator(&self) -> Arc<dyn DocumentMetadataMutationPort> {
+        Arc::clone(self.search.document_metadata_mutator())
     }
 
     /// Library chunks and scoped hybrid search for a feature that keeps its

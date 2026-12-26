@@ -5,7 +5,7 @@ use super::critique_response;
 use crate::dto::*;
 use crate::lessons::depth_tests::{block, bread, check_body, reply, seed, Seeded};
 use async_trait::async_trait;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse, LLMPort};
+use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use lattice_core::application::services::model_contract::shape::Schema;
 use lattice_core::application::services::model_contract::test_support::{snapshot, ScriptedModel};
 use lattice_core::shared::error::{AppError, Result};
@@ -318,7 +318,7 @@ struct Dense {
 }
 
 #[async_trait]
-impl LLMPort for Dense {
+impl lattice_core::application::ports::CompletionPort for Dense {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let prompt =
             lattice_core::application::services::model_contract::test_support::prompt_of(request);
@@ -327,15 +327,32 @@ impl LLMPort for Dense {
         }
         Ok(CompletionResponse::from_text("{}"))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Dense {
     fn model_name(&self) -> &str {
         "dense"
     }
+
     fn max_context_tokens(&self) -> usize {
         8_192
     }
+
+    fn enforces(&self, _schema: &Schema) -> bool {
+        false
+    }
+}
+
+#[async_trait]
+impl lattice_core::application::ports::TokenCounting for Dense {
     fn count_tokens(&self, text: &str) -> usize {
         text.chars().count() / 4
     }
+
     async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
         let estimate = self.count_tokens(text);
         Ok(if text.contains(TIDE_MARK) {
@@ -344,16 +361,15 @@ impl LLMPort for Dense {
             estimate
         })
     }
+
     fn counts_tokens_exactly(&self) -> bool {
         true
     }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-    fn enforces(&self, _schema: &Schema) -> bool {
-        false
-    }
 }
+
+impl lattice_core::application::ports::BackendTelemetry for Dense {}
+
+impl lattice_core::application::ports::PromptCacheControl for Dense {}
 
 #[tokio::test]
 async fn a_recall_whose_first_section_does_not_fit_by_the_count_is_refused_without_asking(

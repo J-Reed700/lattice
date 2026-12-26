@@ -8,10 +8,7 @@ use crate::{
 };
 use lattice_core::shared::persistence::Database;
 use lattice_core::{
-    application::ports::{
-        llm_port::{CompletionRequest, CompletionResponse},
-        LLMPort,
-    },
+    application::ports::llm_port::{CompletionRequest, CompletionResponse},
     shared::error::{AppError, Result},
 };
 use serde_json::json;
@@ -436,7 +433,7 @@ impl Reply {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Reply {
+impl lattice_core::application::ports::CompletionPort for Reply {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if let Ok(mut requests) = self.requests.lock() {
             requests.push(request.clone());
@@ -446,18 +443,21 @@ impl LLMPort for Reply {
         }
         Ok(CompletionResponse::from_text(self.text.clone()))
     }
-    fn model_name(&self) -> &str {
-        "reply"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Reply {
+    fn model_name(&self) -> &str {
+        "reply"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -465,6 +465,16 @@ impl LLMPort for Reply {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Reply {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Reply {}
+
+impl lattice_core::application::ports::PromptCacheControl for Reply {}
 
 /// A frozen source version whose whole text is `text`.
 pub(crate) fn passage_source(text: &str) -> LearningSourceVersionDto {

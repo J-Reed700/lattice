@@ -922,7 +922,7 @@ async fn expanded_collection_checks_new_evidence_and_reuses_unchanged_comparison
         plans: Mutex<usize>,
     }
     #[async_trait::async_trait]
-    impl LLMPort for Model {
+    impl lattice_core::application::ports::CompletionPort for Model {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -930,18 +930,21 @@ async fn expanded_collection_checks_new_evidence_and_reuses_unchanged_comparison
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            "reference-expansion-fixture"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            128000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Model {
+        fn model_name(&self) -> &str {
+            "reference-expansion-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -949,6 +952,16 @@ async fn expanded_collection_checks_new_evidence_and_reuses_unchanged_comparison
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Model {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for Model {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Model {}
     impl Model {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if let Some(reply) =
@@ -1202,7 +1215,7 @@ fn exact_tokens(text: &str) -> usize {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Notation {
+impl lattice_core::application::ports::CompletionPort for Notation {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         use lattice_core::application::ports::llm_port::CompletionInput;
         let rendered = request
@@ -1236,26 +1249,21 @@ impl LLMPort for Notation {
             json!({"marks":[marked(&first, "Directly relevant primary reference for the requested concept.")]}).to_string(),
         ))
     }
-    fn model_name(&self) -> &str {
-        "notation"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        self.counts
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(exact_tokens(text))
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        true
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Notation {
+    fn model_name(&self) -> &str {
+        "notation"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1263,6 +1271,27 @@ impl LLMPort for Notation {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Notation {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        self.counts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(exact_tokens(text))
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Notation {}
+
+impl lattice_core::application::ports::PromptCacheControl for Notation {}
 
 #[tokio::test]
 async fn reference_selection_splits_dense_results_instead_of_refusing() -> Result<()> {
@@ -1347,7 +1376,7 @@ struct Failing {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Failing {
+impl lattice_core::application::ports::CompletionPort for Failing {
     async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
         if self.refused {
             return Err(AppError::PromptExceedsWindow {
@@ -1364,18 +1393,21 @@ impl LLMPort for Failing {
             r#"{"marks":[{"at":"r99","reason":"A page."}]}"#,
         ))
     }
-    fn model_name(&self) -> &str {
-        "failing"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Failing {
+    fn model_name(&self) -> &str {
+        "failing"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1383,6 +1415,16 @@ impl LLMPort for Failing {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Failing {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Failing {}
+
+impl lattice_core::application::ports::PromptCacheControl for Failing {}
 
 #[tokio::test]
 async fn a_research_round_that_fails_leaves_the_claims_held_and_the_lesson_going() -> Result<()> {

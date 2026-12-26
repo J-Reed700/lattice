@@ -1,3 +1,5 @@
+use crate::application::ports::{ModelCapabilities as _, TokenCounting as _};
+
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -363,7 +365,7 @@ fn prompt_of(request: &CompletionRequest) -> String {
 }
 
 #[async_trait]
-impl LLMPort for Script {
+impl crate::application::ports::CompletionPort for Script {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let number = {
             let mut seen = self.seen.lock().unwrap();
@@ -399,6 +401,12 @@ impl LLMPort for Script {
         })
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl crate::application::ports::ModelCapabilities for Script {
     fn model_name(&self) -> &str {
         "script"
     }
@@ -413,11 +421,13 @@ impl LLMPort for Script {
             None => self.enforcing,
         }
     }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
 }
+
+impl crate::application::ports::TokenCounting for Script {}
+
+impl crate::application::ports::BackendTelemetry for Script {}
+
+impl crate::application::ports::PromptCacheControl for Script {}
 
 /// A transport that drafts first and then answers from the draft: two
 /// requests per send, one per follow-up.
@@ -2457,11 +2467,17 @@ mod fitting {
     }
 
     #[async_trait]
-    impl LLMPort for Fitting {
+    impl crate::application::ports::CompletionPort for Fitting {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             self.inner.complete(request).await
         }
 
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl crate::application::ports::ModelCapabilities for Fitting {
         fn model_name(&self) -> &str {
             self.inner.model_name()
         }
@@ -2470,6 +2486,16 @@ mod fitting {
             self.window
         }
 
+        fn enforces(
+            &self,
+            schema: &crate::application::services::model_contract::shape::Schema,
+        ) -> bool {
+            self.inner.enforces(schema)
+        }
+    }
+
+    #[async_trait]
+    impl crate::application::ports::TokenCounting for Fitting {
         fn counts_tokens_exactly(&self) -> bool {
             self.exact_percent.is_some()
         }
@@ -2479,17 +2505,11 @@ mod fitting {
             let estimate = self.inner.count_tokens(text);
             Ok((estimate * self.exact_percent.unwrap_or(100)).div_ceil(100))
         }
-
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
-        fn enforces(
-            &self,
-            schema: &crate::application::services::model_contract::shape::Schema,
-        ) -> bool {
-            self.inner.enforces(schema)
-        }
     }
+
+    impl crate::application::ports::BackendTelemetry for Fitting {}
+
+    impl crate::application::ports::PromptCacheControl for Fitting {}
 
     /// The text of a page that the model estimates at `tokens`.
     fn page_text(model: &Fitting, number: usize, tokens: usize) -> String {
@@ -3199,7 +3219,7 @@ mod metering {
     }
 
     #[async_trait]
-    impl LLMPort for Counting {
+    impl crate::application::ports::CompletionPort for Counting {
         async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
             let text = self.replies.lock().unwrap().pop_front().unwrap_or("red");
             Ok(CompletionResponse {
@@ -3210,6 +3230,12 @@ mod metering {
             })
         }
 
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl crate::application::ports::ModelCapabilities for Counting {
         fn model_name(&self) -> &str {
             "counting"
         }
@@ -3218,9 +3244,6 @@ mod metering {
             32_768
         }
 
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
         fn enforces(
             &self,
             _schema: &crate::application::services::model_contract::shape::Schema,
@@ -3228,6 +3251,12 @@ mod metering {
             false
         }
     }
+
+    impl crate::application::ports::TokenCounting for Counting {}
+
+    impl crate::application::ports::BackendTelemetry for Counting {}
+
+    impl crate::application::ports::PromptCacheControl for Counting {}
 
     #[tokio::test]
     async fn a_plain_send_carries_the_tokens_the_model_reported() {

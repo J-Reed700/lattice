@@ -17,7 +17,7 @@ const LINKED_SOURCE_PAGE_ROWS: usize = 64;
 async fn build_linked_web_sources_prompt_context(
     supplemental: &dyn ConversationContextPort,
     conversation_id: &str,
-    llm: &Arc<dyn crate::application::ports::LLMPort>,
+    llm: &dyn crate::application::ports::TokenCounting,
     max_tokens: usize,
 ) -> Result<Option<String>> {
     let token_budget =
@@ -130,7 +130,7 @@ pub async fn build_conversation_context(
     supplemental: Arc<dyn ConversationContextPort>,
     history: Arc<dyn crate::application::ports::ConversationHistoryPort>,
     conversation_id: &str,
-    llm: &Arc<dyn crate::application::ports::LLMPort>,
+    llm: Arc<dyn crate::application::ports::TokenCounting>,
     max_tokens: usize,
     global_system_prompt: &str,
 ) -> Result<(
@@ -142,7 +142,7 @@ pub async fn build_conversation_context(
     Option<String>,
 )> {
     let token_counter = {
-        let llm = Arc::clone(llm);
+        let llm = Arc::clone(&llm);
         Arc::new(move |text: &str| llm.count_tokens(text))
     };
 
@@ -198,7 +198,7 @@ pub async fn build_conversation_context(
     let linked_web_sources_context = build_linked_web_sources_prompt_context(
         supplemental.as_ref(),
         conversation_id,
-        llm,
+        llm.as_ref(),
         max_tokens,
     )
     .await?;
@@ -215,8 +215,7 @@ pub async fn build_conversation_context(
 mod tests {
     use super::*;
     use crate::application::ports::conversation_context::LinkedConversationSource;
-    use crate::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-    use crate::application::ports::{ConversationHistoryPort, LLMPort};
+    use crate::application::ports::{ConversationHistoryPort, TokenCounting};
     use crate::domain::conversation::{ConversationAggregate, MessageRole};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -232,32 +231,10 @@ mod tests {
             Ok(self.aggregate.clone())
         }
     }
-    /// A model that is only asked to count tokens: the context builder
-    /// never sends it a completion.
+    /// A tokenizer-only double: the context builder depends solely on
+    /// [`TokenCounting`] and never sends completions.
     struct Counter;
-    #[async_trait::async_trait]
-    impl LLMPort for Counter {
-        async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
-            Err(AppError::InvalidState(
-                "the context builder never completes".into(),
-            ))
-        }
-        fn model_name(&self) -> &str {
-            "counter"
-        }
-        fn max_context_tokens(&self) -> usize {
-            4096
-        }
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
-        fn enforces(
-            &self,
-            _schema: &crate::application::services::model_contract::shape::Schema,
-        ) -> bool {
-            false
-        }
-    }
+    impl TokenCounting for Counter {}
     struct Supplemental {
         prompt: Option<String>,
         fail: bool,
@@ -292,7 +269,7 @@ mod tests {
 
     #[tokio::test]
     async fn prompt_precedence_and_history_use_one_snapshot() {
-        let llm: Arc<dyn LLMPort> = Arc::new(Counter);
+        let llm: Arc<dyn TokenCounting> = Arc::new(Counter);
         for (conversation, space, global, expected) in [
             (
                 Some(" conversation "),
@@ -328,7 +305,7 @@ mod tests {
                 }),
                 history.clone(),
                 "chat",
-                &llm,
+                Arc::clone(&llm),
                 1000,
                 global,
             )
@@ -360,7 +337,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_history_and_storage_failure_are_not_hidden() {
-        let llm: Arc<dyn LLMPort> = Arc::new(Counter);
+        let llm: Arc<dyn TokenCounting> = Arc::new(Counter);
         let history = Arc::new(History {
             aggregate: None,
             reads: AtomicUsize::new(0),
@@ -372,7 +349,7 @@ mod tests {
             }),
             history.clone(),
             "chat",
-            &llm,
+            Arc::clone(&llm),
             100,
             "",
         )
@@ -385,7 +362,7 @@ mod tests {
             }),
             history,
             "chat",
-            &llm,
+            Arc::clone(&llm),
             100,
             "",
         )
@@ -459,8 +436,7 @@ mod tests {
             }
         }
         let source = Many(std::sync::Mutex::new(0));
-        let llm: Arc<dyn crate::application::ports::LLMPort> = Arc::new(Counter);
-        let text = build_linked_web_sources_prompt_context(&source, "chat", &llm, 4_096)
+        let text = build_linked_web_sources_prompt_context(&source, "chat", &Counter, 4_096)
             .await
             .unwrap()
             .expect("some are listed");

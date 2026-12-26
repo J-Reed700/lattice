@@ -13,13 +13,13 @@ use lattice_core::shared::error::{AppError, Result};
 /// Vault's registrar surface on `Container`.
 impl Container {
     pub fn vault_writer(&self) -> &VaultWriterHandle {
-        &self.vault_writer
+        &self.services().vault_writer
     }
 
     /// A journal note was written outside daily notes: wake the write-back
     /// worker so the markdown mirror picks it up without waiting for its tick.
     pub fn sync_workspace_notes_to_vault(&self) {
-        crate::features::vault::writeback::spawn_sync_workspace_note(&self.vault_writer);
+        crate::features::vault::writeback::spawn_sync_workspace_note(&self.services().vault_writer);
     }
 
     /// Belt-and-suspenders safety net for the fs watcher.
@@ -45,21 +45,22 @@ impl Container {
                         "Vault root could not be resolved (no home directory)".to_string(),
                     )
                 })?;
-        let app_handle = self.app_handle.clone().ok_or_else(|| {
+        let app_handle = self.runtime().app_handle.clone().ok_or_else(|| {
             AppError::InvalidConfig(
                 "AppHandle not installed — Container constructed without with_app_handle"
                     .to_string(),
             )
         })?;
         let app_handle_cell = std::sync::Arc::new(std::sync::RwLock::new(Some(app_handle)));
+        let services = self.services();
         crate::features::vault::watcher::rescan_vault(
             self.core.database().clone(),
             vault_root,
-            self.vault_write_suppression.clone(),
-            &self.vault_rescan_lock,
+            services.vault_write_suppression.clone(),
+            &services.vault_rescan_lock,
             app_handle_cell,
             std::sync::Arc::clone(self.core.background()),
-            Some(&self.vault_writer),
+            Some(&services.vault_writer),
         )
         .await
     }

@@ -4,7 +4,6 @@ use crate::search::use_cases::HybridSearchUseCase;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::persistence::Database;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -601,7 +600,7 @@ impl PlannerStub {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for PlannerStub {
+impl lattice_core::application::ports::CompletionPort for PlannerStub {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.prompts
             .lock()
@@ -622,6 +621,12 @@ impl LLMPort for PlannerStub {
         ))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for PlannerStub {
     fn model_name(&self) -> &str {
         "planner-stub"
     }
@@ -630,13 +635,6 @@ impl LLMPort for PlannerStub {
         32_000
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -644,6 +642,16 @@ impl LLMPort for PlannerStub {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for PlannerStub {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for PlannerStub {}
+
+impl lattice_core::application::ports::PromptCacheControl for PlannerStub {}
 
 fn correction_catalog() -> Vec<CorpusDocument> {
     vec![CorpusDocument {
@@ -858,7 +866,7 @@ impl NarrowWindowStub {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for NarrowWindowStub {
+impl lattice_core::application::ports::CompletionPort for NarrowWindowStub {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.prompts
             .lock()
@@ -870,6 +878,12 @@ impl LLMPort for NarrowWindowStub {
         ))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for NarrowWindowStub {
     fn model_name(&self) -> &str {
         "narrow-window-stub"
     }
@@ -878,13 +892,6 @@ impl LLMPort for NarrowWindowStub {
         self.window
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len().div_ceil(4)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -892,6 +899,16 @@ impl LLMPort for NarrowWindowStub {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for NarrowWindowStub {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len().div_ceil(4)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for NarrowWindowStub {}
+
+impl lattice_core::application::ports::PromptCacheControl for NarrowWindowStub {}
 
 /// A catalog the size of a real vault, with the opaque UUID-shaped IDs that
 /// make catalogs expensive to serialise.

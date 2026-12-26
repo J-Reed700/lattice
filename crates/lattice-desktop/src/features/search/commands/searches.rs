@@ -11,7 +11,7 @@ use lattice_core::application::contracts::search::{
     CacheStatsDto, EnhancedSearchResponse, SearchOptions, SearchRequestDto, SearchResponseDto,
     SearchResultDto,
 };
-use lattice_core::application::ports::DocumentRepository;
+use lattice_core::application::ports::DocumentMetadataMutationPort;
 use lattice_core::shared::error::AppError;
 
 use super::enrichment::{enrich_hybrid_results, enrich_vector_results, LibraryMode};
@@ -364,14 +364,14 @@ pub async fn hybrid_search_impl(
 // Access tracking helper
 async fn track_document_access(
     results: &[SearchResultDto],
-    document_repo: Arc<dyn DocumentRepository>,
+    document_mutator: Arc<dyn DocumentMetadataMutationPort>,
 ) -> Result<(), AppError> {
     let document_ids: Vec<String> = results
         .iter()
         .filter_map(|r| r.document_id.clone())
         .collect();
 
-    document_repo.record_accesses(&document_ids).await
+    document_mutator.record_accesses(&document_ids).await
 }
 
 /// Search documents implementation for gateway pattern
@@ -431,7 +431,7 @@ pub async fn search_documents_impl(
             }),
         };
 
-        track_document_access(&response.results, container.document_repository()).await?;
+        track_document_access(&response.results, container.document_metadata_mutator()).await?;
 
         return Ok(response);
     }
@@ -452,7 +452,7 @@ pub async fn search_documents_impl(
     }
     if search_mode != LibraryMode::Keyword {
         if let Some(ref space_id) = parsed_filter.space_id {
-            let space_ids = crate::features::search::repository::document_ids_in_space(
+            let space_ids = lattice_chat::search::repository::document_ids_in_space(
                 container.database(),
                 space_id,
             )
@@ -525,7 +525,7 @@ pub async fn search_documents_impl(
         }),
     };
 
-    track_document_access(&response.results, container.document_repository()).await?;
+    track_document_access(&response.results, container.document_metadata_mutator()).await?;
 
     Ok(response)
 }

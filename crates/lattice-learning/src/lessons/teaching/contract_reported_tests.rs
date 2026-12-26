@@ -46,7 +46,7 @@ impl Asked {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Asked {
+impl lattice_core::application::ports::CompletionPort for Asked {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if crate::lessons::structured_call::is_draft_request(request) {
             let said: Vec<&str> = request
@@ -85,18 +85,21 @@ impl LLMPort for Asked {
         };
         Ok(CompletionResponse::from_text(reply.as_str()))
     }
-    fn model_name(&self) -> &str {
-        "scripted-review"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Asked {
+    fn model_name(&self) -> &str {
+        "scripted-review"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -104,6 +107,16 @@ impl LLMPort for Asked {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Asked {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Asked {}
+
+impl lattice_core::application::ports::PromptCacheControl for Asked {}
 
 fn two() -> (ReviewFinding, ReviewFinding) {
     (

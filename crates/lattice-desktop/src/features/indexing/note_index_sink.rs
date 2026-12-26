@@ -18,8 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::features::indexing::commands::{
-    chunk_tokens_for, delete_indexed_document, index_single_file, SingleFileIndexing,
-    DEFAULT_CHUNK_TOKENS,
+    delete_indexed_document, index_single_file, SingleFileIndexing,
 };
 use crate::features::indexing::dto::{ChunkingStrategyDto, IndexFileRequestDto};
 use crate::features::indexing::engine::IndexingState;
@@ -27,6 +26,7 @@ use crate::features::indexing::use_cases::IndexRuns;
 use crate::infrastructure::security::FileAccessConfig;
 use lattice_core::application::ports::{DocumentRepository, NoteIndexSink};
 use lattice_core::shared::error::Result;
+use lattice_indexing::ports::{chunk_tokens_for, DEFAULT_CHUNK_TOKENS};
 pub use lattice_indexing::ports::{EmbeddingReadiness, FileIndexPipeline, NoteRemovalPipeline};
 
 /// The one settings value the sink reads: the user's chunk-size

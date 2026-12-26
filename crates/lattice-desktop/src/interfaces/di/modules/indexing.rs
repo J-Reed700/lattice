@@ -27,9 +27,9 @@ use crate::features::indexing::engine::storage::IndexStorage;
 use lattice_core::domain::ports::article_archive::ArticleArchive;
 
 // Service Traits
+use crate::features::web::traits::ArticleExtractorServiceTrait;
 use crate::features::web::{
-    ArticleExtractorServiceTrait, WebArchiveServiceTrait, WebCaptureServiceTrait,
-    WebIngestionServiceTrait,
+    WebArchiveServiceTrait, WebCaptureServiceTrait, WebIngestionServiceTrait,
 };
 
 /// Indexing module — hollow composition root over the indexing and web

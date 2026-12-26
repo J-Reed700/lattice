@@ -8,7 +8,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use crate::outline_progress::OutlineProgress;
-use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
+use lattice_core::application::ports::llm_port::{
+    BackendTelemetry, CacheHold, CompletionPort, CompletionRequest, CompletionResponse,
+    ModelCapabilities, Pace, PromptCacheControl, RequestLoad, TokenCounting,
+};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::{AppError, ErrorClass, Result};
 use lattice_core::shared::runtime::jobs::Backoff;
@@ -110,7 +113,7 @@ impl<'a> PatientModel<'a> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for PatientModel<'_> {
+impl CompletionPort for PatientModel<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         patiently(self.observer, self.backoff, |_| {
             self.inner.complete(request)
@@ -165,14 +168,17 @@ impl LLMPort for PatientModel<'_> {
         .await
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        self.inner.is_ready().await
+    }
+}
+
+impl ModelCapabilities for PatientModel<'_> {
     fn model_name(&self) -> &str {
         self.inner.model_name()
     }
     fn max_context_tokens(&self) -> usize {
         self.inner.max_context_tokens()
-    }
-    fn chars_per_token(&self) -> f64 {
-        self.inner.chars_per_token()
     }
     fn thinks_before_answering(&self) -> bool {
         self.inner.thinks_before_answering()
@@ -183,26 +189,27 @@ impl LLMPort for PatientModel<'_> {
     fn supports_interleaved_tool_thinking(&self) -> bool {
         self.inner.supports_interleaved_tool_thinking()
     }
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        self.inner.pace()
-    }
-    fn requests(&self) -> Option<lattice_core::application::ports::llm_port::RequestLoad> {
-        self.inner.requests()
-    }
-    fn hold_cache(
-        &self,
-        key: &str,
-    ) -> Option<lattice_core::application::ports::llm_port::CacheHold> {
-        self.inner.hold_cache(key)
-    }
-    fn keeps_read_prompts(&self) -> bool {
-        self.inner.keeps_read_prompts()
-    }
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
         self.inner.enforces(schema)
+    }
+    fn supports_tool_calling(&self) -> bool {
+        self.inner.supports_tool_calling()
+    }
+    fn vision(&self) -> Option<lattice_core::domain::models::vision::VisionGeometry> {
+        self.inner.vision()
+    }
+    fn provider_name(&self) -> &str {
+        self.inner.provider_name()
+    }
+}
+
+#[async_trait::async_trait]
+impl TokenCounting for PatientModel<'_> {
+    fn chars_per_token(&self) -> f64 {
+        self.inner.chars_per_token()
     }
     fn count_tokens(&self, text: &str) -> usize {
         self.inner.count_tokens(text)
@@ -216,20 +223,26 @@ impl LLMPort for PatientModel<'_> {
     fn counts_tokens_exactly(&self) -> bool {
         self.inner.counts_tokens_exactly()
     }
-    async fn is_ready(&self) -> Result<bool> {
-        self.inner.is_ready().await
-    }
-    fn supports_tool_calling(&self) -> bool {
-        self.inner.supports_tool_calling()
-    }
-    fn vision(&self) -> Option<lattice_core::domain::models::vision::VisionGeometry> {
-        self.inner.vision()
-    }
-    fn provider_name(&self) -> &str {
-        self.inner.provider_name()
-    }
+}
+
+impl BackendTelemetry for PatientModel<'_> {
     fn is_alive(&self) -> bool {
         self.inner.is_alive()
+    }
+    fn pace(&self) -> Option<Pace> {
+        self.inner.pace()
+    }
+    fn requests(&self) -> Option<RequestLoad> {
+        self.inner.requests()
+    }
+}
+
+impl PromptCacheControl for PatientModel<'_> {
+    fn hold_cache(&self, key: &str) -> Option<CacheHold> {
+        self.inner.hold_cache(key)
+    }
+    fn keeps_read_prompts(&self) -> bool {
+        self.inner.keeps_read_prompts()
     }
 }
 

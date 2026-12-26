@@ -41,7 +41,7 @@ impl Reading {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Reading {
+impl lattice_core::application::ports::CompletionPort for Reading {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = fixture_messages(request);
         self.systems.lock().unwrap().push(system.to_owned());
@@ -53,18 +53,21 @@ impl LLMPort for Reading {
             "Reason: The passages do not state it.\nSource passage: none\nVerdict: unsupported",
         ))
     }
-    fn model_name(&self) -> &str {
-        "reading-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Reading {
+    fn model_name(&self) -> &str {
+        "reading-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -72,6 +75,16 @@ impl LLMPort for Reading {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Reading {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Reading {}
+
+impl lattice_core::application::ports::PromptCacheControl for Reading {}
 
 /// The one source the statement cites: nothing is left for a second page.
 pub(super) fn sources() -> Vec<LearningSourceDto> {

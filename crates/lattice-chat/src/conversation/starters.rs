@@ -289,7 +289,6 @@ mod tests {
     use crate::conversation::chat::ports::ChatStarterCache;
     use crate::conversation::chat::test_runtime::FakeRuntime;
     use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-    use lattice_core::application::ports::LLMPort;
     use lattice_core::shared::error::Result;
     use std::collections::HashSet;
     use std::sync::Arc;
@@ -458,21 +457,27 @@ mod tests {
     struct OneQuestion;
 
     #[async_trait::async_trait]
-    impl LLMPort for OneQuestion {
+    impl lattice_core::application::ports::CompletionPort for OneQuestion {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
             Ok(CompletionResponse::from_text(
                 r#"[{"question":"What did the Romans eat?"}]"#.to_string(),
             ))
         }
-        fn model_name(&self) -> &str {
-            "one-question"
-        }
-        fn max_context_tokens(&self) -> usize {
-            8_704
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for OneQuestion {
+        fn model_name(&self) -> &str {
+            "one-question"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            8_704
+        }
+
         fn enforces(
             &self,
             _: &lattice_core::application::services::model_contract::shape::Schema,
@@ -480,6 +485,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for OneQuestion {}
+
+    impl lattice_core::application::ports::BackendTelemetry for OneQuestion {}
+
+    impl lattice_core::application::ports::PromptCacheControl for OneQuestion {}
 
     #[tokio::test]
     async fn starters_wait_for_a_loaded_model_and_an_empty_answer_is_not_kept() {
@@ -508,21 +519,27 @@ mod tests {
     struct FailingLlm;
 
     #[async_trait::async_trait]
-    impl LLMPort for FailingLlm {
+    impl lattice_core::application::ports::CompletionPort for FailingLlm {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
             Err(lattice_core::shared::error::AppError::InternalError(
                 "transient failure".into(),
             ))
         }
-        fn model_name(&self) -> &str {
-            "failing"
-        }
-        fn max_context_tokens(&self) -> usize {
-            8_704
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for FailingLlm {
+        fn model_name(&self) -> &str {
+            "failing"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            8_704
+        }
+
         fn enforces(
             &self,
             _: &lattice_core::application::services::model_contract::shape::Schema,
@@ -530,6 +547,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for FailingLlm {}
+
+    impl lattice_core::application::ports::BackendTelemetry for FailingLlm {}
+
+    impl lattice_core::application::ports::PromptCacheControl for FailingLlm {}
 
     #[tokio::test]
     async fn starters_do_not_cache_an_empty_list_after_generation_failure() {

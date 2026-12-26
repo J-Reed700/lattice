@@ -23,12 +23,19 @@ impl MockLLM {
 }
 
 #[async_trait]
-impl LLMPort for MockLLM {
+impl lattice_core::application::ports::CompletionPort for MockLLM {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(
             self.respond(request.user_text()).await?,
         ))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for MockLLM {
     fn model_name(&self) -> &str {
         "mock-llm"
     }
@@ -37,13 +44,6 @@ impl LLMPort for MockLLM {
         4096
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -51,6 +51,16 @@ impl LLMPort for MockLLM {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for MockLLM {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for MockLLM {}
+
+impl lattice_core::application::ports::PromptCacheControl for MockLLM {}
 impl MockLLM {
     async fn respond(&self, _prompt: &str) -> Result<String> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -384,12 +394,19 @@ async fn test_integration_greeting_no_llm_call() {
     struct PanicLLM;
 
     #[async_trait]
-    impl LLMPort for PanicLLM {
+    impl lattice_core::application::ports::CompletionPort for PanicLLM {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             Ok(CompletionResponse::from_text(
                 self.respond(request.user_text()).await?,
             ))
         }
+
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for PanicLLM {
         fn model_name(&self) -> &str {
             "panic-llm"
         }
@@ -398,13 +415,6 @@ async fn test_integration_greeting_no_llm_call() {
             4096
         }
 
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len()
-        }
-
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
-        }
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -412,6 +422,16 @@ async fn test_integration_greeting_no_llm_call() {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for PanicLLM {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len()
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for PanicLLM {}
+
+    impl lattice_core::application::ports::PromptCacheControl for PanicLLM {}
     impl PanicLLM {
         async fn respond(&self, _prompt: &str) -> Result<String> {
             // P0-6 FIX: Use unreachable! instead of panic! for test invariants

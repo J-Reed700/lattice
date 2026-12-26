@@ -279,7 +279,7 @@ async fn a_lesson_moved_out_of_the_outline_is_not_prepared() {
 struct PlansThenFails;
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for PlansThenFails {
+impl lattice_core::application::ports::CompletionPort for PlansThenFails {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -294,18 +294,21 @@ impl lattice_core::application::ports::LLMPort for PlansThenFails {
             )),
         }
     }
-    fn model_name(&self) -> &str {
-        "plan-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for PlansThenFails {
+    fn model_name(&self) -> &str {
+        "plan-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -313,6 +316,16 @@ impl lattice_core::application::ports::LLMPort for PlansThenFails {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for PlansThenFails {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for PlansThenFails {}
+
+impl lattice_core::application::ports::PromptCacheControl for PlansThenFails {}
 
 #[tokio::test]
 async fn a_failure_after_a_review_row_fails_the_job() {

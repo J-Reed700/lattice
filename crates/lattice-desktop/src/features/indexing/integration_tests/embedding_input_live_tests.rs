@@ -62,7 +62,7 @@ async fn real_pdf_context_and_vectors_keep_source_pages() -> anyhow::Result<()> 
         assert!(
             chunk.token_count() > 0
                 && chunk.token_count() as usize
-                    <= crate::features::embedding::input_policy::MAX_PASSAGE_TOKENS,
+                    <= lattice_llm::embedding::input_policy::MAX_PASSAGE_TOKENS,
             "chunk {} had out-of-range token_count {}",
             chunk.chunk_index(),
             chunk.token_count()

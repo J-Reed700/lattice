@@ -38,14 +38,12 @@ use crate::infrastructure::persistence::repositories::mocks::{
     MockChunkRepository, MockDocumentRepository,
 };
 #[cfg(test)]
-use crate::infrastructure::persistence::repositories::traits::DocumentRepositoryTrait;
-#[cfg(test)]
 use lattice_core::application::ports::EmbeddingPort;
 #[cfg(test)]
 use lattice_core::application::ports::SearchServiceTrait;
 #[cfg(test)]
 use lattice_core::application::ports::{
-    ChunkRepositoryPort, EmbeddingRepositoryPort, MentionRepositoryPort,
+    ChunkRepositoryPort, DocumentRepository, EmbeddingRepositoryPort, MentionRepositoryPort,
 };
 
 /// Mock dependency injection container for testing
@@ -98,9 +96,9 @@ impl MockAppContainer {
 
     // Repository accessors (trait objects for polymorphism)
 
-    /// Get document repository as trait object
-    pub fn documents(&self) -> Arc<dyn DocumentRepositoryTrait> {
-        Arc::clone(&self.document_repo) as Arc<dyn DocumentRepositoryTrait>
+    /// Get document repository as trait object (DDD port)
+    pub fn documents(&self) -> Arc<dyn DocumentRepository> {
+        Arc::clone(&self.document_repo) as Arc<dyn DocumentRepository>
     }
 
     /// Get document repository as concrete type (for test inspection)
@@ -192,6 +190,32 @@ impl Default for MockAppContainer {
 }
 
 #[cfg(test)]
+pub(super) async fn save_test_document(
+    repo: &dyn DocumentRepository,
+    file_path: &str,
+    file_name: &str,
+    mime_type: &str,
+    size_bytes: i64,
+    checksum: &str,
+) -> lattice_core::domain::entities::Document {
+    let validated_path =
+        lattice_core::shared::types::ValidatedFilePath::new(std::path::PathBuf::from(file_path))
+            .unwrap();
+    let checksum_vo =
+        lattice_core::domain::value_objects::checksum::Checksum::new(checksum.to_string()).unwrap();
+    let mut doc = lattice_core::domain::entities::Document::new(
+        validated_path,
+        file_name.to_string(),
+        mime_type.to_string(),
+        size_bytes,
+        checksum_vo,
+    );
+    doc.mark_indexed();
+    repo.save(&doc).await.unwrap();
+    doc
+}
+
+#[cfg(test)]
 mod tests_basic {
     use super::*;
 
@@ -199,18 +223,15 @@ mod tests_basic {
     async fn test_mock_container_basic_workflow() {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         assert_eq!(doc.file_name(), "test.txt");
         assert_eq!(doc.mime_type(), "text/plain");
@@ -225,31 +246,27 @@ mod tests_basic {
         assert!(found.is_some());
         assert_eq!(found.unwrap().file_name(), "test.txt");
 
-        let found_by_path = container
+        let found_id = container
             .documents()
-            .find_by_path("/test.txt")
+            .find_id_by_path("/test.txt")
             .await
             .unwrap();
-        assert!(found_by_path.is_some());
-        assert_eq!(found_by_path.unwrap().id().as_str(), doc.id().as_str());
+        assert_eq!(found_id.as_deref(), Some(doc.id().as_str()));
     }
 
     #[tokio::test]
     async fn test_mock_container_chunk_workflow() {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         let _chunk1 = container
             .chunks()
@@ -293,18 +310,15 @@ mod tests_basic {
     async fn test_mock_container_embedding_workflow() -> Result<(), Box<dyn std::error::Error>> {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         let chunk = container
             .chunks()
@@ -344,18 +358,15 @@ mod tests_basic {
     async fn test_mock_container_tag_workflow() {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         let tag = container
             .tags()
@@ -394,18 +405,15 @@ mod tests_basic {
     async fn test_mock_container_mention_workflow() {
         let container = MockAppContainer::new();
 
-        let doc = container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        let doc = save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         let text = "I met @[Alice] and discussed [[Project X]] with her.";
         let mentions = container
@@ -447,18 +455,15 @@ mod tests_basic {
     async fn test_mock_container_clear_all() {
         let container = MockAppContainer::new();
 
-        container
-            .documents()
-            .create(
-                "/test.txt",
-                "test.txt",
-                "text/plain",
-                1024,
-                "2024-01-01T00:00:00Z",
-                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-            )
-            .await
-            .unwrap();
+        save_test_document(
+            container.documents().as_ref(),
+            "/test.txt",
+            "test.txt",
+            "text/plain",
+            1024,
+            &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+        )
+        .await;
 
         container
             .tags()
@@ -470,7 +475,7 @@ mod tests_basic {
         // Clear all
         container.clear_all();
 
-        let docs = container.documents().list_all().await.unwrap();
+        let docs = container.documents().find_all().await.unwrap();
         assert_eq!(docs.len(), 0);
 
         let tags = container.tags().get_all().await.unwrap();
@@ -482,18 +487,16 @@ mod tests_basic {
         let container = MockAppContainer::new();
 
         // This demonstrates that we can pass trait objects to functions
-        async fn create_and_find(repo: &dyn DocumentRepositoryTrait) -> bool {
-            let doc = repo
-                .create(
-                    "/poly.txt",
-                    "poly.txt",
-                    "text/plain",
-                    100,
-                    "2024-01-01T00:00:00Z",
-                    &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
-                )
-                .await
-                .unwrap();
+        async fn save_and_find(repo: &dyn DocumentRepository) -> bool {
+            let doc = save_test_document(
+                repo,
+                "/poly.txt",
+                "poly.txt",
+                "text/plain",
+                100,
+                &"a".repeat(64), // Valid SHA-256 checksum (64 hex chars)
+            )
+            .await;
 
             repo.find_by_id(&doc.id().to_string())
                 .await
@@ -502,7 +505,7 @@ mod tests_basic {
         }
 
         let repo = container.documents();
-        let found = create_and_find(repo.as_ref()).await;
+        let found = save_and_find(repo.as_ref()).await;
         assert!(found);
     }
 }

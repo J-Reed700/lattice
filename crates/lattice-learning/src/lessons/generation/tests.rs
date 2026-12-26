@@ -276,22 +276,28 @@ fn the_writers_context_is_the_same_whether_or_not_earlier_lessons_are_ready() {
 struct Window(usize);
 
 #[async_trait::async_trait]
-impl LLMPort for Window {
+impl lattice_core::application::ports::CompletionPort for Window {
     async fn complete(
         &self,
         _request: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         unreachable!("a lesson with no room for evidence is refused before any model call")
     }
-    fn model_name(&self) -> &str {
-        "Ornith-1.5-9B"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.0
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Window {
+    fn model_name(&self) -> &str {
+        "Ornith-1.5-9B"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.0
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -299,6 +305,12 @@ impl LLMPort for Window {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Window {}
+
+impl lattice_core::application::ports::BackendTelemetry for Window {}
+
+impl lattice_core::application::ports::PromptCacheControl for Window {}
 
 #[tokio::test]
 async fn a_lesson_whose_prompt_leaves_no_room_for_evidence_is_refused_up_front() {

@@ -1407,25 +1407,28 @@ async fn the_review_after_cuts_with_no_claim_left_asks_for_no_count_the_cuts_spe
 struct TinyWindow;
 
 #[async_trait::async_trait]
-impl LLMPort for TinyWindow {
+impl lattice_core::application::ports::CompletionPort for TinyWindow {
     async fn complete(
         &self,
         _request: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         Ok(lattice_core::application::ports::llm_port::CompletionResponse::from_text("{}"))
     }
-    fn model_name(&self) -> &str {
-        "tiny-window"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        200
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TinyWindow {
+    fn model_name(&self) -> &str {
+        "tiny-window"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        200
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1433,6 +1436,16 @@ impl LLMPort for TinyWindow {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TinyWindow {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for TinyWindow {}
+
+impl lattice_core::application::ports::PromptCacheControl for TinyWindow {}
 
 #[tokio::test]
 async fn a_flow_repair_that_does_not_fit_keeps_the_cut_text() -> Result<()> {

@@ -39,7 +39,7 @@ impl Scripted {
 }
 
 #[async_trait]
-impl LLMPort for Scripted {
+impl crate::application::ports::CompletionPort for Scripted {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.sent.lock().unwrap().push(request.clone());
         match self.replies.lock().unwrap().pop_front() {
@@ -57,15 +57,21 @@ impl LLMPort for Scripted {
             )),
         }
     }
-    fn model_name(&self) -> &str {
-        "scripted-9b"
-    }
-    fn max_context_tokens(&self) -> usize {
-        8_192
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl crate::application::ports::ModelCapabilities for Scripted {
+    fn model_name(&self) -> &str {
+        "scripted-9b"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        8_192
+    }
+
     fn enforces(
         &self,
         _schema: &crate::application::services::model_contract::shape::Schema,
@@ -73,6 +79,12 @@ impl LLMPort for Scripted {
         false
     }
 }
+
+impl crate::application::ports::TokenCounting for Scripted {}
+
+impl crate::application::ports::BackendTelemetry for Scripted {}
+
+impl crate::application::ports::PromptCacheControl for Scripted {}
 
 pub(super) fn checker(llm: &Scripted, policy: CheckPolicy) -> ClaimChecker<'_> {
     ClaimChecker::new(llm, SamplingOverride::deterministic(), 512, policy)

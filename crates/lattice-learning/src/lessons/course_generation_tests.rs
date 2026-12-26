@@ -1,4 +1,6 @@
 //! Exercise the real authoring, validation and persistence boundaries without a live model.
+use lattice_core::application::ports::{ModelCapabilities as _, TokenCounting as _};
+
 use crate::content_verification::tests::{fixture_completion, fixture_prompts, fixture_task};
 use crate::lessons::course_plan::CoursePlan;
 use crate::{
@@ -16,7 +18,7 @@ use serde_json::json;
 
 pub(crate) struct Model(pub(crate) String);
 #[async_trait::async_trait]
-impl LLMPort for Model {
+impl lattice_core::application::ports::CompletionPort for Model {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -24,18 +26,21 @@ impl LLMPort for Model {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "course-fixture"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Model {
+    fn model_name(&self) -> &str {
+        "course-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -43,6 +48,16 @@ impl LLMPort for Model {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Model {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Model {}
+
+impl lattice_core::application::ports::PromptCacheControl for Model {}
 impl Model {
     async fn respond(&self, prompt: &str) -> Result<String> {
         if let Some(reply) = crate::generation::outline::fixture::prerequisites_answer(prompt) {
@@ -492,7 +507,7 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
         authored: AtomicUsize,
     }
     #[async_trait::async_trait]
-    impl LLMPort for InterruptedReviewer {
+    impl lattice_core::application::ports::CompletionPort for InterruptedReviewer {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -500,18 +515,21 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            self.inner.model_name()
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            self.inner.count_tokens(text)
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.inner.max_context_tokens()
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for InterruptedReviewer {
+        fn model_name(&self) -> &str {
+            self.inner.model_name()
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.inner.max_context_tokens()
+        }
+
         fn enforces(
             &self,
             schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -519,6 +537,16 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
             self.inner.enforces(schema)
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for InterruptedReviewer {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.inner.count_tokens(text)
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for InterruptedReviewer {}
+
+    impl lattice_core::application::ports::PromptCacheControl for InterruptedReviewer {}
     impl InterruptedReviewer {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if prompt.starts_with("Teach one rigorous, accessible lesson") {
@@ -665,7 +693,7 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
     Ok(())
 }
 #[async_trait::async_trait]
-impl LLMPort for ScriptedModel {
+impl lattice_core::application::ports::CompletionPort for ScriptedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -673,18 +701,21 @@ impl LLMPort for ScriptedModel {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "scripted-review"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedModel {
+    fn model_name(&self) -> &str {
+        "scripted-review"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -692,6 +723,16 @@ impl LLMPort for ScriptedModel {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedModel {}
 /// A teaching-review verdict on the finding `id`: "present" or "resolved".
 pub(crate) fn verdict(id: &str, verdict: &str) -> serde_json::Value {
     json!({"id":id,"quote":"","verdict":verdict})
@@ -869,7 +910,7 @@ impl<M> RequestLog<M> {
 }
 
 #[async_trait::async_trait]
-impl<M> LLMPort for RequestLog<M>
+impl<M> lattice_core::application::ports::CompletionPort for RequestLog<M>
 where
     M: std::ops::Deref + Send + Sync,
     M::Target: LLMPort,
@@ -881,18 +922,25 @@ where
             .push(request.clone());
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl<M> lattice_core::application::ports::ModelCapabilities for RequestLog<M>
+where
+    M: std::ops::Deref + Send + Sync,
+    M::Target: LLMPort,
+{
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -901,26 +949,53 @@ where
     }
 }
 
+impl<M> lattice_core::application::ports::TokenCounting for RequestLog<M>
+where
+    M: std::ops::Deref + Send + Sync,
+    M::Target: LLMPort,
+{
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl<M> lattice_core::application::ports::BackendTelemetry for RequestLog<M>
+where
+    M: std::ops::Deref + Send + Sync,
+    M::Target: LLMPort,
+{
+}
+
+impl<M> lattice_core::application::ports::PromptCacheControl for RequestLog<M>
+where
+    M: std::ops::Deref + Send + Sync,
+    M::Target: LLMPort,
+{
+}
+
 /// [`ScriptedModel`] with a window of `.1` tokens.
 pub(crate) struct Windowed<'a>(pub(crate) &'a ScriptedModel, pub(crate) usize);
 
 #[async_trait::async_trait]
-impl LLMPort for Windowed<'_> {
+impl lattice_core::application::ports::CompletionPort for Windowed<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.0.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.0.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.0.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.1
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Windowed<'_> {
+    fn model_name(&self) -> &str {
+        self.0.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.1
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -928,6 +1003,16 @@ impl LLMPort for Windowed<'_> {
         self.0.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Windowed<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.0.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Windowed<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Windowed<'_> {}
 
 /// Prefix of a scripted evidence-linking reply. How many batches a run makes
 /// and which items each holds depend on retrieval, so the reply is built from
@@ -985,7 +1070,7 @@ async fn a_question_may_cite_a_reference_verification_saved_for_the_program() ->
         inner: Model,
     }
     #[async_trait::async_trait]
-    impl LLMPort for Researching {
+    impl lattice_core::application::ports::CompletionPort for Researching {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -993,18 +1078,21 @@ async fn a_question_may_cite_a_reference_verification_saved_for_the_program() ->
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            self.inner.model_name()
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            self.inner.count_tokens(text)
-        }
-        fn max_context_tokens(&self) -> usize {
-            self.inner.max_context_tokens()
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Researching {
+        fn model_name(&self) -> &str {
+            self.inner.model_name()
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            self.inner.max_context_tokens()
+        }
+
         fn enforces(
             &self,
             schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1012,6 +1100,16 @@ async fn a_question_may_cite_a_reference_verification_saved_for_the_program() ->
             self.inner.enforces(schema)
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Researching {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.inner.count_tokens(text)
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for Researching {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Researching {}
     impl Researching {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if prompt.starts_with("Judge which candidate passages substantively cover") {
@@ -1493,10 +1591,11 @@ async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output()
         asked: std::sync::Mutex<Vec<String>>,
     }
     #[async_trait::async_trait]
-    impl LLMPort for StreamingModel {
+    impl lattice_core::application::ports::CompletionPort for StreamingModel {
         async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
             panic!("Outline progress must use the streaming port");
         }
+
         async fn complete_with_progress(
             &self,
             request: &CompletionRequest,
@@ -1523,18 +1622,20 @@ async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output()
             })
         }
 
-        fn model_name(&self) -> &str {
-            "stream-fixture"
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for StreamingModel {
+        fn model_name(&self) -> &str {
+            "stream-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1542,6 +1643,16 @@ async fn outline_model_streams_without_a_deadline_and_rejects_truncated_output()
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for StreamingModel {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for StreamingModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for StreamingModel {}
     struct StreamedOutline;
     impl Contract for StreamedOutline {
         const ID: ContractId = ContractId::new("streamed-outline");
@@ -1601,7 +1712,7 @@ struct DelayedOutlineModel {
     delays: std::sync::Mutex<std::collections::VecDeque<u64>>,
 }
 #[async_trait::async_trait]
-impl LLMPort for DelayedOutlineModel {
+impl lattice_core::application::ports::CompletionPort for DelayedOutlineModel {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1638,18 +1749,21 @@ impl LLMPort for DelayedOutlineModel {
         tokio::time::resume();
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "delayed-outline-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for DelayedOutlineModel {
+    fn model_name(&self) -> &str {
+        "delayed-outline-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1657,6 +1771,16 @@ impl LLMPort for DelayedOutlineModel {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for DelayedOutlineModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for DelayedOutlineModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for DelayedOutlineModel {}
 
 #[tokio::test]
 async fn outline_final_review_and_save_survive_the_old_ten_minute_cutoff() -> Result<()> {
@@ -1923,7 +2047,7 @@ async fn outline_draft_survives_cancellation_and_resumes_without_redrafting() ->
         entered: std::sync::Arc<tokio::sync::Notify>,
     }
     #[async_trait::async_trait]
-    impl LLMPort for WaitingModel {
+    impl lattice_core::application::ports::CompletionPort for WaitingModel {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let mut replies = Vec::new();
             for prompt in fixture_prompts(request) {
@@ -1931,18 +2055,21 @@ async fn outline_draft_survives_cancellation_and_resumes_without_redrafting() ->
             }
             Ok(fixture_completion(request, replies))
         }
-        fn model_name(&self) -> &str {
-            "waiting-fixture"
-        }
-        fn count_tokens(&self, s: &str) -> usize {
-            s.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            128_000
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for WaitingModel {
+        fn model_name(&self) -> &str {
+            "waiting-fixture"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            128_000
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1950,6 +2077,16 @@ async fn outline_draft_survives_cancellation_and_resumes_without_redrafting() ->
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for WaitingModel {
+        fn count_tokens(&self, s: &str) -> usize {
+            s.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for WaitingModel {}
+
+    impl lattice_core::application::ports::PromptCacheControl for WaitingModel {}
     impl WaitingModel {
         async fn respond(&self, prompt: &str) -> Result<String> {
             if prompt.starts_with("Review instructional quality.") {

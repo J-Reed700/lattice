@@ -1336,7 +1336,7 @@ struct SystemText<'a> {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for SystemText<'_> {
+impl lattice_core::application::ports::CompletionPort for SystemText<'_> {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1347,18 +1347,21 @@ impl lattice_core::application::ports::LLMPort for SystemText<'_> {
             .push(serde_json::to_string(request).unwrap());
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for SystemText<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1366,6 +1369,16 @@ impl lattice_core::application::ports::LLMPort for SystemText<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for SystemText<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for SystemText<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for SystemText<'_> {}
 
 #[tokio::test]
 async fn the_planner_looks_first_for_material_the_learner_can_learn_from() -> Result<()> {
@@ -1417,25 +1430,28 @@ async fn the_reference_plan_schema_bounds_no_text_but_a_blank_one() -> Result<()
 struct Enforcing<'a>(&'a dyn lattice_core::application::ports::LLMPort);
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for Enforcing<'_> {
+impl lattice_core::application::ports::CompletionPort for Enforcing<'_> {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
     ) -> Result<lattice_core::application::ports::llm_port::CompletionResponse> {
         self.0.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.0.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.0.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.0.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.0.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Enforcing<'_> {
+    fn model_name(&self) -> &str {
+        self.0.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.0.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1443,6 +1459,16 @@ impl lattice_core::application::ports::LLMPort for Enforcing<'_> {
         true
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Enforcing<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.0.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Enforcing<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Enforcing<'_> {}
 
 #[tokio::test]
 async fn the_reference_plan_schema_holds_the_subtopics_to_the_modules_the_depth_asks() -> Result<()>
@@ -1594,7 +1620,7 @@ impl<'a> Capture<'a> {
 }
 
 #[async_trait::async_trait]
-impl lattice_core::application::ports::LLMPort for Capture<'_> {
+impl lattice_core::application::ports::CompletionPort for Capture<'_> {
     async fn complete(
         &self,
         request: &lattice_core::application::ports::llm_port::CompletionRequest,
@@ -1604,18 +1630,21 @@ impl lattice_core::application::ports::LLMPort for Capture<'_> {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Capture<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -1623,6 +1652,16 @@ impl lattice_core::application::ports::LLMPort for Capture<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Capture<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Capture<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Capture<'_> {}
 
 #[tokio::test]
 async fn prompt_snapshot_outline_reference_plan() -> Result<()> {

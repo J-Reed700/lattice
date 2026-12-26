@@ -101,7 +101,9 @@ pub use corpus::{CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort, CorpusS
 pub use corpus_listeners::{DocumentIndexObserver, SearchResultCachePort};
 pub use credentials_port::CredentialsPort;
 pub use database_stats_port::DatabaseStatsPort;
-pub use document_repository_port::DocumentRepositoryPort;
+pub use document_repository_port::{
+    DocumentMetadataMutationPort, DocumentMetadataRepository, DocumentRepositoryPort,
+};
 pub use embedding_index_binding::EmbeddingIndexBinding;
 pub use embedding_port::EmbeddingPort;
 pub use embedding_readiness::{require_loaded_ready, require_ready};
@@ -117,7 +119,10 @@ pub use ingested_document_store::IngestedDocumentStorePort;
 pub use library_passages::{
     LibraryChunk, LibraryDocumentText, LibraryPassageHit, LibraryPassagesPort,
 };
-pub use llm_port::{LLMPort, ToolDefinition};
+pub use llm_port::{
+    BackendTelemetry, CacheLease, CompletionPort, LLMPort, ModelCapabilities, PromptCacheControl,
+    TokenCounting, ToolDefinition,
+};
 pub use loaded_chat_model::LoadedChatModelPort;
 pub use loaded_embedding_model::LoadedEmbeddingModelPort;
 pub use mention_repository_port::{MentionData, MentionRepositoryPort, MentionWithContextData};

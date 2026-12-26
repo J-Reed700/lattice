@@ -1,6 +1,8 @@
 //! The two-step call against a recording model: what each step sends, when a
 //! call stays in one step, and how a saved draft resumes.
 #![allow(clippy::indexing_slicing)]
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use super::*;
 use crate::lesson_drafts::tests::lesson_job;
 use lattice_core::application::ports::llm_port::{
@@ -141,7 +143,7 @@ impl Recorder {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recorder {
+impl lattice_core::application::ports::CompletionPort for Recorder {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if let Ok(mut sent) = self.sent.lock() {
             sent.push(request.clone());
@@ -165,34 +167,29 @@ impl LLMPort for Recorder {
             .map(CompletionResponse::from_text)
             .ok_or_else(|| AppError::Network("fixture connection dropped".into()))
     }
-    fn model_name(&self) -> &str {
-        "two-step-recorder"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        Ok(if self.exact {
-            text.len() / 2
-        } else {
-            self.count_tokens(text)
-        })
-    }
-    fn counts_tokens_exactly(&self) -> bool {
-        self.exact
-    }
-    fn thinks_before_answering(&self) -> bool {
-        self.thinks
-    }
-    fn supports_native_thinking(&self) -> bool {
-        self.thinks || self.native_thinking
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recorder {
+    fn model_name(&self) -> &str {
+        "two-step-recorder"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window
+    }
+
+    fn thinks_before_answering(&self) -> bool {
+        self.thinks
+    }
+
+    fn supports_native_thinking(&self) -> bool {
+        self.thinks || self.native_thinking
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -200,6 +197,29 @@ impl LLMPort for Recorder {
         false
     }
 }
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for Recorder {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        Ok(if self.exact {
+            text.len() / 2
+        } else {
+            self.count_tokens(text)
+        })
+    }
+
+    fn counts_tokens_exactly(&self) -> bool {
+        self.exact
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recorder {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recorder {}
 
 fn schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["answer"],"properties":{"answer":{"type":"string"}}})
@@ -513,7 +533,7 @@ struct TruncatesOnce {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for TruncatesOnce {
+impl lattice_core::application::ports::CompletionPort for TruncatesOnce {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut sent = self.sent.lock().unwrap();
         sent.push(request.clone());
@@ -527,18 +547,21 @@ impl LLMPort for TruncatesOnce {
         }
         Ok(response)
     }
-    fn model_name(&self) -> &str {
-        "truncates-once"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for TruncatesOnce {
+    fn model_name(&self) -> &str {
+        "truncates-once"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -546,6 +569,16 @@ impl LLMPort for TruncatesOnce {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for TruncatesOnce {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for TruncatesOnce {}
+
+impl lattice_core::application::ports::PromptCacheControl for TruncatesOnce {}
 
 #[tokio::test]
 async fn an_answer_cut_at_its_output_limit_is_asked_for_once_more_with_twice_the_room() -> Result<()>
@@ -850,7 +883,7 @@ struct CutsDraftOnce {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for CutsDraftOnce {
+impl lattice_core::application::ports::CompletionPort for CutsDraftOnce {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut sent = self.sent.lock().unwrap();
         sent.push(request.clone());
@@ -866,18 +899,21 @@ impl LLMPort for CutsDraftOnce {
         }
         Ok(CompletionResponse::from_text(DRAFT))
     }
-    fn model_name(&self) -> &str {
-        "cuts-draft-once"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for CutsDraftOnce {
+    fn model_name(&self) -> &str {
+        "cuts-draft-once"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -885,6 +921,16 @@ impl LLMPort for CutsDraftOnce {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for CutsDraftOnce {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for CutsDraftOnce {}
+
+impl lattice_core::application::ports::PromptCacheControl for CutsDraftOnce {}
 
 #[tokio::test]
 async fn a_cut_off_draft_is_asked_for_once_more_with_twice_the_room() -> Result<()> {

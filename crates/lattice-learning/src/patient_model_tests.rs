@@ -34,7 +34,7 @@ impl Flaky {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Flaky {
+impl lattice_core::application::ports::CompletionPort for Flaky {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let call = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         if self.always || self.failing.contains(&call) {
@@ -42,18 +42,21 @@ impl LLMPort for Flaky {
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Flaky {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -61,6 +64,16 @@ impl LLMPort for Flaky {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Flaky {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Flaky {}
+
+impl lattice_core::application::ports::PromptCacheControl for Flaky {}
 
 #[derive(Default)]
 struct Recorder {
@@ -205,32 +218,45 @@ async fn a_non_transient_error_still_fails_at_once() {
 struct Paced;
 
 #[async_trait::async_trait]
-impl LLMPort for Paced {
+impl lattice_core::application::ports::CompletionPort for Paced {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text("ok"))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Paced {
     fn model_name(&self) -> &str {
         "paced"
     }
+
     fn max_context_tokens(&self) -> usize {
         8_192
     }
-    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
-        Some(lattice_core::application::ports::llm_port::Pace {
-            prompt_tokens_per_second: 850.0,
-            output_tokens_per_second: 11.3,
-        })
-    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
     ) -> bool {
         true
     }
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
+}
+
+impl lattice_core::application::ports::TokenCounting for Paced {}
+
+impl lattice_core::application::ports::BackendTelemetry for Paced {
+    fn pace(&self) -> Option<lattice_core::application::ports::llm_port::Pace> {
+        Some(lattice_core::application::ports::llm_port::Pace {
+            prompt_tokens_per_second: 850.0,
+            output_tokens_per_second: 11.3,
+        })
     }
 }
+
+impl lattice_core::application::ports::PromptCacheControl for Paced {}
 
 #[test]
 fn waiting_out_outages_keeps_the_pace_of_the_model_it_waits_on() {

@@ -42,7 +42,7 @@ impl Planner {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Planner {
+impl lattice_core::application::ports::CompletionPort for Planner {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.requests.lock().unwrap().push(request.clone());
@@ -55,18 +55,21 @@ impl LLMPort for Planner {
             .unwrap_or_else(|| panic!("not a planning request: {user}"));
         Ok(CompletionResponse::from_text(text))
     }
-    fn model_name(&self) -> &str {
-        "planner-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Planner {
+    fn model_name(&self) -> &str {
+        "planner-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -74,6 +77,16 @@ impl LLMPort for Planner {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Planner {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Planner {}
+
+impl lattice_core::application::ports::PromptCacheControl for Planner {}
 
 async fn saved_program(db: &Database) -> LearningProgramDto {
     let program = crate::tests::fixture();

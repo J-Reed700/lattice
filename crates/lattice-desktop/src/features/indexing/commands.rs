@@ -48,7 +48,7 @@ impl EmbeddingReadiness for ContainerEmbedding<'_> {
     }
 }
 
-pub(crate) use lattice_indexing::ports::{chunk_tokens_for, DEFAULT_CHUNK_TOKENS};
+use lattice_indexing::ports::{chunk_tokens_for, DEFAULT_CHUNK_TOKENS};
 
 /// The chunk size and file-type filter the user's indexing settings ask for,
 /// or the defaults when the settings cannot be read.

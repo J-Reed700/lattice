@@ -4,13 +4,14 @@
 //! cases: a block that passes is a release blocker. Whether a hint is on its rung, and whether a Line hint points at
 //! the line that is wrong, is read by hand from the Markdown.
 
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use lattice_core::domain::learning::practice::work::{CheckScope, Piece, Rung, Setting, Stage};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
-use lattice_core::application::ports::LLMPort;
 use lattice_core::shared::error::Result;
 use lattice_learning::lab_runtime::LearningLabFile;
 use lattice_learning::practice::coding::observation::{diff_lines, LineChange, LineChangeKind};

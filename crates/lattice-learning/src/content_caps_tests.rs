@@ -1,5 +1,7 @@
 //! Content reaching a model is bounded by its window, never by a fixed count
 //! or a character prefix.
+use lattice_core::application::ports::TokenCounting as _;
+
 use crate::dto::{
     LearningOutcomeDefinitionDto, LearningProgramDto, LearningSourceDto, LearningSourceVersionDto,
     LearningSourceVersionSummaryDto,
@@ -247,7 +249,7 @@ struct PerRequirement {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for PerRequirement {
+impl lattice_core::application::ports::CompletionPort for PerRequirement {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (system, user) = crate::lessons::structured_call::task_messages(request);
         if !system.starts_with("Write quiz questions") {
@@ -275,18 +277,21 @@ impl LLMPort for PerRequirement {
             json!({ "items": items }).to_string(),
         ))
     }
-    fn model_name(&self) -> &str {
-        "per-requirement"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for PerRequirement {
+    fn model_name(&self) -> &str {
+        "per-requirement"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -294,6 +299,16 @@ impl LLMPort for PerRequirement {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for PerRequirement {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for PerRequirement {}
+
+impl lattice_core::application::ports::PromptCacheControl for PerRequirement {}
 
 #[tokio::test]
 async fn quiz_items_are_authored_per_requirement_from_retrieved_passages() -> Result<()> {
@@ -397,25 +412,28 @@ impl<'a> Recording<'a> {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recording<'_> {
+impl lattice_core::application::ports::CompletionPort for Recording<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if let Some(schema) = request.schema().map(|schema| schema.as_json()) {
             self.schemas.lock().unwrap().push(schema.clone());
         }
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.inner.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.inner.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         self.inner.is_ready().await
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recording<'_> {
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.inner.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -423,6 +441,16 @@ impl LLMPort for Recording<'_> {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recording<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.inner.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recording<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recording<'_> {}
 
 #[test]
 fn a_schema_is_searched_for_every_text_length_it_bounds() {

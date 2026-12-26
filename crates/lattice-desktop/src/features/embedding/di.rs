@@ -6,7 +6,7 @@
 
 use crate::features::embedding::llama_cpp::LlamaEmbeddingService;
 use crate::features::embedding::loading::{EmbeddingLoader, ModelArtifactValidator};
-use crate::features::embedding::runtime::ActiveEmbedding;
+use crate::features::embedding::runtime::{ActiveEmbedding, EmbeddingRuntime};
 use crate::infrastructure::security::SecurityContext;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +30,11 @@ use lattice_core::shared::error::Result;
 
 /// Embedding's registrar surface on `Container`.
 impl Container {
+    /// Shared embedding runtime handle for command state registration.
+    pub(crate) fn embedding_runtime(&self) -> &Arc<EmbeddingRuntime> {
+        &self.engines().embedding_runtime
+    }
+
     /// Get a ready cached model or load through the embedding lifecycle.
     pub async fn get_or_load_embedding(&self) -> Result<Arc<dyn EmbeddingPort>> {
         self.active_embedding().get_or_load().await
@@ -37,7 +42,7 @@ impl Container {
 
     /// Force reload and clear the failure cooldown after active-model changes.
     pub fn invalidate_embedding_cache(&self) {
-        self.embedding_runtime.invalidate();
+        self.engines().embedding_runtime.invalidate();
     }
 
     /// Start a server for `model` under `identity`, so activation can
@@ -47,9 +52,12 @@ impl Container {
         model: &DownloadedModel,
         identity: ArtifactIdentity,
     ) -> Result<Box<dyn EmbeddingPort>> {
-        let service =
-            LlamaEmbeddingService::start(Arc::clone(&self.embedding_starter), model, identity)
-                .await?;
+        let service = LlamaEmbeddingService::start(
+            Arc::clone(&self.engines().embedding_starter),
+            model,
+            identity,
+        )
+        .await?;
         Ok(Box::new(service))
     }
 
@@ -58,14 +66,14 @@ impl Container {
     /// keep the container itself.
     pub(crate) fn active_embedding(&self) -> ActiveEmbedding {
         ActiveEmbedding::new(
-            Arc::clone(&self.embedding_runtime),
+            Arc::clone(&self.engines().embedding_runtime),
             EmbeddingLoader {
                 active_models: self.ai.active_models(),
                 validator: Arc::new(SecurityContextArtifactValidator(
                     self.core.security_context().clone(),
                 )),
                 index: self.search.runtime_index(),
-                starter: Arc::clone(&self.embedding_starter),
+                starter: Arc::clone(&self.engines().embedding_starter),
             },
         )
     }

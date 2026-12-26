@@ -2,8 +2,10 @@ use super::document::implementation::SqliteDocumentRepository as DocumentReposit
 use super::document::ops;
 use lattice_core::shared::error::AppError;
 
-use lattice_core::application::ports::DocumentRepositoryPort;
-use lattice_core::application::ports::RepositoryPort;
+use lattice_core::application::ports::{
+    DocumentMetadataMutationPort, DocumentMetadataRepository, DocumentRepositoryPort,
+    RepositoryPort,
+};
 use lattice_core::shared::persistence::{Database, Page};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -230,7 +232,7 @@ async fn link_tags(db: &Database, document: &lattice_core::domain::entities::Doc
 }
 
 async fn assert_contract(
-    repository: &dyn DocumentRepositoryPort,
+    repository: &dyn DocumentMetadataRepository,
     document: &lattice_core::domain::entities::Document,
 ) {
     repository

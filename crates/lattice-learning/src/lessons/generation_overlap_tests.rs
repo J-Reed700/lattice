@@ -37,7 +37,7 @@ impl Recorder {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Recorder {
+impl lattice_core::application::ports::CompletionPort for Recorder {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let (_, user) = crate::lessons::structured_call::task_messages(request);
         if let Some(plan) = crate::lessons::course_plan::fixture_response(user) {
@@ -46,18 +46,21 @@ impl LLMPort for Recorder {
         self.requests.lock().unwrap().push(user.to_owned());
         Ok(CompletionResponse::from_text("{\"items\":[]}"))
     }
-    fn model_name(&self) -> &str {
-        "persistence-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Recorder {
+    fn model_name(&self) -> &str {
+        "persistence-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -65,6 +68,16 @@ impl LLMPort for Recorder {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Recorder {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Recorder {}
+
+impl lattice_core::application::ports::PromptCacheControl for Recorder {}
 
 pub(crate) struct Published {
     pub program_id: String,

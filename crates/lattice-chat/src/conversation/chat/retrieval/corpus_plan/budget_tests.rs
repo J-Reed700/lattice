@@ -12,7 +12,6 @@ use super::prompt::{window_room, PLANNER_OUTPUT_TOKENS};
 use super::shortlist::shortlist;
 use super::*;
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::value_objects::source_context::{
     SourceContext, SourceGroup, StructureMode,
 };
@@ -74,7 +73,7 @@ impl UtilityStub {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for UtilityStub {
+impl lattice_core::application::ports::CompletionPort for UtilityStub {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.prompts
             .lock()
@@ -95,6 +94,12 @@ impl LLMPort for UtilityStub {
         reply.map(CompletionResponse::from_text)
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for UtilityStub {
     fn model_name(&self) -> &str {
         "utility-stub"
     }
@@ -103,6 +108,16 @@ impl LLMPort for UtilityStub {
         self.window
     }
 
+    fn enforces(
+        &self,
+        _schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        false
+    }
+}
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::TokenCounting for UtilityStub {
     fn count_tokens(&self, text: &str) -> usize {
         text.len().div_ceil(4)
     }
@@ -115,17 +130,11 @@ impl LLMPort for UtilityStub {
     fn counts_tokens_exactly(&self) -> bool {
         self.exact
     }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
-    fn enforces(
-        &self,
-        _schema: &lattice_core::application::services::model_contract::shape::Schema,
-    ) -> bool {
-        false
-    }
 }
+
+impl lattice_core::application::ports::BackendTelemetry for UtilityStub {}
+
+impl lattice_core::application::ports::PromptCacheControl for UtilityStub {}
 
 fn uuid(index: usize) -> String {
     format!("9c262a35-db4f-4b23-81d1-{index:012}")
@@ -224,11 +233,17 @@ async fn the_planners_prompt_is_sized_from_its_window() {
 struct OneTokenStub;
 
 #[async_trait::async_trait]
-impl LLMPort for OneTokenStub {
+impl lattice_core::application::ports::CompletionPort for OneTokenStub {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         Ok(CompletionResponse::from_text(PLAN))
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for OneTokenStub {
     fn model_name(&self) -> &str {
         "one-token-stub"
     }
@@ -237,13 +252,6 @@ impl LLMPort for OneTokenStub {
         16_384
     }
 
-    fn count_tokens(&self, _text: &str) -> usize {
-        1
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -251,6 +259,16 @@ impl LLMPort for OneTokenStub {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for OneTokenStub {
+    fn count_tokens(&self, _text: &str) -> usize {
+        1
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for OneTokenStub {}
+
+impl lattice_core::application::ports::PromptCacheControl for OneTokenStub {}
 
 #[tokio::test]
 async fn the_shortlist_takes_hits_then_neighbours_and_the_budget_alone_bounds_it() {
@@ -552,7 +570,7 @@ async fn the_corrective_retry_replans_after_a_slow_first_pass() {
 async fn the_planners_request_carries_the_turns_stop() {
     struct Cancellable;
     #[async_trait::async_trait]
-    impl LLMPort for Cancellable {
+    impl lattice_core::application::ports::CompletionPort for Cancellable {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             match &request.cancel {
                 Some(cancel) => {
@@ -562,15 +580,21 @@ async fn the_planners_request_carries_the_turns_stop() {
                 None => Ok(CompletionResponse::from_text(PLAN)),
             }
         }
-        fn model_name(&self) -> &str {
-            "cancellable"
-        }
-        fn max_context_tokens(&self) -> usize {
-            16_384
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Cancellable {
+        fn model_name(&self) -> &str {
+            "cancellable"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            16_384
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -578,6 +602,12 @@ async fn the_planners_request_carries_the_turns_stop() {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Cancellable {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Cancellable {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Cancellable {}
     let health = PlannerHealth::default();
     let cancel = CancellationToken::new();
     cancel.cancel();

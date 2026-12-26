@@ -288,20 +288,26 @@ struct Hang {
 }
 
 #[async_trait]
-impl LLMPort for Hang {
+impl lattice_core::application::ports::CompletionPort for Hang {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         self.started.fetch_add(1, Ordering::SeqCst);
         std::future::pending::<Result<CompletionResponse>>().await
     }
-    fn model_name(&self) -> &str {
-        "hangs"
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Hang {
+    fn model_name(&self) -> &str {
+        "hangs"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -309,6 +315,12 @@ impl LLMPort for Hang {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Hang {}
+
+impl lattice_core::application::ports::BackendTelemetry for Hang {}
+
+impl lattice_core::application::ports::PromptCacheControl for Hang {}
 
 #[tokio::test]
 async fn cancelling_a_build_stops_its_model_call_and_stores_nothing() -> Result<()> {

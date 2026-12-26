@@ -12,6 +12,8 @@
     clippy::string_slice
 )]
 
+use lattice_core::application::ports::ModelCapabilities as _;
+
 use async_trait::async_trait;
 use lattice::features::learning::{
     dto::*, practice_generation, repository::LearningRepository, service,
@@ -168,7 +170,7 @@ fn replay_cap(request: &CompletionRequest, output: u32) -> Option<u32> {
 }
 
 #[async_trait]
-impl LLMPort for ConfiguredModel {
+impl lattice_core::application::ports::CompletionPort for ConfiguredModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let messages: Vec<_> = request
             .input()
@@ -229,18 +231,20 @@ impl LLMPort for ConfiguredModel {
         Ok(response)
     }
 
-    fn model_name(&self) -> &str {
-        &self.model
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.context
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.chars().count().div_ceil(3)
-    }
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ConfiguredModel {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.context
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -248,6 +252,16 @@ impl LLMPort for ConfiguredModel {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ConfiguredModel {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count().div_ceil(3)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ConfiguredModel {}
+
+impl lattice_core::application::ports::PromptCacheControl for ConfiguredModel {}
 
 #[tokio::test]
 #[ignore = "Uses an explicitly configured provider and generates a complete synthetic course"]

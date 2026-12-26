@@ -53,7 +53,7 @@ impl Container {
     pub fn update_settings_use_case(&self) -> Arc<UpdateSettingsUseCase> {
         Arc::new(UpdateSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),
-            self.settings_side_effects.clone(),
+            self.services().settings_side_effects.clone(),
         ))
     }
 
@@ -62,7 +62,7 @@ impl Container {
     pub fn reset_settings_use_case(&self) -> Arc<ResetSettingsUseCase> {
         Arc::new(ResetSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),
-            self.settings_side_effects.clone(),
+            self.services().settings_side_effects.clone(),
         ))
     }
 
@@ -75,7 +75,7 @@ impl Container {
     pub fn import_settings_use_case(&self) -> Arc<ImportSettingsUseCase> {
         Arc::new(ImportSettingsUseCase::with_side_effects(
             self.system.settings_repo().clone(),
-            self.settings_side_effects.clone(),
+            self.services().settings_side_effects.clone(),
         ))
     }
 

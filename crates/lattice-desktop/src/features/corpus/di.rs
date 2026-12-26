@@ -7,6 +7,6 @@ use std::sync::Arc;
 impl Container {
     /// Unified corpus source service aggregating registered providers.
     pub fn corpus(&self) -> &Arc<CompositeCorpusService> {
-        &self.corpus
+        &self.services().corpus
     }
 }

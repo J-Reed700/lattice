@@ -32,7 +32,7 @@ fn a_change_to_one_section_asks_about_a_finding_at_another() {
 struct Mended<'a>(&'a ByRequest);
 
 #[async_trait::async_trait]
-impl LLMPort for Mended<'_> {
+impl lattice_core::application::ports::CompletionPort for Mended<'_> {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut response = self.0.complete(request).await?;
         let task = crate::content_verification::tests::fixture_prompts(request)
@@ -58,18 +58,21 @@ impl LLMPort for Mended<'_> {
         response.replay = mended.replay;
         Ok(response)
     }
-    fn model_name(&self) -> &str {
-        self.0.model_name()
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        self.0.count_tokens(text)
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.0.max_context_tokens()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Mended<'_> {
+    fn model_name(&self) -> &str {
+        self.0.model_name()
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.0.max_context_tokens()
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -77,6 +80,16 @@ impl LLMPort for Mended<'_> {
         self.0.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Mended<'_> {
+    fn count_tokens(&self, text: &str) -> usize {
+        self.0.count_tokens(text)
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Mended<'_> {}
+
+impl lattice_core::application::ports::PromptCacheControl for Mended<'_> {}
 
 /// Two sections each hold a defect; the one repair changes only the first.
 async fn mended_in_the_first_section() -> Result<(ByRequest, Reviewed)> {

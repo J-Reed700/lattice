@@ -1,7 +1,5 @@
 use super::RenderAnswer;
-use crate::application::ports::llm_port::{
-    CompletionInput, CompletionRequest, CompletionResponse, LLMPort,
-};
+use crate::application::ports::llm_port::{CompletionInput, CompletionRequest, CompletionResponse};
 use crate::application::services::model_contract::shape::Schema;
 use crate::application::services::model_contract::{Contract, ContractCall, ContractId};
 use crate::shared::error::{AppError, Result};
@@ -314,7 +312,7 @@ impl Drop for ScriptedModel {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedModel {
+impl crate::application::ports::CompletionPort for ScriptedModel {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.answer(request).await
     }
@@ -329,6 +327,12 @@ impl LLMPort for ScriptedModel {
         Ok(response)
     }
 
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl crate::application::ports::ModelCapabilities for ScriptedModel {
     fn model_name(&self) -> &str {
         &self.name
     }
@@ -337,23 +341,26 @@ impl LLMPort for ScriptedModel {
         self.window
     }
 
-    fn counts_tokens_exactly(&self) -> bool {
-        self.exact_tokens
-    }
-
     fn enforces(&self, _schema: &Schema) -> bool {
         self.enforcing
     }
+}
 
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
+impl crate::application::ports::TokenCounting for ScriptedModel {
+    fn counts_tokens_exactly(&self) -> bool {
+        self.exact_tokens
     }
 }
+
+impl crate::application::ports::BackendTelemetry for ScriptedModel {}
+
+impl crate::application::ports::PromptCacheControl for ScriptedModel {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::application::ports::llm_port::Finish;
+    use crate::application::ports::{CompletionPort, ModelCapabilities, TokenCounting};
     use crate::application::services::model_contract::{legacy, tagged, PromptInput};
 
     struct Number;

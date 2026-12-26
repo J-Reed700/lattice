@@ -487,7 +487,7 @@ mod revision_tests {
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for Answering {
+    impl lattice_core::application::ports::CompletionPort for Answering {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             self.asked.lock().unwrap().push((
                 fixture_prompts(request).concat(),
@@ -499,25 +499,38 @@ mod revision_tests {
             ));
             Ok(fixture_completion(request, vec![self.reply.clone()]))
         }
+
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Answering {
         fn model_name(&self) -> &str {
             "answering-fixture"
         }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             true
         }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
+
         fn max_context_tokens(&self) -> usize {
             128_000
         }
-        async fn is_ready(&self) -> Result<bool> {
-            Ok(true)
+    }
+
+    impl lattice_core::application::ports::TokenCounting for Answering {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
         }
     }
+
+    impl lattice_core::application::ports::BackendTelemetry for Answering {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Answering {}
 
     /// The reply of an extractor that finds `statement` in the one sentence
     /// written.

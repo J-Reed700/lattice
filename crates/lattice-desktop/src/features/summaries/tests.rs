@@ -60,7 +60,7 @@ impl ScriptedLlm {
 }
 
 #[async_trait]
-impl LLMPort for ScriptedLlm {
+impl lattice_core::application::ports::CompletionPort for ScriptedLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         // Asked to correct an answer, it gives the same one again.
         let own = request.input().iter().rev().find_map(|item| match item {
@@ -74,6 +74,13 @@ impl LLMPort for ScriptedLlm {
             self.respond(request.user_text()).await?,
         ))
     }
+
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ScriptedLlm {
     fn model_name(&self) -> &str {
         "scripted"
     }
@@ -82,13 +89,6 @@ impl LLMPort for ScriptedLlm {
         8192
     }
 
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        Ok(true)
-    }
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -96,6 +96,16 @@ impl LLMPort for ScriptedLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ScriptedLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for ScriptedLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for ScriptedLlm {}
 impl ScriptedLlm {
     async fn respond(&self, prompt: &str) -> Result<String> {
         self.calls.lock().push(prompt.to_owned());

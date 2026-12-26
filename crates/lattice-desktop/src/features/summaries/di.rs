@@ -227,7 +227,7 @@ impl Container {
     /// The summary tier's trigger and open indexes: one per app, shared by
     /// the indexers that report to it and the turns that search it.
     pub fn summary_tier(&self) -> &Arc<SummaryTier> {
-        &self.summary_tier
+        &self.engines().summary_tier
     }
 
     /// The summary retrieval tier, or `None` when it has nothing to offer.

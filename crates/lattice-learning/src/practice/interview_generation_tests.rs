@@ -402,7 +402,7 @@ impl RecordingLlm {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for RecordingLlm {
+impl lattice_core::application::ports::CompletionPort for RecordingLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut requests = self
             .requests
@@ -417,18 +417,21 @@ impl LLMPort for RecordingLlm {
         requests.push(request.clone());
         Ok(CompletionResponse::from_text(answer))
     }
-    fn model_name(&self) -> &str {
-        "recording-test"
-    }
-    fn max_context_tokens(&self) -> usize {
-        131_072
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for RecordingLlm {
+    fn model_name(&self) -> &str {
+        "recording-test"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        131_072
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -436,6 +439,16 @@ impl LLMPort for RecordingLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for RecordingLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for RecordingLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for RecordingLlm {}
 
 #[test]
 fn the_plan_prompt_fits_each_round_to_the_target_role() {
@@ -623,7 +636,7 @@ struct InterviewLlm {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for InterviewLlm {
+impl lattice_core::application::ports::CompletionPort for InterviewLlm {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         if request.schema().is_none() {
             return Ok(CompletionResponse::from_text(
@@ -676,18 +689,21 @@ impl LLMPort for InterviewLlm {
         };
         Ok(CompletionResponse::from_text(response.to_string()))
     }
-    fn model_name(&self) -> &str {
-        "interview-test"
-    }
-    fn max_context_tokens(&self) -> usize {
-        self.window.unwrap_or(131_072)
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.split_whitespace().count()
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for InterviewLlm {
+    fn model_name(&self) -> &str {
+        "interview-test"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        self.window.unwrap_or(131_072)
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -695,6 +711,16 @@ impl LLMPort for InterviewLlm {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for InterviewLlm {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for InterviewLlm {}
+
+impl lattice_core::application::ports::PromptCacheControl for InterviewLlm {}
 
 #[tokio::test]
 async fn prompt_only_interview_keeps_private_signals_out_of_public_material() -> Result<()> {

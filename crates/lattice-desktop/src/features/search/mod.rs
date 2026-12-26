@@ -5,7 +5,7 @@
 //! sidecar integration (`engine::llama_reranker`).
 
 pub use lattice_chat::search::{
-    enrichment_service, hyde, mapper, query_cache, repository, reranker_setup, trait_def, use_cases,
+    enrichment_service, hyde, query_cache, reranker_setup, trait_def, use_cases,
 };
 
 #[cfg(test)]

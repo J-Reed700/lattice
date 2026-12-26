@@ -16,7 +16,6 @@ use lattice_core::application::ports::document_repository_port::DocumentReposito
 use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
 use lattice_core::application::ports::repository_port::RepositoryPort;
 use lattice_core::application::ports::DocumentRepository;
-use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::context_assembler::EvidenceBudget;
 use lattice_core::domain::conversation::DocumentReference;
 use lattice_core::domain::entities::document::{
@@ -738,20 +737,26 @@ struct Deliberate {
 }
 
 #[async_trait]
-impl LLMPort for Deliberate {
+impl lattice_core::application::ports::CompletionPort for Deliberate {
     async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
         tokio::time::sleep(self.takes).await;
         Ok(CompletionResponse::from_text(self.reply))
     }
-    fn model_name(&self) -> &str {
-        "deliberate"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Deliberate {
+    fn model_name(&self) -> &str {
+        "deliberate"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -759,6 +764,12 @@ impl LLMPort for Deliberate {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Deliberate {}
+
+impl lattice_core::application::ports::BackendTelemetry for Deliberate {}
+
+impl lattice_core::application::ports::PromptCacheControl for Deliberate {}
 
 fn route_steps(turn: &PreparedTurn) -> Vec<crate::conversation::chat::turn_record::TurnStepDto> {
     turn.recorder
@@ -838,7 +849,7 @@ struct WaitForStop {
 }
 
 #[async_trait]
-impl LLMPort for WaitForStop {
+impl lattice_core::application::ports::CompletionPort for WaitForStop {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.started.notify_one();
         if self.respect_cancel {
@@ -852,15 +863,21 @@ impl LLMPort for WaitForStop {
         std::future::pending::<()>().await;
         unreachable!()
     }
-    fn model_name(&self) -> &str {
-        "wait-for-stop"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for WaitForStop {
+    fn model_name(&self) -> &str {
+        "wait-for-stop"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -868,6 +885,12 @@ impl LLMPort for WaitForStop {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for WaitForStop {}
+
+impl lattice_core::application::ports::BackendTelemetry for WaitForStop {}
+
+impl lattice_core::application::ports::PromptCacheControl for WaitForStop {}
 
 /// Pressing Stop while routing closes the Route step as failed without
 /// claiming `"No decision from the model; searching afresh"`, on both the

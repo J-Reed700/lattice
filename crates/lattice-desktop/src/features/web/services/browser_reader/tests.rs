@@ -1,4 +1,5 @@
 use super::*;
+use lattice_web::traits::browser_reader::unavailable;
 
 fn allowed(url: &str) -> bool {
     navigation_allowed(&Url::parse(url).unwrap())

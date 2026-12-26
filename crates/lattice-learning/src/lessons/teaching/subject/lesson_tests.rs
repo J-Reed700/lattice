@@ -251,7 +251,7 @@ async fn review_and_contract_run_concurrently_regardless_of_keeps_read_prompts()
     }
 
     #[async_trait::async_trait]
-    impl LLMPort for LocalProbe {
+    impl lattice_core::application::ports::CompletionPort for LocalProbe {
         async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
             let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_in_flight.fetch_max(active, Ordering::SeqCst);
@@ -266,24 +266,38 @@ async fn review_and_contract_run_concurrently_regardless_of_keeps_read_prompts()
             }
             Ok(CompletionResponse::from_text(r#"{"items":[]}"#))
         }
-        fn model_name(&self) -> &str {
-            "local-probe"
-        }
-        fn count_tokens(&self, text: &str) -> usize {
-            text.len() / 4
-        }
-        fn max_context_tokens(&self) -> usize {
-            32_768
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for LocalProbe {
+        fn model_name(&self) -> &str {
+            "local-probe"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            32_768
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
         ) -> bool {
             false
         }
+    }
+
+    impl lattice_core::application::ports::TokenCounting for LocalProbe {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len() / 4
+        }
+    }
+
+    impl lattice_core::application::ports::BackendTelemetry for LocalProbe {}
+
+    impl lattice_core::application::ports::PromptCacheControl for LocalProbe {
         fn keeps_read_prompts(&self) -> bool {
             self.keeps_prompts
         }

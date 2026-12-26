@@ -737,7 +737,7 @@ pub(super) fn offered_tools(
     // URL exfiltration.
     let tool_definitions = build_llm_tool_definitions(
         container,
-        llm,
+        llm.as_ref(),
         tool_preferences,
         custom_tools,
         grounding.can_open_pages,

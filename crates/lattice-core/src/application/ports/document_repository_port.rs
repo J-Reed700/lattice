@@ -36,19 +36,6 @@ pub trait DocumentRepositoryPort: RepositoryPort<Document> {
             .collect())
     }
 
-    /// Increment access metadata once per distinct existing document without
-    /// rewriting its chunks, embeddings or tags. Unknown ids are ignored.
-    /// Persistent adapters perform the increment atomically so concurrent
-    /// searches cannot overwrite each other's counts.
-    async fn record_accesses(&self, document_ids: &[String]) -> Result<()> {
-        if document_ids.is_empty() {
-            return Ok(());
-        }
-        Err(crate::shared::error::AppError::Other(
-            "record_accesses is not supported by this repository implementation".into(),
-        ))
-    }
-
     /// Find the file path for a document by its ID.
     ///
     /// # Errors
@@ -57,30 +44,6 @@ pub trait DocumentRepositoryPort: RepositoryPort<Document> {
     /// - `AppError::Database` if query fails
     /// - `AppError::InvalidInput` if document ID is invalid
     async fn find_file_path_by_id(&self, document_id: &str) -> Result<String>;
-
-    /// Rename a document, touching only its metadata.
-    ///
-    /// Deliberately narrow. Renaming through the full aggregate `save()` path
-    /// rewrites the document's children: the aggregate reconstructed for a
-    /// rename carries no chunks, and the save deletes every existing chunk
-    /// before inserting that empty set, cascading the embeddings away. The
-    /// document then can't be loaded ("must have at least one chunk") and has
-    /// silently vanished from search. A metadata-only edit must not go
-    /// anywhere near child rows.
-    ///
-    /// # Errors
-    ///
-    /// - `AppError::NotFound` if no document has this id
-    /// - `AppError::Database` if the update fails
-    ///
-    /// The default implementation refuses. Persistent repositories must
-    /// override it; in-memory test doubles inherit a clear failure rather
-    /// than silently succeeding without writing anything.
-    async fn rename(&self, _document_id: &str, _new_file_name: &str) -> Result<()> {
-        Err(crate::shared::error::AppError::Other(
-            "rename is not supported by this repository implementation".to_string(),
-        ))
-    }
 
     /// Check if a document exists by ID.
     ///
@@ -208,4 +171,48 @@ pub trait DocumentRepositoryPort: RepositoryPort<Document> {
     ///
     /// - `AppError::Database` if query fails
     async fn find_all_paginated(&self, page: Page) -> Result<Vec<Document>>;
+}
+
+/// Narrow metadata-only mutations on persisted documents (`record_accesses`,
+/// `rename`) that update document columns without rewriting chunks, embeddings,
+/// or tags.
+///
+/// Kept separate from [`DocumentRepositoryPort`] so read-only and narrow
+/// adapters never inherit runtime `"not supported"` stubs (LSP).
+#[async_trait]
+pub trait DocumentMetadataMutationPort: Send + Sync {
+    /// Increment access metadata once per distinct existing document without
+    /// rewriting its chunks, embeddings or tags. Unknown ids are ignored.
+    /// Persistent adapters perform the increment atomically so concurrent
+    /// searches cannot overwrite each other's counts.
+    async fn record_accesses(&self, document_ids: &[String]) -> Result<()>;
+
+    /// Rename a document, touching only its metadata.
+    ///
+    /// Deliberately narrow. Renaming through the full aggregate `save()` path
+    /// rewrites the document's children: the aggregate reconstructed for a
+    /// rename carries no chunks, and the save deletes every existing chunk
+    /// before inserting that empty set, cascading the embeddings away. The
+    /// document then can't be loaded ("must have at least one chunk") and has
+    /// silently vanished from search. A metadata-only edit must not go
+    /// anywhere near child rows.
+    ///
+    /// # Errors
+    ///
+    /// - `AppError::NotFound` if no document has this id
+    /// - `AppError::Database` if the update fails
+    async fn rename(&self, document_id: &str, new_file_name: &str) -> Result<()>;
+}
+
+/// Combined port for document repositories supporting both lookups/lifecycle
+/// ([`DocumentRepositoryPort`]) and metadata-only mutations
+/// ([`DocumentMetadataMutationPort`]).
+pub trait DocumentMetadataRepository:
+    DocumentRepositoryPort + DocumentMetadataMutationPort
+{
+}
+
+impl<T> DocumentMetadataRepository for T where
+    T: DocumentRepositoryPort + DocumentMetadataMutationPort
+{
 }

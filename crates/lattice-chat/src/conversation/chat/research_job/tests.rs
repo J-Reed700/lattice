@@ -8,7 +8,6 @@ use crate::conversation::ConversationServiceTrait;
 use lattice_core::application::ports::llm_port::{
     CompletionInput, CompletionRequest, CompletionResponse,
 };
-use lattice_core::application::ports::LLMPort;
 use lattice_core::domain::conversation::{ChatModelChoice, MessageRole};
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::persistence::Database;
@@ -592,21 +591,27 @@ struct ChosenThenChanged {
 }
 
 #[async_trait]
-impl LLMPort for ChosenThenChanged {
+impl lattice_core::application::ports::CompletionPort for ChosenThenChanged {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         self.conversations
             .set_model_choice(&self.conversation_id, ChatModelChoice::Default)?;
         self.inner.complete(request).await
     }
-    fn model_name(&self) -> &str {
-        "model-b"
-    }
-    fn max_context_tokens(&self) -> usize {
-        32_768
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for ChosenThenChanged {
+    fn model_name(&self) -> &str {
+        "model-b"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        32_768
+    }
+
     fn enforces(
         &self,
         schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -614,6 +619,12 @@ impl LLMPort for ChosenThenChanged {
         self.inner.enforces(schema)
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for ChosenThenChanged {}
+
+impl lattice_core::application::ports::BackendTelemetry for ChosenThenChanged {}
+
+impl lattice_core::application::ports::PromptCacheControl for ChosenThenChanged {}
 
 fn model_b() -> ModelRef {
     ModelRef::Local {

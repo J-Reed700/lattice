@@ -136,19 +136,25 @@ mod tests {
     struct Suggests;
 
     #[async_trait]
-    impl LLMPort for Suggests {
+    impl lattice_core::application::ports::CompletionPort for Suggests {
         async fn complete(&self, _request: &CompletionRequest) -> Result<CompletionResponse> {
             Ok(CompletionResponse::from_text("rust, ownership"))
         }
-        fn model_name(&self) -> &str {
-            "suggests"
-        }
-        fn max_context_tokens(&self) -> usize {
-            4096
-        }
+
         async fn is_ready(&self) -> Result<bool> {
             Ok(true)
         }
+    }
+
+    impl lattice_core::application::ports::ModelCapabilities for Suggests {
+        fn model_name(&self) -> &str {
+            "suggests"
+        }
+
+        fn max_context_tokens(&self) -> usize {
+            4096
+        }
+
         fn enforces(
             &self,
             _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -156,6 +162,12 @@ mod tests {
             false
         }
     }
+
+    impl lattice_core::application::ports::TokenCounting for Suggests {}
+
+    impl lattice_core::application::ports::BackendTelemetry for Suggests {}
+
+    impl lattice_core::application::ports::PromptCacheControl for Suggests {}
 
     struct Loaded;
 

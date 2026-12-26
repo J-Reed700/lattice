@@ -71,7 +71,7 @@ impl Stopping {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Stopping {
+impl lattice_core::application::ports::CompletionPort for Stopping {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -79,18 +79,21 @@ impl LLMPort for Stopping {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "stopping-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Stopping {
+    fn model_name(&self) -> &str {
+        "stopping-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -98,6 +101,16 @@ impl LLMPort for Stopping {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Stopping {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Stopping {}
+
+impl lattice_core::application::ports::PromptCacheControl for Stopping {}
 
 /// A model that keeps the context of each repair request. Its first correction
 /// takes `BAD` out and leaves `SECOND` as it was, so `SECOND` comes back to be
@@ -168,7 +181,7 @@ impl Corrections {
 }
 
 #[async_trait::async_trait]
-impl LLMPort for Corrections {
+impl lattice_core::application::ports::CompletionPort for Corrections {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut replies = Vec::new();
         for prompt in fixture_prompts(request) {
@@ -176,18 +189,21 @@ impl LLMPort for Corrections {
         }
         Ok(fixture_completion(request, replies))
     }
-    fn model_name(&self) -> &str {
-        "corrections-fixture"
-    }
-    fn count_tokens(&self, text: &str) -> usize {
-        text.len() / 4
-    }
-    fn max_context_tokens(&self) -> usize {
-        128_000
-    }
+
     async fn is_ready(&self) -> Result<bool> {
         Ok(true)
     }
+}
+
+impl lattice_core::application::ports::ModelCapabilities for Corrections {
+    fn model_name(&self) -> &str {
+        "corrections-fixture"
+    }
+
+    fn max_context_tokens(&self) -> usize {
+        128_000
+    }
+
     fn enforces(
         &self,
         _schema: &lattice_core::application::services::model_contract::shape::Schema,
@@ -195,6 +211,16 @@ impl LLMPort for Corrections {
         false
     }
 }
+
+impl lattice_core::application::ports::TokenCounting for Corrections {
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len() / 4
+    }
+}
+
+impl lattice_core::application::ports::BackendTelemetry for Corrections {}
+
+impl lattice_core::application::ports::PromptCacheControl for Corrections {}
 
 /// The repair requests a lesson with two sentences its sources contradict is
 /// sent: one for both, and one for the sentence the first correction left.

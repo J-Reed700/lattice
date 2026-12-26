@@ -6,13 +6,9 @@
 //! vault note sink adapter.
 
 pub use lattice_indexing::{
-    activity, content_extraction_adapter, dto, engine, folder_files, library_gc, library_owner,
-    mapper, trait_def, use_cases, watched_folders, ContentExtractionAdapter, IndexStorageTrait,
-    LibraryGc, SweepReport,
+    content_extraction_adapter, dto, engine, library_gc, library_owner, use_cases, watched_folders,
+    LibraryGc,
 };
-
-#[cfg(test)]
-pub use lattice_indexing::mocks;
 
 pub mod commands;
 pub mod di;
