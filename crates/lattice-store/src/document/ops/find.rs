@@ -339,6 +339,24 @@ pub async fn is_path_owned_by_conversation(
     Ok(owned)
 }
 
+/// The document filed at `file_path`: its id, and the conversation owning it
+/// when it is a private attachment.
+pub async fn find_holder_of_path(
+    conn: &mut SqliteConnection,
+    file_path: &str,
+) -> Result<Option<(String, Option<String>)>> {
+    sqlx::query_as("SELECT id, owner_conversation_id FROM documents WHERE file_path = ?")
+        .bind(file_path)
+        .fetch_optional(conn)
+        .await
+        .map_err(|e| {
+            AppError::Database(format!(
+                "Failed to find the document filed at '{}': {}",
+                file_path, e
+            ))
+        })
+}
+
 async fn hydrate(conn: &mut SqliteConnection, document: DocumentEntity) -> Result<DocumentEntity> {
     let chunks = fetch_chunks_for_document(conn, document.id().as_str()).await?;
     let tags = fetch_tags_for_document(conn, document.id().as_str()).await?;

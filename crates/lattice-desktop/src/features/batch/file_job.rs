@@ -5,15 +5,12 @@ use super::dto::FileIndexingOptionsDto;
 use super::items::BatchItem;
 use super::worker::{ItemImporter, ItemResult};
 use crate::features::indexing::dto::{ChunkingStrategyDto, IndexFileRequestDto};
-use crate::features::indexing::use_cases::{
-    index_file::PrepareForIndexingOutcome, IndexFileUseCase,
-};
+use crate::features::indexing::use_cases::{index_file::ImportOutcome, IndexFileUseCase};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use lattice_core::application::ports::{document_scope::DocumentScopePort, EmbeddingPort};
 use lattice_core::shared::{
     error::{AppError, Result},
-    persistence::Database,
     runtime::jobs::JobContext,
 };
 use std::sync::Arc;
@@ -37,7 +34,6 @@ pub(super) struct FileImportRequest {
 
 pub(crate) struct FileImporter {
     pub index_file: Arc<IndexFileUseCase>,
-    pub database: Database,
     pub document_scope: Arc<dyn DocumentScopePort>,
     /// Loads the active embedding model; imports wait for it.
     pub load_embedding: EmbeddingLoader,
@@ -79,8 +75,8 @@ impl FileImporter {
         stamp_owner: bool,
     ) -> std::result::Result<String, (AppError, Option<String>)> {
         // A chat's attachment is owned by that chat: out of the library, out
-        // of every other conversation's retrieval, and deleted with it. The
-        // owner and the space land together.
+        // of every other conversation's retrieval, and deleted with it. An
+        // owner still to be stamped lands together with the space.
         let owner = request
             .owner_conversation_id
             .as_deref()
@@ -106,31 +102,32 @@ impl ItemImporter for FileImporter {
     async fn import(&self, context: &JobContext, item: &BatchItem) -> Result<ItemResult> {
         let request: FileImportRequest = serde_json::from_value(context.job().requested.clone())?;
         let index_request = self.index_request(&request, item)?;
-        let outcome = if request.owner_conversation_id.is_some() {
-            self.index_file.prepare_for_attachment(index_request).await
-        } else {
-            self.index_file.prepare_for_indexing(index_request).await
-        };
-        // Preparation copies the file into the library before any document
-        // row exists. A stop gives that copy back now rather than leaving an
-        // orphan for the next startup sweep.
-        if context.is_cancelled() {
-            if let Ok(PrepareForIndexingOutcome::Prepared(prepared)) = outcome {
-                self.index_file.discard_prepared(*prepared).await;
-            }
-            return Ok(ItemResult::Stopped);
-        }
-        // Whether this item may stamp the document as the conversation's
-        // attachment. A file the user already filed in the library stays
-        // filed: attaching it to a chat must not quietly pull it out of the
-        // library. A document can have one owning chat, so a file already
-        // attached to another chat moves to this one — the newest chat to
-        // attach it is the one that can see it — and a document this very
-        // item committed on an earlier attempt, before stamping it failed,
-        // is still this item's to stamp.
+        let imported = self
+            .index_file
+            .import(
+                index_request,
+                request.owner_conversation_id.as_deref(),
+                &|| context.is_cancelled(),
+            )
+            .await;
+        // Whether this item still has to stamp the document as the
+        // conversation's attachment; a new document is committed with its
+        // owner. A file the user already filed in the library stays filed:
+        // attaching it to a chat must not quietly pull it out of the library.
+        // A document can have one owning chat, so a file already attached to
+        // another chat moves to this one — the newest chat to attach it is the
+        // one that can see it — and a document this very item committed in an
+        // earlier attempt, before owners were part of the commit, is still
+        // this item's to stamp.
         let mut stamp_owner = false;
-        let committed = match outcome {
-            Ok(PrepareForIndexingOutcome::Duplicate { document_id }) => {
+        let committed = match imported {
+            // The stop already settled this item; an unfinished file left
+            // nothing behind.
+            Err(_) if context.is_cancelled() => return Ok(ItemResult::Stopped),
+            Ok(ImportOutcome::Duplicate { .. }) if context.is_cancelled() => {
+                return Ok(ItemResult::Stopped)
+            }
+            Ok(ImportOutcome::Duplicate { document_id }) => {
                 match request.owner_conversation_id.as_deref() {
                     Some(conversation) => self
                         .document_scope
@@ -146,12 +143,7 @@ impl ItemImporter for FileImporter {
                     None => Ok(document_id),
                 }
             }
-            Ok(PrepareForIndexingOutcome::Prepared(prepared)) => {
-                stamp_owner = true;
-                self.index_file
-                    .commit_prepared(*prepared, &self.database)
-                    .await
-            }
+            Ok(ImportOutcome::Imported { document_id, .. }) => Ok(document_id),
             Err(error) => Err(error),
         };
         let filed = match committed {

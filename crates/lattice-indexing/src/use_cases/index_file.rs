@@ -9,6 +9,7 @@
 //! 4. Embedding generation for chunks
 //! 5. Persistence to repository
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::dto::{IndexFileRequestDto, IndexFileResponseDto};
@@ -50,6 +51,9 @@ pub struct PreparedDocument {
     /// The record written before the copy, cleared once the row commits or
     /// the blob is given back.
     pub import_intent: Option<i64>,
+    /// A second name this import gave the blob, to keep clear of a private
+    /// attachment; removed if the document never commits.
+    pub created_alias: Option<PathBuf>,
     /// Held from the copy until the document row commits. Dropping it any
     /// earlier lets a concurrent delete or sweep remove the blob this
     /// document is about to point at.
@@ -59,6 +63,18 @@ pub struct PreparedDocument {
 pub enum PrepareForIndexingOutcome {
     Prepared(Box<PreparedDocument>),
     Duplicate { document_id: String },
+}
+
+/// What [`IndexFileUseCase::import`] did with a file.
+pub enum ImportOutcome {
+    /// The file was already indexed; nothing was written.
+    Duplicate { document_id: String },
+    Imported {
+        document_id: String,
+        chunks_created: usize,
+        /// Where the file lives in the library.
+        file_path: String,
+    },
 }
 
 /// Index file use case.
@@ -197,8 +213,8 @@ impl IndexFileUseCase {
     /// - Persistence fails
     #[instrument(skip(self, request), fields(file_path = %request.path))]
     pub async fn execute(&self, request: IndexFileRequestDto) -> Result<IndexFileResponseDto> {
-        match self.prepare_for_indexing(request).await? {
-            PrepareForIndexingOutcome::Duplicate { document_id } => {
+        match self.import(request, None, &|| false).await? {
+            ImportOutcome::Duplicate { document_id } => {
                 let document = self
                     .document_repo
                     .find_by_id(&document_id)
@@ -214,18 +230,74 @@ impl IndexFileUseCase {
                     file_path: document.file_path().display().to_string(),
                 })
             }
-            PrepareForIndexingOutcome::Prepared(prepared) => {
-                let chunks_created = prepared.document.chunks().len();
-                let file_path = prepared.library_path.clone();
-                let document_id = self.commit_prepared(*prepared, &self.database).await?;
-                Ok(IndexFileResponseDto {
+            ImportOutcome::Imported {
+                document_id,
+                chunks_created,
+                file_path,
+            } => Ok(IndexFileResponseDto {
+                document_id,
+                chunks_created,
+                file_path,
+                status: "imported".into(),
+                error: None,
+            }),
+        }
+    }
+
+    /// Import one file: into the library, or, with `attach_to`, as a private
+    /// attachment of that conversation.
+    ///
+    /// Preparation is slow and holds no lock, so the library and a chat can
+    /// both be preparing the same file. The commit refuses to merge the two,
+    /// and the one that lost prepares again: it now sees the other's document
+    /// and takes the same route as if the imports had come one after the other.
+    ///
+    /// `stopped` is asked between preparation and commit, the last moment an
+    /// import can be given up without leaving anything behind.
+    ///
+    /// # Errors
+    ///
+    /// `AppError::Cancelled` if `stopped` said so, otherwise as [`Self::execute`].
+    pub async fn import(
+        &self,
+        request: IndexFileRequestDto,
+        attach_to: Option<&str>,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<ImportOutcome> {
+        let mut lost_the_path = false;
+        loop {
+            let prepared = match attach_to {
+                Some(_) => self.prepare_for_attachment(request.clone()).await?,
+                None => self.prepare_for_indexing(request.clone()).await?,
+            };
+            let prepared = match prepared {
+                PrepareForIndexingOutcome::Duplicate { document_id } => {
+                    return Ok(ImportOutcome::Duplicate { document_id });
+                }
+                PrepareForIndexingOutcome::Prepared(prepared) => *prepared,
+            };
+            if stopped() {
+                self.discard_prepared(prepared).await;
+                return Err(AppError::Cancelled("The import was stopped".into()));
+            }
+            let chunks_created = prepared.document.chunks().len();
+            let file_path = prepared.library_path.clone();
+            if let Some(document_id) = self.commit_prepared(prepared, attach_to).await? {
+                return Ok(ImportOutcome::Imported {
                     document_id,
                     chunks_created,
                     file_path,
-                    status: "imported".into(),
-                    error: None,
-                })
+                });
             }
+            // The second preparation saw the committed document, so losing
+            // again means its row does not match its file; do not spin on it.
+            if lost_the_path {
+                return Err(AppError::Conflict(format!(
+                    "Another import is filing {}; try again",
+                    request.path
+                )));
+            }
+            lost_the_path = true;
         }
     }
 
@@ -251,17 +323,18 @@ impl IndexFileUseCase {
 
     /// Abandon a prepared document that will never be committed.
     ///
-    /// Cancellation lands between preparation and the commit, and from there
-    /// nothing will ever reference the blob this import copied. Hand it back
-    /// through the same [`LibraryGc`] path a failed commit uses, rather than
+    /// Nothing will ever reference the files this import wrote. Hand the blob
+    /// back through the same [`LibraryGc`] path deletion uses, rather than
     /// leaving an orphan for the next startup sweep.
-    pub async fn discard_prepared(&self, prepared: PreparedDocument) {
+    async fn discard_prepared(&self, prepared: PreparedDocument) {
         let PreparedDocument {
             imported_new,
             import_intent,
+            created_alias,
             lease,
             ..
         } = prepared;
+        remove_unused_alias(created_alias).await;
         let library_hash = lease.hash().to_string();
         // Release the lease first, or the collector would refuse its own
         // caller's blob as still being imported.
@@ -274,36 +347,41 @@ impl IndexFileUseCase {
 
     /// Commit a prepared document atomically, then publish it to runtime search.
     /// Preparation never holds a database transaction or another file's data.
-    pub async fn commit_prepared(
+    ///
+    /// Returns `None`, with nothing written, when the file's path went to a
+    /// document of the other scope since preparation (see [`save_document`]).
+    async fn commit_prepared(
         &self,
-        prepared: PreparedDocument,
-        database: &Database,
-    ) -> Result<String> {
+        mut prepared: PreparedDocument,
+        attach_to: Option<&str>,
+    ) -> Result<Option<String>> {
+        // Status and the complete chunk/vector set commit in the same transaction.
+        prepared.document.mark_indexed();
+        let saved = save_document(
+            &self.database,
+            &prepared.document,
+            &prepared.embeddings,
+            attach_to,
+        )
+        .await;
+        let (document_id, stale_chunk_ids) = match saved {
+            Ok(Some(saved)) => saved,
+            Ok(None) => {
+                self.discard_prepared(prepared).await;
+                return Ok(None);
+            }
+            Err(error) => {
+                self.discard_prepared(prepared).await;
+                return Err(error);
+            }
+        };
         let PreparedDocument {
-            mut document,
+            document,
             embeddings,
-            library_path: _,
-            imported_new,
             import_intent,
             lease,
+            ..
         } = prepared;
-        let library_hash = lease.hash().to_string();
-        // Status and the complete chunk/vector set commit in the same transaction.
-        document.mark_indexed();
-        let (document_id, stale_chunk_ids) =
-            match save_document(database, &document, &embeddings).await {
-                Ok(saved) => saved,
-                Err(error) => {
-                    // Nothing will reference the blob now; release it before the
-                    // error propagates.
-                    drop(lease);
-                    if imported_new {
-                        self.release_failed_import(&library_hash, import_intent)
-                            .await;
-                    }
-                    return Err(error);
-                }
-            };
         // The row is durable, so the document itself now protects the blob and
         // this import's lease and record have done their job.
         drop(lease);
@@ -325,7 +403,7 @@ impl IndexFileUseCase {
         if let Some(observer) = &self.index_observer {
             observer.document_indexed(&document_id).await;
         }
-        Ok(document_id)
+        Ok(Some(document_id))
     }
 
     async fn publish_stored_document(&self, document_id: &str) -> Result<()> {
@@ -383,17 +461,36 @@ impl IndexFileUseCase {
 /// Writes the document with its chunks and vectors in one unit of work, and
 /// returns the persisted document id along with the chunk ids whose vectors
 /// the new set replaces.
+///
+/// A path belongs to one document, and a library document and a chat's private
+/// attachment must never become the same one. Preparation chose this path
+/// without a lock, so the choice is checked here, where no other write can come
+/// between: if a document of the other scope holds the path, nothing is written
+/// and the result is `None`. The owner lands with the row, so an attachment is
+/// never visible to the library, not even for a moment.
 async fn save_document(
     database: &Database,
     document: &Document,
     embeddings: &[EmbeddingWithVector],
-) -> Result<(String, Vec<String>)> {
+    attach_to: Option<&str>,
+) -> Result<Option<(String, Vec<String>)>> {
     let mut tx = database.begin_write().await?;
     let file_path = document.file_path().display().to_string();
-    let existing_id = document::ops::find_id_by_path(&mut tx, &file_path).await?;
-    let lookup_id = existing_id
-        .as_deref()
-        .unwrap_or_else(|| document.id().as_str());
+    let holder = document::ops::find_holder_of_path(&mut tx, &file_path).await?;
+    // An attachment that re-reads a document already filed in the library
+    // leaves it filed.
+    let mut stays_filed = false;
+    if let Some((holder_id, owner)) = &holder {
+        match (attach_to, owner) {
+            (None, Some(_)) => return Ok(None),
+            (Some(_), None) if holder_id != document.id().as_str() => return Ok(None),
+            (Some(_), None) => stays_filed = true,
+            (None, None) | (Some(_), Some(_)) => {}
+        }
+    }
+    let lookup_id = holder
+        .as_ref()
+        .map_or_else(|| document.id().as_str(), |(id, _)| id.as_str());
     let stale_chunk_ids = embedding::ops::find_by_document_id(&mut tx, lookup_id)
         .await?
         .into_iter()
@@ -401,6 +498,18 @@ async fn save_document(
         .collect();
     let persisted_id = document::ops::save_aggregate(&mut tx, document).await?;
     embedding::ops::save_batch(&mut tx, embeddings.to_vec()).await?;
+    if let Some(conversation_id) = attach_to.filter(|_| !stays_filed) {
+        document::ops::attach_to_conversation(&mut tx, &persisted_id, conversation_id).await?;
+    }
     tx.commit().await?;
-    Ok((persisted_id, stale_chunk_ids))
+    Ok(Some((persisted_id, stale_chunk_ids)))
+}
+
+/// Removes a second name nothing refers to. Best effort: a name left behind
+/// goes with the blob's folder when the blob is collected.
+async fn remove_unused_alias(alias: Option<PathBuf>) {
+    let Some(alias) = alias else { return };
+    if let Err(error) = tokio::fs::remove_file(&alias).await {
+        tracing::warn!(path = %alias.display(), %error, "Could not remove an unused library file name");
+    }
 }

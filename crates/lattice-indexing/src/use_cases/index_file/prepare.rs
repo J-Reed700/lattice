@@ -18,7 +18,8 @@ use lattice_core::shared::types::ValidatedFilePath;
 use lattice_store::document;
 
 use super::{
-    Embedding, EmbeddingWithVector, IndexFileUseCase, PrepareForIndexingOutcome, PreparedDocument,
+    remove_unused_alias, Embedding, EmbeddingWithVector, IndexFileUseCase,
+    PrepareForIndexingOutcome, PreparedDocument,
 };
 
 impl IndexFileUseCase {
@@ -168,9 +169,7 @@ impl IndexFileUseCase {
         let (document, embeddings) = match prepared {
             Ok(parts) => parts,
             Err(error) => {
-                if let Some(alias_path) = created_alias {
-                    let _ = tokio::fs::remove_file(&alias_path).await;
-                }
+                remove_unused_alias(created_alias).await;
                 // Release the lease first, or the collector would refuse its
                 // own caller's blob as still being imported.
                 drop(lease);
@@ -182,13 +181,23 @@ impl IndexFileUseCase {
             }
         };
 
+        // A document that was already indexed keeps the path it has.
+        let created_alias = match created_alias {
+            Some(alias) if document.file_path().file_name() != alias.file_name() => {
+                remove_unused_alias(Some(alias)).await;
+                None
+            }
+            alias => alias,
+        };
+
         Ok(PrepareForIndexingOutcome::Prepared(Box::new(
             PreparedDocument {
+                library_path: document.file_path().display().to_string(),
                 document,
                 embeddings,
-                library_path: effective_library_path.to_str().unwrap_or("").to_string(),
                 imported_new,
                 import_intent,
+                created_alias,
                 lease,
             },
         )))

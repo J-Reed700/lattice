@@ -19,6 +19,21 @@ pub async fn save(tx: &mut WriteTx, entity: &DocumentEntity) -> Result<()> {
     Ok(())
 }
 
+/// Makes the document a private attachment of `conversation_id`.
+pub async fn attach_to_conversation(
+    tx: &mut WriteTx,
+    id: &str,
+    conversation_id: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE documents SET owner_conversation_id = ? WHERE id = ?")
+        .bind(conversation_id)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to attach document to its chat: {}", e)))?;
+    Ok(())
+}
+
 /// [`delete`], recording first, in the same transaction, that the document's
 /// library blob was let go of.
 pub async fn delete_and_release_blob(tx: &mut WriteTx, id: &str) -> Result<()> {

@@ -64,6 +64,7 @@ LIMIT $4
 const LOCK_CONFLICT_FOR_RESOLVE_SQL: &str = r#"
 SELECT
   path,
+  server_version,
   server_op_seq,
   incoming_device_id,
   incoming_client_op_id,
@@ -130,6 +131,42 @@ impl PgSyncRepository {
         Self {
             pool: database.sqlx_pool().clone(),
         }
+    }
+
+    /// Locks the head a resolution is about to replace, and refuses if it is not
+    /// the one the resolver saw: a document edited since would otherwise lose
+    /// that edit without anybody having read it.
+    ///
+    /// The resolver saw `head_version` when it says so, and otherwise the
+    /// version recorded with the conflict. A document without a head is at
+    /// version 0, as it is for pushes.
+    async fn lock_reviewed_head(
+        tx: &mut Transaction<'_, Postgres>,
+        user_id: i64,
+        conflict: &LockedConflictRow,
+        head_version: Option<i64>,
+    ) -> AppResult<Option<HeadSnapshotRow>> {
+        let head = sqlx::query_as::<_, HeadSnapshotRow>(
+            r#"
+            SELECT version, title
+            FROM document_heads
+            WHERE user_id = $1 AND path = $2
+            FOR UPDATE
+            "#,
+        )
+        .bind(user_id)
+        .bind(&conflict.path)
+        .fetch_optional(tx.as_mut())
+        .await?;
+        let current = head.as_ref().map_or(0, |head| head.version);
+        let reviewed = head_version.or(conflict.server_version).unwrap_or(0);
+        if current != reviewed {
+            return Err(AppError::Conflict(format!(
+                "{} is now at version {current}, not {reviewed}; pull it and resolve again with head_version {current}",
+                conflict.path
+            )));
+        }
+        Ok(head)
     }
 
     async fn get_device_tx(
@@ -212,6 +249,7 @@ struct HeadSnapshotRow {
 #[derive(sqlx::FromRow)]
 struct LockedConflictRow {
     path: String,
+    server_version: Option<i64>,
     server_op_seq: Option<i64>,
     incoming_device_id: Option<i64>,
     incoming_client_op_id: Option<Uuid>,
@@ -727,6 +765,7 @@ impl SyncRepository for PgSyncRepository {
         conflict_id: i64,
         resolution: ConflictResolution,
         merged_content: Option<String>,
+        head_version: Option<i64>,
     ) -> AppResult<()> {
         let validated_merged = match resolution {
             ConflictResolution::ResolvedMerge => {
@@ -833,18 +872,8 @@ impl SyncRepository for PgSyncRepository {
                         AppError::Internal(format!("unknown sync action {}", incoming_op.action))
                     })?;
 
-                let head = sqlx::query_as::<_, HeadSnapshotRow>(
-                    r#"
-                    SELECT version, title
-                    FROM document_heads
-                    WHERE user_id = $1 AND path = $2
-                    FOR UPDATE
-                    "#,
-                )
-                .bind(user_id)
-                .bind(&conflict.path)
-                .fetch_optional(tx.as_mut())
-                .await?;
+                let head =
+                    Self::lock_reviewed_head(&mut tx, user_id, &conflict, head_version).await?;
                 let prev_version = head.as_ref().map(|item| item.version).unwrap_or(0);
 
                 let (applied_version, op_action, op_title, op_content, op_hash) =
@@ -975,18 +1004,8 @@ impl SyncRepository for PgSyncRepository {
                     )
                 })?;
 
-                let head = sqlx::query_as::<_, HeadSnapshotRow>(
-                    r#"
-                    SELECT version, title
-                    FROM document_heads
-                    WHERE user_id = $1 AND path = $2
-                    FOR UPDATE
-                    "#,
-                )
-                .bind(user_id)
-                .bind(&conflict.path)
-                .fetch_optional(tx.as_mut())
-                .await?;
+                let head =
+                    Self::lock_reviewed_head(&mut tx, user_id, &conflict, head_version).await?;
                 let prev_version = head.as_ref().map(|item| item.version).unwrap_or(0);
                 let mut effective_title = head.and_then(|item| item.title);
                 if effective_title.is_none()

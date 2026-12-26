@@ -135,6 +135,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
             writer,
             conflict_id,
             ConflictResolution::ResolvedLocal,
+            None,
             None
         )
         .await,
@@ -146,6 +147,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
             writer,
             conflict_id + 1_000,
             ConflictResolution::ResolvedLocal,
+            None,
             None
         )
         .await,
@@ -157,6 +159,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
             Uuid::new_v4(),
             conflict_id,
             ConflictResolution::ResolvedLocal,
+            None,
             None
         )
         .await,
@@ -168,6 +171,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
         conflict_id,
         ConflictResolution::ResolvedMerge,
         Some("Observed three herons and an egret.".into()),
+        None,
     )
     .await
     .unwrap();
@@ -178,6 +182,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
             writer,
             conflict_id,
             ConflictResolution::ResolvedRemote,
+            None,
             None
         )
         .await,
@@ -335,6 +340,7 @@ async fn resolve_conflict_propagates_resolved_local_and_preserves_head_on_resolv
         local_conflict_id,
         ConflictResolution::ResolvedLocal,
         None,
+        None,
     )
     .await
     .unwrap();
@@ -379,6 +385,7 @@ async fn resolve_conflict_propagates_resolved_local_and_preserves_head_on_resolv
         remote_conflict_id,
         ConflictResolution::ResolvedRemote,
         None,
+        None,
     )
     .await
     .unwrap();
@@ -399,4 +406,69 @@ async fn resolve_conflict_propagates_resolved_local_and_preserves_head_on_resolv
             .await
             .unwrap();
     assert_eq!(remote_outbox, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+async fn a_resolution_never_replaces_an_edit_its_author_has_not_seen(pool: PgPool) {
+    let repo = PgSyncRepository::new(Database::from(pool.clone()));
+    let writer = device(&repo, 13, "desktop").await;
+    repo.push_changes(13, writer, vec![create("herons.md")])
+        .await
+        .unwrap();
+    let mut stale = create("herons.md");
+    stale.content = Some("Written offline.".into());
+    let conflicts = repo
+        .push_changes(13, writer, vec![stale])
+        .await
+        .unwrap()
+        .conflicts;
+    assert_eq!(conflicts[0].server_version, Some(1));
+
+    // The document moves on while the conflict waits.
+    let mut newer = create("herons.md");
+    newer.action = SyncAction::Update;
+    newer.content = Some("Edited afterwards.".into());
+    newer.base_version = Some(1);
+    repo.push_changes(13, writer, vec![newer]).await.unwrap();
+
+    let resolve = |resolution, merged: Option<&str>, head_version| {
+        repo.resolve_conflict(
+            13,
+            writer,
+            conflicts[0].id,
+            resolution,
+            merged.map(str::to_owned),
+            head_version,
+        )
+    };
+    let head = || async {
+        sqlx::query_as::<_, (i64, Option<String>)>(
+            "SELECT version, content FROM document_heads WHERE user_id = 13 AND path = 'herons.md'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    for (resolution, merged) in [
+        (ConflictResolution::ResolvedLocal, None),
+        (ConflictResolution::ResolvedMerge, Some("Both.")),
+    ] {
+        assert!(matches!(
+            resolve(resolution, merged, None).await,
+            Err(AppError::Conflict(_))
+        ));
+    }
+    assert_eq!(head().await, (2, Some("Edited afterwards.".into())));
+    assert_eq!(
+        repo.get_status(13, writer).await.unwrap().pending_conflicts,
+        1,
+        "a refused resolution leaves the conflict to be resolved"
+    );
+
+    // Resolved again by someone who has read the newer edit.
+    resolve(ConflictResolution::ResolvedMerge, Some("Both."), Some(2))
+        .await
+        .unwrap();
+    assert_eq!(head().await, (3, Some("Both.".into())));
 }

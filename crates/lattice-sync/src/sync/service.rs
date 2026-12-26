@@ -186,6 +186,7 @@ impl<R: SyncRepository> SyncService for SyncServiceImpl<R> {
                 request.conflict_id,
                 request.resolution,
                 request.merged_content,
+                request.head_version,
             )
             .await
     }
@@ -288,6 +289,7 @@ mod tests {
             id: i64,
             _: ConflictResolution,
             content: Option<String>,
+            _: Option<i64>,
         ) -> AppResult<()> {
             self.record(format!(
                 "resolve:{user}:{device}:{id}:{}",
@@ -386,7 +388,8 @@ mod tests {
                             device_id,
                             conflict_id,
                             resolution: ConflictResolution::ResolvedMerge,
-                            merged_content: content
+                            merged_content: content,
+                            head_version: None,
                         }
                     )
                     .await,
@@ -458,6 +461,7 @@ mod tests {
                         conflict_id: 1,
                         resolution: ConflictResolution::ResolvedMerge,
                         merged_content: Some("merged".into()),
+                        head_version: None,
                     },
                 )
                 .await;

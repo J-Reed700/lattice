@@ -76,6 +76,7 @@ pub trait SyncRepository: Send + Sync {
         conflict_id: i64,
         resolution: ConflictResolution,
         merged_content: Option<String>,
+        head_version: Option<i64>,
     ) -> AppResult<()>;
 
     async fn get_status(&self, user_id: i64, device_id: Uuid) -> AppResult<SyncStatusResponse>;

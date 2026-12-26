@@ -475,7 +475,7 @@ async fn the_rewrites_are_one_transaction_and_are_logged_only_once_committed() {
 }
 
 #[tokio::test]
-async fn upgrading_through_established_fact_kind_preserves_conversation_memory_evidence() {
+async fn upgrading_through_established_fact_kind_preserves_memory_evidence_and_supersession() {
     use sqlx::sqlite::SqliteConnectOptions;
 
     let pool = SqlitePoolOptions::new()
@@ -539,6 +539,14 @@ async fn upgrading_through_established_fact_kind_preserves_conversation_memory_e
     .await
     .unwrap();
     sqlx::query(
+        "INSERT INTO conversation_memory_items \
+            (id, conversation_id, kind, state, label, created_at_sequence, changed_at_sequence, superseded_by) \
+         VALUES ('mem-0', 'conv-upgrade', 'user_fact', 'superseded', 'Uses Rust 2021', 0, 1, 'mem-1')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO conversation_memory_evidence \
             (item_id, ordinal, message_id, sequence, role, start_byte, end_byte, content_digest, purpose) \
          VALUES \
@@ -587,6 +595,20 @@ async fn upgrading_through_established_fact_kind_preserves_conversation_memory_e
                 "digest-b".into(),
                 "antecedent".into(),
             ),
+        ]
+    );
+
+    // A replaced memory still says what replaced it, and only it does.
+    let links: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id, superseded_by FROM conversation_memory_items ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            ("mem-0".into(), Some("mem-1".into())),
+            ("mem-1".into(), None)
         ]
     );
 

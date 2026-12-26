@@ -204,7 +204,6 @@ impl ImportHarness {
             &BatchItems::new(database.clone()),
             FileImporter {
                 index_file: self.indexer.clone(),
-                database: database.clone(),
                 document_scope: Arc::new(SqliteDocumentScope::new(database)),
                 load_embedding: load.clone(),
             },
@@ -1028,8 +1027,8 @@ async fn related_source_rebuild_preserves_identity_context_order_and_failed_inde
 
 /// The attachment rule on the Duplicate path: a file already attached to one
 /// chat moves to the chat that attaches it next, a file filed in the library
-/// stays filed, and a document this item committed before its owner stamp
-/// failed is stamped on retry.
+/// stays filed, and an attachment whose owner cannot be stamped is not
+/// committed at all, so it never shows up in the library.
 #[tokio::test]
 async fn attaching_an_already_indexed_file_follows_the_owner_rule() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1080,7 +1079,7 @@ async fn attaching_an_already_indexed_file_follows_the_owner_rule() -> anyhow::R
     harness.wait(&import(&filed, Some("chat-a")).await?).await?;
     assert_eq!(owner_of("filed.txt").await?, None);
 
-    // The stamp fails after the commit; the retry finishes it.
+    // The stamp fails, and the document goes with it; the retry files both.
     harness
         .execute("CREATE TRIGGER fail_owner_stamp BEFORE UPDATE OF owner_conversation_id ON documents BEGIN SELECT RAISE(ABORT, 'injected owner stamp failure'); END")
         .await?;
@@ -1089,7 +1088,12 @@ async fn attaching_an_already_indexed_file_follows_the_owner_rule() -> anyhow::R
     let job_id = import(&late, Some("chat-a")).await?;
     let status = harness.wait(&job_id).await?;
     assert_eq!(status.failed_items, 1);
-    assert_eq!(owner_of("late.txt").await?, None);
+    assert_eq!(
+        harness
+            .count("SELECT count(*) FROM documents WHERE file_name = 'late.txt'")
+            .await?,
+        0
+    );
     harness.execute("DROP TRIGGER fail_owner_stamp").await?;
     let (attempt, _) = harness.imports.retry(&job_id, None, None).await?;
     let status = harness.wait(&attempt).await?;
@@ -1099,7 +1103,7 @@ async fn attaching_an_already_indexed_file_follows_the_owner_rule() -> anyhow::R
 }
 
 #[tokio::test]
-async fn a_refused_space_assignment_leaves_the_owner_unstamped_and_the_retry_files_both(
+async fn a_refused_space_assignment_keeps_the_attachment_private_and_the_retry_files_it(
 ) -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let harness = ImportHarness::new(dir.path()).await?;
@@ -1133,7 +1137,11 @@ async fn a_refused_space_assignment_leaves_the_owner_unstamped_and_the_retry_fil
     let job_id = import().await?;
     let status = harness.wait(&job_id).await?;
     assert_eq!(status.failed_items, 1);
-    assert_eq!(owner().await?, None, "the owner stamp must not land alone");
+    assert_eq!(
+        owner().await?.as_deref(),
+        Some("chat-a"),
+        "an attachment missing its space must not show up in the library"
+    );
     assert_eq!(
         harness
             .count("SELECT count(*) FROM document_space_memberships")
@@ -1457,5 +1465,63 @@ async fn library_import_is_not_shadowed_by_private_chat_attachment() -> anyhow::
     let retry_status = harness.wait(&lib_retry).await?;
     assert_eq!(retry_status.completed_items, 1);
     assert_eq!(harness.count("SELECT count(*) FROM documents").await?, 2);
+    Ok(())
+}
+
+/// The library and a chat prepare the same file at the same time. Whichever
+/// commits second must not be merged into the other's document.
+#[tokio::test]
+async fn a_library_import_and_a_chat_attachment_of_one_file_never_share_a_document(
+) -> anyhow::Result<()> {
+    for library_first in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let harness = ImportHarness::new(dir.path()).await?;
+        harness
+            .execute("INSERT INTO conversations (id, title) VALUES ('chat-a', 'A')")
+            .await?;
+        let file = dir.path().join("shared.txt");
+        std::fs::write(&file, "pause here while both imports prepare this file")?;
+        let mut jobs = Vec::new();
+        for library in [library_first, !library_first] {
+            jobs.push(
+                harness
+                    .imports
+                    .start_files(FileImport {
+                        file_paths: vec![file.to_string_lossy().into_owned()],
+                        space_id: None,
+                        owner_conversation_id: (!library).then(|| "chat-a".to_owned()),
+                        indexing: None,
+                    })
+                    .await?,
+            );
+            // Held in embedding: its path is chosen, nothing is committed.
+            tokio::time::timeout(WAIT, harness.embedding.entered.notified()).await?;
+        }
+        assert_eq!(harness.count("SELECT count(*) FROM documents").await?, 0);
+
+        // Waiters are released in the order they arrived.
+        harness.embedding.release.notify_one();
+        assert_eq!(harness.wait(&jobs[0]).await?.completed_items, 1);
+        harness.embedding.release.notify_one();
+        if !library_first {
+            // The library import lost the path and prepares its own copy.
+            tokio::time::timeout(WAIT, harness.embedding.entered.notified()).await?;
+            harness.embedding.release.notify_one();
+        }
+        assert_eq!(harness.wait(&jobs[1]).await?.completed_items, 1);
+
+        // Attached second, the chat reads the filed document; attached first,
+        // it keeps its own and the library gets another.
+        let library_documents =
+            "SELECT count(*) FROM documents WHERE owner_conversation_id IS NULL";
+        let attachments = "SELECT count(*) FROM documents WHERE owner_conversation_id = 'chat-a'";
+        assert_eq!(harness.count(library_documents).await?, 1);
+        assert_eq!(harness.count(attachments).await?, i64::from(!library_first));
+        assert_eq!(
+            harness.count("SELECT count(*) FROM file_intents").await?,
+            0,
+            "neither import leaves a record behind"
+        );
+    }
     Ok(())
 }
