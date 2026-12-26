@@ -234,7 +234,7 @@ export function useRetryIndexedFileMutation() {
         // Without a document there was nothing to reindex: the file failed for
         // the reason indexing gave.
         const neverIndexed = reindexed.details?.code === ErrorCode.NOT_FOUND;
-        throw failureToError(neverIndexed ? indexed : reindexed);
+        throw failureToError(neverIndexed || !reindexed.error ? indexed : reindexed);
       }
       await clearFailureQuietly(path, api);
     },
