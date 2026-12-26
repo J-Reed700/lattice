@@ -171,15 +171,13 @@ impl FunctionExecutor {
             let doc_results: Vec<DocumentResult> = match input.search_mode {
                 SearchMode::Semantic => {
                     let embedding = self.embedding_service.embed_query(&input.query).await?;
-                    let results = self
-                        .search_service
+                    self.search_service
                         .search_with_metadata(&embedding, wanted)
                         .await?
                         .into_iter()
                         .filter(|r| r.score >= input.threshold)
                         .map(|r| self.build_document_result_from_search(r))
-                        .collect::<Vec<_>>();
-                    results
+                        .collect::<Vec<_>>()
                 }
                 SearchMode::Keyword => self
                     .bm25_service

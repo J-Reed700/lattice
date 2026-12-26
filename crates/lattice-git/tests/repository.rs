@@ -33,9 +33,8 @@ fn all_refs(compare_with: Option<&str>) -> RefFilter {
 
 #[test]
 fn a_folder_outside_any_repository_says_so() {
-    common::hermetic();
     let dir = tempfile::tempdir().unwrap();
-    let error = GixOpener::new().open(dir.path()).unwrap_err();
+    let error = GixOpener::isolated().open(dir.path()).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidInput(message) if message == "This folder isn't inside a git repository."),
         "{error:?}"
@@ -44,8 +43,7 @@ fn a_folder_outside_any_repository_says_so() {
 
 #[test]
 fn a_folder_that_does_not_exist_says_so() {
-    common::hermetic();
-    let error = GixOpener::new()
+    let error = GixOpener::isolated()
         .open(std::path::Path::new("/definitely/not/a/real/folder"))
         .unwrap_err();
     assert!(matches!(error, AppError::NotFound(_)), "{error:?}");
@@ -53,18 +51,23 @@ fn a_folder_that_does_not_exist_says_so() {
 
 #[test]
 fn a_bare_repository_is_refused() {
-    common::hermetic();
     if !common::git_available() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
+    let home = common::hermetic();
     let status = std::process::Command::new("git")
         .args(["init", "-q", "--bare"])
         .current_dir(dir.path())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .status()
         .unwrap();
     assert!(status.success());
-    let error = GixOpener::new().open(dir.path()).unwrap_err();
+    let error = GixOpener::isolated().open(dir.path()).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidInput(message) if message == "Bare repositories can't be reviewed yet."),
         "{error:?}"
@@ -78,7 +81,9 @@ fn any_folder_inside_the_worktree_finds_its_root() {
     };
     repo.write("a/b/c.txt", "x\n");
     repo.commit_all("one");
-    let port = GixOpener::new().open(&repo.path().join("a/b")).unwrap();
+    let port = GixOpener::isolated()
+        .open(&repo.path().join("a/b"))
+        .unwrap();
     assert_eq!(port.root(), repo.canonical());
     assert_eq!(port.object_format(), ObjectFormat::Sha1);
 }
@@ -105,7 +110,7 @@ fn the_git_directory_is_the_one_git_resolves_and_a_linked_worktree_shares_the_co
         "other",
         linked.to_str().unwrap(),
     ]);
-    let port = GixOpener::new().open(&linked).unwrap();
+    let port = GixOpener::isolated().open(&linked).unwrap();
     assert_eq!(port.git_dir(), dot_git.join("worktrees").join("w"));
     assert_eq!(port.common_dir(), dot_git);
 }

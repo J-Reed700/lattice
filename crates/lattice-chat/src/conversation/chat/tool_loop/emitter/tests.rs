@@ -42,8 +42,7 @@ fn stream_with(
             emitter.flush().unwrap();
         }
     }
-    let events = events.lock().unwrap().clone();
-    events
+    events.lock().unwrap().clone()
 }
 
 fn references(events: &[ChatStreamEventDto]) -> Vec<String> {

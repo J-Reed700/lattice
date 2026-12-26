@@ -12,7 +12,7 @@ use lattice_core::shared::persistence::timestamps::now_db_timestamp;
 use lattice_core::shared::persistence::{Database, WriteTx};
 
 /// The notes table the vault mirrors, seen only through its port.
-pub(super) fn workspace_notes(db: &Database) -> impl WorkspaceNotesPort {
+pub(super) fn workspace_notes(db: &Database) -> impl WorkspaceNotesPort + use<> {
     DailyNotesRepository::new(db.clone())
 }
 

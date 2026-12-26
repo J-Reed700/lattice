@@ -183,7 +183,7 @@ impl USearchVectorIndex {
             tracing::debug!(path = %path.display(), "USearch index saved to disk");
         }
 
-        if let (Some(ref path), Some(bytes)) = (&self.keymap_path, keymap_bytes) {
+        if let (Some(path), Some(bytes)) = (&self.keymap_path, keymap_bytes) {
             super::write_file_atomically(path, &bytes)?;
             tracing::debug!(path = %path.display(), "Key map saved to disk");
         }

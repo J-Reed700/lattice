@@ -175,7 +175,7 @@ async fn a_rewritten_sentence_ends_its_statement_and_is_recorded_as_the_learners
     assert!(matches!(
         ended.state(),
         ClaimState::Edited {
-            successor: Some(ref id),
+            successor: Some(id),
             by: Actor::User,
             ..
         } if id == successor.claim_id()
@@ -560,7 +560,7 @@ async fn an_edited_question_ends_the_statements_on_its_changed_fields() -> Resul
     assert!(matches!(
         ended.state(),
         ClaimState::Edited {
-            successor: Some(ref id),
+            successor: Some(id),
             by: Actor::User,
             ..
         } if id == written.claim_id()

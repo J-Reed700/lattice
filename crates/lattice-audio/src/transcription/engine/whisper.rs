@@ -44,21 +44,26 @@ pub const TRANSCRIPTION_IDLE_TTL: Duration = Duration::from_secs(300);
 /// each step takes as long as its slowest thread, and a busy machine has one.
 const INFERENCE_THREADS: usize = 4;
 
-/// Has candle load q8 weights as floats on x86, where its q8 kernels are scalar
-/// unless the build itself enables AVX2. Sets a process-wide variable, so call
-/// it first thing in `main`.
-pub fn prefer_float_weights() {
+/// Recommended environment variables for launchers or child processes running
+/// Candle whisper inference.
+///
+/// Candle reads `CANDLE_NUM_THREADS` (to bound its internal elementwise pool)
+/// and `CANDLE_DEQUANTIZE_ALL` (on `x86_64` without AVX2, where scalar q8
+/// kernels are much slower than f32) exclusively from process environment
+/// variables. Mutating the process environment at runtime via
+/// `std::env::set_var` is undefined behavior once threads exist (and `unsafe`
+/// in Rust Edition 2024), so Lattice does not call `set_var` in production;
+/// `WhisperTranscriptionService` already isolates its own Rayon work to
+/// [`INFERENCE_THREADS`], and callers that spawn a dedicated process can apply
+/// these variables before `exec`.
+pub fn recommended_candle_env() -> Vec<(&'static str, &'static str)> {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    std::env::set_var("CANDLE_DEQUANTIZE_ALL", "1");
-}
-
-/// Holds candle's elementwise work to [`INFERENCE_THREADS`]. That work runs on a
-/// pool of candle's own, whichever rayon pool the caller is in, sized once from
-/// this variable and otherwise from the machine. Sets a process-wide variable,
-/// so call it first thing in `main`.
-pub fn limit_candle_threads() {
-    if std::env::var_os("CANDLE_NUM_THREADS").is_none() {
-        std::env::set_var("CANDLE_NUM_THREADS", INFERENCE_THREADS.to_string());
+    {
+        vec![("CANDLE_NUM_THREADS", "4"), ("CANDLE_DEQUANTIZE_ALL", "1")]
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    {
+        vec![("CANDLE_NUM_THREADS", "4")]
     }
 }
 
@@ -389,7 +394,7 @@ impl WhisperTranscriptionService {
         self.schedule_idle_unload();
 
         let worker_scope = scope.clone();
-        let outcome = tokio::task::spawn_blocking(move || -> Result<Transcript, AppError> {
+        tokio::task::spawn_blocking(move || -> Result<Transcript, AppError> {
             // The blocking child owns the permit. Dropping the async caller
             // cannot release inference admission while this closure still
             // holds the model lock, while `_cancel_on_drop` tells the decode
@@ -448,9 +453,7 @@ impl WhisperTranscriptionService {
             })
         })
         .await
-        .map_err(|e| AppError::InternalError(format!("transcription task failed: {e}")))?;
-
-        outcome
+        .map_err(|e| AppError::InternalError(format!("transcription task failed: {e}")))?
     }
 }
 
@@ -509,8 +512,6 @@ pub fn direct_whisper_port(dir: PathBuf) -> Arc<dyn TranscriptionPort> {
     #[async_trait]
     impl TranscriptionPort for DirectWhisperPort {
         async fn transcribe(&self, audio: &Path) -> Result<Transcript, AppError> {
-            prefer_float_weights();
-            limit_candle_threads();
             let resolved = ResolvedModel {
                 model_id: "e2e-whisper".to_string(),
                 name: "e2e-whisper".to_string(),
@@ -528,8 +529,6 @@ pub fn direct_whisper_port(dir: PathBuf) -> Arc<dyn TranscriptionPort> {
         }
 
         async fn transcribe_samples(&self, samples: Vec<f32>) -> Result<Transcript, AppError> {
-            prefer_float_weights();
-            limit_candle_threads();
             let resolved = ResolvedModel {
                 model_id: "e2e-whisper".to_string(),
                 name: "e2e-whisper".to_string(),

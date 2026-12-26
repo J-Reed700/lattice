@@ -65,8 +65,7 @@ async fn admission_order(
     for waiter in waiters {
         waiter.await.unwrap();
     }
-    let order = order.lock().clone();
-    order
+    order.lock().clone()
 }
 
 #[tokio::test]
@@ -1219,8 +1218,7 @@ async fn ranked_order(
             .expect("a request was never admitted")
             .unwrap();
     }
-    let order = order.lock().clone();
-    order
+    order.lock().clone()
 }
 
 #[tokio::test]

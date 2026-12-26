@@ -408,10 +408,9 @@ mod tests {
         prompt: &str,
     ) -> Result<CompletionResponse> {
         let call = ContractCall::of::<C>(&input(prompt)).unwrap();
-        let response = tagged(model, &call)
+        tagged(model, &call)
             .complete(&legacy::completion(legacy::Completion::default()))
-            .await;
-        response
+            .await
     }
 
     #[tokio::test]

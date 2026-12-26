@@ -22,7 +22,7 @@ impl TestClock {
         *now += chrono::Duration::hours(hours);
     }
 
-    fn reader(&self) -> impl Fn() -> DateTime<Utc> + Send + Sync + 'static {
+    fn reader(&self) -> impl Fn() -> DateTime<Utc> + Send + Sync + 'static + use<> {
         let shared = Arc::clone(&self.0);
         move || *shared.lock().expect("test clock poisoned")
     }

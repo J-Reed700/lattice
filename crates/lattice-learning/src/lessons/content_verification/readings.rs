@@ -160,7 +160,7 @@ impl ReaderSet for Readers {
 /// The rule layer's own test of whether a part of a statement of section
 /// `unit` names a specific: the figures its question gives are not, and a
 /// hypothetical case's own figures are not (design §2.6).
-fn specifics(at: &ReadContext<'_>, unit: usize) -> impl Fn(&str) -> bool {
+fn specifics(at: &ReadContext<'_>, unit: usize) -> impl Fn(&str) -> bool + use<> {
     let case = Case::of(at.candidate, unit);
     move |part| markers(part, &case).next().is_some()
 }

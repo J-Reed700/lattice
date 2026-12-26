@@ -138,13 +138,9 @@ fn main() -> Res<()> {
         .tempdir()?;
     let home = workdir.path().join("home");
     std::fs::create_dir_all(&home)?;
-    // Before any thread exists. Windows finds the real home without `HOME`, so
-    // `LATTICE_HOME` is what keeps the run's files out of the real library.
-    std::env::set_var("HOME", &home);
-    std::env::set_var(
-        lattice_core::shared::fs::roots::LATTICE_HOME_ENV,
-        home.join(".lattice"),
-    );
+    // Point Lattice's storage roots at the scratch directory without mutating
+    // process-wide environment variables.
+    lattice_core::shared::fs::roots::use_home_at(home.join(".lattice"));
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

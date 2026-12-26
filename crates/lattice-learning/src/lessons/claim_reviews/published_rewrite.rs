@@ -129,7 +129,7 @@ pub(super) fn plan(
             old_spans
                 .iter()
                 .zip(&hunk_of_old)
-                .filter(|(&(from, to), _)| from < end && start < to)
+                .filter(|&(&(from, to), _)| from < end && start < to)
                 .find_map(|(_, hunk)| *hunk)
         });
         match hunk.and_then(|at| found.get(at).map(|hunk| (at, hunk))) {

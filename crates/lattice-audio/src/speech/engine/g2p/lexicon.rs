@@ -195,7 +195,7 @@ fn restress(ps: &str) -> String {
                     .iter()
                     .enumerate()
                     .skip(i)
-                    .find(|(_, &v)| is_vowel(v))
+                    .find(|&(_, &v)| is_vowel(v))
                     .map_or(i as f32, |(j, _)| j as f32 - 0.5)
             } else {
                 i as f32

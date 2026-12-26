@@ -14,13 +14,13 @@
 # implement the memory hub. `crates/lattice-sync` is a
 # separate workspace with its own lockfile.
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/lattice-audio", "crates/lattice-chat", "crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-indexing", "crates/lattice-learning", "crates/lattice-llm", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-review", "crates/lattice-store", "crates/lattice-web"]
 # Vendored third-party crates stay out of workspace lints, fmt and tests.
 exclude = ["crates/vendor"]
 
 [workspace.package]
-edition = "2021"
+edition = "2024"
 license = "MIT"
 repository = "https://github.com/J-Reed700/lattice"
 rust-version = "1.100.0"
@@ -95,6 +95,10 @@ string_slice = "deny"          # Deny unchecked &str byte-index slicing (UTF-8 p
 
 # Code quality
 missing_errors_doc = "allow"
+# Edition 2024 enables let-chain collapsing in `clippy::collapsible_if` across
+# existing nested `if let` blocks; keep allowed during the edition migration so
+# the upgrade stays conflict-free and adopt let-chains incrementally.
+collapsible_if = "allow"
 
 [profile.dev]
 # Keep file:line backtraces in workspace crates while slashing DWARF/PDB size

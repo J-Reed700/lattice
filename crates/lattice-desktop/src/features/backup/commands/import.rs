@@ -92,16 +92,14 @@ pub async fn import_obsidian_vault(vault_path: String) -> Result<usize, AppError
 
     // repository-barrier-allow: import validates the user-selected vault resource.
     // Check existence asynchronously
-    let result = match tokio::fs::metadata(validated_path.as_path()).await {
+    match tokio::fs::metadata(validated_path.as_path()).await {
         Ok(_) => Ok(0),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::Other(format!(
             "Lattice not found: {}",
             validated_path.as_path().display()
         ))),
         Err(e) => Err(AppError::Other(format!("Failed to access lattice: {}", e))),
-    };
-
-    result
+    }
 }
 
 /// Imports documents from a Notion export
@@ -222,16 +220,14 @@ pub async fn import_notion_export(export_path: String) -> Result<usize, AppError
 
     // repository-barrier-allow: import validates the user-selected export resource.
     // Check existence asynchronously
-    let result = match tokio::fs::metadata(validated_path.as_path()).await {
+    match tokio::fs::metadata(validated_path.as_path()).await {
         Ok(_) => Ok(0),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::Other(format!(
             "Export not found: {}",
             validated_path.as_path().display()
         ))),
         Err(e) => Err(AppError::Other(format!("Failed to access export: {}", e))),
-    };
-
-    result
+    }
 }
 
 /// Imports documents from a Roam Research JSON export
@@ -360,14 +356,12 @@ pub async fn import_roam_json(json_path: String) -> Result<usize, AppError> {
 
     // repository-barrier-allow: import validates the user-selected JSON resource.
     // Check existence asynchronously
-    let result = match tokio::fs::metadata(validated_path.as_path()).await {
+    match tokio::fs::metadata(validated_path.as_path()).await {
         Ok(_) => Ok(0),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::Other(format!(
             "Export not found: {}",
             validated_path.as_path().display()
         ))),
         Err(e) => Err(AppError::Other(format!("Failed to access export: {}", e))),
-    };
-
-    result
+    }
 }
