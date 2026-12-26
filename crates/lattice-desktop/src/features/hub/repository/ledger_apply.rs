@@ -11,13 +11,19 @@
 //! on read when message embeddings exist (populated only by the chat
 //! persistence pipeline).
 
+use crate::features::hub::scope::parse_timestamp;
 use crate::infrastructure::persistence::memory_ledger::{self, CorrectParams, RememberParams};
+use chrono::Utc;
 use lattice_core::domain::knowledge_command::{KnowledgeCommand, KnowledgeScope};
 use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::error::AppError;
-use lattice_core::shared::persistence::WriteTx;
-use lattice_hub::domain::{HubError, HubResult};
-use sqlx::Row;
+use lattice_core::shared::persistence::{Database, WriteTx};
+use lattice_hub::domain::{
+    ClientId, FactKind, FactScope, HubError, HubResult, InstanceId, MemoryFact, MemoryId,
+    OperationId, Provenance, Trust, Validity, VaultId,
+};
+use sqlx::{Row, SqliteConnection};
+use std::str::FromStr;
 
 /// Space ID used to anchor `Personal`-scoped inbox notes (seeded in init schema).
 const GENERAL_SPACE_ID: &str = "space_general";
@@ -129,7 +135,7 @@ pub async fn apply_knowledge_command_tx(
                     verified_at: None,
                     now,
                     operation: "hub_correct",
-                    event_operation_id: None,
+                    event_operation_id,
                 },
             )
             .await
@@ -149,9 +155,16 @@ pub async fn apply_knowledge_command_tx(
             let Some(conv_id) = conv_id else {
                 return Err(HubError::NotFound);
             };
-            memory_ledger::forget_memory_tx(tx, memory_id, &[&conv_id], now, "hub_forget", None)
-                .await
-                .map_err(map_app_err)?;
+            memory_ledger::forget_memory_tx(
+                tx,
+                memory_id,
+                &[&conv_id],
+                now,
+                "hub_forget",
+                event_operation_id,
+            )
+            .await
+            .map_err(map_app_err)?;
             Ok(memory_id.clone())
         }
         KnowledgeCommand::Verify { memory_id } => {
@@ -168,9 +181,16 @@ pub async fn apply_knowledge_command_tx(
             let Some(conv_id) = conv_id else {
                 return Err(HubError::NotFound);
             };
-            memory_ledger::verify_memory_tx(tx, memory_id, &[&conv_id], now, "hub_verify", None)
-                .await
-                .map_err(map_app_err)?;
+            memory_ledger::verify_memory_tx(
+                tx,
+                memory_id,
+                &[&conv_id],
+                now,
+                "hub_verify",
+                event_operation_id,
+            )
+            .await
+            .map_err(map_app_err)?;
             Ok(memory_id.clone())
         }
         _ => Err(HubError::InvalidQuery(
@@ -335,4 +355,104 @@ pub(super) async fn load_item_sync_snapshot_tx(
             r.get("verified_at"),
         )
     }))
+}
+
+/// Loads an already-applied memory fact by `(client_id, operation_id)` on an
+/// active SQLite connection for cross-path idempotency verification.
+pub(super) async fn load_applied_memory_by_operation_on(
+    conn: &mut SqliteConnection,
+    client_id: &ClientId,
+    operation_id: &OperationId,
+    fallback_instance: &InstanceId,
+) -> HubResult<Option<MemoryFact>> {
+    let row = sqlx::query(
+        "SELECT i.id, i.kind, i.label, a.scope_kind, a.scope_key, \
+                a.valid_from, a.valid_until, a.verified_at, c.space_id AS conv_space_id, \
+                o.created_at AS origin_created_at \
+         FROM hub_memory_origins o \
+         JOIN conversation_memory_items i ON i.id = o.item_id \
+         JOIN conversations c ON c.id = i.conversation_id \
+         LEFT JOIN conversation_memory_attributes a ON a.item_id = i.id \
+         WHERE o.client_id = ? AND o.operation_id = ?",
+    )
+    .bind(client_id.as_str())
+    .bind(operation_id.as_str())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to lookup memory origin: {err}")))?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let id_raw: String = row.get("id");
+    let kind_raw: String = row.get("kind");
+    let label: String = row.get("label");
+    let scope_kind: Option<String> = row.get("scope_kind");
+    let scope_key: Option<String> = row.get("scope_key");
+    let valid_from: Option<String> = row.get("valid_from");
+    let valid_until: Option<String> = row.get("valid_until");
+    let verified_at: Option<String> = row.get("verified_at");
+    let conv_space_id: String = row.get("conv_space_id");
+    let origin_created_at: String = row.get("origin_created_at");
+
+    let kind = FactKind::from_str(&kind_raw)
+        .map_err(|err| HubError::Internal(format!("invalid memory kind in database: {err}")))?;
+    let scope = match scope_kind.as_deref() {
+        Some("personal") => FactScope::Personal,
+        Some("space") => {
+            let vault = scope_key.ok_or_else(|| {
+                HubError::Internal("space-scoped memory origin missing scope_key".into())
+            })?;
+            FactScope::Space(
+                VaultId::new(vault)
+                    .map_err(|err| HubError::Internal(format!("invalid scope_key in db: {err}")))?,
+            )
+        }
+        _ => FactScope::Space(
+            VaultId::new(conv_space_id)
+                .map_err(|err| HubError::Internal(format!("invalid space_id in db: {err}")))?,
+        ),
+    };
+    let observed_at = parse_timestamp(&origin_created_at).unwrap_or_else(Utc::now);
+
+    Ok(Some(MemoryFact {
+        id: MemoryId::new(id_raw)
+            .map_err(|err| HubError::Internal(format!("invalid memory id in db: {err}")))?,
+        statement: label,
+        kind,
+        scope,
+        validity: Validity {
+            valid_from: valid_from.as_deref().and_then(parse_timestamp),
+            valid_until: valid_until.as_deref().and_then(parse_timestamp),
+            verified_at: verified_at.as_deref().and_then(parse_timestamp),
+        },
+        evidence: Vec::new(),
+        provenance: Provenance {
+            instance: fallback_instance.clone(),
+            client: Some(client_id.clone()),
+            trust: Trust::Client,
+            observed_at,
+        },
+    }))
+}
+
+/// Looks up an already-applied memory fact by `(client_id, operation_id)` for
+/// cross-path idempotency verification before auto-applying or enqueueing.
+pub async fn lookup_applied_memory_by_operation(
+    db: &Database,
+    client_id: &ClientId,
+    operation_id: &OperationId,
+    fallback_instance: &InstanceId,
+) -> HubResult<Option<MemoryFact>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin read tx: {err}")))?;
+    let fact =
+        load_applied_memory_by_operation_on(&mut read, client_id, operation_id, fallback_instance)
+            .await?;
+    read.commit()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to commit read tx: {err}")))?;
+    Ok(fact)
 }

@@ -102,6 +102,15 @@ impl<R: SyncRepository> SyncService for SyncServiceImpl<R> {
                     "all change paths must be non-empty".to_string(),
                 ));
             }
+            if matches!(
+                change.action,
+                crate::sync::types::SyncAction::Update | crate::sync::types::SyncAction::Delete
+            ) && change.base_version.is_none()
+            {
+                return Err(AppError::Validation(
+                    "base_version is required for update and delete changes".to_string(),
+                ));
+            }
         }
 
         let result = self
@@ -316,8 +325,50 @@ mod tests {
             title: None,
             content: None,
             content_hash: None,
-            base_version: None,
+            base_version: Some(1),
         }
+    }
+
+    #[tokio::test]
+    async fn push_rejects_missing_base_version_for_update_and_delete_but_allows_create() {
+        let repo = Arc::new(Repository::default());
+        let service = SyncServiceImpl::new(repo.clone());
+        let device_id = Uuid::new_v4();
+
+        for action in [SyncAction::Update, SyncAction::Delete] {
+            let mut missing_base = change("note.md");
+            missing_base.action = action;
+            missing_base.base_version = None;
+            assert!(matches!(
+                service
+                    .push_changes(
+                        42,
+                        PushChangesRequest {
+                            device_id,
+                            changes: vec![missing_base],
+                        },
+                    )
+                    .await,
+                Err(AppError::Validation(_))
+            ));
+        }
+        assert!(repo.calls.lock().unwrap().is_empty());
+
+        let mut create_without_base = change("fresh.md");
+        create_without_base.action = SyncAction::Create;
+        create_without_base.base_version = None;
+        let resp = service
+            .push_changes(
+                42,
+                PushChangesRequest {
+                    device_id,
+                    changes: vec![create_without_base],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.accepted_paths, vec!["fresh.md".to_string()]);
+        assert_eq!(repo.calls.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

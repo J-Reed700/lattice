@@ -147,16 +147,33 @@ impl HubPullSyncService {
     ) -> std::result::Result<PullSyncState, PullSyncError> {
         let mut hub_instance_id = state.hub_instance_id.clone();
         let mut scope_restarted = false;
+        let mut cursor_restarted = false;
 
         let omitted = loop {
             let mut omitted: u64 = 0;
             // Capture the caller's scope snapshot BEFORE Phase 1 runs so any
             // grant change before OR during this sync pass resets cursors cleanly
             // instead of silently saving an end-of-pass fingerprint.
-            let start_probe = client
+            let start_probe = match client
                 .fetch_memory_sync_page(state.memory_cursor.as_deref(), 1)
                 .await
-                .map_err(PullSyncError::Spoke)?;
+            {
+                Ok(page) => page,
+                Err(SpokeError::InvalidCursor(_))
+                    if state.memory_cursor.is_some() && !cursor_restarted =>
+                {
+                    tracing::warn!(
+                        "Hub rejected stale memory sync cursor (retention floor advanced); \
+                         resetting memory cursor for a full resync"
+                    );
+                    pull_sync_store::reset_memory_cursor(&self.database).await?;
+                    cursor_restarted = true;
+                    state.memory_cursor = None;
+                    state.memories_complete = false;
+                    continue;
+                }
+                Err(err) => return Err(PullSyncError::Spoke(err)),
+            };
             pull_sync_store::record_hub_instance_id(&self.database, &start_probe.hub_instance_id)
                 .await?;
             if let Some(ref prev) = hub_instance_id {
@@ -253,14 +270,32 @@ impl HubPullSyncService {
             // Ledger updates (including explicit `forgotten`/`resolved`/`superseded`
             // tombstones and reactivations) commit atomically with `memory_cursor`.
             let mut last_scope_summary = None;
+            let mut needs_memory_resync = false;
             while !state.memories_complete {
-                let page = client
+                let page = match client
                     .fetch_memory_sync_page(
                         state.memory_cursor.as_deref(),
                         DEFAULT_MEMORY_SYNC_LIMIT,
                     )
                     .await
-                    .map_err(PullSyncError::Spoke)?;
+                {
+                    Ok(page) => page,
+                    Err(SpokeError::InvalidCursor(_))
+                        if state.memory_cursor.is_some() && !cursor_restarted =>
+                    {
+                        tracing::warn!(
+                            "Hub rejected stale memory sync cursor mid-pass; \
+                             resetting memory cursor for a full resync"
+                        );
+                        pull_sync_store::reset_memory_cursor(&self.database).await?;
+                        cursor_restarted = true;
+                        state.memory_cursor = None;
+                        state.memories_complete = false;
+                        needs_memory_resync = true;
+                        break;
+                    }
+                    Err(err) => return Err(PullSyncError::Spoke(err)),
+                };
                 if page.hub_instance_id != resolved_instance_id {
                     return Err(HubError::InvalidQuery(format!(
                         "hub instance identity changed during memory sync (expected {resolved_instance_id}, got {})",
@@ -294,6 +329,9 @@ impl HubPullSyncService {
                 omitted = omitted.saturating_add(page.omitted);
                 last_scope_summary = Some(page.scope_summary);
                 state.memories_complete = complete;
+            }
+            if needs_memory_resync {
+                continue;
             }
 
             let end_scope_summary = last_scope_summary.unwrap_or(start_probe.scope_summary);
@@ -570,6 +608,7 @@ impl PullSyncError {
             Self::Spoke(SpokeError::InvalidToken) => {
                 HubError::InvalidQuery("invalid bearer token header".into())
             }
+            Self::Spoke(SpokeError::InvalidCursor(_)) => HubError::InvalidCursor,
             Self::Spoke(other) => HubError::Internal(other.to_string()),
             Self::Hub(err) => err,
             incomplete @ Self::Incomplete { .. } => HubError::Internal(incomplete.to_string()),

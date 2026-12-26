@@ -691,6 +691,30 @@ async fn link_document_vaults_and_provenance_tx(
     Ok(primary_local_space)
 }
 
+/// Resets `memory_cursor` and `memories_complete` so the next memory sync
+/// phase performs a full resync (used when the hub rejects an expired cursor
+/// after tombstone retention advanced `min_retained_sync_seq`).
+pub async fn reset_memory_cursor(db: &Database) -> HubResult<()> {
+    let now = now_utc_millis();
+    let mut tx = db
+        .begin_write()
+        .await
+        .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
+    sqlx::query(
+        "UPDATE hub_pull_sync_state \
+         SET memory_cursor = NULL, memories_complete = 0, updated_at = ? \
+         WHERE id = 1",
+    )
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|err| HubError::Internal(format!("failed to reset memory sync cursor: {err}")))?;
+    tx.commit().await.map_err(|err| {
+        HubError::Internal(format!("failed to commit memory cursor reset: {err}"))
+    })?;
+    Ok(())
+}
+
 /// Persists the caller's latest visible scope fingerprint and, when
 /// `reset_cursors` is `true`, resets both incremental cursors and phase flags
 /// so newly visible older documents and memories are fetched in full.

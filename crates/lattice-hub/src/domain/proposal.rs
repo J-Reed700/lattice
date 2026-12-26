@@ -476,6 +476,19 @@ impl ProposalReceipt {
         }
     }
 
+    /// Builds an idempotent queued receipt replayed when a previously queued
+    /// `(client_id, operation_id)` is retried after acceptance rules changed.
+    pub fn queued_replay(receipt: QueueReceipt) -> Self {
+        Self {
+            disposition: ProposalDisposition::Queued {
+                proposal_id: receipt.proposal_id,
+                state: receipt.state,
+                already_existed: true,
+            },
+            queue_reason: None,
+        }
+    }
+
     /// Builds an auto-applied receipt.
     pub fn applied(fact: MemoryFact) -> Self {
         Self {
