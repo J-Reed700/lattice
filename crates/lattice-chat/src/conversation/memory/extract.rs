@@ -15,9 +15,8 @@ use tracing::{debug, warn};
 
 use lattice_core::application::ports::llm_port::ThinkingMode;
 use lattice_core::application::ports::LLMPort;
-use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::application::services::model_contract::ask::{
-    ask, room, Alone, Answered, Metered, Plain, Refusal, Says, Settled, Why,
+    ask, Alone, Answered, Metered, Plain, Refusal, Says, Settled, Why,
 };
 use lattice_core::application::services::model_contract::shape::{
     Authored, Count, Fields, Form, Union, Value, Vocabulary,
@@ -829,24 +828,11 @@ fn unread(why: &Why) -> MemoryValidationError {
         match why {
             Why::CutOff => "the answer was cut off before it ended",
             Why::Declined => "the model declined to answer",
-            Why::NoRoom => "the messages do not fit the model's context window",
             Why::Refused(_) => ALL_LEFT_OUT,
             _ => "the answer could not be read",
         }
         .to_owned(),
     )
-}
-
-/// Tokens the extraction of `segments` leaves in the model's window for more
-/// beside them. Zero when the window does not hold the request.
-pub(super) fn room_beside(
-    llm: &dyn LLMPort,
-    segments: &[SourceSegment],
-    context: &[ContextPassage<'_>],
-    existing: &[MemoryItem],
-) -> usize {
-    let input = Input::of(segments, &[], context, existing);
-    room::<MemoryExtraction>(llm, &input, &CallOptions::default()).unwrap_or(0)
 }
 
 /// Extract memory from one batch of segments.

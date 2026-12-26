@@ -40,7 +40,6 @@ pub fn build(
     file_storage: Arc<dyn FileStoragePort>,
     tag_service: Arc<dyn TagServiceTrait>,
     file_access_config: Arc<FileAccessConfig>,
-    reveal_only: FileAccessConfig,
     vault_path: PathBuf,
     database: Database,
     preview_extractor: Arc<dyn ContentExtractionPort>,
@@ -71,7 +70,6 @@ pub fn build(
             file_system,
             file_storage.clone(),
             file_access_config.clone(),
-            reveal_only,
         )),
         get_file_metadata_use_case: Arc::new(GetFileMetadataUseCase::new(
             file_storage.clone(),

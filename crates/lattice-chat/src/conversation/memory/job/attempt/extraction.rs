@@ -1,20 +1,19 @@
 //! The batch loop: each batch is extracted, reviewed and applied to the
 //! ledger, until one cannot be accepted.
-use std::collections::VecDeque;
 use std::ops::ControlFlow;
 
 use tracing::info;
 
-use lattice_core::application::ports::llm_port::chars_within_tokens;
 use lattice_core::domain::conversation::memory::{
     apply_patch, drop_forgotten_additions, MemoryKind, MemoryValidationError, SemanticVerdict,
     SourceMessage, SuppressedSpan, ValidatedPatch,
 };
 
 use crate::conversation::memory::extract::{self, ExtractionOutcome};
-use crate::conversation::memory::prompts::ContextPassage;
 use crate::conversation::memory::segment::{self, SourceSegment};
-use crate::conversation::memory::selection::{adjacent_context, quotable_messages, render_context};
+use crate::conversation::memory::selection::{
+    adjacent_context, context_room_chars, quotable_messages, render_context,
+};
 use crate::conversation::memory::verify::{self, VerificationOutcome};
 use crate::conversation::memory::{CompactionError, Deadline};
 
@@ -121,16 +120,8 @@ impl CompactionJob {
             ledger,
             tally: Tally::new(boundary_sequence, segments_submitted),
         };
-        let mut waiting = VecDeque::from(batches);
-        while let Some(batch) = waiting.pop_front() {
-            if let Some((first, rest)) = extraction.divided(&inputs, &batch) {
-                // A lone segment cut in two is one more than was planned.
-                extraction.tally.segments_submitted += first.len() + rest.len() - batch.len();
-                waiting.push_front(rest);
-                waiting.push_front(first);
-                continue;
-            }
-            if extraction.batch(&inputs, &batch).await?.is_break() {
+        for batch in &batches {
+            if extraction.batch(&inputs, batch).await?.is_break() {
                 break;
             }
         }
@@ -139,52 +130,6 @@ impl CompactionJob {
 }
 
 impl Extraction {
-    /// `batch` as two when the model's window does not hold it. `None` when it
-    /// does, or when the window has no room beside the memories already held,
-    /// which no smaller batch changes.
-    fn divided(
-        &self,
-        inputs: &BatchInputs<'_>,
-        batch: &[SourceSegment],
-    ) -> Option<(Vec<SourceSegment>, Vec<SourceSegment>)> {
-        if self.room_beside(inputs, batch, &[]) > 0 || self.room_beside(inputs, &[], &[]) == 0 {
-            return None;
-        }
-        segment::halves(batch, inputs.job.config.segment_overlap_chars)
-    }
-
-    fn room_beside(
-        &self,
-        inputs: &BatchInputs<'_>,
-        batch: &[SourceSegment],
-        context: &[ContextPassage<'_>],
-    ) -> usize {
-        let llm = inputs.job.utility_llm.as_ref();
-        extract::room_beside(llm, batch, context, self.ledger.active())
-    }
-
-    /// `context` cut to what the window holds beside `batch`, shared evenly;
-    /// none of it when no share fits.
-    fn context_beside<'a>(
-        &self,
-        inputs: &BatchInputs<'_>,
-        batch: &[SourceSegment],
-        context: &[&'a SourceMessage],
-    ) -> Vec<ContextPassage<'a>> {
-        let room = self.room_beside(inputs, batch, &[]);
-        let chars_per_token = inputs.job.utility_llm.chars_per_token();
-        let mut share = chars_within_tokens(room, chars_per_token) / context.len().max(1);
-        // The share is of plain text; labels and escapes come on top.
-        while share > 0 {
-            let shown = render_context(context, share);
-            if self.room_beside(inputs, batch, &shown) > 0 {
-                return shown;
-            }
-            share /= 2;
-        }
-        Vec::new()
-    }
-
     /// One batch. `Break` leaves it and every later batch unprocessed.
     async fn batch(
         &mut self,
@@ -214,7 +159,7 @@ impl Extraction {
         let llm = inputs.job.utility_llm.as_ref();
         let context = adjacent_context(inputs.eligible, batch);
         let quotable = quotable_messages(inputs.eligible, batch, &context);
-        let rendered = self.context_beside(inputs, batch, &context);
+        let rendered = render_context(&context, context_room_chars(llm, batch, context.len()));
 
         let outcome = PhaseTiming::timed(
             inputs.conversation_id,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,9 +29,6 @@ const spokenWords = 'The quick brown fox jumps over the lazy dog.';
 // Startup sweeps the library folders for anything its database doesn't know,
 // and a test library's database knows nothing.
 const scratchHome = path.join(output, 'lattice-home');
-// Folders a user might open. The app refuses its own data folder, and e2e-results
-// is gitignored, which Explorer search and Review honour.
-const userFolders = await mkdtemp(path.join(os.tmpdir(), 'lattice-compatibility-'));
 
 async function invoke(command, args = {}) {
   const response = await browser.execute(async (command, args) => {
@@ -339,31 +336,24 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
     await step('real file reads support spaces and Unicode; missing files reject cleanly', async () => {
       const dataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
       assert.ok(dataDir.includes(manifest.identifier), 'Fixture must live in this isolated test library');
-      const fixture = path.join(dataDir, 'exports', 'sample notes café.md');
+      const fixture = path.join(dataDir, 'sample notes café.md');
       await writeFile(fixture, await readFile(manifest.fixture));
       const content = await invoke('plugin:file|read_file_content', { path: fixture });
       assert.match(content, /CEDAR-7319/);
       await assert.rejects(() => invoke('plugin:file|read_file_content', { path: `${fixture}.missing` }));
-      // The database, the backup key and the credentials sit beside the exports.
-      await assert.rejects(
-        () => invoke('plugin:file|read_file_content', { path: path.join(dataDir, 'lattice.db') }),
-        /outside allowed scope/i,
-      );
-      await assert.rejects(
-        () => invoke('plugin:explorer|explorer_resolve_root', { path: path.join(dataDir, 'exports') }),
-        /application data directory is denied/i,
-      );
       // A failed operation must not take down the backend.
       assert.ok(await invoke('plugin:settings|get_settings'));
       results.checks.push('native-file-access');
     });
     await step('Explorer reads real files and rejects paths outside its selected folder', async () => {
-      const root = path.join(userFolders, 'Explorer café');
+      const dataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(dataDir.includes(manifest.identifier));
+      const root = path.join(dataDir, 'Explorer café');
       await mkdir(root, { recursive: true });
       await writeFile(path.join(root, 'notes 日本語.txt'), 'Native scoped evidence 🦀\nSecond line');
       await writeFile(path.join(root, 'empty.txt'), '');
       await writeFile(path.join(root, 'binary.bin'), Buffer.from([0, 255, 0, 128]));
-      const outside = path.join(userFolders, 'outside-explorer.txt');
+      const outside = path.join(dataDir, 'outside-explorer.txt');
       await writeFile(outside, 'Must not be exposed by a scoped read');
       const resolved = await invoke('plugin:explorer|explorer_resolve_root', { path: root });
       const listing = await invoke('plugin:explorer|explorer_list_dir', { root: resolved.root, path: '' });
@@ -379,19 +369,16 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       results.checks.push('explorer-native-boundary');
     });
     await step('document indexing gate, keyword search cache, and Explorer text search work without an embedding model', async () => {
-      const searchRoot = path.join(userFolders, 'Search café');
+      const appDataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(appDataDir.includes(manifest.identifier));
+      const searchRoot = path.join(appDataDir, 'Search café');
       await mkdir(searchRoot, { recursive: true });
       const docPath = path.join(searchRoot, 'observatory.md');
       await writeFile(docPath, '# Observatory\n\nDistinctive token QUARTZ-4821 on line three.\n', 'utf8');
 
       // Library indexing requires an active embedding model and must refuse cleanly without one.
-      // It checks the path first, so this one is in a folder the app may read.
-      const dataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
-      assert.ok(dataDir.includes(manifest.identifier));
-      const readable = path.join(dataDir, 'exports', 'observatory.md');
-      await writeFile(readable, '# Observatory\n', 'utf8');
       await assert.rejects(
-        () => invoke('plugin:file|index_file', { path: readable, spaceId: null }),
+        () => invoke('plugin:file|index_file', { path: docPath, spaceId: null }),
         /SERVICE_NOT_AVAILABLE|not ready|not installed|embedding/i,
         'index_file must fail cleanly when no embedding model is installed',
       );
@@ -429,7 +416,9 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       results.checks.push('document-search-boundary');
     });
     await step('folder baseline Review snapshots files, tracks rounds, re-anchors discussions, and deletes cleanly', async () => {
-      const reviewRoot = path.join(userFolders, 'Review baseline café');
+      const appDataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      assert.ok(appDataDir.includes(manifest.identifier));
+      const reviewRoot = path.join(appDataDir, 'Review baseline café');
       await mkdir(reviewRoot, { recursive: true });
       const chapterOne = path.join(reviewRoot, 'chapter-1.md');
       const chapterTwo = path.join(reviewRoot, 'chapter-2.md');
@@ -763,7 +752,6 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
     throw error;
   } finally {
     await stopApp();
-    await rm(userFolders, { recursive: true, force: true }).catch(() => {});
     await writeFile(path.join(reports, 'result.json'), JSON.stringify(results, null, 2));
   }
 });

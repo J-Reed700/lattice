@@ -667,8 +667,8 @@ fn manifest_fixture() -> Manifest {
     }
 }
 
-fn append_manifest(builder: &mut TestBuilder, manifest: &Manifest) {
-    let json = serde_json::to_vec(manifest).unwrap();
+fn append_manifest(builder: &mut TestBuilder) {
+    let json = serde_json::to_vec(&manifest_fixture()).unwrap();
     let mut header = tar::Header::new_gnu();
     header.set_entry_type(tar::EntryType::Regular);
     header.set_size(json.len() as u64);
@@ -710,7 +710,7 @@ fn pack<F: FnOnce(&mut TestBuilder)>(with_manifest_first: bool, fill: F) -> Vec<
     let encoder = zstd::Encoder::new(Vec::new(), 1).unwrap();
     let mut builder = tar::Builder::new(encoder);
     if with_manifest_first {
-        append_manifest(&mut builder, &manifest_fixture());
+        append_manifest(&mut builder);
     }
     fill(&mut builder);
     let encoder = builder.into_inner().unwrap();
@@ -795,7 +795,7 @@ fn extract_rejects_entries_outside_the_known_prefixes() {
 fn extract_requires_the_manifest_first() {
     let bytes = pack(false, |b| {
         append_db(b);
-        append_manifest(b, &manifest_fixture());
+        append_manifest(b);
     });
     let (_dir, result) = extract_into_fresh(bytes, "dest");
     assert!(
@@ -806,23 +806,6 @@ fn extract_requires_the_manifest_first() {
         read_manifest(Cursor::new(pack(false, append_db))),
         Err(ArchiveError::Corrupt(_))
     ));
-}
-
-/// The manifest's total is measured before packing, so a file that grows while
-/// the backup runs takes the payload past it.
-#[test]
-fn a_payload_larger_than_its_manifest_says_is_restored() {
-    let manifest = Manifest {
-        total_plaintext_bytes: DB_BYTES.len() as u64 - 1,
-        ..manifest_fixture()
-    };
-    let bytes = pack(false, |b| {
-        append_manifest(b, &manifest);
-        append_db(b);
-    });
-    let (_dir, result) = extract_into_fresh(bytes, "dest");
-    let db = std::fs::read(result.unwrap().db_path).unwrap();
-    assert_eq!(db, DB_BYTES);
 }
 
 #[test]

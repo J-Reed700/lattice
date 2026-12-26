@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::features::summaries::entity::DocumentSummary;
 use crate::features::summaries::prompt::{
-    self, DocumentPromptInput, SectionPromptInput, SummaryCall, SummaryDraft, SummaryInput,
+    self, DocumentPromptInput, SectionPromptInput, SummaryDraft,
 };
 use crate::features::summaries::repository::SummaryRepositoryPort;
 use crate::features::summaries::runtime::SummaryRuntimePort;
@@ -23,9 +23,10 @@ use lattice_core::application::ports::llm_port::InferencePriority;
 use lattice_core::application::ports::summary_search::SummaryLevel;
 use lattice_core::application::ports::vector_search_port::{VectorIndexEntry, VectorSearchPort};
 use lattice_core::application::ports::{EmbeddingPort, LLMPort};
-use lattice_core::application::services::grounded_generation::{self, CallOptions};
-use lattice_core::application::services::model_contract::ask::{self, Plain, Settled};
-use lattice_core::application::services::model_contract::shown::{Internal, Scope, Told};
+use lattice_core::application::services::grounded_generation::{
+    self, CallOptions, EvidenceSelection, GroundedRequest,
+};
+use lattice_core::application::services::model_contract::ask::Says;
 use lattice_core::shared::error::{AppError, Result};
 
 const VECTOR_CLEANUP_BATCH: u32 = 256;
@@ -361,19 +362,6 @@ struct Summarized {
     source_id: String,
 }
 
-impl Summarized {
-    /// The call over `text`, which is all of the source or a part of it.
-    fn input(&self, task: String, heading: &str, source_id: String, text: String) -> SummaryInput {
-        SummaryInput {
-            system: Told(self.system.clone()),
-            task: Told(task),
-            heading: Told(heading.to_string()),
-            text: Told(text),
-            source_id: Internal::of(source_id),
-        }
-    }
-}
-
 /// One run over one document: its model, the calls earlier runs over the
 /// same revision finished, and how many more this run may make.
 struct Run<'a> {
@@ -396,7 +384,7 @@ impl Run<'_> {
     async fn ask(
         &mut self,
         call_id: &str,
-        input: SummaryInput,
+        request: GroundedRequest,
     ) -> std::result::Result<Called, Paused> {
         if let Some(text) = self.done.get(call_id) {
             return Ok(Called::Summary(text.clone()));
@@ -414,7 +402,7 @@ impl Run<'_> {
             return Err(Paused);
         }
         self.calls_left -= 1;
-        let text = ask_for(self.llm, &input, self.cancel)
+        let text = ask(self.llm, request, self.cancel)
             .await
             .map(SummaryDraft::into_summary_text);
         if text.is_none() && self.cancel.is_cancelled() {
@@ -583,9 +571,9 @@ async fn summarize_whole(
                     "Summary parts still exceed the window; summarizing from what fits"
                 );
             }
-            let input = call.input(task, heading, call.source_id.clone(), text);
+            let request = summary_request(call, task, heading, &call.source_id, &text, &cancel);
             return run
-                .ask(&format!("{}@L{level}", call.source_id), input)
+                .ask(&format!("{}@L{level}", call.source_id), request)
                 .await;
         }
         let total = parts.len();
@@ -601,9 +589,9 @@ async fn summarize_whole(
                 index + 1
             );
             let id = format!("{}:part-{}", call.source_id, index + 1);
-            let input = call.input(part_task, heading, id, part.clone());
+            let request = summary_request(call, part_task, heading, &id, part, &cancel);
             let call_id = format!("{}@L{level}:part-{}", call.source_id, index + 1);
-            match run.ask(&call_id, input).await? {
+            match run.ask(&call_id, request).await? {
                 Called::Summary(summary) => {
                     summarized += 1;
                     part_summaries.push(format!("Part {}: {summary}", index + 1));
@@ -642,14 +630,15 @@ fn window_parts(
     heading: &str,
     text: &str,
 ) -> Vec<String> {
-    let bare = call.input(
+    let bare = summary_request(
+        call,
         task.to_string(),
         heading,
-        call.source_id.clone(),
-        String::new(),
+        &call.source_id,
+        "",
+        &CancellationToken::new(),
     );
-    let room =
-        ask::room::<SummaryCall>(llm, &bare, &options(&CancellationToken::new())).unwrap_or(0);
+    let room = grounded_generation::evidence_room(llm, &bare).unwrap_or(0);
     let passages =
         grounded_generation::passages_from_text(&call.source_id, text, prompt::BODY_PASSAGE_CHARS);
     let mut parts: Vec<String> = Vec::new();
@@ -671,8 +660,23 @@ fn window_parts(
     parts
 }
 
-fn options(cancel: &CancellationToken) -> CallOptions {
-    CallOptions {
+/// One grounded summary call: the task, then the source text, whole passages
+/// in order as far as the window holds, then the response contract.
+fn summary_request(
+    call: &Summarized,
+    task: String,
+    heading: &str,
+    source_id: &str,
+    text: &str,
+    cancel: &CancellationToken,
+) -> GroundedRequest {
+    let mut says = Says::new(call.system.clone(), task);
+    says.evidence_heading = heading.to_string();
+    says.evidence =
+        grounded_generation::passages_from_text(source_id, text, prompt::BODY_PASSAGE_CHARS);
+    says.selection = EvidenceSelection::Prefix;
+    says.closing = prompt::response_contract().to_string();
+    says.in_prose(CallOptions {
         // Upkeep: queued behind anyone waiting on the model.
         priority: InferencePriority::Maintenance,
         cancel: Some(cancel.clone()),
@@ -681,33 +685,42 @@ fn options(cancel: &CancellationToken) -> CallOptions {
         // cancel token, the scheduler and stall detection end a call instead.
         no_time_limit: true,
         ..Default::default()
-    }
+    })
 }
 
-/// The summary `input` asks for. `None` on a failed send, a source the window
-/// cannot hold any of, or an answer that carries no summary after a
-/// correction: each means "no summary", and the caller treats them alike.
-async fn ask_for(
+/// One model call, parsed. `None` on transport failure, a source the
+/// window cannot hold any of, or output that carries no summary — each means
+/// "no summary", and the caller treats them identically.
+async fn ask(
     llm: &dyn LLMPort,
-    input: &SummaryInput,
+    request: GroundedRequest,
     cancel: &CancellationToken,
 ) -> Option<SummaryDraft> {
-    let mut scope = Scope::for_question();
-    let call = options(cancel);
-    let settled = tokio::select! {
+    let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => return None,
-        settled = ask::ask::<SummaryCall>(llm, &Plain, &mut scope, input, &call) => settled,
+        result = grounded_generation::generate(llm, request) => result,
     };
-    match settled {
-        Ok(Settled::Answered(draft)) => Some(draft),
-        Ok(Settled::Unanswered(why)) => {
-            tracing::warn!(?why, "The model gave no usable summary");
-            None
+    let response = match result {
+        Ok(output) => {
+            tracing::debug!(
+                passages = output.used_evidence_ids.len(),
+                left_out = output.accounting.evicted.len(),
+                "Summary request planned"
+            );
+            output.text
         }
         Err(error) => {
             tracing::warn!(%error, "Summary generation call failed");
-            None
+            return None;
         }
+    };
+    let draft = prompt::parse_summary_response(&response);
+    if draft.is_none() {
+        tracing::warn!(
+            response = %response.chars().take(200).collect::<String>(),
+            "Could not parse a summary from the model response"
+        );
     }
+    draft
 }

@@ -3,7 +3,7 @@
 
 use super::extract::{ExtractionStrategy, YtDlpMetadata};
 use super::WebIngestionService;
-use crate::services::web::validate_url_resolved;
+use crate::services::web::{check_public_url, validate_url_resolved};
 use lattice_core::application::contracts::web::CleanArticle;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::process::BoundCommand;
@@ -468,6 +468,7 @@ impl WebIngestionService {
     }
 
     pub(super) async fn extract_content_with_strategies(&self, url: &str) -> Result<CleanArticle> {
+        check_public_url(url)?;
         let mut article_error: Option<AppError> = None;
         let mut video_error: Option<AppError> = None;
 

@@ -25,13 +25,10 @@ use std::sync::Arc;
 ///
 /// - Path validation prevents directory traversal (CWE-22)
 /// - Uses secure system commands via FileSystemPort (prevents CWE-78)
-/// - `reveal_only` holds folders whose files can be shown but never read, such
-///   as database backups
 pub struct ShowInFolderUseCase {
     file_system: Arc<dyn FileSystemPort>,
     file_storage: Arc<dyn FileStoragePort>,
     file_access_config: Arc<FileAccessConfig>,
-    reveal_only: FileAccessConfig,
 }
 
 impl ShowInFolderUseCase {
@@ -40,13 +37,11 @@ impl ShowInFolderUseCase {
         file_system: Arc<dyn FileSystemPort>,
         file_storage: Arc<dyn FileStoragePort>,
         file_access_config: Arc<FileAccessConfig>,
-        reveal_only: FileAccessConfig,
     ) -> Self {
         Self {
             file_system,
             file_storage,
             file_access_config,
-            reveal_only,
         }
     }
 
@@ -65,7 +60,6 @@ impl ShowInFolderUseCase {
         let validated_path = self
             .file_access_config
             .validate_path(&request.path)
-            .or_else(|_| self.reveal_only.validate_path(&request.path))
             .map_err(|e| AppError::InvalidInput(format!("Invalid file path: {}", e)))?;
 
         if !self.file_storage.exists(&validated_path).await {
@@ -202,49 +196,6 @@ mod tests {
         }
     }
 
-    fn nothing_else() -> FileAccessConfig {
-        FileAccessConfig::new(Vec::new())
-    }
-
-    #[tokio::test]
-    async fn a_backup_can_be_shown_while_the_rest_of_the_data_folder_cannot() {
-        let data_dir = tempfile::tempdir().unwrap();
-        let root = data_dir.path().canonicalize().unwrap();
-        let backups = root.join("backups");
-        std::fs::create_dir(&backups).unwrap();
-        let backup = backups.join("lattice.db");
-        let key = root.join("credentials.json");
-        std::fs::write(&backup, "backup").unwrap();
-        std::fs::write(&key, "key").unwrap();
-
-        let readable = Arc::new(FileAccessConfig::new(vec![root.join("exports")]));
-        let file_system = Arc::new(MockFileSystem::new());
-        let file_storage = Arc::new(
-            MockFileStorage::new()
-                .with_file(&backup.to_string_lossy())
-                .with_file(&key.to_string_lossy()),
-        );
-        let use_case = ShowInFolderUseCase::new(
-            file_system.clone(),
-            file_storage,
-            readable.clone(),
-            FileAccessConfig::new(vec![backups]),
-        );
-        let show = |path: &Path| {
-            use_case.execute(ShowInFolderRequestDto {
-                path: path.to_string_lossy().to_string(),
-            })
-        };
-
-        show(&backup).await.unwrap();
-        assert!(show(&key).await.is_err());
-        assert_eq!(
-            file_system.get_shown_files(),
-            vec![backup.display().to_string()]
-        );
-        assert!(readable.validate_path(&backup).is_err());
-    }
-
     #[tokio::test]
     async fn test_show_in_folder_success() {
         use crate::infrastructure::security::FileAccessConfig;
@@ -259,12 +210,8 @@ mod tests {
         let file_system = Arc::new(MockFileSystem::new());
         let file_storage =
             Arc::new(MockFileStorage::new().with_file(&canonical_path.to_string_lossy()));
-        let use_case = ShowInFolderUseCase::new(
-            file_system.clone(),
-            file_storage,
-            file_access_config,
-            nothing_else(),
-        );
+        let use_case =
+            ShowInFolderUseCase::new(file_system.clone(), file_storage, file_access_config);
 
         let request = ShowInFolderRequestDto {
             path: test_file.to_string_lossy().to_string(),
@@ -288,12 +235,7 @@ mod tests {
         let file_access_config = Arc::new(FileAccessConfig::new(vec![temp_dir.clone()]));
         let file_system = Arc::new(MockFileSystem::new());
         let file_storage = Arc::new(MockFileStorage::new()); // No files
-        let use_case = ShowInFolderUseCase::new(
-            file_system,
-            file_storage,
-            file_access_config,
-            nothing_else(),
-        );
+        let use_case = ShowInFolderUseCase::new(file_system, file_storage, file_access_config);
 
         let nonexistent = temp_dir.join("nonexistent_show_test.txt");
         let request = ShowInFolderRequestDto {

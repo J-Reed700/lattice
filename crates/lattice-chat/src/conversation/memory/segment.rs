@@ -29,9 +29,8 @@ pub const SEGMENT_OVERLAP_CHARS: usize = 256;
 /// Segments in one extraction request.
 pub const MAX_SEGMENTS_PER_BATCH: usize = 16;
 
-/// Primary bytes in one extraction request, so one answer has to list only what
-/// that much text states. A batch the model's window cannot hold is divided
-/// further ([`halves`]).
+/// Primary bytes in one extraction request. Well inside a small utility model's
+/// window once the instructions, existing items and overlap are added.
 pub const MAX_BATCH_BYTES: usize = 24 * 1024;
 
 /// Shortest primary segment a delimiter search may produce, as a fraction of
@@ -174,50 +173,6 @@ pub fn plan_batches(
         batches.push(current);
     }
     batches
-}
-
-/// `batch` as two that together cover the same bytes, in order: its segments
-/// shared out or, when it holds one, that segment cut near its middle. `None`
-/// when nothing is left to divide.
-pub fn halves(
-    batch: &[SourceSegment],
-    overlap_chars: usize,
-) -> Option<(Vec<SourceSegment>, Vec<SourceSegment>)> {
-    if let [only] = batch {
-        let (first, second) = cut_in_two(only, overlap_chars)?;
-        return Some((vec![first], vec![second]));
-    }
-    let (first, second) = batch.split_at_checked(batch.len() / 2)?;
-    (!first.is_empty()).then(|| (first.to_vec(), second.to_vec()))
-}
-
-fn cut_in_two(
-    segment: &SourceSegment,
-    overlap_chars: usize,
-) -> Option<(SourceSegment, SourceSegment)> {
-    let cut = next_cut(&segment.text, 0, segment.text.len().div_ceil(2));
-    let (before, after) = segment.text.split_at_checked(cut)?;
-    if before.is_empty() || after.is_empty() {
-        return None;
-    }
-    let at = segment.start_byte + cut;
-    let first = SourceSegment {
-        id: format!("{}.0", segment.id),
-        end_byte: at,
-        text: before.to_string(),
-        trailing_overlap: head_chars(after, overlap_chars).to_string(),
-        whole_message: false,
-        ..segment.clone()
-    };
-    let second = SourceSegment {
-        id: format!("{}.1", segment.id),
-        start_byte: at,
-        text: after.to_string(),
-        leading_overlap: tail_chars(before, overlap_chars).to_string(),
-        whole_message: false,
-        ..segment.clone()
-    };
-    Some((first, second))
 }
 
 /// End offset of the next primary segment starting at `start`.

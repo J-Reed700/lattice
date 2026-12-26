@@ -237,9 +237,9 @@ pub(super) async fn query_edits(
             .collect();
         let pairs_json = serde_json::to_string(&pairs)?;
         builder
-            .push(" AND (kind, content_key) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(")
+            .push(" AND EXISTS (SELECT 1 FROM json_each(")
             .push_bind(pairs_json)
-            .push("))");
+            .push(") AS requested WHERE kind = json_extract(requested.value, '$[0]') AND content_key = json_extract(requested.value, '$[1]'))");
     }
 
     if let Some(since) = query.since {

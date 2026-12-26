@@ -1,25 +1,8 @@
-use super::validated_file::{
-    PathSecurityValidator, ValidatedFile, ValidatedFileError, ValidationError,
-};
+use super::validated_file::{ValidatedFile, ValidatedFileError};
 use lattice_core::shared::error::AppError;
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-
-/// The server and share a Windows path is on, however it is spelled. Neither name
-/// is case sensitive.
-fn network_share(path: &Path) -> Option<(String, String)> {
-    let Component::Prefix(prefix) = path.components().next()? else {
-        return None;
-    };
-    match prefix.kind() {
-        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some((
-            server.to_string_lossy().to_lowercase(),
-            share.to_string_lossy().to_lowercase(),
-        )),
-        _ => None,
-    }
-}
 
 /// Configuration for file access validation
 ///
@@ -104,13 +87,11 @@ impl FileAccessConfig {
     /// Use this when you need to validate a path but not open the file yet.
     /// For example, checking if a path is allowed before passing to external tools.
     pub fn validate_path<P: AsRef<Path>>(&self, path: P) -> Result<PathBuf, AppError> {
+        use std::path::Component;
+
         let path = path.as_ref();
-        match PathSecurityValidator::validate(path) {
-            // The user keeps a folder on this share. Any other is refused here,
-            // before resolving the path would make Windows sign in to its server.
-            Err(ValidationError::UncPath) if self.has_a_root_on_the_share_of(path) => {}
-            checked => checked.map_err(|e| AppError::InvalidInput(e.to_string()))?,
-        }
+        crate::security::validated_file::PathSecurityValidator::validate(path)
+            .map_err(|e| AppError::InvalidInput(e.to_string()))?;
 
         // STRATEGY: Try to canonicalize (resolves symlinks, matches allowed_roots form).
         // If that fails (path doesn't exist), fall back to path normalization.
@@ -169,17 +150,6 @@ impl FileAccessConfig {
                 "File access denied: path not in allowed directories".to_string(),
             ))
         }
-    }
-
-    fn has_a_root_on_the_share_of(&self, path: &Path) -> bool {
-        let Some(wanted) = network_share(path) else {
-            return false;
-        };
-        self.allowed_roots.read().is_ok_and(|roots| {
-            roots
-                .iter()
-                .any(|root| network_share(root).as_ref() == Some(&wanted))
-        })
     }
 
     /// Check if path is within allowed roots
@@ -288,33 +258,6 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
-
-    #[test]
-    #[cfg(windows)]
-    fn a_path_on_a_network_share_needs_a_folder_the_user_keeps_there() {
-        // Built directly: resolving a made-up server would wait on the network.
-        let config = FileAccessConfig {
-            allowed_roots: Arc::new(RwLock::new(HashSet::from([PathBuf::from(
-                r"\\?\UNC\nas\Notes\vault",
-            )]))),
-        };
-        for (path, known) in [
-            (r"\\NAS\notes\vault\a.md", true),
-            (r"\\?\UNC\nas\Notes\vault\a.md", true),
-            (r"\\nas\other\a.md", false),
-            (r"\\elsewhere\Notes\vault\a.md", false),
-        ] {
-            assert_eq!(
-                config.has_a_root_on_the_share_of(Path::new(path)),
-                known,
-                "{path}"
-            );
-        }
-        assert!(matches!(
-            config.validate_path(r"\\elsewhere\Notes\vault\a.md"),
-            Err(AppError::InvalidInput(_))
-        ));
-    }
 
     #[test]
     fn test_create_config() {

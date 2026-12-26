@@ -287,6 +287,7 @@ pub fn public_web_client() -> Result<Client> {
 /// the request timeout a path needs.
 pub(crate) fn build_public_client(timeout: Duration) -> Result<Client> {
     identity::client_builder()
+        .no_proxy()
         .timeout(timeout)
         .redirect(redirect_policy())
         .dns_resolver(Arc::new(PublicOnlyResolver))
@@ -302,6 +303,7 @@ pub(crate) fn build_public_client(timeout: Duration) -> Result<Client> {
 /// as the redirect policy checks a page read's.
 fn build_hop_client(timeout: Duration) -> Result<Client> {
     identity::client_builder()
+        .no_proxy()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .dns_resolver(Arc::new(PublicOnlyResolver))

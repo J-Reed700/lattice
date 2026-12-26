@@ -271,7 +271,8 @@ fn test_video_url_detection() {
 
     assert!(service.is_likely_video_url("https://www.youtube.com/watch?v=abc123"));
     assert!(service.is_likely_video_url("https://vimeo.com/1234"));
-    assert!(service.is_likely_video_url("https://example.com/path/video.mp4"));
+    // Arbitrary hosts serving `.mp4` are not routed to yt-dlp (SSRF hardening).
+    assert!(!service.is_likely_video_url("https://example.com/path/video.mp4"));
     assert!(!service.is_likely_video_url("https://example.com/article"));
 }
 
@@ -590,11 +591,20 @@ async fn test_likely_video_urls_prefer_video_error_when_all_strategies_fail() {
         .unwrap();
 
     let error = service
-        .extract_content_with_strategies("https://1.1.1.1/video.mp4")
+        .extract_content_with_strategies("https://www.youtube.com/watch?v=abc123")
         .await
         .unwrap_err();
 
-    assert!(error.to_string().contains("Failed to execute yt-dlp"));
+    let message = error.to_string();
+    assert!(
+        !message.contains("article extractor unavailable"),
+        "expected video strategy error to take precedence, got: {message}"
+    );
+    assert!(
+        message.contains("Failed to execute yt-dlp")
+            || message.contains("Failed to resolve hostname"),
+        "unexpected video strategy error: {message}"
+    );
 }
 
 fn service_with_no_article_extractor_and_no_yt_dlp() -> WebIngestionService {
