@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { Check, ChevronRight, ShieldAlert, X } from 'lucide-react';
+import { Check, ShieldAlert, X } from 'lucide-react';
 
 import { Button } from '@/components/ui';
 import {
@@ -9,6 +9,12 @@ import {
   type HubProposalAction,
 } from '@/features/chat/hooks/useHubProposals';
 import type { HubProposalDto } from '@/lib/bindings';
+import {
+  ProposalDates,
+  ProposalEvidence,
+  ProposalOrigin,
+  ProposalTargetId,
+} from '@/shared/memory/ProposalFacts';
 
 interface HubProposalQueueSectionProps {
   isOpen: boolean;
@@ -185,16 +191,6 @@ function HubProposalCard({
     proposal.proposalKind === 'revise' &&
     proposal.reviseAction === 'correct' &&
     targetStatement !== null;
-  const showTargetIdFallback =
-    proposal.proposalKind === 'revise' &&
-    targetStatement === null &&
-    proposal.targetMemoryId !== null;
-  const dateRange = [
-    proposal.validFrom ? `From ${proposal.validFrom.slice(0, 10)}` : null,
-    proposal.validUntil ? `Until ${proposal.validUntil.slice(0, 10)}` : null,
-  ]
-    .filter((part): part is string => part !== null)
-    .join(' · ');
 
   return (
     <li
@@ -241,11 +237,7 @@ function HubProposalCard({
         </p>
       )}
 
-      {showTargetIdFallback && (
-        <p className="mt-1 text-xxs text-text-tertiary">
-          Target memory: <code>{proposal.targetMemoryId}</code>
-        </p>
-      )}
+      <ProposalTargetId proposal={proposal} />
 
       {proposal.reason && (
         <p className="mt-1 text-xs leading-relaxed text-text-secondary">
@@ -253,9 +245,7 @@ function HubProposalCard({
         </p>
       )}
 
-      {dateRange && (
-        <p className="mt-1 text-xxs tabular-nums text-text-muted">{dateRange}</p>
-      )}
+      <ProposalDates proposal={proposal} />
 
       {trust.kind === 'untrusted_evidence' && (
         <p
@@ -275,32 +265,8 @@ function HubProposalCard({
         </p>
       )}
 
-      <p className="mt-2 text-xxs text-text-tertiary">
-        From {proposal.clientName}
-        {proposal.originInstance ? ` · via ${proposal.originInstance}` : ''}
-      </p>
-
-      {proposal.evidenceRefs.length > 0 && (
-        <details className="group mt-2 rounded-md border border-[hsl(var(--border-subtle))] bg-[hsl(var(--text-primary)/0.02)] px-2.5 py-1.5">
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-xxs font-medium uppercase tracking-wide text-text-tertiary hover:text-text-secondary [&::-webkit-details-marker]:hidden">
-            <ChevronRight
-              className="h-3 w-3 shrink-0 transition-transform duration-fast group-open:rotate-90"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            {proposal.evidenceRefs.length === 1
-              ? '1 evidence source'
-              : `${proposal.evidenceRefs.length} evidence sources`}
-          </summary>
-          <ul className="mt-1.5 list-none space-y-1 border-t border-[hsl(var(--border-subtle))] pt-1.5">
-            {proposal.evidenceRefs.map((ref, index) => (
-              <li key={`${ref}-${index}`} className="break-all text-xxs text-text-secondary">
-                <code>{ref}</code>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <ProposalOrigin proposal={proposal} />
+      <ProposalEvidence proposal={proposal} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button

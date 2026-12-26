@@ -1075,6 +1075,7 @@ async fn bug7_null_scope_plain_space_chat_forwards_and_private_skips() {
             memory_item_id: id.into(),
             action: MemoryForwardAction::Remember,
             revision_nonce: None,
+            hub_url: None,
         })
         .unwrap();
         let rec = jobs

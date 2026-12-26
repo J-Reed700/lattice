@@ -1,7 +1,7 @@
 //! Relational memory reconciliation for Hub → local pull sync over the
 //! tombstone-capable `GET /v1/sync/memories` feed.
 //!
-//! Enforces seven invariants:
+//! Enforces eight invariants:
 //! 1. **Immutable `conversation_messages`**: never runs `UPDATE conversation_messages`
 //!    (which would fire `trg_conversation_memory_invalidate_au`). Statement edits
 //!    append a fresh `memoryNote` message via [`memory_ledger::reactivate_memory_tx`].
@@ -24,6 +24,9 @@
 //! 7. **Scope-revocation pruning**: after Phase 2 completes,
 //!    [`reconcile_scope_revocations`] forgets `origin = 'hub'` copies that fell
 //!    out of `scope_summary`, leaving locally authored `spoke_forwarded` items intact.
+//! 8. **The user's own forget stays the user's**: when the Hub forgets a memory
+//!    because this device asked it to, the local copy is not marked withdrawn, so
+//!    it can still be restored, and a copy already restored is left alone.
 
 use super::ledger_apply::{
     apply_knowledge_command_tx, load_item_sync_snapshot_tx, normalize_validity_bounds,
@@ -48,7 +51,10 @@ struct PulledMemoryMeta<'a> {
     remote_memory_id: &'a str,
     local_memory_id: &'a str,
     last_remote_updated_at: &'a str,
+    /// The Hub, not the user, forgot the local copy, so the Hub may bring it back.
     tombstoned_by_hub: bool,
+    /// The Hub no longer offers this memory, whoever forgot the local copy.
+    withdrawn_by_hub: bool,
     origin: &'a str,
     remote_scope_kind: &'a str,
     remote_vault_id: Option<&'a str>,
@@ -117,7 +123,8 @@ pub async fn reconcile_scope_revocations(
         .map_err(|err| HubError::Internal(format!("failed to begin write tx: {err}")))?;
 
     let rows = sqlx::query(
-        "SELECT remote_memory_id, local_memory_id, remote_scope_kind, remote_vault_id \
+        "SELECT remote_memory_id, local_memory_id, remote_scope_kind, remote_vault_id, \
+                withdrawn_by_hub \
          FROM hub_pulled_memories \
          WHERE hub_instance_id = ? AND origin = 'hub' AND tombstoned_by_hub = 0",
     )
@@ -132,6 +139,7 @@ pub async fn reconcile_scope_revocations(
         let local_memory_id: String = row.get("local_memory_id");
         let remote_scope_kind: String = row.get("remote_scope_kind");
         let remote_vault_id: Option<String> = row.get("remote_vault_id");
+        let already_withdrawn = row.get::<i64, _>("withdrawn_by_hub") != 0;
 
         let revoked = match remote_scope_kind.as_str() {
             "personal" => !scope_summary.include_personal_memory,
@@ -173,12 +181,15 @@ pub async fn reconcile_scope_revocations(
         // Only mark `tombstoned_by_hub = 1` when revocation actually forgot a
         // non-superseded item. Never overwrite a user's earlier local forget or
         // correction override, or a later vault re-grant would resurrect it.
-        if mark_tombstoned_by_hub {
+        // `withdrawn_by_hub` is set either way: it is what stops the user from
+        // restoring a copy they can no longer read on the Hub.
+        if mark_tombstoned_by_hub || !already_withdrawn {
             sqlx::query(
                 "UPDATE hub_pulled_memories \
-                 SET tombstoned_by_hub = 1, last_synced_at = ? \
+                 SET tombstoned_by_hub = ?, withdrawn_by_hub = 1, last_synced_at = ? \
                  WHERE hub_instance_id = ? AND remote_memory_id = ?",
             )
+            .bind(i64::from(mark_tombstoned_by_hub))
             .bind(&now)
             .bind(hub_instance_id)
             .bind(&remote_memory_id)
@@ -213,7 +224,8 @@ pub async fn reconcile_memory_page_tx(
             normalize_optional_rfc3339(entry.verified_at.as_deref(), "verified_at")?;
 
         let existing_link = sqlx::query(
-            "SELECT local_memory_id, last_remote_updated_at, tombstoned_by_hub, origin \
+            "SELECT local_memory_id, last_remote_updated_at, tombstoned_by_hub, \
+                    forget_requested_here, origin \
              FROM hub_pulled_memories \
              WHERE hub_instance_id = ? AND remote_memory_id = ?",
         )
@@ -225,6 +237,9 @@ pub async fn reconcile_memory_page_tx(
             HubError::Internal(format!("failed to check pulled memory ledger: {err}"))
         })?;
 
+        let forget_requested_here = existing_link
+            .as_ref()
+            .is_some_and(|row| row.get::<i64, _>("forget_requested_here") != 0);
         let (linked_local_id, prev_remote_updated_at, prev_tombstoned_by_hub, origin) =
             match existing_link {
                 Some(row) => {
@@ -278,6 +293,7 @@ pub async fn reconcile_memory_page_tx(
             "forgotten" | "resolved" | "superseded"
         ) {
             if let Some(local_id) = linked_local_id {
+                let forgotten_for_us = entry.status == "forgotten" && forget_requested_here;
                 apply_terminal_status_tx(
                     tx,
                     &entry.status,
@@ -287,10 +303,14 @@ pub async fn reconcile_memory_page_tx(
                         local_memory_id: &local_id,
                         last_remote_updated_at: &entry.updated_at,
                         tombstoned_by_hub: prev_tombstoned_by_hub,
+                        withdrawn_by_hub: entry.status == "forgotten"
+                            && origin != "spoke_forwarded"
+                            && !forgotten_for_us,
                         origin: &origin,
                         remote_scope_kind,
                         remote_vault_id,
                     },
+                    forgotten_for_us,
                     now,
                 )
                 .await?;
@@ -388,6 +408,7 @@ pub async fn reconcile_memory_page_tx(
                         local_memory_id: &local_id,
                         last_remote_updated_at: &entry.updated_at,
                         tombstoned_by_hub: false,
+                        withdrawn_by_hub: false,
                         origin: &origin,
                         remote_scope_kind,
                         remote_vault_id,
@@ -416,6 +437,7 @@ pub async fn reconcile_memory_page_tx(
                         local_memory_id: &local_id,
                         last_remote_updated_at: &entry.updated_at,
                         tombstoned_by_hub: prev_tombstoned_by_hub,
+                        withdrawn_by_hub: false,
                         origin: &origin,
                         remote_scope_kind,
                         remote_vault_id,
@@ -436,6 +458,7 @@ pub async fn reconcile_memory_page_tx(
                         local_memory_id: &local_id,
                         last_remote_updated_at: &entry.updated_at,
                         tombstoned_by_hub: false,
+                        withdrawn_by_hub: false,
                         origin: &origin,
                         remote_scope_kind,
                         remote_vault_id,
@@ -501,6 +524,7 @@ pub async fn reconcile_memory_page_tx(
                     local_memory_id: &local_id,
                     last_remote_updated_at: &entry.updated_at,
                     tombstoned_by_hub: false,
+                    withdrawn_by_hub: false,
                     origin: &origin,
                     remote_scope_kind,
                     remote_vault_id,
@@ -560,6 +584,7 @@ pub async fn reconcile_memory_page_tx(
                 local_memory_id: &local_id,
                 last_remote_updated_at: &entry.updated_at,
                 tombstoned_by_hub: false,
+                withdrawn_by_hub: false,
                 origin: "hub",
                 remote_scope_kind,
                 remote_vault_id,
@@ -577,8 +602,14 @@ async fn apply_terminal_status_tx(
     tx: &mut WriteTx,
     status: &str,
     mut meta: PulledMemoryMeta<'_>,
+    forgotten_for_us: bool,
     now: &str,
 ) -> HubResult<()> {
+    // The Hub did what this device asked. The local copy is already forgotten,
+    // or the user has restored it since; either way it is the user's to decide.
+    if forgotten_for_us {
+        return upsert_pulled_mapping_tx(tx, meta, now).await;
+    }
     // Never let hub tombstones or other clients' `revise forget` mutations
     // forget, resolve, or supersede a locally authored `spoke_forwarded` item.
     if meta.origin == "spoke_forwarded" {
@@ -673,12 +704,14 @@ async fn upsert_pulled_mapping_tx(
     sqlx::query(
         "INSERT INTO hub_pulled_memories \
             (hub_instance_id, remote_memory_id, local_memory_id, last_synced_at, \
-             last_remote_updated_at, tombstoned_by_hub, origin, remote_scope_kind, remote_vault_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             last_remote_updated_at, tombstoned_by_hub, withdrawn_by_hub, origin, \
+             remote_scope_kind, remote_vault_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(hub_instance_id, remote_memory_id) DO UPDATE SET \
             last_synced_at = excluded.last_synced_at, \
             last_remote_updated_at = excluded.last_remote_updated_at, \
             tombstoned_by_hub = excluded.tombstoned_by_hub, \
+            withdrawn_by_hub = excluded.withdrawn_by_hub, \
             origin = excluded.origin, \
             remote_scope_kind = excluded.remote_scope_kind, \
             remote_vault_id = excluded.remote_vault_id",
@@ -689,14 +722,13 @@ async fn upsert_pulled_mapping_tx(
     .bind(now)
     .bind(meta.last_remote_updated_at)
     .bind(i64::from(meta.tombstoned_by_hub))
+    .bind(i64::from(meta.withdrawn_by_hub))
     .bind(meta.origin)
     .bind(meta.remote_scope_kind)
     .bind(meta.remote_vault_id)
     .execute(&mut **tx)
     .await
-    .map_err(|err| {
-        HubError::Internal(format!("failed to upsert pulled memory mapping: {err}"))
-    })?;
+    .map_err(|err| HubError::Internal(format!("failed to upsert pulled memory mapping: {err}")))?;
     Ok(())
 }
 

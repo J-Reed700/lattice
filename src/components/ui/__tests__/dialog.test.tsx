@@ -1,10 +1,12 @@
 import { useState } from 'react';
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastContainer } from '@/components/Toast/ToastContainer';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useToastStore } from '@/stores/toastStore';
 
 function Harness({ hideClose = false, unstyled = false }: { hideClose?: boolean; unstyled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -77,5 +79,70 @@ describe('the dialog primitive', () => {
     const panel = screen.getByRole('dialog', { name: 'Spaces' });
     expect(panel.tagName).toBe('ASIDE');
     expect(panel).toHaveClass('own-panel');
+  });
+});
+
+describe('a toast while a dialog is open', () => {
+  beforeEach(() => useToastStore.getState().dismissAll());
+
+  function Form({ modal = true, onInteractOutside }: {
+    modal?: boolean;
+    onInteractOutside?: React.ComponentProps<typeof DialogContent>['onInteractOutside'];
+  }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <Dialog open={open} onOpenChange={setOpen} modal={modal}>
+          <DialogContent aria-describedby={undefined} onInteractOutside={onInteractOutside}>
+            <DialogTitle>Rename</DialogTitle>
+            <input aria-label="Name" />
+          </DialogContent>
+        </Dialog>
+        <ToastContainer />
+      </>
+    );
+  }
+
+  const showToast = async () => {
+    act(() => {
+      useToastStore.getState().addToast({ type: 'error', title: 'Could not save', duration: 0 });
+    });
+    // Radix starts listening for outside clicks a tick after a dialog opens.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  };
+  // By label: a modal dialog opened before the toast hides it from queries by role.
+  const dismissButton = () => screen.getByLabelText('Dismiss notification');
+
+  it('leaves the dialog open when the toast is dismissed', async () => {
+    const user = userEvent.setup();
+    render(<Form />);
+    await showToast();
+
+    await user.click(dismissButton());
+
+    await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(0));
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeInTheDocument();
+  });
+
+  it('leaves a dialog that is not modal open when focus moves into the toast', async () => {
+    render(<Form modal={false} />);
+    await showToast();
+
+    act(() => dismissButton().focus());
+
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeInTheDocument();
+  });
+
+  it('still tells the caller, and still closes on a click anywhere else', async () => {
+    const onInteractOutside = vi.fn();
+    render(<Form onInteractOutside={onInteractOutside} />);
+    await showToast();
+
+    fireEvent.pointerDown(dismissButton());
+    expect(onInteractOutside).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeInTheDocument();
+
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

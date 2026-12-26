@@ -12,7 +12,7 @@
 use lattice::bootstrap::headless_hub::{is_default_data_dir, APP_DATA_DIR_NAME};
 use lattice::bootstrap::{acquire_instance_lock, load_or_create_instance_id, mount_headless_hub};
 use lattice::features::hub::pull_sync::HubPullSyncService;
-use lattice::features::hub::repository::{grant_store, proposal_store, spoke_store};
+use lattice::features::hub::repository::{control_store, grant_store, proposal_store, spoke_store};
 use lattice::features::hub::spoke_client::SpokeHttpClient;
 use lattice::features::hub::uplink::{EnvOrFileTokenProvider, SpokeTokenProvider};
 use lattice::features::hub::HubConfig;
@@ -86,7 +86,8 @@ struct ServeArgs {
     bind: String,
     allow_hosts: Vec<String>,
     allow_origins: Vec<String>,
-    default_vault_sensitivity: Sensitivity,
+    /// The level saved in Lattice's own settings, unless given.
+    default_vault_sensitivity: Option<Sensitivity>,
 }
 
 enum ClientPreset {
@@ -363,10 +364,20 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
         .await
         .map_err(|err| err.to_string())?;
 
+    let default_vault_sensitivity = match args.default_vault_sensitivity {
+        Some(level) => level,
+        None => {
+            control_store::load_host_settings(conn.database())
+                .await
+                .map_err(|err| err.to_string())?
+                .default_vault_sensitivity
+        }
+    };
+
     let instance_id = load_or_create_instance_id(&data_dir)?;
     let config = HubConfig {
         instance_id,
-        default_vault_sensitivity: args.default_vault_sensitivity,
+        default_vault_sensitivity,
         security,
         settings: Default::default(),
         staging: None,
@@ -380,7 +391,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), String> {
     tracing::info!(
         bind = %bind_addr,
         data_dir = %data_dir.display(),
-        default_vault_sensitivity = %args.default_vault_sensitivity,
+        %default_vault_sensitivity,
         "lattice-hub listening"
     );
 
@@ -762,7 +773,7 @@ fn parse_serve_args(mut iter: impl Iterator<Item = String>) -> Result<Command, S
     let mut bind = DEFAULT_BIND_ADDR.to_owned();
     let mut allow_hosts = Vec::new();
     let mut allow_origins = Vec::new();
-    let mut default_vault_sensitivity = Sensitivity::Personal;
+    let mut default_vault_sensitivity = None;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -773,8 +784,9 @@ fn parse_serve_args(mut iter: impl Iterator<Item = String>) -> Result<Command, S
             "--allow-origin" => allow_origins.push(next_value(&mut iter, "--allow-origin")?),
             "--default-vault-sensitivity" => {
                 let raw = next_value(&mut iter, "--default-vault-sensitivity")?;
-                default_vault_sensitivity = Sensitivity::from_str(&raw)
+                let level = Sensitivity::from_str(&raw)
                     .map_err(|err| format!("invalid --default-vault-sensitivity '{raw}': {err}"))?;
+                default_vault_sensitivity = Some(level);
             }
             other => return Err(format!("unknown flag '{other}' (run with --help)")),
         }
@@ -939,6 +951,9 @@ fn print_usage() {
   lattice-hub uplink --hub <url> --file <path> [--vault <id>] [--token-file <path>]
                      [--allow-insecure-http]
   lattice-hub pull-sync --hub <url> [--data-dir <path>] [--token-file <path>] [--disconnect]
-                        [--allow-insecure-http]"
+                        [--allow-insecure-http]
+
+Documents in no space are served at the level saved in Lattice's settings, unless
+--default-vault-sensitivity gives another."
     );
 }

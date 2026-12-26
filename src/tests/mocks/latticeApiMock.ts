@@ -2,6 +2,7 @@ import { vi, type Mock } from 'vitest';
 
 import type { VaultClients } from '@/lib/apiClients';
 import { makeAppSettings } from '@/tests/fixtures/appSettings';
+import { createHubMemoryAPIMock } from '@/tests/mocks/hubMemoryApiMock';
 
 type VaultClientMocks = {
   [K in keyof VaultClients]?: Mock<VaultClients[K]>;
@@ -500,6 +501,7 @@ export function createVaultAPIMock() {
       ok: true,
       data: { items: [], nextCursor: null, totalPending: 0 },
     }),
+    hubPendingProposalCount: vi.fn().mockResolvedValue({ ok: true, data: 0 }),
     hubAcceptProposal: vi.fn().mockResolvedValue({
       ok: true,
       data: {
@@ -518,6 +520,7 @@ export function createVaultAPIMock() {
         memoryId: null,
       },
     }),
+    ...createHubMemoryAPIMock(),
 
     __reset: vi.fn(() => {
       Object.values(api).forEach((value) => {

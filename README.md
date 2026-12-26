@@ -111,6 +111,7 @@ You can switch providers, servers, or role assignments any time under **Settings
 | **Explorer** | `Ctrl+6` | `⌘6` | Open a local code/project folder beside a chat that reads the files |
 | **Studio** | `Ctrl+7` | `⌘7` | Courses, lessons, practice sessions, quizzes, and spaced-repetition flashcards |
 | **Review** | `Ctrl+8` | `⌘8` | Review Git diffs, GitHub PRs, GitLab MRs, documents, or folders in side-by-side columns with Lenses, inline Edit mode, and AI chat |
+| **Memory** | `Ctrl+9` | `⌘9` | See, correct, forget, and restore what Lattice remembers, and review memories suggested by connected apps |
 | **Import** | `Ctrl+I` | `⌘I` | Add PDFs, Word docs, Markdown, code files, audio, or web URLs |
 | **Command palette** | `Ctrl+K` | `⌘K` | Jump anywhere or run any action |
 | **Settings** | `Ctrl+,` | `⌘,` | AI providers, API keys, local models, theme, vault mirror, and logs |

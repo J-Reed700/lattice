@@ -80,6 +80,25 @@ describe('DatePicker', () => {
     expect(calendar()).not.toBeInTheDocument();
   });
 
+  it('can be named, and describes itself with the day shown', () => {
+    render(<DatePicker onSelect={vi.fn()} aria-label="Valid from" selected={new Date(2026, 9, 21)} />);
+    const named = screen.getByRole('button', { name: 'Valid from' });
+    expect(named).toHaveAccessibleDescription('Oct 21, 2026');
+  });
+
+  it('opens on the month of the chosen day', () => {
+    render(<DatePicker onSelect={vi.fn()} selected={new Date(2027, 2, 9)} />);
+    fireEvent.click(trigger());
+    expect(day(/March 15th, 2027/)).toBeInTheDocument();
+  });
+
+  it('opens on the first allowed month, and does not offer today outside the range', () => {
+    render(<DatePicker onSelect={vi.fn()} minDate={new Date(2027, 0, 5)} />);
+    fireEvent.click(trigger());
+    expect(day(/January 5th, 2027/)).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
+  });
+
   it('disables days outside the allowed range', () => {
     render(<DatePicker onSelect={vi.fn()} minDate={new Date(2026, 9, 10)} maxDate={new Date(2026, 9, 25)} />);
     fireEvent.click(trigger());
@@ -142,9 +161,13 @@ describe('DatePicker', () => {
     expect(onSelect).toHaveBeenCalledWith(new Date(2026, 9, 20));
 
     await user.click(trigger());
+    expect(day(/October 24th, 2026/)).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(calendar()).not.toBeInTheDocument();
     await waitFor(() => expect(trigger()).toHaveFocus());
     expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

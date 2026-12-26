@@ -16,12 +16,14 @@
 
 use crate::features::hub::ingestor::AdoptedDocumentIndexer;
 use crate::features::hub::repository::pull_sync_store::{
-    self, CommitPulledDocumentParams, PullSyncState, RemoteManifestDoc,
+    self, ChangesNotSent, CommitPulledDocumentParams, PullSyncState, RemoteManifestDoc,
+    SyncCompletion,
 };
-use crate::features::hub::repository::spoke_store;
+use crate::features::hub::repository::spoke_store::{self, SpokeRole};
 use crate::features::hub::spoke_client::{
-    RemoteMemorySyncScopeSummary, SpokeError, SpokeHttpClient,
+    is_same_hub, RemoteMemorySyncScopeSummary, SpokeError, SpokeHttpClient,
 };
+use crate::features::hub::spoke_token;
 use crate::features::hub::uplink::SpokeTokenProvider;
 use crate::infrastructure::storage::file_intents::{FileIntents, FileStore, IntentKind};
 use async_trait::async_trait;
@@ -53,7 +55,8 @@ pub const HUB_PULL_SYNC_JOB_KIND: &str = "hub.pull_sync";
 /// Payload persisted in the `jobs` table for a durable `hub.pull_sync` job.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PullSyncJobPayload {
-    /// Optional explicit hub URL (falls back to `hub_spoke_settings.hub_url`).
+    /// The Hub that was saved when the job was queued. The job does not run
+    /// against any other.
     pub hub_url: Option<String>,
     /// When `true`, atomically switches `role = 'hub', memory_forwarding = 'off'`
     /// only after both documents and memories complete.
@@ -65,6 +68,7 @@ pub struct PullSyncJobPayload {
 pub struct HubPullSyncService {
     database: Database,
     content_storage: Arc<dyn ContentAddressedStoragePort>,
+    data_dir: PathBuf,
     pull_tmp_dir: PathBuf,
     max_blob_bytes: u64,
     allow_insecure_http: bool,
@@ -80,6 +84,7 @@ impl HubPullSyncService {
         Self {
             database,
             content_storage,
+            data_dir: data_dir.to_path_buf(),
             pull_tmp_dir: data_dir.join(PULL_TMP_DIR_NAME),
             max_blob_bytes: DEFAULT_MAX_BLOB_BYTES,
             allow_insecure_http: false,
@@ -133,8 +138,16 @@ impl HubPullSyncService {
         .await?;
 
         let result = self.run_loops(&client, state, disconnect_on_complete).await;
-        if let Err(ref err) = result {
-            let _ = pull_sync_store::mark_sync_failed(&self.database, &err.to_string()).await;
+        match &result {
+            Err(err) => {
+                let _ = pull_sync_store::mark_sync_failed(&self.database, &err.to_string()).await;
+            }
+            Ok(_) if disconnect_on_complete => {
+                if let Err(error) = spoke_token::clean_up(&self.database, &self.data_dir).await {
+                    tracing::warn!(%error, "Could not remove the token of a disconnected Hub");
+                }
+            }
+            Ok(_) => {}
         }
         result
     }
@@ -339,9 +352,15 @@ impl HubPullSyncService {
         }
 
         // Phase 3: atomic completion + optional safe disconnect.
-        pull_sync_store::complete_sync_and_maybe_disconnect(&self.database, disconnect_on_complete)
-            .await
-            .map_err(PullSyncError::from)
+        match pull_sync_store::complete_sync_and_maybe_disconnect(
+            &self.database,
+            disconnect_on_complete,
+        )
+        .await?
+        {
+            SyncCompletion::Completed(state) => Ok(*state),
+            SyncCompletion::ChangesNotSent(changes) => Err(PullSyncError::ChangesNotSent(changes)),
+        }
     }
 
     /// Reconciles one manifest document. Returns `true` when newly downloaded
@@ -484,14 +503,33 @@ impl JobHandler for HubPullSyncJobHandler {
         })?;
 
         let settings = spoke_store::load_spoke_settings(&self.database).await?;
-        let Some(hub_url_raw) = payload.hub_url.as_deref().or(settings.hub_url.as_deref()) else {
-            return Ok(JobOutcome::Failed {
-                code: "hub_url_missing".to_owned(),
-                message: "No hub URL configured for pull sync".to_owned(),
-            });
+        let refused = |code: &str, message: &str| {
+            Ok(JobOutcome::Failed {
+                code: code.to_owned(),
+                message: message.to_owned(),
+            })
+        };
+        let (SpokeRole::Spoke, Some(hub_url_raw)) = (settings.role, settings.hub_url.as_deref())
+        else {
+            return refused(
+                "hub_not_connected",
+                "This Lattice is not connected to a Hub",
+            );
         };
         let hub_url = Url::parse(hub_url_raw)
             .map_err(|err| AppError::InvalidInput(format!("Invalid hub URL: {err}")))?;
+        // The token below is the current Hub's, and so is the consent to sync or
+        // disconnect, which was given for the one saved when the job was queued.
+        if payload
+            .hub_url
+            .as_deref()
+            .is_some_and(|queued_for| !is_same_hub(queued_for, &hub_url))
+        {
+            return refused(
+                "hub_changed",
+                "The Hub address changed after this sync was queued. Start the sync again.",
+            );
+        }
         let token = self
             .tokens
             .resolve(settings.credential_ref.as_deref())
@@ -535,6 +573,9 @@ enum PullSyncError {
     Incomplete {
         omitted: u64,
     },
+    /// The hub has not heard of memory changes made here, and would never hear
+    /// of them once this machine has disconnected.
+    ChangesNotSent(ChangesNotSent),
 }
 
 impl From<HubError> for PullSyncError {
@@ -552,6 +593,12 @@ impl std::fmt::Display for PullSyncError {
                 f,
                 "Still connected to the hub: it holds {omitted} damaged item(s) that could not be \
                  copied here. Everything else was copied. The hub's log names the damaged items."
+            ),
+            Self::ChangesNotSent(ChangesNotSent { changes, .. }) => write!(
+                f,
+                "Still connected to the Hub: it has not received {changes} memory change(s) made \
+                 here. Everything on it was copied. Try again once the Hub has them, or choose Hub \
+                 mode to disconnect without sending them."
             ),
         }
     }
@@ -572,7 +619,9 @@ impl PullSyncError {
             }
             Self::Spoke(other) => HubError::Internal(other.to_string()),
             Self::Hub(err) => err,
-            incomplete @ Self::Incomplete { .. } => HubError::Internal(incomplete.to_string()),
+            unfinished @ (Self::Incomplete { .. } | Self::ChangesNotSent(_)) => {
+                HubError::Internal(unfinished.to_string())
+            }
         }
     }
 
@@ -587,9 +636,7 @@ impl PullSyncError {
             Self::Spoke(SpokeError::Forbidden(msg)) => {
                 AppError::PermissionDenied(format!("hub denied pull sync (403): {msg}"))
             }
-            Self::Spoke(err) if err.is_transient() => {
-                AppError::ServiceNotAvailable(err.to_string())
-            }
+            Self::Spoke(err) if err.is_transient() => err.into(),
             Self::Spoke(err) => AppError::InvalidData(err.to_string()),
             Self::Hub(HubError::Denied(denied)) => AppError::PermissionDenied(denied.to_string()),
             Self::Hub(
@@ -600,7 +647,13 @@ impl PullSyncError {
                 | HubError::FeatureDisabled),
             ) => AppError::InvalidData(err.to_string()),
             Self::Hub(err) => AppError::ServiceNotAvailable(err.to_string()),
-            incomplete @ Self::Incomplete { .. } => AppError::InvalidData(incomplete.to_string()),
+            // They may arrive in a moment, and then the job can finish.
+            Self::ChangesNotSent(ref unsent) if unsent.all_queued => {
+                AppError::ServiceNotAvailable(self.to_string())
+            }
+            unfinished @ (Self::Incomplete { .. } | Self::ChangesNotSent(_)) => {
+                AppError::InvalidData(unfinished.to_string())
+            }
         }
     }
 }

@@ -111,7 +111,7 @@ describe('Settings', () => {
 
   it('resolves all canonical tab IDs, domain IDs, and legacy ?tab= aliases cleanly', () => {
     expect(SETTINGS_DOMAINS).toHaveLength(6);
-    expect(ALL_SETTINGS_TABS).toHaveLength(15);
+    expect(ALL_SETTINGS_TABS).toHaveLength(16);
 
     for (const tab of ALL_SETTINGS_TABS) {
       const resolved = resolveSettingsTab(tab.id);
@@ -224,6 +224,20 @@ describe('Settings', () => {
 
       await user.type(searchInput, 'telemetry{Enter}');
       expect(screen.getByRole('heading', { level: 1, name: 'Privacy' })).toBeInTheDocument();
+    });
+
+    it.each([
+      ['auto-push', /Space vault sensitivity/, 'Vaults & Sensitivity'],
+      ['cursor', /MCP clients, bearer tokens/, 'Clients & Grants'],
+      ['jsonl', /Memory Hub audit log/, 'Activity & Storage'],
+    ])('opens the Memory Hub tab that a "%s" result belongs to', async (query, result, tab) => {
+      const user = userEvent.setup();
+      renderSettings();
+
+      await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), query);
+      await user.click(screen.getByRole('button', { name: result }));
+
+      expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
     });
 
     it('shows a calm empty state when nothing matches', async () => {

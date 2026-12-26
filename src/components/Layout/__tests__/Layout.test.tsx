@@ -16,7 +16,7 @@ vi.mock('../RailSpacesSection', () => ({ RailSpacesSection: () => null }));
 
 // The rail renders `null` under the mock above (and on a real idle vault), so
 // this list is still the complete set of buttons Layout puts in the nav.
-const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Review', 'Import', 'Keyboard shortcuts', 'Settings', 'Collapse sidebar'];
+const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Review', 'Memory', 'Import', 'Keyboard shortcuts', 'Settings', 'Collapse sidebar'];
 
 describe('Layout', () => {
   let user: ReturnType<typeof userEvent.setup>;

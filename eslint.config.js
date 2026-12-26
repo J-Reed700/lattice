@@ -24,7 +24,7 @@ const FEATURE_LAYERS = [
   ['activity', 'journal', 'search'],
   ['compare', 'palette', 'references'],
   ['chat'],
-  ['code-tangents'],
+  ['code-tangents', 'memory'],
   ['explorer'],
   ['git-review', 'learning'],
   ['dashboard', 'iris'],

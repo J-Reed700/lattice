@@ -16,6 +16,7 @@ pub mod file_edit;
 pub mod git_review;
 pub mod knowledge_command;
 pub mod learning;
+pub mod memory_catalog;
 pub mod models;
 pub mod ports;
 pub mod provenance;

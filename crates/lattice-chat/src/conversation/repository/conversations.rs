@@ -27,12 +27,17 @@ pub(crate) const INTERNAL_LIBRARY_SNAPSHOTS_ID: &str = "__library_snapshots__";
 /// Never exposed in listings/exports and never user-mutable/deletable.
 pub(crate) const INTERNAL_HUB_INBOX_PREFIX: &str = "hub_inbox:";
 
+/// Prefix for standalone manual Memory Workspace anchor conversations (`manual_memory:{space_id}`).
+pub(crate) const INTERNAL_MANUAL_MEMORY_PREFIX: &str = "manual_memory:";
+
 /// SQL `LIKE` pattern matching [`INTERNAL_HUB_INBOX_PREFIX`] with escaped `_`
 /// (pair with `ESCAPE '\'`).
 pub(crate) const INTERNAL_HUB_INBOX_LIKE: &str = r"hub\_inbox:%";
 
 pub(crate) fn is_internal_conversation(id: &str) -> bool {
-    id == INTERNAL_LIBRARY_SNAPSHOTS_ID || id.starts_with(INTERNAL_HUB_INBOX_PREFIX)
+    id == INTERNAL_LIBRARY_SNAPSHOTS_ID
+        || id.starts_with(INTERNAL_HUB_INBOX_PREFIX)
+        || id.starts_with(INTERNAL_MANUAL_MEMORY_PREFIX)
 }
 
 pub(super) fn reject_internal_conversation(id: &str) -> Result<()> {
@@ -196,6 +201,7 @@ impl ConversationRepository {
                    message_count, total_tokens
             FROM conversations
             WHERE tangent_parent_id IS NULL
+              AND COALESCE(is_system_ledger, 0) = 0
               AND id != ?
               AND id NOT LIKE ? ESCAPE '\'
             ORDER BY updated_at DESC
@@ -393,7 +399,7 @@ impl ConversationRepository {
     pub async fn count(&self) -> Result<usize> {
         let mut read = self.db.begin_read().await?;
         let count = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM conversations WHERE tangent_parent_id IS NULL AND id != ? AND id NOT LIKE ? ESCAPE '\\'",
+            "SELECT COUNT(*) FROM conversations WHERE tangent_parent_id IS NULL AND COALESCE(is_system_ledger, 0) = 0 AND id != ? AND id NOT LIKE ? ESCAPE '\\'",
         )
         .bind(INTERNAL_LIBRARY_SNAPSHOTS_ID)
         .bind(INTERNAL_HUB_INBOX_LIKE)
@@ -411,7 +417,7 @@ impl ConversationRepository {
         }
         let mut read = self.db.begin_read().await?;
         let exists = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ? AND id != ? AND id NOT LIKE ? ESCAPE '\\')",
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ? AND COALESCE(is_system_ledger, 0) = 0 AND id != ? AND id NOT LIKE ? ESCAPE '\\')",
         )
         .bind(id)
         .bind(INTERNAL_LIBRARY_SNAPSHOTS_ID)
@@ -453,7 +459,7 @@ async fn find_conversation(
             SELECT id, title, model_choice, system_prompt, created_at, updated_at,
                    message_count, total_tokens
             FROM conversations
-            WHERE id = ? AND id != ? AND id NOT LIKE ? ESCAPE '\'
+            WHERE id = ? AND COALESCE(is_system_ledger, 0) = 0 AND id != ? AND id NOT LIKE ? ESCAPE '\'
             "#,
     )
     .bind(id)

@@ -3,7 +3,7 @@ use crate::conversation::knowledge_dto::KnowledgeRequestDto;
 use crate::conversation::repository::ConversationRepository;
 use lattice_core::shared::persistence::Database;
 
-async fn setup() -> (SqlitePool, ConversationRepository) {
+pub(super) async fn setup() -> (SqlitePool, ConversationRepository) {
     let pool = create_test_pool().await;
     setup_schema(&pool).await;
     sqlx::query("INSERT INTO conversation_spaces(id,name) VALUES ('other','Other')")
@@ -26,7 +26,7 @@ async fn setup() -> (SqlitePool, ConversationRepository) {
     let db = Database::new(pool.clone());
     (pool, ConversationRepository::new(db))
 }
-fn request(conversation: &str, action: &str) -> KnowledgeRequestDto {
+pub(super) fn request(conversation: &str, action: &str) -> KnowledgeRequestDto {
     KnowledgeRequestDto {
         conversation_id: conversation.into(),
         action: action.into(),
@@ -932,63 +932,4 @@ async fn search_knowledge_scans_past_one_thousand_items_and_fits_to_byte_budget(
         Some(oldest.as_str()),
         "highest-scoring oldest item past #1,000 is ranked first"
     );
-}
-
-#[tokio::test]
-async fn hub_inbox_memories_can_be_verified_rescoped_and_dated_from_readable_pool_chat() {
-    let (pool, repo) = setup().await;
-    let inbox = "hub_inbox:space_general";
-    sqlx::query(
-        "INSERT INTO conversations(id, title, space_id) VALUES (?, 'Memory Hub Inbox', 'space_general')",
-    )
-    .bind(inbox)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let item_id = remember_in(&pool, inbox, "pool").await;
-
-    // Chat in another space cannot manage a space_general inbox item.
-    let mut foreign = request("three", "verify");
-    foreign.item_id = Some(item_id.clone());
-    assert!(repo.knowledge(&foreign).await.is_err());
-
-    // Chat in the same space can verify, set dates, and re-scope it.
-    let mut verify = request("one", "verify");
-    verify.item_id = Some(item_id.clone());
-    repo.knowledge(&verify).await.unwrap();
-
-    let mut dates = request("one", "dates");
-    dates.item_id = Some(item_id.clone());
-    dates.valid_from = Some("2026-01-01T00:00:00Z".into());
-    dates.valid_until = Some("2027-01-01T00:00:00Z".into());
-    repo.knowledge(&dates).await.unwrap();
-
-    let mut scope = request("one", "scope");
-    scope.item_id = Some(item_id.clone());
-    scope.scope = Some("personal".into());
-    repo.knowledge(&scope).await.unwrap();
-
-    // Once personal, chat in another space can read and verify it too.
-    let visible = repo.list_knowledge("three", 0, true).await.unwrap();
-    assert_eq!(visible.items.len(), 1);
-    assert_eq!(visible.items[0].id, item_id);
-    assert_eq!(visible.items[0].scope, "personal");
-    assert!(visible.items[0].verified_at.is_some());
-    assert_eq!(
-        visible.items[0].valid_from.as_deref(),
-        Some("2026-01-01T00:00:00.000Z")
-    );
-    assert_eq!(
-        visible.items[0].valid_until.as_deref(),
-        Some("2027-01-01T00:00:00.000Z")
-    );
-    repo.knowledge(&foreign).await.unwrap();
-}
-
-async fn remember_in(pool: &SqlitePool, conversation_id: &str, scope: &str) -> String {
-    let repo = ConversationRepository::new(Database::new(pool.clone()));
-    let mut r = request(conversation_id, "remember");
-    r.text = Some("Hub inbox fact about release cadence.".into());
-    r.scope = Some(scope.into());
-    repo.knowledge(&r).await.unwrap().items[0].id.clone()
 }

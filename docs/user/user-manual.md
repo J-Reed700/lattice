@@ -18,11 +18,12 @@ A guide to each part of Lattice. If you haven't installed it yet, start with
 11. [Explorer](#explorer)
 12. [Studio](#studio)
 13. [Review](#review)
-14. [Compare](#compare)
-15. [Settings](#settings)
-16. [Backup, Restore and Export](#backup-restore-and-export)
-17. [Where Your Data Lives](#where-your-data-lives)
-18. [Getting More Help](#getting-more-help)
+14. [Memory](#memory)
+15. [Compare](#compare)
+16. [Settings](#settings)
+17. [Backup, Restore and Export](#backup-restore-and-export)
+18. [Where Your Data Lives](#where-your-data-lives)
+19. [Getting More Help](#getting-more-help)
 
 ---
 
@@ -58,6 +59,7 @@ The rail on the left of the window holds the main surfaces:
 | Explorer | ⌘6 | A folder on disk next to a chat that can read it |
 | Studio | ⌘7 | Learning programs and flashcards |
 | Review | ⌘8 | A repository's git changes, one column per file, beside a chat that can read them |
+| Memory | ⌘9 | What Lattice remembers from your chats, and who can read it |
 | Import | ⌘I | Add files and web pages |
 | Settings | ⌘, | Models, search, backups and everything else |
 
@@ -86,7 +88,7 @@ typed anything, Quick capture offers to import that page instead.
 | ⌘⇧N | Quick capture |
 | ⌘, | Settings |
 | Esc | Close the open dialog or panel |
-| ⌘0 to ⌘8 | Home, Search, Library, Journal, Chat, References, Explorer, Studio, Review |
+| ⌘0 to ⌘9 | Home, Search, Library, Journal, Chat, References, Explorer, Studio, Review, Memory |
 | ⌘I | Import |
 | Enter | Send a chat message |
 | Shift+Enter | New line in a chat message |
@@ -188,7 +190,8 @@ Library (⌘2) is everything you've imported.
   Chat, rename, reindex, add to or remove from a collection, remove it from the
   index, or delete it.
 - **Related**: shows documents connected to the selected one, what's similar,
-  and the conversations that cite it.
+  and the conversations that cite it. For a document that arrived through the
+  [Memory Hub](#memory-hub), it also says which app or device added it.
 - **Select several** documents to delete them together or to
   [compare](#compare) them.
 
@@ -273,12 +276,13 @@ can also be about code: those asked in Explorer or Review are listed here with t
 lines they quote, and open in the same panel (see [Explorer](#explorer) and
 [Review](#review)).
 
-### Memory
+### Conversation memory
 
 With **Remember requirements in a conversation** on (the default, in
 **Settings → Models & AI → Tuning**), Lattice records the constraints, decisions and goals
 you state, with the words they came from, and keeps them in view for later
-turns. The conversation's memory panel shows what it has kept.
+turns. The conversation's memory panel shows what it has kept. To see everything
+Lattice remembers, across all conversations, open [Memory](#memory).
 
 ---
 
@@ -861,6 +865,35 @@ only for reviews you link to one of its requests.
 
 ---
 
+## Memory
+
+Memory (⌘9) lists everything Lattice remembers: what it learned from your chats,
+what you added yourself, and what connected apps suggested and you accepted.
+
+- **Remember** adds a memory yourself. Say what kind it is, and whether every
+  chat may use it (**Personal**) or only the chats in one space. **Valid from**
+  and **Valid until** limit when it is used.
+- The views on the left narrow the list to personal memories, those nobody has
+  checked, those about to expire, those you forgot, or one space. **Search
+  memories** and **Filter** work inside the view you are in.
+- Choose a memory to see the words it came from, its earlier versions, and which
+  connected apps can read it.
+- **Verify** marks a memory as checked. **Correct** replaces its wording and keeps
+  the old version in its history. **Sharing scope** changes which chats use it.
+- **Forget** stops Lattice using a memory, without deleting the messages it came
+  from. **Restore**, in **Archived & forgotten**, brings it back for the same
+  chats as before. If that space is gone, or Lattice no longer knows who could
+  read it, the memory comes back private. A memory your Hub removed cannot be
+  restored on this device, unless you were the one who forgot it here.
+- Tick several memories to check, forget or restore them together.
+
+**Proposals** holds memories that connected apps or your other devices suggest.
+Nothing there is used until you accept it, unless you let an app save memories
+to a space without asking. A proposal marked **Untrusted source** cites something
+Lattice could not confirm, such as a web page, so read it carefully.
+
+---
+
 ## Compare
 
 Compare builds a table across several documents. Select two or more documents in
@@ -920,6 +953,31 @@ defaults.
 
 - **Vault**: the Markdown mirror of your notes (see [Journal](#journal)), plus
   [backups and export](#backup-restore-and-export).
+- **Memory Hub**: lets other AI apps use your library and memories (see
+  [Memory Hub](#memory-hub)).
+
+#### Memory Hub
+
+The Memory Hub lets AI apps such as Claude Code or Cursor search your library and
+read your memories, within limits you set. It is off until you turn it on, and an
+app needs a token you create.
+
+- **Connection & Mode**: run the Hub in this app, or make this device a **Spoke**
+  that sends its files and memories to a Hub on another machine. The Hub listens
+  on this computer only unless you change its address. Another address is reachable
+  from your network over unencrypted HTTP, so use a tunnel that adds HTTPS.
+- **Vaults & Sensitivity**: mark each space **Public**, **Personal**,
+  **Sensitive** or **Restricted**. No connected app can read a Restricted space,
+  and a Spoke sends nothing from it to the Hub. Before a change gives an app
+  access to a space, Lattice names the app and asks.
+- **Clients & Grants**: create a token for each app and choose the spaces it may
+  read and what it may do. The token is shown once. You can replace or revoke it
+  at any time; either one stops the old token immediately.
+- **Activity & Storage**: a log of what each app asked for and when. It never
+  records what was searched for or returned.
+
+**Copy all & disconnect** on a Spoke copies everything from the Hub to this device
+first, and only then stops using the Hub.
 
 ### Studio & Review
 

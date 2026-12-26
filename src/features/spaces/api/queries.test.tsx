@@ -81,6 +81,28 @@ describe('space mutations', () => {
     expect(client.getQueryState(conversationKeys.lists)?.isInvalidated).toBe(false);
   });
 
+  it('any change refreshes what names a space or offers one to pick', async () => {
+    const keys = [['memory', 'counts'], ['hub', 'vaults'], ['hub', 'accessPreview', {}], ['hubProposals', 'list']];
+    const ok = { ok: true, data: space('space_movies', 'Movies') };
+    api.createConversationSpace.mockResolvedValue(ok);
+    api.updateConversationSpace.mockResolvedValue(ok);
+    api.archiveConversationSpace.mockResolvedValue(ok);
+    const { result } = renderHook(() => useSpaceMutations(), { wrapper });
+    const fields = {
+      name: 'Movies', description: null, icon: null, accentColor: null, spacePrompt: null, toolPreferencesJson: null,
+    };
+    const changes = [
+      () => result.current.create.mutateAsync(fields),
+      () => result.current.update.mutateAsync({ ...fields, spaceId: 'space_movies', isArchived: null, sortOrder: null }),
+      () => result.current.archive.mutateAsync({ spaceId: 'space_movies', archived: true }),
+    ];
+    for (const change of changes) {
+      for (const key of keys) client.setQueryData(key, []);
+      await act(async () => { await change(); });
+      expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
+    }
+  });
+
   it('archiving refreshes spaces and the conversation lists that leave its chats out', async () => {
     client.setQueryData(spaceKeys.list, [space('space_movies', 'Movies')]);
     client.setQueryData(conversationKeys.lists, []);

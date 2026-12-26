@@ -471,7 +471,11 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
 
     match super::load_or_create_instance_id(container.core.data_dir()) {
         Ok(instance_id) => {
-            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone()).await
+            let indexer = app_handle
+                .try_state::<crate::features::hub::runtime_host::HubHostController>()
+                .map(|controller| crate::features::hub::di::app_indexer(&container, &controller));
+            super::register_hub_uplink_job(&container, instance_id, shutdown_token.clone(), indexer)
+                .await
         }
         Err(error) => {
             tracing::warn!(%error, "Could not load instance id; hub.uplink job handler not registered");
@@ -492,6 +496,24 @@ async fn initialize_app_async(app_handle: tauri::AppHandle) -> Result<(), Startu
 
     if let Some(container) = app_handle.try_state::<crate::interfaces::di::Container>() {
         container.prewarm_embedding_model(app_handle.clone());
+        if let Some(controller) =
+            app_handle.try_state::<crate::features::hub::runtime_host::HubHostController>()
+        {
+            if let Ok(host_cfg) =
+                crate::features::hub::repository::control_store::load_host_settings(
+                    container.database(),
+                )
+                .await
+            {
+                if host_cfg.enabled && host_cfg.auto_start {
+                    if let Err(error) =
+                        crate::features::hub::di::start_in_app_host(&container, &controller).await
+                    {
+                        tracing::warn!(%error, "Failed to auto-start in-app Memory Hub host");
+                    }
+                }
+            }
+        }
     } else {
         tracing::warn!("prewarm: Container missing from Tauri state immediately after manage()");
     }

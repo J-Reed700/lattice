@@ -6,22 +6,32 @@
 use crate::features::hub::audit_log::BatchedAuditLog;
 use crate::features::hub::blob_reader::CasBlobReader;
 use crate::features::hub::blob_staging::{BlobStagingConfig, FsBlobStaging};
+use crate::features::hub::commands::host_spoke::compose_host_status;
+use crate::features::hub::commands::map_hub_err;
+use crate::features::hub::dto::HubHostStatusDto;
 use crate::features::hub::ingestor::{AdoptedDocumentIndexer, CasHubIngestor};
 use crate::features::hub::manifest_adapter::SqlDocumentManifest;
 use crate::features::hub::memory_recall::HubMemoryRecall;
 use crate::features::hub::memory_sync_feed::SqlMemorySyncFeed;
 use crate::features::hub::memory_writer::SqlMemoryWriter;
 use crate::features::hub::provenance_lookup::SqlProvenanceLookup;
+use crate::features::hub::reindex_queue::{
+    ReindexQueue, ReindexRunner, HUB_REINDEX_MAX_CONCURRENCY, HUB_REINDEX_SHUTDOWN_DRAIN_TIMEOUT,
+};
+use crate::features::hub::repository::control_store::{self, HubHostSettingsRow};
 use crate::features::hub::repository::grant_store::SqlGrantStore;
+use crate::features::hub::repository::manifest_repo;
+use crate::features::hub::repository::spoke_store::{self, SpokeRole};
 use crate::features::hub::review_queue::SqlReviewQueue;
+use crate::features::hub::runtime_host::{HubHostController, HubHostRuntimeState};
 use crate::features::hub::search_adapter::HubPassageSearch;
 use crate::features::hub::source_reader::HubSourceReader;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
 use axum::Router;
 use lattice_core::application::ports::EmbeddingPort;
-use lattice_core::shared::error::Result;
-use lattice_core::shared::runtime::background::BackgroundTasks;
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::ipc::ApiError;
 use lattice_hub::domain::{InstanceId, Sensitivity};
 use lattice_hub::ports::{
     AuditLog, BlobReader, BlobStaging, DocumentManifest, GrantStore, Ingestor, MemoryRecall,
@@ -29,24 +39,10 @@ use lattice_hub::ports::{
 };
 use lattice_hub::{Hub, HubSettings, MemoryWritePorts, ReadPorts, SyncPorts, UplinkPorts};
 use lattice_mcp::{Authenticator, BearerTokens, OriginHostPolicy};
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::{mpsc, Mutex};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-
-/// Maximum concurrent background document reindex tasks started by the Hub.
-///
-/// Bound dictated by local CPU/RAM and SQLite single-writer contention during
-/// extraction and embedding so bulk Hub pull sync or spoke imports cannot
-/// trigger an unbounded task storm. Only the running work is bounded, not the
-/// ids waiting for it (see [`ReindexQueue`]).
-pub(crate) const HUB_REINDEX_MAX_CONCURRENCY: usize = 2;
-
-/// Maximum time [`HubHandle::shutdown`] waits for in-flight document reindex
-/// tasks to finish extraction, embedding, and SQLite persistence before
-/// aborting hung work so process exit never stalls indefinitely.
-pub(crate) const HUB_REINDEX_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Configuration for mounting the Memory Hub HTTP router.
 #[derive(Clone)]
@@ -108,6 +104,27 @@ pub struct HubHandle {
 }
 
 impl HubHandle {
+    /// Serves `router` around `hub`, for tests of the server's lifecycle.
+    #[cfg(test)]
+    pub fn for_tests(
+        router: Router,
+        hub: Hub,
+        staging: FsBlobStaging,
+        audit: BatchedAuditLog,
+    ) -> Self {
+        let shutdown_token = CancellationToken::new();
+        let sweep_task = staging.spawn_sweep_loop(shutdown_token.clone());
+        Self {
+            router,
+            hub,
+            staging,
+            shutdown_token,
+            sweep_task,
+            reindex: None,
+            audit,
+        }
+    }
+
     /// Returns the default supervised reindex adapter owned by this hub handle,
     /// when `HubConfig::indexer` was not overridden.
     pub(crate) fn reindex_adapter(&self) -> Option<Arc<ContainerReindexAdapter>> {
@@ -309,11 +326,6 @@ impl EmbeddingPort for LazyContainerEmbedder {
     }
 }
 
-#[async_trait]
-trait ReindexRunner: Send + Sync {
-    async fn reindex(&self, document_id: &str) -> Result<()>;
-}
-
 struct ContainerReindexRunner {
     container: Container,
 }
@@ -326,147 +338,6 @@ impl ReindexRunner for ContainerReindexRunner {
             .execute(document_id.to_owned())
             .await
             .map(|_| ())
-    }
-}
-
-/// Supervised worker queue driving adopted-document reindexing.
-///
-/// Replaces detached per-document `tokio::spawn` calls with a single
-/// [`BackgroundTasks`]-supervised dispatcher that enforces a concurrency cap
-/// via a `JoinSet` and drains in-flight work up to `drain_timeout` on shutdown.
-///
-/// Indexing work is bounded; the list of ids waiting for it is not. An id is
-/// about 36 bytes and names a document that is already committed, so queueing
-/// must neither wait nor drop it: waiting for room would run an import past the
-/// Hub's request timeout and report a failure for a document that was saved.
-#[derive(Clone)]
-struct ReindexQueue {
-    sender: mpsc::UnboundedSender<String>,
-    shutdown: CancellationToken,
-    worker: Arc<Mutex<Option<JoinHandle<()>>>>,
-}
-
-impl ReindexQueue {
-    fn start(
-        background: &BackgroundTasks,
-        shutdown: CancellationToken,
-        runner: Arc<dyn ReindexRunner>,
-        max_concurrency: usize,
-        drain_timeout: Duration,
-    ) -> Self {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        let worker_shutdown = shutdown.clone();
-        let bg_cancel = background.token();
-        let handle = background.spawn(run_reindex_dispatcher(
-            receiver,
-            worker_shutdown,
-            bg_cancel,
-            runner,
-            max_concurrency.max(1),
-            drain_timeout,
-        ));
-        Self {
-            sender,
-            shutdown,
-            worker: Arc::new(Mutex::new(handle)),
-        }
-    }
-
-    /// Lists a document for indexing without waiting. `false` once the queue is
-    /// shutting down or its dispatcher has stopped.
-    fn enqueue(&self, document_id: &str) -> bool {
-        !self.shutdown.is_cancelled() && self.sender.send(document_id.to_owned()).is_ok()
-    }
-
-    async fn shutdown(&self) {
-        self.shutdown.cancel();
-        let handle = self.worker.lock().await.take();
-        if let Some(handle) = handle {
-            if let Err(err) = handle.await {
-                tracing::warn!(error = %err, "Hub reindex dispatcher task exited abnormally");
-            }
-        }
-    }
-}
-
-fn log_reindex_join_error(result: std::result::Result<(), tokio::task::JoinError>) {
-    if let Err(err) = result {
-        if !err.is_cancelled() {
-            tracing::warn!(error = %err, "Hub document reindex worker task panicked");
-        }
-    }
-}
-
-async fn run_reindex_dispatcher(
-    mut receiver: mpsc::UnboundedReceiver<String>,
-    shutdown: CancellationToken,
-    bg_cancel: CancellationToken,
-    runner: Arc<dyn ReindexRunner>,
-    max_concurrency: usize,
-    drain_timeout: Duration,
-) {
-    let mut in_flight: JoinSet<()> = JoinSet::new();
-
-    loop {
-        if in_flight.len() >= max_concurrency {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => break,
-                () = bg_cancel.cancelled() => break,
-                Some(res) = in_flight.join_next() => {
-                    log_reindex_join_error(res);
-                }
-            }
-            continue;
-        }
-
-        tokio::select! {
-            biased;
-            () = shutdown.cancelled() => break,
-            () = bg_cancel.cancelled() => break,
-            Some(res) = in_flight.join_next(), if !in_flight.is_empty() => {
-                log_reindex_join_error(res);
-            }
-            maybe_doc = receiver.recv() => {
-                match maybe_doc {
-                    Some(doc_id) => {
-                        let runner = Arc::clone(&runner);
-                        in_flight.spawn(async move {
-                            if let Err(err) = runner.reindex(&doc_id).await {
-                                tracing::warn!(
-                                    document_id = %doc_id,
-                                    error = %err,
-                                    "Failed to index adopted hub document"
-                                );
-                            }
-                        });
-                    }
-                    None => break,
-                }
-            }
-        }
-    }
-
-    // Stop admitting new documents, then drain currently in-flight indexing
-    // tasks so active extraction/embedding/SQLite writes finish cleanly.
-    receiver.close();
-    if !in_flight.is_empty() {
-        let drain = async {
-            while let Some(res) = in_flight.join_next().await {
-                log_reindex_join_error(res);
-            }
-        };
-        if tokio::time::timeout(drain_timeout, drain).await.is_err() {
-            tracing::warn!(
-                remaining = in_flight.len(),
-                timeout_ms = drain_timeout.as_millis() as u64,
-                "Timed out draining in-flight hub document indexing tasks; aborting remainder"
-            );
-            in_flight.abort_all();
-            while let Some(res) = in_flight.join_next().await {
-                log_reindex_join_error(res);
-            }
-        }
     }
 }
 
@@ -510,274 +381,257 @@ impl AdoptedDocumentIndexer for ContainerReindexAdapter {
     }
 }
 
+/// The one indexer the app uses for documents that arrive through the Hub, by
+/// its own server or by sync, so [`HUB_REINDEX_MAX_CONCURRENCY`] covers both.
+///
+/// It lasts as long as the app and is not the server's own: restarting the
+/// server for a changed setting must not drop documents waiting to be indexed,
+/// and quitting must not spend the server's two seconds on indexing before the
+/// audit records are saved.
+pub fn app_indexer(
+    container: &Container,
+    controller: &HubHostController,
+) -> Arc<dyn AdoptedDocumentIndexer> {
+    controller.indexer_or_init(|| {
+        Arc::new(ContainerReindexAdapter::new(
+            container,
+            container.core.background().token().child_token(),
+        ))
+    })
+}
+
+/// Starts (or restarts) the optional in-app Memory Hub HTTP server from persisted
+/// `hub_host_settings`. A server that is running already goes on as it was if it
+/// cannot move to the saved address.
+pub async fn start_in_app_host(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let started = start_with_saved_settings(container, controller).await?;
+    apply_later_changes(container, controller, started).await
+}
+
+/// Restarts the running server after a change to what it serves or to whom it
+/// lets in. If that fails the server is stopped, since it would otherwise go on
+/// serving by the settings that were just replaced.
+pub async fn restart_in_app_host(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<HubHostStatusDto> {
+    let restarted = restart_or_stop(container, controller).await?;
+    apply_later_changes(container, controller, restarted).await
+}
+
+/// A server that has just started, and the settings it started with.
+type StartedHost = (HubHostRuntimeState, HubHostSettingsRow);
+
+/// Restarts a server whose settings were changed while it was starting. That
+/// change found no running server, so nothing else restarts it.
+async fn apply_later_changes(
+    container: &Container,
+    controller: &HubHostController,
+    started: StartedHost,
+) -> Result<HubHostStatusDto> {
+    let (mut runtime, mut serving) = started;
+    loop {
+        let saved = control_store::load_host_settings(container.database()).await;
+        if saved.is_ok_and(|saved| saved.exposes_the_same_as(&serving)) {
+            return Ok(compose_host_status(runtime, serving));
+        }
+        (runtime, serving) = restart_or_stop(container, controller).await?;
+    }
+}
+
+fn sanitized_restart_reason(err: AppError) -> String {
+    let api = ApiError::from(err);
+    let Some(detail) = api.details.as_deref().map(str::trim) else {
+        return api.message;
+    };
+    if detail.is_empty() || api.message.contains(detail) {
+        return api.message;
+    }
+    format!("{}: {detail}", api.message)
+}
+
+async fn restart_or_stop(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<StartedHost> {
+    match start_with_saved_settings(container, controller).await {
+        Ok(started) => Ok(started),
+        Err(err) => {
+            let reason = sanitized_restart_reason(err);
+            let message = format!(
+                "Your change is saved, but the server could not restart with it and was \
+                 stopped. {reason}"
+            );
+            controller.stop_after_failure(message.clone()).await;
+            Err(AppError::InvalidInput(message))
+        }
+    }
+}
+
+/// Wires `mount_hub` against the live desktop [`Container`] and serves it.
+async fn start_with_saved_settings(
+    container: &Container,
+    controller: &HubHostController,
+) -> Result<StartedHost> {
+    let connection = spoke_store::load_spoke_settings(container.database()).await?;
+    if connection.role == SpokeRole::Spoke {
+        return Err(AppError::InvalidInput(
+            "This Lattice is connected to a Hub as a Spoke. Switch it to Hub mode to run its \
+             own server."
+                .into(),
+        ));
+    }
+    let mut settings = control_store::load_host_settings(container.database())
+        .await
+        .map_err(map_hub_err)?;
+    let bind_addr: SocketAddr = settings.bind_addr.parse().map_err(|err| {
+        AppError::InvalidInput(format!(
+            "Invalid bind address '{}': {err}",
+            settings.bind_addr
+        ))
+    })?;
+    let instance_id =
+        load_or_create_instance_id(container.core.data_dir()).map_err(AppError::InternalError)?;
+
+    let mut security = OriginHostPolicy::loopback();
+    for host in &settings.allow_hosts {
+        security = security.with_host(host).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed host '{host}': {err}"))
+        })?;
+    }
+    for origin in &settings.allow_origins {
+        security = security.with_origin(origin).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid allowed origin '{origin}': {err}"))
+        })?;
+    }
+
+    // Spokes that already synced learn that unfiled documents gained or lost
+    // visibility only from this, so a server that cannot record it must not run.
+    manifest_repo::sync_default_vault_sensitivity(
+        container.database(),
+        settings.default_vault_sensitivity,
+    )
+    .await
+    .map_err(map_hub_err)?;
+
+    let handle = mount_hub(
+        container,
+        HubConfig {
+            instance_id,
+            default_vault_sensitivity: settings.default_vault_sensitivity,
+            security,
+            settings: HubSettings::default(),
+            staging: None,
+            indexer: Some(app_indexer(container, controller)),
+        },
+    );
+
+    let runtime = controller.start(bind_addr, handle).await?;
+    if !settings.enabled {
+        control_store::set_host_enabled(container.database(), true)
+            .await
+            .map_err(map_hub_err)?;
+        settings.enabled = true;
+    }
+    Ok((runtime, settings))
+}
+
+/// Loads or creates the persistent [`InstanceId`] stored in `data_dir/.lattice-instance-id`.
+/// The app and the headless `lattice-hub` share it.
+pub fn load_or_create_instance_id(
+    data_dir: &std::path::Path,
+) -> std::result::Result<InstanceId, String> {
+    use std::io::Write;
+    let path = data_dir.join(".lattice-instance-id");
+    if path.exists() {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|err| format!("failed to read instance id {}: {err}", path.display()))?;
+        return InstanceId::new(raw.trim().to_owned())
+            .map_err(|err| format!("invalid instance id in {}: {err}", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+        }
+    }
+    let id = lattice_hub::generate_instance_id();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|err| format!("failed to create instance id {}: {err}", path.display()))?;
+    writeln!(file, "{}", id.as_str())
+        .and_then(|()| file.flush())
+        .map_err(|err| format!("failed to write instance id {}: {err}", path.display()))?;
+    Ok(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::watch;
-
-    struct ConcurrencyProbeRunner {
-        active: AtomicUsize,
-        peak: AtomicUsize,
-        completed: AtomicUsize,
-        delay: Duration,
-    }
-
-    #[async_trait]
-    impl ReindexRunner for ConcurrencyProbeRunner {
-        async fn reindex(&self, _document_id: &str) -> Result<()> {
-            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-            self.peak.fetch_max(now, Ordering::SeqCst);
-            tokio::time::sleep(self.delay).await;
-            self.active.fetch_sub(1, Ordering::SeqCst);
-            self.completed.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
-    struct GatedRunner {
-        active: AtomicUsize,
-        peak: AtomicUsize,
-        started: AtomicUsize,
-        completed: AtomicUsize,
-        started_tx: mpsc::UnboundedSender<String>,
-        release_rx: watch::Receiver<bool>,
-    }
-
-    #[async_trait]
-    impl ReindexRunner for GatedRunner {
-        async fn reindex(&self, document_id: &str) -> Result<()> {
-            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-            self.peak.fetch_max(now, Ordering::SeqCst);
-            self.started.fetch_add(1, Ordering::SeqCst);
-            let _ = self.started_tx.send(document_id.to_owned());
-            let mut rx = self.release_rx.clone();
-            let _ = rx.wait_for(|&released| released).await;
-            self.active.fetch_sub(1, Ordering::SeqCst);
-            self.completed.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
+    use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
 
     #[tokio::test]
-    async fn reindex_queue_enforces_max_concurrency() {
-        let background = BackgroundTasks::default();
-        let shutdown = CancellationToken::new();
-        let runner = Arc::new(ConcurrencyProbeRunner {
-            active: AtomicUsize::new(0),
-            peak: AtomicUsize::new(0),
-            completed: AtomicUsize::new(0),
-            delay: Duration::from_millis(20),
-        });
-        let queue = ReindexQueue::start(
-            &background,
-            shutdown,
-            Arc::clone(&runner) as Arc<dyn ReindexRunner>,
-            2,
-            Duration::from_secs(2),
-        );
-
-        for i in 0..8 {
-            assert!(queue.enqueue(&format!("doc-{i}")));
-        }
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while runner.completed.load(Ordering::SeqCst) < 8 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("all queued docs should complete");
-
-        assert_eq!(runner.completed.load(Ordering::SeqCst), 8);
-        assert!(
-            runner.peak.load(Ordering::SeqCst) <= 2,
-            "peak concurrency exceeded cap: {}",
-            runner.peak.load(Ordering::SeqCst)
-        );
-        assert_eq!(
-            runner.peak.load(Ordering::SeqCst),
-            2,
-            "expected bounded concurrency to saturate cap of 2"
-        );
-
-        queue.shutdown().await;
-        background.close();
-        background.wait().await;
-    }
-
-    #[tokio::test]
-    async fn reindex_queue_drains_in_flight_on_shutdown_and_rejects_new_work() {
-        let background = BackgroundTasks::default();
-        let shutdown = CancellationToken::new();
-        let (started_tx, mut started_rx) = mpsc::unbounded_channel();
-        let (release_tx, release_rx) = watch::channel(false);
-        let runner = Arc::new(GatedRunner {
-            active: AtomicUsize::new(0),
-            peak: AtomicUsize::new(0),
-            started: AtomicUsize::new(0),
-            completed: AtomicUsize::new(0),
-            started_tx,
-            release_rx,
-        });
-        let queue = ReindexQueue::start(
-            &background,
-            shutdown,
-            Arc::clone(&runner) as Arc<dyn ReindexRunner>,
-            2,
-            Duration::from_secs(2),
-        );
-
-        // Enqueue 4 docs: 2 start immediately, 2 remain waiting in the list.
-        for i in 0..4 {
-            assert!(queue.enqueue(&format!("doc-{i}")));
-        }
-
-        for _ in 0..2 {
-            tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
-                .await
-                .expect("2 workers should start")
-                .expect("started channel should stay open");
-        }
-
-        // Start shutdown while the 2 in-flight tasks are still blocked on the gate.
-        let shutdown_queue = queue.clone();
-        let shutdown_task = tokio::spawn(async move {
-            shutdown_queue.shutdown().await;
-        });
-
-        // Give shutdown a moment to cancel the token and enter the drain phase.
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(
-            !queue.enqueue("doc-after-shutdown"),
-            "enqueue after shutdown must be rejected"
-        );
-        assert!(
-            !shutdown_task.is_finished(),
-            "shutdown must wait for in-flight tasks to drain"
-        );
-
-        // Release in-flight tasks; shutdown should complete cleanly without starting buffered docs.
-        release_tx.send(true).unwrap();
-        tokio::time::timeout(Duration::from_secs(1), shutdown_task)
+    async fn stopping_the_apps_server_leaves_its_indexer_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let database = DatabaseConnection::new(tmp.path().join("app.db"))
             .await
-            .expect("shutdown should finish once in-flight tasks drain")
             .unwrap();
-
-        assert_eq!(runner.started.load(Ordering::SeqCst), 2);
-        assert_eq!(runner.completed.load(Ordering::SeqCst), 2);
-
-        background.close();
-        background.wait().await;
-    }
-
-    #[tokio::test]
-    async fn reindex_queue_aborts_hung_tasks_after_drain_timeout() {
-        let background = BackgroundTasks::default();
-        let shutdown = CancellationToken::new();
-        let (started_tx, mut started_rx) = mpsc::unbounded_channel();
-        let (_release_tx, release_rx) = watch::channel(false);
-        let runner = Arc::new(GatedRunner {
-            active: AtomicUsize::new(0),
-            peak: AtomicUsize::new(0),
-            started: AtomicUsize::new(0),
-            completed: AtomicUsize::new(0),
-            started_tx,
-            release_rx,
-        });
-        let queue = ReindexQueue::start(
-            &background,
-            shutdown,
-            Arc::clone(&runner) as Arc<dyn ReindexRunner>,
-            1,
-            Duration::from_millis(40),
-        );
-
-        assert!(queue.enqueue("hung-doc"));
-        tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
-            .await
-            .expect("worker should start")
-            .expect("started channel should stay open");
-
-        // Never release the gate; shutdown must bound its drain and return cleanly.
-        tokio::time::timeout(Duration::from_secs(1), queue.shutdown())
-            .await
-            .expect("shutdown should bound hung tasks via drain_timeout");
-        assert_eq!(runner.completed.load(Ordering::SeqCst), 0);
-
-        background.close();
-        background.wait().await;
-    }
-
-    #[tokio::test]
-    async fn reindex_queue_takes_a_large_backlog_while_every_worker_is_blocked() {
-        const DOCUMENTS: usize = 1_000;
-        let background = BackgroundTasks::default();
-        let shutdown = CancellationToken::new();
-        let (started_tx, mut started_rx) = mpsc::unbounded_channel();
-        let (release_tx, release_rx) = watch::channel(false);
-        let runner = Arc::new(GatedRunner {
-            active: AtomicUsize::new(0),
-            peak: AtomicUsize::new(0),
-            started: AtomicUsize::new(0),
-            completed: AtomicUsize::new(0),
-            started_tx,
-            release_rx,
-        });
-        let queue = ReindexQueue::start(
-            &background,
-            shutdown,
-            Arc::clone(&runner) as Arc<dyn ReindexRunner>,
-            HUB_REINDEX_MAX_CONCURRENCY,
-            Duration::from_secs(2),
-        );
-        let mut processed = std::collections::HashSet::new();
-
-        // Block every worker first, so the rest can only wait in the list.
-        for i in 0..HUB_REINDEX_MAX_CONCURRENCY {
-            assert!(queue.enqueue(&format!("doc-{i}")));
-        }
-        for _ in 0..HUB_REINDEX_MAX_CONCURRENCY {
-            let id = tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
-                .await
-                .expect("workers should start")
-                .expect("started channel should stay open");
-            processed.insert(id);
-        }
-
-        // `enqueue` is synchronous, so none of these can wait for a worker.
-        for i in HUB_REINDEX_MAX_CONCURRENCY..DOCUMENTS {
-            assert!(queue.enqueue(&format!("doc-{i}")));
-        }
-
-        // Let the dispatcher run: it must not start more than the cap.
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert_eq!(
-            runner.started.load(Ordering::SeqCst),
-            HUB_REINDEX_MAX_CONCURRENCY
-        );
-
-        release_tx.send(true).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while processed.len() < DOCUMENTS {
-                let id = started_rx
-                    .recv()
-                    .await
-                    .expect("started channel should stay open");
-                processed.insert(id);
-            }
-        })
+        initialize_database(database.database()).await.unwrap();
+        let container = Container::new(
+            database.database().clone(),
+            None,
+            tmp.path().to_path_buf(),
+            Arc::default(),
+        )
         .await
-        .expect("every queued id should be processed");
-
-        queue.shutdown().await;
-        assert_eq!(runner.completed.load(Ordering::SeqCst), DOCUMENTS);
-        assert_eq!(
-            runner.peak.load(Ordering::SeqCst),
-            HUB_REINDEX_MAX_CONCURRENCY
+        .unwrap();
+        let controller = HubHostController::new();
+        let indexer = app_indexer(&container, &controller);
+        let server = mount_hub(
+            &container,
+            HubConfig {
+                indexer: Some(Arc::clone(&indexer)),
+                ..HubConfig::default()
+            },
         );
 
-        background.close();
-        background.wait().await;
+        server.shutdown().await;
+
+        let path = std::path::Path::new("saved.txt");
+        assert!(indexer.queue_indexing("saved", path, None).await);
+        assert!(Arc::ptr_eq(&indexer, &app_indexer(&container, &controller)));
+        container.core.background().close();
+        container.core.background().wait().await;
+        assert!(!indexer.queue_indexing("too-late", path, None).await);
+    }
+
+    #[test]
+    fn restart_reason_sanitizes_database_errors_and_preserves_invalid_input() {
+        let input = sanitized_restart_reason(AppError::InvalidInput(
+            "Could not bind Memory Hub to 127.0.0.1:7420: address in use".into(),
+        ));
+        assert_eq!(
+            input,
+            "Could not bind Memory Hub to 127.0.0.1:7420: address in use"
+        );
+
+        let schema = sanitized_restart_reason(AppError::Database(
+            "failed to load hub host settings: no such table: hub_host_settings".into(),
+        ));
+        assert!(schema.starts_with("Database error"));
+        assert!(
+            !schema.contains("hub_host_settings"),
+            "schema detail leaked: {schema}"
+        );
+
+        let busy = sanitized_restart_reason(AppError::DatabaseBusy(
+            "failed to begin write tx: database is locked".into(),
+        ));
+        assert!(busy.starts_with("Database busy"));
     }
 }

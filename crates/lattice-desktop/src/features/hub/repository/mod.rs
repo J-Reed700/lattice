@@ -5,6 +5,7 @@
 
 pub mod audit_store;
 pub mod cas_path_guard;
+pub mod control_store;
 pub mod grant_store;
 pub mod ingest_repo;
 pub mod ledger_apply;
@@ -17,6 +18,7 @@ pub mod pull_sync_memory;
 pub mod pull_sync_store;
 pub mod scope_sql;
 pub mod search_repo;
+pub mod sensitivity;
 pub mod source_repo;
 pub mod spoke_store;
 pub mod staging_store;

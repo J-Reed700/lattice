@@ -25,11 +25,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ArrowUpRight, X } from 'lucide-react';
+import { useInRouterContext } from 'react-router';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { HubProposalQueueSection } from '@/features/chat/components/HubProposalQueueSection';
 import { KnowledgePanel } from '@/features/chat/components/KnowledgePanel';
 import { useConversationMemoryQuery } from '@/features/chat/hooks/useConversationMemoryQuery';
+import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type {
   ConversationMemoryDetailsDto,
   ConversationMemoryItemDto,
@@ -42,6 +44,29 @@ import {
   scrollToMessage,
 } from '@/utils/chatMessageNavigation';
 
+
+function OpenMemoryWorkspaceLink({ onClose }: { onClose: () => void }) {
+  const inRouter = useInRouterContext();
+  if (!inRouter) return null;
+  return <OpenMemoryWorkspaceLinkInner onClose={onClose} />;
+}
+
+function OpenMemoryWorkspaceLinkInner({ onClose }: { onClose: () => void }) {
+  const navigate = useAppNavigate();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClose();
+        navigate('/memory');
+      }}
+      className="pressable inline-flex items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.05)] hover:text-text-primary"
+    >
+      <span>All memory</span>
+      <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
 
 interface ConversationMemoryPanelProps {
   conversationId: string | null;
@@ -332,6 +357,7 @@ export function ConversationMemoryPanel({
               Notes and quoted messages remembered from this conversation.
             </p></DialogDescription>
           </div>
+          <OpenMemoryWorkspaceLink onClose={onClose} />
           <button
             type="button"
             onClick={onClose}

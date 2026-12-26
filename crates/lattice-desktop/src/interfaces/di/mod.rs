@@ -13,6 +13,9 @@ mod allowed_roots_tests;
 #[cfg(test)]
 mod file_preview_tests;
 pub mod modules;
+mod saved_memory;
+#[cfg(test)]
+mod saved_memory_tests;
 #[cfg(test)]
 mod tag_service_tests;
 #[cfg(test)]

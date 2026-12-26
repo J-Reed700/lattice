@@ -24,8 +24,8 @@ import {
   Switch,
   Textarea,
 } from '@/components/ui';
-import { SPACES_MODAL_LAYER_CLASSES } from '@/features/chat/components/sidebar/sidebarUtils';
 import type { useNewSpaceForm } from '@/features/chat/components/sidebar/useNewSpaceForm';
+import { SpaceSensitivityControl } from '@/features/hub';
 import { SpaceGlyph } from '@/features/spaces/components/SpaceGlyph';
 import type { useSpaceEditor } from '@/features/spaces/hooks/useSpaceEditor';
 import { GENERAL_SPACE_ID, normalizeHexColor, openSpacesInOrder } from '@/features/spaces/model/spaces';
@@ -137,17 +137,18 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
         hideClose
         asChild
         aria-describedby={undefined}
-        overlayClassName={`overlay-fade fixed inset-0 bg-[hsl(var(--overlay))] ${SPACES_MODAL_LAYER_CLASSES.backdrop}`}
+        // The normal dialog layer, so menus and confirmations opened from here stack above it.
+        overlayClassName="overlay-fade fixed inset-0 z-50 bg-[hsl(var(--overlay))]"
       >
         <motion.aside
-          className={`fixed border-r border-border-subtle bg-surface-overlay shadow-lg ${SPACES_MODAL_LAYER_CLASSES.panel}`}
+          className="fixed z-50 border-r border-border-subtle bg-surface-overlay shadow-lg"
           style={spacesPanelFrame ?? undefined}
           initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
         >
-          <div className={`${SPACES_MODAL_LAYER_CLASSES.content} flex h-full flex-col overflow-hidden`}>
-            <div className={`flex h-12 shrink-0 items-center justify-between border-b border-border-subtle px-4 ${SPACES_MODAL_LAYER_CLASSES.section}`}>
+          <div className="flex h-full flex-col overflow-hidden">
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-border-subtle px-4">
               <DialogTitle asChild>
                 <h3 className="font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary">Spaces</h3>
               </DialogTitle>
@@ -162,7 +163,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
               </button>
             </div>
 
-            <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3 ${SPACES_MODAL_LAYER_CLASSES.section}`}>
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
               <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -471,6 +472,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                           Deep research is on for this space. Responses will be slower.
                         </div>
                       )}
+                      {selectedSpace && <SpaceSensitivityControl spaceId={selectedSpace.id} />}
                     </div>
                   </details>
 
@@ -546,7 +548,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
               )}
             </div>
 
-            <div className={`border-t border-border-subtle px-4 py-2.5 ${SPACES_MODAL_LAYER_CLASSES.section}`}>
+            <div className="border-t border-border-subtle px-4 py-2.5">
               <p className="text-center text-xs text-text-muted">
                 {standardSpaces.length} space{standardSpaces.length !== 1 ? 's' : ''}
               </p>

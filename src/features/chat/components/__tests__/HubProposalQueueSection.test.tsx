@@ -367,6 +367,9 @@ describe('HubProposalQueueSection', () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hubProposals'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversationMemory'] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversationKnowledge'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['memory'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hub', 'vaults'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hub', 'memoryAccess'] });
     });
 
     const items = screen.getAllByTestId('hub-proposal-item');
@@ -381,7 +384,7 @@ describe('HubProposalQueueSection', () => {
     });
   });
 
-  it('rejects a proposal and invalidates the proposal queue without invalidating memory', async () => {
+  it('rejects a proposal and refreshes the queue and every memory view', async () => {
     hubListProposals.mockResolvedValue({
       ok: true,
       data: makePage([makeProposal({ id: 'prop-r', statement: 'Discard me' })]),
@@ -405,8 +408,22 @@ describe('HubProposalQueueSection', () => {
     await waitFor(() => {
       expect(hubRejectProposal).toHaveBeenCalledWith('prop-r');
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hubProposals'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['memory'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hub', 'vaults'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['hub', 'memoryAccess'] });
     });
-    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['conversationMemory'] });
+  });
+
+  it('shows a proposal’s dates as the reader’s own days', async () => {
+    const validFrom = new Date(2026, 9, 20).toISOString();
+    const validUntil = new Date(2026, 9, 22, 23, 59, 59, 999).toISOString();
+    hubListProposals.mockResolvedValue({
+      ok: true,
+      data: makePage([makeProposal({ validFrom, validUntil })]),
+    });
+    renderQueue();
+
+    expect(await screen.findByText('From 2026-10-20 · Until 2026-10-22')).toBeInTheDocument();
   });
 
   it('shows inline error feedback on the proposal when accepting fails and allows retry', async () => {

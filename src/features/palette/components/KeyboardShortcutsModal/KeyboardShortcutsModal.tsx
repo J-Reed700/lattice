@@ -45,6 +45,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, '6'], description: 'Explorer' },
         { keys: [cmd, '7'], description: 'Studio' },
         { keys: [cmd, '8'], description: 'Review' },
+        { keys: [cmd, '9'], description: 'Memory' },
         { keys: [cmd, 'I'], description: 'Import' },
       ],
     },

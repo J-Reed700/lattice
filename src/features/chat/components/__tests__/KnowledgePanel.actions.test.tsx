@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { format } from 'date-fns';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KnowledgePanel } from '@/features/chat/components/KnowledgePanel';
@@ -95,7 +96,8 @@ describe('KnowledgePanel actions', () => {
   it('shows dates, a check mark and evidence whose source changed', async () => {
     renderPanel();
     expect(await screen.findByText('Basil needs full sun')).toBeInTheDocument();
-    expect(screen.getByText('Learned 2026-05-01 · From 2026-05-01 · Until 2099-01-01 · Checked 2026-05-02')).toBeInTheDocument();
+    const day = (iso: string) => format(new Date(iso), 'yyyy-MM-dd');
+    expect(screen.getByText(`Learned ${day('2026-05-01T12:00:00Z')} · From ${day('2026-05-01T00:00:00Z')} · Until ${day('2099-01-01T00:00:00Z')} · Checked ${day('2026-05-02T00:00:00Z')}`)).toBeInTheDocument();
     expect(screen.getByText('Source changed or was removed.')).toBeInTheDocument();
   });
 
@@ -116,7 +118,7 @@ describe('KnowledgePanel actions', () => {
     await screen.findByText('Basil needs full sun');
     fireEvent.click(screen.getByRole('button', { name: 'Correct' }));
     expect(screen.getByLabelText('Memory text')).toHaveValue('Basil needs full sun');
-    expect(within(screen.getByTestId('knowledge-valid-from')).getByText('May 01, 2026')).toBeInTheDocument();
+    expect(within(screen.getByTestId('knowledge-valid-from')).getByText(format(new Date('2026-05-01T00:00:00Z'), 'MMM dd, yyyy'))).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Memory type' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel correction' }));
     expect(screen.getByLabelText('Memory text')).toHaveValue('');

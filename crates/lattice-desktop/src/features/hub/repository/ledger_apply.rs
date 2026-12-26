@@ -251,8 +251,8 @@ pub(super) async fn ensure_inbox_conversation_tx(
     let title = format!("Memory Hub Inbox ({space_id})");
     sqlx::query(
         "INSERT OR IGNORE INTO conversations \
-            (id, title, space_id, created_at, updated_at, message_count, total_tokens) \
-         VALUES (?, ?, ?, ?, ?, 0, 0)",
+            (id, title, space_id, created_at, updated_at, message_count, total_tokens, is_system_ledger) \
+         VALUES (?, ?, ?, ?, ?, 0, 0, 1)",
     )
     .bind(&conv_id)
     .bind(&title)

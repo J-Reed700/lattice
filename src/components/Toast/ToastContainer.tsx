@@ -116,6 +116,8 @@ export const ToastContainer: React.FC = () => {
       aria-atomic="false"
       role="region"
       aria-label="Notifications"
+      // Dialogs look for this so that using a toast does not close them.
+      data-toast-region
     >
       {toasts.map((toast, index) => (
         <div

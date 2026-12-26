@@ -4,6 +4,8 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { HubProposalDecisionDto, HubProposalPageDto } from '@/lib/bindings';
+import { invalidateAllMemoryQueries } from '@/shared/memory/invalidation';
+import { HUB_PROPOSALS_REFETCH_MS } from '@/shared/memory/proposalPolling';
 
 export type HubProposalAction = 'accept' | 'reject';
 
@@ -71,7 +73,7 @@ export function useHubProposalsQuery(isOpen: boolean) {
     queryKey: hubProposalKeys.list('pending'),
     enabled: isOpen,
     initialPageParam: null as string | null,
-    refetchInterval: isOpen ? 5000 : false,
+    refetchInterval: isOpen ? HUB_PROPOSALS_REFETCH_MS : false,
     retry: false,
     queryFn: ({ pageParam }) =>
       fetchHubProposalsPage(api, 'pending', DEFAULT_HUB_PROPOSALS_PAGE_SIZE, pageParam),
@@ -108,17 +110,10 @@ export function useHubProposalDecisions() {
       setPendingById((prev) => ({ ...prev, [proposalId]: action }));
 
       try {
-        if (action === 'accept') {
-          await acceptHubProposal(proposalId, api);
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: hubProposalKeys.all }),
-            queryClient.invalidateQueries({ queryKey: ['conversationMemory'] }),
-            queryClient.invalidateQueries({ queryKey: ['conversationKnowledge'] }),
-          ]);
-        } else {
-          await rejectHubProposal(proposalId, api);
-          await queryClient.invalidateQueries({ queryKey: hubProposalKeys.all });
-        }
+        const decide = action === 'accept' ? acceptHubProposal : rejectHubProposal;
+        await decide(proposalId, api);
+        // Covers the proposal queue too.
+        await invalidateAllMemoryQueries(queryClient);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setErrorById((prev) => ({ ...prev, [proposalId]: message }));

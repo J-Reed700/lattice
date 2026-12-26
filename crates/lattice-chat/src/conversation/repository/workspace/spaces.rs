@@ -1,5 +1,6 @@
 use super::*;
 use crate::conversation::repository::space_rows::ConversationSpaceRow;
+use lattice_store::memory_page::corrections_follow_chats_tx;
 use sqlx::SqliteConnection;
 
 pub(super) async fn ensure_standard_space(
@@ -206,12 +207,20 @@ impl ConversationRepository {
         .execute(&mut *tx)
         .await
         .map_err(|e| AppError::Database(format!("Failed to move conversation: {}", e)))?;
+        corrections_follow_chats_tx(
+            &mut tx,
+            std::slice::from_ref(&request.conversation_id),
+            &request.space_id,
+            &now,
+        )
+        .await?;
 
-        // Only the conversation moves. Filing the documents it once cited into
-        // the destination as well made every other chat there search them too:
-        // moving one chat out of a patent space put the patent library in front
-        // of the whole space it landed in. What a space holds is decided by
-        // filing documents, never as a side effect of moving a chat.
+        // Only the conversation moves, with what was learned in it. Filing the
+        // documents it once cited into the destination as well made every other
+        // chat there search them too: moving one chat out of a patent space put
+        // the patent library in front of the whole space it landed in. What a
+        // space holds is decided by filing documents, never as a side effect of
+        // moving a chat.
 
         tx.commit()
             .await

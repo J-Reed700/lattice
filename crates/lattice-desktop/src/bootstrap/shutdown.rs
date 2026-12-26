@@ -1,4 +1,5 @@
 use super::background_workers::BackgroundWorkers;
+use crate::features::hub::runtime_host::{HubHostController, EXIT_DRAIN};
 use crate::features::llm::engine::sidecar_manager::SidecarRegistry;
 use crate::interfaces::di::Container;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,14 +26,17 @@ const WORKERS_STOP_TIMEOUT: Duration = Duration::from_secs(4);
 /// Bounded wait for `llama-server` sidecars to finish `SIGTERM` cleanup and
 /// reap (`GRACEFUL_KILL_TIMEOUT = 2s` plus reap headroom).
 const SIDECAR_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2_500);
+/// Bounded wait for the in-app Memory Hub host: `EXIT_DRAIN` (1s) for requests
+/// in flight plus headroom to close its listener.
+const HUB_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Bounded wait for each of the summary, folder and course index closes. They
 /// run concurrently, alongside the vector flush, which has no limit of its own
 /// (see `flush_vector_index`).
 const INDEX_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Outer bound on everything before the database closes, so that
 /// `database.close()` always receives its dedicated final `DB_CLOSE_TIMEOUT`.
-/// Phase 1 (concurrent sidecar/task/job/worker drain) takes at most
-/// max(2.5s, 4s, 5s + 2s, 4s) = 7s, which leaves Phase 2 (concurrent index
+/// Phase 1 (concurrent Hub/sidecar/task/job/worker drain) takes at most
+/// max(2s, 2.5s, 4s, 5s + 2s, 4s) = 7s, which leaves Phase 2 (concurrent index
 /// flushes) at least 5s. The summary, folder and course closes are each held
 /// to 2s; the vector flush runs until this bound.
 const PRE_DB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
@@ -86,8 +90,9 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
     tauri::async_runtime::block_on(async {
         let shutdown_future = async {
             let pre_db_phases = async {
-                // Phase 1: Gracefully stop sidecars and drain tasks, jobs, and
-                // background workers concurrently so sidecars can finish
+                // Phase 1: Gracefully stop the Hub host and sidecars, and drain
+                // tasks, jobs, and background workers, all concurrently, so
+                // sidecars can finish
                 // `SIGTERM` cleanup alongside in-flight work settling.
                 let sidecars_phase = async {
                     if let Some(registry) =
@@ -177,7 +182,27 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
                     }
                 };
 
-                tokio::join!(sidecars_phase, tasks_phase, jobs_phase, workers_phase);
+                let hub_phase = async {
+                    if let Some(hub_host) = app_handle.try_state::<HubHostController>() {
+                        if tokio::time::timeout(HUB_STOP_TIMEOUT, hub_host.stop(EXIT_DRAIN))
+                            .await
+                            .is_err()
+                        {
+                            tracing::warn!(
+                                timeout_secs = HUB_STOP_TIMEOUT.as_secs(),
+                                "Memory Hub host stop timed out"
+                            );
+                        }
+                    }
+                };
+
+                tokio::join!(
+                    hub_phase,
+                    sidecars_phase,
+                    tasks_phase,
+                    jobs_phase,
+                    workers_phase
+                );
 
                 // Phase 2: Flush all independent search/vector/file indexes
                 // concurrently before the database closes.
@@ -327,7 +352,8 @@ mod tests {
         let phase1_worst_case = TASKS_WAIT_TIMEOUT
             .max(JOBS_DRAIN_TIMEOUT + SUSPEND_RUNNING_TIMEOUT)
             .max(WORKERS_STOP_TIMEOUT)
-            .max(SIDECAR_SHUTDOWN_TIMEOUT);
+            .max(SIDECAR_SHUTDOWN_TIMEOUT)
+            .max(HUB_STOP_TIMEOUT);
         let phase2_worst_case = INDEX_CLOSE_TIMEOUT;
 
         assert!(

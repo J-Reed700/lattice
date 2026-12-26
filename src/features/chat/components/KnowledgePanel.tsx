@@ -1,6 +1,5 @@
 import { useState } from 'react';
 
-import { format } from 'date-fns';
 import { ChevronRight } from 'lucide-react';
 
 import {
@@ -15,6 +14,12 @@ import {
 import { DatePicker } from '@/components/ui/DatePicker';
 import { useConversationKnowledgeQuery, useManageKnowledgeMutation } from '@/features/chat/hooks/useConversationKnowledge';
 import type { KnowledgeItemDto, KnowledgeRequestDto } from '@/lib/bindings';
+import {
+  dateToDay,
+  dayToDate,
+  localDayOf,
+  validityRangeInstants,
+} from '@/utils/validityDates';
 
 const requestFor = (conversationId: string, action: string): KnowledgeRequestDto => ({
   conversationId, action, itemId: null, text: null, scope: null, kind: null,
@@ -31,18 +36,6 @@ const MEMORY_TYPES = [
   { value: 'decision', label: 'Decision' },
   { value: 'open_question', label: 'Open question' },
 ] as const;
-
-function parseLocalDate(isoDate: string): Date | undefined {
-  if (!isoDate) return undefined;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!match) return undefined;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-}
-
-function formatLocalDate(date: Date | undefined): string {
-  if (!date) return '';
-  return format(date, 'yyyy-MM-dd');
-}
 
 function ScopeSelectItems({ pool, onChoose }: { pool: string; onChoose?: (value: string) => void }) {
   return (
@@ -74,11 +67,12 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
   });
   const act = (item: KnowledgeItemDto, action: string, extras: Partial<KnowledgeRequestDto> = {}) =>
     mutation.mutate({ ...requestFor(conversationId, action), itemId: item.id, ...extras });
-  const date = (value: string) => value ? `${value}T00:00:00Z` : null;
   const beginEdit = (item: KnowledgeItemDto) => {
     setEditing(item); setText(item.label); setScope(sharing(item));
-    setFrom(item.validFrom?.slice(0, 10) ?? ''); setUntil(item.validUntil?.slice(0, 10) ?? '');
+    setFrom(localDayOf(item.validFrom)); setUntil(localDayOf(item.validUntil));
   };
+
+  const endsBeforeStart = from !== '' && until !== '' && until < from;
 
   return (
     <section className="mt-5 space-y-4 border-t border-border-subtle pt-4">
@@ -93,14 +87,20 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
         className="space-y-3 rounded-xl border border-border-subtle bg-surface-sunken/40 p-3"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!text.trim() || mutation.isPending || endsBeforeStart) return;
+          const dates = validityRangeInstants(
+            from,
+            until,
+            editing?.validFrom,
+            editing?.validUntil,
+          );
           mutation.mutate({
             ...requestFor(conversationId, editing ? 'correct' : 'remember'),
             itemId: editing?.id ?? null,
             text,
             scope,
             kind,
-            validFrom: date(from),
-            validUntil: date(until),
+            ...dates,
           });
         }}
       >
@@ -153,8 +153,8 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-from">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid from</span>
             <DatePicker
-              selected={parseLocalDate(from)}
-              onSelect={(selected) => setFrom(formatLocalDate(selected))}
+              selected={dayToDate(from)}
+              onSelect={(selected) => setFrom(dateToDay(selected))}
               placeholder="Start date"
               aria-label="Valid from"
               className="w-full"
@@ -163,17 +163,26 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <div data-testid="knowledge-valid-until">
             <span className="mb-1.5 block text-xs font-medium text-text-secondary">Valid until</span>
             <DatePicker
-              selected={parseLocalDate(until)}
-              onSelect={(selected) => setUntil(formatLocalDate(selected))}
+              selected={dayToDate(until)}
+              minDate={dayToDate(from)}
+              onSelect={(selected) => setUntil(dateToDay(selected))}
               placeholder="End date"
               aria-label="Valid until"
               className="w-full"
             />
+            {until && (
+              <p className="mt-1 text-xxs text-text-muted">Used through the end of that day.</p>
+            )}
           </div>
         </div>
+        {endsBeforeStart && (
+          <p role="alert" className="text-xs text-danger-fg">
+            Valid until must be on or after Valid from.
+          </p>
+        )}
 
         <div className="flex items-center gap-2 pt-0.5">
-          <Button size="sm" disabled={!text.trim() || mutation.isPending} type="submit">
+          <Button size="sm" disabled={!text.trim() || mutation.isPending || endsBeforeStart} type="submit">
             {editing ? 'Save correction' : 'Remember'}
           </Button>
           {editing && (
@@ -213,10 +222,10 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
               )}
               <p className="mt-1 text-text-muted">{item.availabilityReason} · {item.conversationTitle}</p>
               <p className="mt-1 text-text-muted tabular-nums">
-                Learned {item.learnedAt.slice(0, 10)}
-                {item.validFrom ? ` · From ${item.validFrom.slice(0, 10)}` : ''}
-                {item.validUntil ? ` · Until ${item.validUntil.slice(0, 10)}` : ''}
-                {item.verifiedAt ? ` · Checked ${item.verifiedAt.slice(0, 10)}` : ' · Not manually verified'}
+                Learned {localDayOf(item.learnedAt)}
+                {item.validFrom ? ` · From ${localDayOf(item.validFrom)}` : ''}
+                {item.validUntil ? ` · Until ${localDayOf(item.validUntil)}` : ''}
+                {item.verifiedAt ? ` · Checked ${localDayOf(item.verifiedAt)}` : ' · Not manually verified'}
               </p>
 
               <details className="group mt-2.5 rounded-lg border border-border-subtle bg-surface-sunken/50 px-2.5 py-2">

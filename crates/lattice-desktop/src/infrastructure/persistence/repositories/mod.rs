@@ -9,6 +9,7 @@ use lattice_core::shared::persistence::timestamps::parse_db_timestamp;
 
 pub mod document_scope;
 pub mod file_library;
+pub use lattice_store::memory_page;
 pub use lattice_store::mentions;
 pub use lattice_store::workspace_notes;
 

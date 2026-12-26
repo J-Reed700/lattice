@@ -26,6 +26,7 @@ const ReferenceInbox = lazy(() => import('@/features/references').then((m) => ({
 const ExplorerPage = lazy(() => import('./features/explorer').then((m) => ({ default: m.ExplorerPage })));
 const LearningStudioPage = lazy(() => import('@/features/learning').then((m) => ({ default: m.LearningStudioPage })));
 const ReviewPage = lazy(() => import('./features/git-review').then((m) => ({ default: m.ReviewPage })));
+const MemoryWorkspace = lazy(() => import('./features/memory').then((m) => ({ default: m.MemoryWorkspace })));
 const ComparePage = lazy(() => import('./features/compare').then((m) => ({ default: m.ComparePage })));
 const Settings = lazy(() => import('./features/settings').then((m) => ({ default: m.Settings })));
 
@@ -100,6 +101,7 @@ export const router = createBrowserRouter([
           },
           { path: 'studio', element: <Page id="studio" boundary={StudioSectionErrorBoundary}><LearningStudioPage /></Page> },
           { path: 'review', element: <Page id="review" boundary={ReviewSectionErrorBoundary}><ReviewPage /></Page> },
+          { path: 'memory', element: <Page id="memory"><MemoryWorkspace /></Page> },
           { path: 'compare', element: <Page id="compare"><ComparePage /></Page> },
           {
             path: 'settings',

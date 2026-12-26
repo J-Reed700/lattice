@@ -33,6 +33,7 @@ export function Settings() {
 
   const {
     activeTab,
+    innerTab,
     activeDomain,
     ActiveTabComponent,
     isWideContentTab,
@@ -59,7 +60,7 @@ export function Settings() {
   }, [isSearching, matchCountByDomain]);
 
   const handleSelectMatch = (match: SettingsSearchMatch) => {
-    selectTab(match.tab.id, match.item.elementId);
+    selectTab(match.tab.id, match.item.elementId, match.item.innerTab);
   };
 
   const handleDomainClick = (domainId: SettingsDomainId) => {
@@ -187,7 +188,7 @@ export function Settings() {
               {/* Every pane starts at the same left edge, so the tabs hold still. */}
               <div className={cn(!isWideContentTab && 'max-w-[696px]')}>
                 <LlmSettingsProvider>
-                  <ActiveTabComponent />
+                  <ActiveTabComponent innerTab={innerTab} />
                 </LlmSettingsProvider>
               </div>
             </>
