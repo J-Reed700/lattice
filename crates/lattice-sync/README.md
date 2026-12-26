@@ -73,26 +73,31 @@ cargo run
   Use an established identity provider and verified tenant claims before
   serving multiple independent users.
 - Conflict detection is currently base-version mismatch only.
-- Conflict resolution does not yet merge document content into `document_heads`.
+- Resolving a conflict with the local or a merged version writes that version
+  to the document. It is refused with 409 if the document has changed since the
+  conflict was recorded; pull the newer version and resolve again, passing its
+  number as `head_version`.
+- The device that resolves a conflict is not sent the result: pull leaves out a
+  device's own changes.
 - Outbox publisher worker is not implemented yet (rows are only written).
 - No gRPC stream yet (`tonic` can be added once pull/push behavior stabilizes).
 
 ## Suggested next steps
 
 1. Extend PostgreSQL contract coverage as conflict and delivery semantics grow.
-2. Implement full conflict resolution semantics and merged head writes.
-3. Add background outbox dispatcher and delivery retries.
-4. Replace the single configured principal with verified identity-provider
+2. Add background outbox dispatcher and delivery retries.
+3. Replace the single configured principal with verified identity-provider
    tokens and tenant claims before multi-tenant deployment.
-5. Add metrics/tracing spans per sync request and DB transaction.
+4. Add metrics/tracing spans per sync request and DB transaction.
 
 ## Verification
 
 `cargo test --lib` runs database-free service and HTTP-error contract tests.
-`cargo test --test sync_persistence -- --ignored` runs PostgreSQL contracts when
-`DATABASE_URL` points to a disposable test server. SQLx creates isolated test
+`cargo test --test sync_persistence --test sync_repository_reads -- --ignored`
+runs PostgreSQL contracts when `DATABASE_URL` points to a disposable test server. SQLx creates isolated test
 databases. These tests cover rollback, idempotent retry, tenant isolation,
-monotonic acknowledgements and concurrent first-write conflict detection.
+monotonic acknowledgements, concurrent first-write conflict detection, pulls and
+conflict resolution.
 CI runs both suites with PostgreSQL 16.
 
 Push transactions serialize per user with a transaction-scoped advisory lock.

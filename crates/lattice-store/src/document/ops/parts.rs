@@ -106,7 +106,7 @@ pub async fn save_chunks(tx: &mut WriteTx, doc_id: &str, chunks: &[Chunk]) -> Re
 
         query_builder.push_values(batch, |mut b, model| {
             b.push_bind(&model.id)
-                .push_bind(&model.document_id)
+                .push_bind(doc_id)
                 .push_bind(&model.content)
                 .push_bind(model.chunk_index)
                 .push_bind(&model.contextualized_content)

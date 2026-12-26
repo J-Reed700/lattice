@@ -4,6 +4,7 @@ import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 /**
@@ -20,6 +21,7 @@ export function useAddToLibrary() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
         queryClient.invalidateQueries({ queryKey: ['search'] }),
@@ -34,6 +36,7 @@ export function useAddToLibrary() {
         queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
         queryClient.invalidateQueries({ queryKey: ['search'] }),

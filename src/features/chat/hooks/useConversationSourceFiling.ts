@@ -4,6 +4,7 @@ import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 
 export interface IngestWebSourceArgs {
@@ -27,6 +28,7 @@ export function useConversationSourceFiling(conversationId: string) {
       queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
       queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
       queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
       queryClient.invalidateQueries({ queryKey: ['search'] }),
     ]);

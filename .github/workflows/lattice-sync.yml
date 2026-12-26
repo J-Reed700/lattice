@@ -77,7 +77,7 @@ jobs:
         working-directory: crates/lattice-sync
         env:
           DATABASE_URL: postgres://postgres:test-only@localhost:5432/postgres
-        run: cargo test --test sync_persistence -- --ignored
+        run: cargo test --test sync_persistence --test sync_repository_reads -- --ignored
       - name: cargo clippy
         working-directory: crates/lattice-sync
         run: cargo clippy --keep-going --all-targets

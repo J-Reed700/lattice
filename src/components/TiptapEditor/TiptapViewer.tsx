@@ -29,6 +29,8 @@ export interface TiptapViewerProps {
   marks?: readonly number[];
   /** Checked sentences of this answer. When given, each is drawn with its verdict. */
   claims?: readonly ClaimMark[];
+  /** The host acts on a clicked claim, so each is drawn as a button (default false). Read when the viewer is created. */
+  claimsActivatable?: boolean;
   /** Presentation-only clean reading mode. The markdown and evidence remain intact. */
   showEvidence?: boolean;
   /** Draw links into the folder as file chips (Explorer conversations). */
@@ -66,6 +68,7 @@ export function TiptapViewer({
   citationNumbers,
   marks,
   claims,
+  claimsActivatable = false,
   showEvidence = true,
   codeRefs = false,
   files,
@@ -112,7 +115,7 @@ export function TiptapViewer({
         copyText: (text) => writeMarksAsNumbers(text, marksRef.current),
         isVisible: () => evidenceVisibleRef.current,
       }),
-      ClaimMarks.configure({ getClaims: () => claimsRef.current }),
+      ClaimMarks.configure({ getClaims: () => claimsRef.current, activatable: claimsActivatable }),
       CodeRefMarks.configure({ isEnabled: () => codeRefsRef.current, getFiles: () => filesRef.current }),
       ...(sourceLines ? [SourceLines] : []),
       Markdown.configure({

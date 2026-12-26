@@ -246,7 +246,7 @@ export const Message = memo(({
   const {
     citationMap, citationNumbers, openCitation, openSource, provenanceBySource,
     articleRef, citationHover, claimHover, claimActions, setClaimActions,
-    handleBodyClick, handleBodyMouseOver, handleBodyMouseLeave,
+    handleBodyClick, handleBodyKeyDown, handleBodyMouseOver, handleBodyMouseLeave,
     hoveredSource, hoveredVerdict, activeEvidence, hasEvidenceMargin, setLit,
   } = useMessageEvidence({
     sources, ownerKey: messageId ?? domMessageId ?? '', conversationId: conversationId ?? activeConversationId ?? null,
@@ -382,6 +382,7 @@ export const Message = memo(({
         <div
           ref={answerRef}
           onClick={isUser ? undefined : handleBodyClick}
+          onKeyDown={isUser ? undefined : handleBodyKeyDown}
           onMouseOver={isUser || !showCitations ? undefined : handleBodyMouseOver}
           onMouseLeave={isUser || !showCitations ? undefined : handleBodyMouseLeave}
           className={`wrap-break-word wrap-anywhere ${
@@ -396,6 +397,7 @@ export const Message = memo(({
             citationNumbers={citationNumbers}
             marks={drawn?.numbers}
             claims={isUser ? undefined : claimVerdicts}
+            claimsActivatable
             showEvidence={showCitations}
             codeRefs={showsCodeRefs}
             files={drawn?.files}

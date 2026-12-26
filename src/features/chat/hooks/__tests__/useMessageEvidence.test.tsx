@@ -44,6 +44,7 @@ function Harness(options: Options) {
       <div
         data-testid="body"
         onClick={evidence.handleBodyClick}
+        onKeyDown={evidence.handleBodyKeyDown}
         onMouseOver={evidence.handleBodyMouseOver}
         onMouseLeave={evidence.handleBodyMouseLeave}
       >
@@ -233,5 +234,30 @@ describe('useMessageEvidence', () => {
   it('knows whether the evidence margin is showing', () => {
     render(<Harness />);
     expect(ev().hasEvidenceMargin()).toBe(false);
+  });
+
+  it('activates claims and code refs via Enter and Space keyboard events without double-firing prevented events', () => {
+    const revealInExplorer = vi.fn();
+    const openInExplorer = vi.fn();
+    render(<Harness revealInExplorer={revealInExplorer} openInExplorer={openInExplorer} />);
+
+    fireEvent.keyDown(screen.getByText('An unsupported line.'), { key: 'Enter' });
+    expect(ev().claimActions?.index).toBe(1);
+
+    act(() => ev().setClaimActions(null));
+    fireEvent.keyDown(screen.getByText('An unsupported line.'), { key: ' ' });
+    expect(ev().claimActions?.index).toBe(1);
+
+    fireEvent.keyDown(screen.getByText('rome.md:3-9'), { key: 'Enter' });
+    expect(revealInExplorer).toHaveBeenCalledWith('notes/rome.md', { startLine: 3, endLine: 9 });
+
+    fireEvent.keyDown(screen.getByText('carthage.md'), { key: ' ' });
+    expect(openInExplorer).toHaveBeenCalledWith('notes/carthage.md');
+
+    // Already-prevented events (e.g. handled by ProseMirror keydown -> click) must not double-activate.
+    const prevented = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    screen.getByText('carthage.md').dispatchEvent(prevented);
+    expect(openInExplorer).toHaveBeenCalledTimes(1);
   });
 });

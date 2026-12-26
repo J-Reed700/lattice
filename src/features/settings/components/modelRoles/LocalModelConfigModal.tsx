@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 
-import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronLeft } from 'lucide-react';
 
 import { Button, Checkbox, Switch } from '@/components/ui';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { JsonValue, LocalModelConfigDto } from '@/lib/bindings';
 import { ROLES } from '@/shared/settings/roleConfig';
 import { useSettingsQuery, useUpdateSettingsMutation } from '@/shared/settings/useSettingsQuery';
@@ -152,29 +152,32 @@ export function LocalModelConfigModal({
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 w-full max-w-[640px] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-default bg-surface-overlay shadow-lg outline-hidden"
-        >
-          {/* Header */}
-          <div className="relative flex items-center justify-center border-b border-border-subtle px-12 py-3.5">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="absolute left-4 flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <Dialog.Title className="min-w-0 truncate text-sm font-semibold text-text-primary">
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        unstyled
+        hideClose
+        aria-describedby={undefined}
+        overlayClassName="fixed inset-0 z-50 bg-overlay"
+        className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100%-32px)] max-w-[640px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border-default bg-surface-overlay shadow-lg outline-hidden"
+      >
+        {/* Header */}
+        <div className="relative flex shrink-0 items-center justify-center border-b border-border-subtle px-12 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="absolute left-4 flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <DialogTitle asChild>
+            <h2 className="min-w-0 truncate text-sm font-semibold text-text-primary">
               {model.model_name}
-            </Dialog.Title>
-          </div>
+            </h2>
+          </DialogTitle>
+        </div>
 
-          <div className="space-y-5 px-6 py-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
             {/* Model file */}
             <div>
               <div className="mb-1.5 text-xs font-medium text-text-secondary">Model file</div>
@@ -305,7 +308,7 @@ export function LocalModelConfigModal({
           </div>
 
           {/* Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle px-6 py-4">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-t border-border-subtle px-6 py-4">
             {!isEmbeddingModel ? (
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -353,8 +356,7 @@ export function LocalModelConfigModal({
               )}
             </div>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </DialogContent>
+    </Dialog>
   );
 }

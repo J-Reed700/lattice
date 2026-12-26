@@ -225,7 +225,11 @@ impl Ingestor for CasHubIngestor {
         ) {
             (true, Some(indexer)) => {
                 indexer
-                    .queue_indexing(&adopted.document_id, &library_path, target_vault_str)
+                    .queue_indexing(
+                        &adopted.document_id,
+                        Path::new(&adopted.file_path),
+                        target_vault_str,
+                    )
                     .await
             }
             _ => false,

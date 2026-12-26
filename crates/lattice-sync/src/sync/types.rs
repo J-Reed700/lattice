@@ -163,6 +163,10 @@ pub struct ResolveConflictRequest {
     pub conflict_id: i64,
     pub resolution: ConflictResolution,
     pub merged_content: Option<String>,
+    /// The document version the user was looking at when they resolved this.
+    /// Left out, it is the version the conflict was recorded against.
+    #[serde(default)]
+    pub head_version: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -51,7 +51,7 @@ export function CitedSection({ lessonId, sectionIndex, body, report, sources, sh
 
   const {
     citationMap, citationNumbers, openSource, articleRef, citationHover, claimHover,
-    handleBodyClick, handleBodyMouseOver, handleBodyMouseLeave, hoveredSource,
+    handleBodyClick, handleBodyKeyDown, handleBodyMouseOver, handleBodyMouseLeave, hoveredSource,
   } = useCitationInteractions({
     sources: anchoredSources,
     ownerKey,
@@ -80,6 +80,7 @@ export function CitedSection({ lessonId, sectionIndex, body, report, sources, sh
       <section
         ref={articleRef}
         onClick={handleBodyClick}
+        onKeyDown={handleBodyKeyDown}
         onMouseOver={showCitations ? handleBodyMouseOver : undefined}
         onMouseLeave={showCitations ? handleBodyMouseLeave : undefined}
       >

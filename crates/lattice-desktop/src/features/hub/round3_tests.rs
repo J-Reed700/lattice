@@ -1873,3 +1873,157 @@ async fn sync_seq_updates_do_not_invalidate_search_scope_generation() {
         "space sensitivity change must still invalidate search scope generation"
     );
 }
+
+#[tokio::test]
+async fn deleting_item_or_conv_after_sensitivity_raise_preserves_tombstone_for_personal_spoke() {
+    let (hub_pool, hub_db) = test_db().await;
+    let (spoke_pool, spoke_db) = test_db().await;
+    let spoke_cas_dir = tempfile::tempdir().unwrap();
+    let spoke_tmp_dir = tempfile::tempdir().unwrap();
+
+    seed_space(&hub_pool, "v_priv", "Initially Personal", "personal").await;
+    seed_space(&hub_pool, "v_sens", "Always Sensitive", "sensitive").await;
+
+    seed_memory(
+        &hub_pool,
+        "c_item_del",
+        "v_priv",
+        "m_item_del",
+        "user_fact",
+        "Personal fact deleted directly after sensitivity raise",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:00.000Z",
+    )
+    .await;
+    seed_memory(
+        &hub_pool,
+        "c_conv_del",
+        "v_priv",
+        "m_conv_del",
+        "preference",
+        "Personal pref deleted via conversation delete after sensitivity raise",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:01.000Z",
+    )
+    .await;
+    seed_memory(
+        &hub_pool,
+        "c_sens_del",
+        "v_sens",
+        "m_sens_never_visible",
+        "user_fact",
+        "Sensitive fact never visible to personal spoke",
+        Some("personal"),
+        None,
+        "active",
+        "2026-12-21T08:00:02.000Z",
+    )
+    .await;
+
+    let grant = Grant::builder()
+        .read_vaults(VaultSelector::all())
+        .read_ceiling(Some(GrantableSensitivity::PERSONAL))
+        .include_personal_memory(true)
+        .capabilities(CapabilitySet::single(Capability::Sync))
+        .build()
+        .unwrap();
+    let client = grant_store::create_client(&hub_db, "spoke-tombstone-sens", &grant)
+        .await
+        .unwrap();
+    let (hub_url, server, audit) = spawn_full_hub(hub_db.clone(), "hub-tombstone-sens").await;
+    let spoke_cas = Arc::new(ContentAddressedStorage::with_root(
+        spoke_cas_dir.path().to_path_buf(),
+    )) as Arc<dyn ContentAddressedStoragePort>;
+    let sync = HubPullSyncService::new(spoke_db.clone(), spoke_cas, spoke_tmp_dir.path());
+
+    // Sync 1: spoke with `personal` ceiling pulls the two personal memories.
+    let s1 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(s1.memories_synced, 2);
+
+    // Raise space sensitivity `personal -> restricted` (and `sensitive -> restricted`),
+    // then hard-delete the item and conversation before the spoke syncs again.
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = 'restricted' WHERE id = 'v_priv'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversation_spaces SET sensitivity = 'restricted' WHERE id = 'v_sens'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    sqlx::query("DELETE FROM conversation_memory_items WHERE id = 'm_item_del'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM conversations WHERE id = 'c_conv_del'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM conversation_memory_items WHERE id = 'm_sens_never_visible'")
+        .execute(&hub_pool)
+        .await
+        .unwrap();
+
+    // BEFORE DELETE triggers must preserve the pre-raise `source_sensitivity`.
+    for (item_id, expected_sens) in [
+        ("m_item_del", "personal"),
+        ("m_conv_del", "personal"),
+        ("m_sens_never_visible", "sensitive"),
+    ] {
+        let sens: Option<String> = sqlx::query_scalar(
+            "SELECT source_sensitivity FROM hub_memory_tombstones \
+             WHERE item_id = ? AND scope_kind = 'personal' AND scope_key = ''",
+        )
+        .bind(item_id)
+        .fetch_one(&hub_pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            sens.as_deref(),
+            Some(expected_sens),
+            "BEFORE DELETE trigger clobbered source_sensitivity for {item_id}"
+        );
+    }
+
+    // Sync 2: spoke with `personal` ceiling MUST still receive both tombstones
+    // and forget both memories, while never seeing `m_sens_never_visible`.
+    let _s2 = sync
+        .run_pull_sync(hub_url.clone(), Zeroizing::new(client.token.clone()), false)
+        .await
+        .unwrap();
+
+    for remote_id in ["m_item_del", "m_conv_del"] {
+        let forgotten: i64 = sqlx::query_scalar(
+            "SELECT a.forgotten FROM conversation_memory_attributes a \
+             JOIN hub_pulled_memories p ON p.local_memory_id = a.item_id \
+             WHERE p.remote_memory_id = ?",
+        )
+        .bind(remote_id)
+        .fetch_one(&spoke_pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            forgotten, 1,
+            "{remote_id} must be forgotten on personal-ceiling spoke after raise+delete"
+        );
+    }
+
+    let http = SpokeHttpClient::new(hub_url, Zeroizing::new(client.token)).unwrap();
+    let feed = http.fetch_memory_sync_page(None, 100).await.unwrap();
+    assert!(
+        feed.items
+            .iter()
+            .all(|entry| entry.id != "m_sens_never_visible"),
+        "sensitive->restricted+delete must still never leak to a personal-ceiling spoke"
+    );
+
+    server.abort();
+    audit.shutdown().await;
+}

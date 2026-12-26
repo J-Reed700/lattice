@@ -400,17 +400,15 @@ impl HubPullSyncService {
             .await
             .map_err(|err| HubError::Internal(format!("CAS adoption failed during pull: {err}")))?;
 
-        let library_path = imported.path.clone();
         let params = CommitPulledDocumentParams {
             local_document_id: Uuid::new_v4().to_string(),
-            library_path: library_path.to_string_lossy().into_owned(),
+            library_path: imported.path.to_string_lossy().into_owned(),
             doc,
         };
 
         // Keep `imported.lease` alive until SQLite commits so `LibraryGc` cannot
         // delete the newly adopted blob mid-transaction.
-        let (local_id, inserted, primary_local_space) =
-            pull_sync_store::commit_pulled_document(&self.database, &params).await?;
+        let committed = pull_sync_store::commit_pulled_document(&self.database, &params).await?;
         drop(imported.lease);
 
         if let Err(err) = intents.forget(&[intent_id]).await {
@@ -421,15 +419,19 @@ impl HubPullSyncService {
             );
         }
 
-        if inserted {
+        if committed.inserted {
             if let Some(ref indexer) = self.indexer {
                 let _ = indexer
-                    .queue_indexing(&local_id, &library_path, primary_local_space.as_deref())
+                    .queue_indexing(
+                        &committed.document_id,
+                        std::path::Path::new(&committed.file_path),
+                        committed.primary_local_space.as_deref(),
+                    )
                     .await;
             }
         }
 
-        Ok(inserted)
+        Ok(committed.inserted)
     }
 }
 

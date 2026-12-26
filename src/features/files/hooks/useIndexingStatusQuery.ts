@@ -7,6 +7,7 @@ import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import { failureToError } from '@/lib/errorHandling';
+import { corpusKeys } from '@/shared/queryKeys/corpusKeys';
 import { dashboardKeys } from '@/shared/queryKeys/dashboardKeys';
 import type { IndexStatus } from '@/types';
 import { ErrorCode } from '@/types/api/errorCodes';
@@ -86,6 +87,7 @@ function invalidateViewsAfterIndexing(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY });
   void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
   void queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY });
+  void queryClient.invalidateQueries({ queryKey: corpusKeys.all });
   void queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY });
 }
 
@@ -245,6 +247,7 @@ export function useRetryIndexedFileMutation() {
         queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['chat-empty-state-stats'] }),
         queryClient.invalidateQueries({ queryKey: ['search'] }),
@@ -273,6 +276,7 @@ export function useRemoveIndexedFileMutation() {
         queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: corpusKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['chat-empty-state-stats'] }),
         queryClient.invalidateQueries({ queryKey: ['search'] }),

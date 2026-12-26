@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 
 import { useApi } from '@/contexts/ApiContext';
 import { fetchBookmarks, fetchConversationDetail, fetchMessages } from '@/features/chat/api/conversationQueryData';
+import { clearScopedError, registerScopedConversation } from '@/features/chat/controller/conversationActionHelpers';
 import { deriveMessageMetadata } from '@/features/chat/controller/messageMetadata';
 import { reconcilePersistedMessages } from '@/features/chat/controller/optimisticMessages';
 import { useTurnEnds } from '@/features/chat/hooks/useTurnEnds';
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore, useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { useStopSpeechOnChange } from '@/features/speech/hooks/useSpeech';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { ConversationSnapshotProvider, useConversationsStore } from '@/shared/conversations/conversationsStore';
@@ -60,6 +61,7 @@ export function ScopedConversationProvider({
     [detailQuery.data, inheritedCount, persisted],
   );
   const scopedQueryError = messagesQuery.error ?? detailQuery.error ?? bookmarksQuery.error;
+  const scopedActionError = useConversationUiStore((state) => state.scopedErrors.get(id) ?? null);
   const [dismissedQueryError, setDismissedQueryError] = useState<unknown>(null);
   const [scopedComposerDraft, setScopedComposerDraft] = useState<{ conversationId: string; value: string } | null>(null);
   const composerDraft = scopedComposerDraft?.conversationId === id ? scopedComposerDraft.value : null;
@@ -76,11 +78,13 @@ export function ScopedConversationProvider({
   );
   const visibleScopedQueryError =
     scopedQueryError && scopedQueryError !== dismissedQueryError ? scopedQueryError : null;
-  const clearScopedError = useCallback(() => {
+  const handleClearScopedError = useCallback(() => {
+    clearScopedError(id);
     if (scopedQueryError) {
       setDismissedQueryError(scopedQueryError);
     }
-  }, [scopedQueryError]);
+  }, [id, scopedQueryError]);
+  useLayoutEffect(() => registerScopedConversation(id), [id]);
   const ownIds = useMemo(() => [id], [id]);
   const notifyTurnEnd = useCallback(() => onTurnEnd?.(), [onTurnEnd]);
   useTurnEnds(ownIds, notifyTurnEnd);
@@ -102,8 +106,8 @@ export function ScopedConversationProvider({
     const draftKey = conversationDraftKey(id);
     return {
       ...parent,
-      error: visibleScopedQueryError?.message ?? null,
-      clearError: clearScopedError,
+      error: scopedActionError ?? visibleScopedQueryError?.message ?? null,
+      clearError: handleClearScopedError,
       optimisticMessages: scopedOptimisticMessages,
       activeConversationId: id,
       conversations,
@@ -115,6 +119,23 @@ export function ScopedConversationProvider({
       messageBookmarkMap: bookmarkMap,
       composerDraft,
       setComposerDraft,
+      sendMessage: (
+        content,
+        conversationId,
+        toolPreferences,
+        attachmentNames,
+        attachmentDocumentIds,
+        attachmentImages,
+      ) =>
+        parent.sendMessage(
+          content,
+          conversationId ?? id,
+          toolPreferences,
+          attachmentNames,
+          attachmentDocumentIds,
+          attachmentImages,
+        ),
+      cancelGeneration: (conversationId) => parent.cancelGeneration(conversationId ?? id),
       regenerateResponse: async (conversationId: string, options?: RegenerateOptions) => {
         const outcome = await parent.regenerateResponse(conversationId, options);
         if (outcome === 'failed') {
@@ -131,14 +152,15 @@ export function ScopedConversationProvider({
   }, [
     bookmarkMap,
     bookmarks,
-    clearScopedError,
     composerDraft,
     conversations,
+    handleClearScopedError,
     id,
     metadata,
     parent,
     persisted,
     queryClient,
+    scopedActionError,
     scopedOptimisticMessages,
     setComposerDraft,
     visibleScopedQueryError?.message,

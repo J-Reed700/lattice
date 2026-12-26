@@ -7,7 +7,7 @@ import type {
   ConversationLinkedDocumentDto, ConversationWebSourceDto,
 } from '@/types';
 
-import { setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
+import { isScopedConversation, setUiError, type ConversationActionsDependencies } from './conversationActionHelpers';
 import { fetchLinkedDocuments, fetchWebSources } from '../api/conversationQueryData';
 
 /** What a conversation draws on beyond its space: linked documents, web sources and space memberships. */
@@ -18,6 +18,7 @@ export function useConversationSourceActions({
   const api = useApi();
 
   const loadConversationLinkedDocuments = useCallback(async (conversationId: string) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     addRequestedId('requestedLinkedConversationIds', conversationId);
     try {
       await queryClient.fetchQuery({
@@ -26,11 +27,12 @@ export function useConversationSourceActions({
         staleTime: 0,
       });
     } catch (error) {
-      setUiError(error);
+      setUiError(error, conversationId, { scopedAtStart: startedAsScoped });
     }
   }, [addRequestedId, api, queryClient]);
 
   const loadConversationWebSources = useCallback(async (conversationId: string) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     addRequestedId('requestedWebSourceConversationIds', conversationId);
     try {
       await queryClient.fetchQuery({
@@ -39,7 +41,7 @@ export function useConversationSourceActions({
         staleTime: 0,
       });
     } catch (error) {
-      setUiError(error);
+      setUiError(error, conversationId, { scopedAtStart: startedAsScoped });
     }
   }, [addRequestedId, api, queryClient]);
 
@@ -48,9 +50,10 @@ export function useConversationSourceActions({
     url: string,
     options?: { title?: string; excerpt?: string; relevanceScore?: number }
   ): Promise<boolean> => {
+    const startedAsScoped = isScopedConversation(conversationId);
     const result = await api.addConversationWebSource(conversationId, url, options);
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
       return false;
     }
     await loadConversationWebSources(conversationId);
@@ -61,9 +64,10 @@ export function useConversationSourceActions({
     conversationId: string,
     sourceId: string
   ): Promise<boolean> => {
+    const startedAsScoped = isScopedConversation(conversationId);
     const result = await api.removeConversationWebSource(conversationId, sourceId);
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
       return false;
     }
     queryClient.setQueryData<ConversationWebSourceDto[]>(
@@ -77,9 +81,10 @@ export function useConversationSourceActions({
     conversationId: string,
     documentId: string
   ) => {
+    const startedAsScoped = isScopedConversation(conversationId);
     const result = await api.removeConversationLinkedDocument(conversationId, documentId);
     if (!result.ok) {
-      setUiError(result.error);
+      setUiError(result.error, conversationId, { scopedAtStart: startedAsScoped });
       return;
     }
     queryClient.setQueryData<ConversationLinkedDocumentDto[]>(
