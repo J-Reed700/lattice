@@ -121,7 +121,7 @@ pub async fn explorer_read_file_bytes(
     Ok(ExplorerBinaryResponse::new(bytes))
 }
 
-pub(super) async fn read_known_folder_file_bytes(
+async fn read_known_folder_file_bytes(
     database: &lattice_core::shared::persistence::Database,
     root: String,
     path: String,
@@ -441,4 +441,39 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             explorer_folder_remove
         ])
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_core::shared::persistence::Database;
+    use lattice_core::shared::ErrorCode;
+
+    #[tokio::test]
+    async fn explorer_read_file_bytes_rejects_unopened_folder_and_allows_opened_folder() {
+        let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+            .await
+            .unwrap();
+        let db = Database::new(pool);
+        let folder = tempfile::tempdir().unwrap();
+        let payload = b"\x89PNG\r\n\x1a\nhello-preview";
+        std::fs::write(folder.path().join("diagram.png"), payload).unwrap();
+        let root = folder.path().to_str().unwrap().to_owned();
+
+        // Unopened folder must be refused even when the file exists inside it.
+        let err = read_known_folder_file_bytes(&db, root.clone(), "diagram.png".to_owned())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+
+        // Once opened in Explorer, reading bytes inside that folder succeeds.
+        let scope = Scope::open(&root).unwrap();
+        folders::record_open(&db, &scope.root_string())
+            .await
+            .unwrap();
+        let bytes = read_known_folder_file_bytes(&db, root, "diagram.png".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(bytes, payload);
+    }
 }

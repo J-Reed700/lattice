@@ -1,6 +1,7 @@
 use lattice_core::shared::error::{AppError, Result, ResultExt};
-use lattice_core::shared::persistence::{Database, PersistenceError};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use lattice_core::shared::persistence::Database;
+pub use lattice_core::shared::persistence::{open_to_change, open_to_read};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -304,39 +305,6 @@ fn writer_pool_options() -> SqlitePoolOptions {
         .acquire_timeout(ACQUIRE_TIMEOUT)
         .idle_timeout(IDLE_TIMEOUT)
         .max_lifetime(MAX_LIFETIME)
-}
-
-/// Opens a database file other than the live one only to read it: read-only, with a rollback
-/// journal so no -wal/-shm appears beside a file that may sit on read-only or synced storage.
-pub async fn open_to_read(path: &Path) -> Result<Database, PersistenceError> {
-    let options = SqliteConnectOptions::new()
-        .filename(path)
-        .read_only(true)
-        .create_if_missing(false)
-        .journal_mode(SqliteJournalMode::Delete)
-        .foreign_keys(false);
-    open_single_connection(options).await
-}
-
-/// Opens an existing database file other than the live one to change it (a snapshot copy, a
-/// restore candidate): rollback journal, foreign keys off.
-pub async fn open_to_change(path: &Path) -> Result<Database, PersistenceError> {
-    let options = SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(false)
-        .journal_mode(SqliteJournalMode::Delete)
-        .foreign_keys(false);
-    open_single_connection(options).await
-}
-
-async fn open_single_connection(
-    options: SqliteConnectOptions,
-) -> Result<Database, PersistenceError> {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
-        .await?;
-    Ok(Database::new(pool))
 }
 
 #[cfg(test)]

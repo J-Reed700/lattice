@@ -11,7 +11,6 @@ use keyring::Entry;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::runtime::lock_unpoisoned;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Mutex;
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
@@ -19,35 +18,11 @@ use zeroize::Zeroizing;
 /// Service name for keyring entries
 const SERVICE_NAME: &str = "com.lattice.lattice";
 
-fn should_isolate_for(
-    use_os_keyring_env: bool,
-    cfg_test: bool,
-    test_runner_env: bool,
-    exe_path: Option<&Path>,
-) -> bool {
-    if use_os_keyring_env {
-        return false;
-    }
-    if cfg_test || test_runner_env {
-        return true;
-    }
-    exe_path
-        .and_then(|exe| exe.parent())
-        .and_then(|parent| parent.file_name())
-        .is_some_and(|name| name == "deps")
-}
-
 /// Returns `true` when running inside a Cargo test binary so tests never
 /// touch or prompt the user's real OS keyring unless `LATTICE_USE_OS_KEYRING`
 /// is explicitly set.
 pub fn should_isolate_os_keyring() -> bool {
-    let exe_path = std::env::current_exe().ok();
-    should_isolate_for(
-        std::env::var_os("LATTICE_USE_OS_KEYRING").is_some(),
-        cfg!(test),
-        std::env::var_os("RUST_TEST_THREADS").is_some() || std::env::var_os("NEXTEST").is_some(),
-        exe_path.as_deref(),
-    )
+    lattice_core::shared::security::should_isolate_os_keyring_in_test(cfg!(test))
 }
 
 enum Backend {
@@ -356,27 +331,6 @@ mod tests {
     #[test]
     fn test_should_isolate_os_keyring_in_cargo_test() {
         assert!(should_isolate_os_keyring());
-        assert!(should_isolate_for(
-            false,
-            false,
-            false,
-            Some(Path::new("/repo/target/debug/deps/lattice-1234"))
-        ));
-        assert!(!should_isolate_for(
-            false,
-            false,
-            false,
-            Some(Path::new(
-                "/Applications/Lattice.app/Contents/MacOS/lattice"
-            ))
-        ));
-        assert!(should_isolate_for(false, false, true, None));
-        assert!(!should_isolate_for(
-            true,
-            true,
-            true,
-            Some(Path::new("/repo/target/debug/deps/lattice-1234"))
-        ));
     }
 
     #[test]

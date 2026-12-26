@@ -1,28 +1,13 @@
-//! # Backup feature
+//! # Backup feature (desktop shell facade)
 //!
-//! Database + lattice backup and restore, with optional auto-backup
-//! scheduler. Self-contained vertical slice.
-//!
-//! ## Public surface
-//!
-//! - `crate::features::backup::dto` — backup DTOs (BackupInfo, etc.)
-//! - `crate::features::backup::use_cases` — backup/restore use cases
-//! - `crate::features::backup::adapter::BackupAdapter` — SQLite impl
-//!   of `BackupPort`
-//! - `crate::features::backup::scheduler::BackupScheduler` — impl of
-//!   `BackupSchedulerPort`
-//! - `crate::features::backup::commands` — Tauri command handlers
-//! - `crate::features::backup::plugin::init()` — Tauri plugin
-//!
-//! `BackupPort` and `BackupSchedulerPort` stay in `application/ports/`.
+//! Thin Tauri shell over [`lattice_backup`]: keeps Tauri command handlers,
+//! native dialog pickers, and DI registration while re-exporting the
+//! Tauri-free backup and encrypted-archive engine modules.
 
-pub mod adapter;
-pub mod archive;
+pub use lattice_backup::{
+    adapter, archive, database_repository, dto, export_repository, scheduler, use_cases,
+};
+
 pub mod commands;
-pub mod database_repository;
 pub mod di;
-pub mod dto;
-pub mod export_repository;
 pub mod plugin;
-pub mod scheduler;
-pub mod use_cases;

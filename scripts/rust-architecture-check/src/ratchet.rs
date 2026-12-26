@@ -692,8 +692,8 @@ fn is_review_code(prefix: &str, relative: &str) -> bool {
                 || REVIEW_PORTS.contains(&relative)))
 }
 
-/// Maps an extracted feature crate path (`lattice_{audio,chat,indexing,learning,
-/// llm,review,web}::...`) to the desktop `features::<name>` it owns, or `None`
+/// Maps an extracted feature crate path (`lattice_{audio,backup,chat,explorer,
+/// indexing,learning,llm,review,web}::...`) to the desktop `features::<name>` it owns, or `None`
 /// for shared infrastructure modules housed in those crates (`compute_device`,
 /// `metadata_extraction`, `file_cleanup`, `llama_server`, `ml`, `model_paths`).
 ///
@@ -711,12 +711,14 @@ fn extracted_feature(segments: &[String]) -> Option<&'static str> {
             Some("transcription") => Some("transcription"),
             _ => Some("audio"),
         },
+        "lattice_backup" => Some("backup"),
         "lattice_chat" => match second {
             Some("conversation") => Some("conversation"),
             Some("search") => Some("search"),
             Some("function_calling") => Some("function_calling"),
             _ => Some("chat"),
         },
+        "lattice_explorer" => Some("explorer"),
         "lattice_indexing" => match second {
             Some("metadata_extraction") => None,
             Some("ocr") => Some("ocr"),
@@ -1001,7 +1003,7 @@ impl Collector<'_> {
     }
 
     /// Resolves a path to the library crate, also mapping extracted feature
-    /// crates (`lattice_{audio,chat,indexing,learning,llm,review,web}`) into
+    /// crates (`lattice_{audio,backup,chat,explorer,indexing,learning,llm,review,web}`) into
     /// their logical `features::<name>` path when referenced from the desktop
     /// library crate. Returns `(resolved_path, from_extracted)`.
     fn resolve_with_extracted(
@@ -3230,6 +3232,8 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
             pub use lattice_review::service::ReviewService;
             use lattice_chat::conversation::dto::MessageDto;
             use lattice_audio::speech::engine::KokoroSpeech;
+            use lattice_backup::dto::ArchiveStatusDto;
+            use lattice_explorer::dto::ExplorerRootDto;
             use lattice_learning::dto::LearningProgramDto;
             use lattice_llm::embedding::dto::EmbeddingDto;
             extern crate lattice_web;
@@ -3248,8 +3252,10 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
         assert_eq!(
             counted(&hub, &HashSet::new()),
             vec![
+                row(FEATURE_EDGE, "features::hub", "features::backup", 1),
                 row(FEATURE_EDGE, "features::hub", "features::conversation", 1),
                 row(FEATURE_EDGE, "features::hub", "features::embedding", 1),
+                row(FEATURE_EDGE, "features::hub", "features::explorer", 1),
                 row(FEATURE_EDGE, "features::hub", "features::git_review", 1),
                 row(FEATURE_EDGE, "features::hub", "features::indexing", 1),
                 row(FEATURE_EDGE, "features::hub", "features::learning", 1),
@@ -3268,6 +3274,16 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
 
         // Owning desktop shells may re-export their own extracted feature crate.
         for (relative, module, code) in [
+            (
+                "features/backup/mod.rs",
+                &["features", "backup"][..],
+                "pub use lattice_backup::{adapter, archive, dto};",
+            ),
+            (
+                "features/explorer/mod.rs",
+                &["features", "explorer"][..],
+                "pub use lattice_explorer::{corpus_adapter, dto, index};",
+            ),
             (
                 "features/conversation/mod.rs",
                 &["features", "conversation"][..],
@@ -3367,7 +3383,9 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
             &["infrastructure", "events", "bridge"],
             r#"
             use lattice_audio::speech::engine::KokoroSpeech;
+            use lattice_backup::dto::ArchiveStatusDto;
             use lattice_chat::conversation::dto::MessageDto;
+            use lattice_explorer::dto::ExplorerRootDto;
             use lattice_indexing::use_cases::IndexFileUseCase;
             use lattice_learning::dto::LearningProgramDto;
             use lattice_llm::llm::engine::LlmEngine;
@@ -3382,7 +3400,19 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
                 row(
                     INFRASTRUCTURE_IMPORTS_FEATURE,
                     "infrastructure/events/bridge.rs",
+                    "features::backup",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
                     "features::conversation",
+                    1,
+                ),
+                row(
+                    INFRASTRUCTURE_IMPORTS_FEATURE,
+                    "infrastructure/events/bridge.rs",
+                    "features::explorer",
                     1,
                 ),
                 row(

@@ -8,14 +8,17 @@
 # `crates/lattice-store` (shared SQLite repositories). `crates/lattice-indexing`
 # is document indexing, extraction and OCR, on core and store; the desktop
 # crate keeps its commands and wiring. `crates/lattice-audio` holds the
-# on-device speech engines. `crates/lattice-hub` (domain,
+# on-device speech engines. `crates/lattice-backup` holds the Tauri-free backup,
+# encrypted archive, and export engine. `crates/lattice-explorer` holds the
+# Tauri-free folder explorer, semantic folder index, and corpus adapter engine.
+# `crates/lattice-hub` (domain,
 # policy, use cases, ports), `crates/lattice-mcp` (stateless Streamable HTTP
 # MCP transport), and `crates/lattice-mcp-stdio` (standalone stdio bridge)
 # implement the memory hub. `crates/lattice-sync` is a
 # separate workspace with its own lockfile.
 [workspace]
 resolver = "2"
-members = ["crates/lattice-audio", "crates/lattice-chat", "crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-indexing", "crates/lattice-learning", "crates/lattice-llm", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-review", "crates/lattice-store", "crates/lattice-web"]
+members = ["crates/lattice-audio", "crates/lattice-backup", "crates/lattice-chat", "crates/lattice-core", "crates/lattice-desktop", "crates/lattice-explorer", "crates/lattice-forge", "crates/lattice-git", "crates/lattice-hub", "crates/lattice-index", "crates/lattice-indexing", "crates/lattice-learning", "crates/lattice-llm", "crates/lattice-mcp", "crates/lattice-mcp-stdio", "crates/lattice-review", "crates/lattice-store", "crates/lattice-web"]
 # Vendored third-party crates stay out of workspace lints, fmt and tests.
 exclude = ["crates/vendor"]
 
@@ -37,6 +40,10 @@ dirs = "6.0"
 futures = "0.3"
 hex = "0.4"
 jsonschema = { version = "0.17", default-features = false }
+# Native persistent stores must be explicitly enabled; keyring otherwise uses a mock.
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+lattice-backup = { path = "crates/lattice-backup" }
+lattice-explorer = { path = "crates/lattice-explorer" }
 mockall = "0.13"
 objc2 = "0.6"
 parking_lot = "0.12"

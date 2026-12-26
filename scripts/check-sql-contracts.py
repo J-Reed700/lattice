@@ -17,8 +17,10 @@ import sqlx_migrations  # noqa: E402
 # The app, the core crate (the job store's SQL) and the crates split out of the app.
 SOURCE_ROOTS = (
     'crates/lattice-desktop/src',
+    'crates/lattice-backup/src',
     'crates/lattice-chat/src',
     'crates/lattice-core/src',
+    'crates/lattice-explorer/src',
     'crates/lattice-index/src',
     'crates/lattice-indexing/src',
     'crates/lattice-learning/src',
