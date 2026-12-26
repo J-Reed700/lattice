@@ -126,3 +126,52 @@ pub(super) fn ledger_targets(context: &Value) -> usize {
         .map(Vec::len)
         .sum()
 }
+
+/// A saved repair's work, less the claims (and matching example executions)
+/// the user resolved while the job was away (§9 Restart); `None` when nothing
+/// of it is left to send.
+pub(super) fn still_repairable(
+    ledger: &ClaimLedger,
+    policy: &dyn AcceptancePolicy,
+    mut context: Value,
+) -> Option<Value> {
+    let keep = |item: &Value| {
+        item.get("claimId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| ledger.may_repair(policy, &ClaimId(id.to_owned())))
+    };
+    let mut kept_examples = Vec::new();
+    if let Some(items) = context
+        .get_mut("exampleClaims")
+        .and_then(Value::as_array_mut)
+    {
+        kept_examples = items.iter().map(&keep).collect();
+        items.retain(&keep);
+    }
+    let kept_units: std::collections::HashSet<u64> = context
+        .get("exampleClaims")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("unit").and_then(Value::as_u64))
+        .collect();
+    if let Some(executions) = context.get_mut("executions").and_then(Value::as_array_mut) {
+        if executions.len() == kept_examples.len() {
+            let mut flags = kept_examples.into_iter();
+            executions.retain(|_| flags.next().unwrap_or(false));
+        } else {
+            executions.retain(|item| {
+                item.get("unit")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|unit| kept_units.contains(&unit))
+            });
+        }
+    }
+    let examples = context
+        .get("exampleClaims")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    let claims = context.get_mut("failedClaims")?.as_array_mut()?;
+    claims.retain(keep);
+    (!claims.is_empty() || examples).then_some(context)
+}

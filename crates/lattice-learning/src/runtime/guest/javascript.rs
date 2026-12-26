@@ -4,36 +4,114 @@
 use super::super::embedded_runtime::{cancelled, BuiltinLabExecutionSpec};
 use super::super::lab_runtime::{LearningLabExecutionResult, LearningLabRunStatus};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::text::truncate_to_bytes;
 use rquickjs::{function::Rest, Coerced, Context, Function, Module, Object, Runtime};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
+/// Buffers `stdout` and `stderr` up to `maximum` independently during
+/// execution so noisy `console.log` output cannot silence `console.error` or
+/// thrown assertion/runtime exceptions. The combined cap is enforced in
+/// `finalize` while preserving exception diagnostics.
 #[derive(Default)]
 struct CapturedOutput {
     stdout: String,
     stderr: String,
-    bytes: usize,
     truncated: bool,
 }
 
 impl CapturedOutput {
     fn append(&mut self, value: &str, stderr: bool, maximum: usize) {
-        let remaining = maximum.saturating_sub(self.bytes);
+        let target = if stderr {
+            &mut self.stderr
+        } else {
+            &mut self.stdout
+        };
+        let remaining = maximum.saturating_sub(target.len());
         let mut keep = value.len().min(remaining);
         while !value.is_char_boundary(keep) {
             keep = keep.saturating_sub(1);
         }
         if let Some(text) = value.get(..keep) {
-            if stderr {
-                self.stderr.push_str(text)
-            } else {
-                self.stdout.push_str(text)
-            }
+            target.push_str(text);
         }
-        self.bytes += keep;
         self.truncated |= keep < value.len();
+    }
+
+    fn fit_stderr_with_exception(
+        stderr: &mut String,
+        exception: Option<&str>,
+        budget: usize,
+    ) -> bool {
+        let mut truncated = false;
+        let Some(error) = exception else {
+            return truncate_to_bytes(stderr, budget);
+        };
+        let mut error_kept = error.to_owned();
+        truncated |= truncate_to_bytes(&mut error_kept, budget);
+        let sep = if stderr.is_empty() || stderr.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        if stderr
+            .len()
+            .saturating_add(sep.len())
+            .saturating_add(error_kept.len())
+            > budget
+        {
+            let prefix_budget = budget.saturating_sub(error_kept.len().saturating_add(1));
+            truncated |= truncate_to_bytes(stderr, prefix_budget);
+            if !stderr.is_empty() && !stderr.ends_with('\n') {
+                stderr.push('\n');
+            }
+            stderr.push_str(&error_kept);
+            // Final safety clamp in case adding the newline pushed over budget by 1 byte.
+            if stderr.len() > budget {
+                *stderr = error_kept;
+                truncated = true;
+            }
+        } else {
+            stderr.push_str(sep);
+            stderr.push_str(&error_kept);
+        }
+        truncated
+    }
+
+    fn finalize(
+        &mut self,
+        maximum: usize,
+        evaluation_error: Option<&str>,
+    ) -> (String, String, bool) {
+        let mut stdout = self.stdout.clone();
+        let mut stderr = self.stderr.clone();
+        let mut truncated = self.truncated;
+
+        // First append any evaluation exception into stderr within `maximum`,
+        // then enforce the combined cap `stdout.len() + stderr.len() <= maximum`
+        // without dropping exception diagnostics.
+        let exception_len = evaluation_error.map_or(0, |error| error.len().min(maximum));
+        let tentative_stderr_len = stderr
+            .len()
+            .saturating_add(if !stderr.is_empty() && evaluation_error.is_some() {
+                1
+            } else {
+                0
+            })
+            .saturating_add(exception_len)
+            .min(maximum);
+        let stderr_budget =
+            if stdout.len().saturating_add(tentative_stderr_len) <= maximum || stdout.is_empty() {
+                maximum
+            } else {
+                tentative_stderr_len.min((maximum / 2).max(exception_len))
+            };
+        truncated |= Self::fit_stderr_with_exception(&mut stderr, evaluation_error, stderr_budget);
+        let stdout_budget = maximum.saturating_sub(stderr.len());
+        truncated |= truncate_to_bytes(&mut stdout, stdout_budget);
+        (stdout, stderr, truncated)
     }
 }
 
@@ -118,9 +196,8 @@ pub(super) fn execute(
     let mut captured = output
         .lock()
         .map_err(|_| AppError::InternalError("Learning output capture failed.".into()))?;
-    if let Err(error) = evaluation {
-        captured.append(&error, true, maximum);
-    }
+    let (stdout, stderr, output_truncated) =
+        captured.finalize(maximum, evaluation.as_ref().err().map(String::as_str));
     Ok(LearningLabExecutionResult {
         exit_code: match status {
             LearningLabRunStatus::Passed => Some(0),
@@ -128,9 +205,9 @@ pub(super) fn execute(
             _ => None,
         },
         status,
-        stdout: captured.stdout.clone(),
-        stderr: captured.stderr.clone(),
-        output_truncated: captured.truncated,
+        stdout,
+        stderr,
+        output_truncated,
         duration_ms: started.elapsed().as_millis().min(i64::MAX as u128) as i64,
     })
 }
@@ -307,5 +384,39 @@ mod tests {
             classify_status(true, true, false),
             LearningLabRunStatus::Cancelled
         );
+    }
+
+    #[tokio::test]
+    async fn stdout_and_stderr_spam_cannot_drop_thrown_exception_diagnostics() -> Result<()> {
+        let mut stdout_spam = spec(
+            "console.log('a'.repeat(10000)); throw new Error('expected sentinel 42');",
+            "import './solution.mjs'",
+        );
+        stdout_spam.limits.output_bytes = 4096;
+        let result = execute_builtin_lab(stdout_spam, CancellationToken::new()).await?;
+        assert_eq!(result.status, LearningLabRunStatus::Failed);
+        assert!(result.output_truncated);
+        assert!(result.stdout.len() + result.stderr.len() <= 4096);
+        assert!(
+            result.stderr.contains("expected sentinel 42"),
+            "stderr lost exception after stdout spam: {:?}",
+            result.stderr
+        );
+
+        let mut stderr_spam = spec(
+            "console.error('e'.repeat(10000)); throw new Error('second sentinel 99');",
+            "import './solution.mjs'",
+        );
+        stderr_spam.limits.output_bytes = 4096;
+        let result = execute_builtin_lab(stderr_spam, CancellationToken::new()).await?;
+        assert_eq!(result.status, LearningLabRunStatus::Failed);
+        assert!(result.output_truncated);
+        assert!(result.stdout.len() + result.stderr.len() <= 4096);
+        assert!(
+            result.stderr.contains("second sentinel 99"),
+            "stderr lost exception after console.error spam: {:?}",
+            result.stderr
+        );
+        Ok(())
     }
 }

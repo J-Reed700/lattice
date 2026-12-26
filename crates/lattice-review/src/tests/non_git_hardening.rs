@@ -8,15 +8,18 @@
 
 use super::non_git::TestDocuments;
 use super::support::{Harness, LcsDiff};
-use crate::kept::KeptLimits;
-use crate::repository;
+use crate::discussions::Writer;
+use crate::kept::{Keep, KeptLimits};
+use crate::repository::{self, SnapshotAppend, SnapshotRecord};
 use crate::service::GitReviewService;
-use lattice_core::application::contracts::git_review::ChangeKindDto;
+use crate::sources;
+use lattice_core::application::contracts::git_review::{AnchorDto, ChangeKindDto, SideDto};
 use lattice_core::application::ports::git_repository::GitOpenerPort;
 use lattice_core::application::ports::review_document::ReviewDocumentPort;
+use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ComparisonSpec, DiffOptions, RepoPath, ReviewId, SnapshotId,
+    CommentBody, CommentKind, ComparisonSpec, DiffOptions, RepoPath, ReviewId, SnapshotId,
 };
 use lattice_core::shared::AppError;
 use std::collections::HashMap;
@@ -475,4 +478,367 @@ async fn folder_comparison_streams_past_batch_buffer_with_full_diffs() {
         Some("Spec version 2\nBody line\n")
     );
     assert!(!spec_diff.diff.changes.is_empty());
+}
+
+#[tokio::test]
+async fn create_non_git_spooled_blob_failure_rolls_back_review_atomically() {
+    let h = Harness::new().await;
+    let docs = Arc::new(TestDocuments::default());
+    let streaming_service = Arc::new(
+        GitReviewService::new(
+            h.database.clone(),
+            Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
+            Arc::new(LcsDiff),
+        )
+        .with_kept_limits(KeptLimits {
+            review_bytes: 80,
+            folder_batch_bytes: 80,
+            ..KeptLimits::default()
+        })
+        .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    for idx in 1..=4 {
+        std::fs::write(
+            dir.path().join(format!("0{idx}_file.md")),
+            format!("File {idx} content padding to exceed batch bytes cleanly.\n"),
+        )
+        .unwrap();
+    }
+
+    sqlx::query(
+        "CREATE TRIGGER fail_second_spooled_blob
+         BEFORE INSERT ON git_review_kept_blobs
+         WHEN (SELECT COUNT(*) FROM git_review_kept_blobs) >= 2
+         BEGIN
+             SELECT RAISE(ABORT, 'simulated spooled blob write failure');
+         END",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    let err = streaming_service
+        .create_with_lens(
+            None,
+            ComparisonSpec::FolderBaseline {
+                root: dir.path().to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Database(_)),
+        "expected Database error from trigger, got: {err:?}"
+    );
+
+    for (table, sql) in [
+        ("git_reviews", "SELECT COUNT(*) FROM git_reviews"),
+        (
+            "git_review_snapshots",
+            "SELECT COUNT(*) FROM git_review_snapshots",
+        ),
+        ("git_review_files", "SELECT COUNT(*) FROM git_review_files"),
+        (
+            "git_review_kept_blobs",
+            "SELECT COUNT(*) FROM git_review_kept_blobs",
+        ),
+    ] {
+        let count: i64 = sqlx::query_scalar(sql).fetch_one(&h.pool).await.unwrap();
+        assert_eq!(
+            count, 0,
+            "failed spooled create must roll back {table} atomically"
+        );
+    }
+
+    sqlx::query("DROP TRIGGER fail_second_spooled_blob")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let created = streaming_service
+        .create_with_lens(
+            None,
+            ComparisonSpec::FolderBaseline {
+                root: dir.path().to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.files_changed, 4);
+}
+
+#[tokio::test]
+async fn unchanged_refresh_and_conflict_past_batch_buffer_write_zero_orphaned_blobs() {
+    let h = Harness::new().await;
+    let docs = Arc::new(TestDocuments::default());
+    let streaming_service = Arc::new(
+        GitReviewService::new(
+            h.database.clone(),
+            Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
+            Arc::new(LcsDiff),
+        )
+        .with_kept_limits(KeptLimits {
+            review_bytes: 80,
+            folder_batch_bytes: 80,
+            ..KeptLimits::default()
+        })
+        .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    for idx in 1..=4 {
+        std::fs::write(
+            dir.path().join(format!("0{idx}_note.md")),
+            format!("Initial note {idx} with enough text to spill across spool batches.\n"),
+        )
+        .unwrap();
+    }
+    let spec = ComparisonSpec::FolderBaseline {
+        root: dir.path().to_string_lossy().into_owned(),
+    };
+    let created = streaming_service
+        .create_with_lens(None, spec.clone(), None, None)
+        .await
+        .unwrap();
+    let review_id = ReviewId::parse(&created.id).unwrap();
+
+    // 1. Unchanged refresh past folder_batch_bytes must not write to git_review_kept_blobs at all.
+    sqlx::query(
+        "CREATE TRIGGER forbid_kept_blob_writes
+         BEFORE INSERT ON git_review_kept_blobs
+         BEGIN
+             SELECT RAISE(ABORT, 'must not write kept blobs on unchanged refresh');
+         END",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    let unchanged = streaming_service.refresh(&review_id).await.unwrap();
+    assert_eq!(unchanged.review.latest_sequence, 1);
+
+    sqlx::query("DROP TRIGGER forbid_kept_blob_writes")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+
+    // 2. A conflicting append_snapshot_with_spool with spilled batches must leave zero orphaned blobs.
+    for idx in 1..=4 {
+        std::fs::write(
+            dir.path().join(format!("0{idx}_note.md")),
+            format!("Updated note {idx} with fresh content that would spill to spool batches.\n"),
+        )
+        .unwrap();
+    }
+    let captured = sources::capture_non_git(
+        &spec,
+        docs.as_ref(),
+        Arc::new(LcsDiff) as Arc<dyn TextDiffPort>,
+        None,
+        sources::BlobSink::new(80),
+    )
+    .await
+    .unwrap();
+    let (inline_blobs, spooled_blobs) = captured.blobs.into_parts();
+    assert!(
+        spooled_blobs.is_some(),
+        "expected capture past 80-byte batch budget to produce a spool file"
+    );
+    let before_blob_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM git_review_kept_blobs WHERE review_id = ?")
+            .bind(review_id.as_str())
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+
+    let stale_snapshot = SnapshotRecord {
+        id: SnapshotId::parse("conflict-snap-1").unwrap(),
+        review_id: review_id.clone(),
+        // Sequence 1 already exists -> ensure_next_round_in must refuse with Conflict.
+        sequence: 1,
+        base_commit: None,
+        merge_base: None,
+        head_kind: captured.head_kind,
+        head_commit: None,
+        fingerprint: captured.fingerprint,
+        truncated: false,
+        created_at: 2_000,
+    };
+    let keep = Keep {
+        blobs: &inline_blobs,
+        review_bytes: 80,
+    };
+    let err = repository::append_snapshot_with_spool(
+        &h.database,
+        &SnapshotAppend {
+            review: &review_id,
+            snapshot: &stale_snapshot,
+            files: &captured.files,
+            comparison: None,
+            root: None,
+            title: None,
+            anchors: &[],
+            discussions_read: &[],
+            keep: &keep,
+            now: 2_000,
+        },
+        spooled_blobs,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, AppError::Conflict(_)),
+        "expected Conflict for stale sequence, got: {err:?}"
+    );
+
+    let after_blob_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM git_review_kept_blobs WHERE review_id = ?")
+            .bind(review_id.as_str())
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        after_blob_count, before_blob_count,
+        "conflicting spooled append must write zero orphaned kept blobs"
+    );
+}
+
+#[tokio::test]
+async fn spooled_refresh_reanchors_discussions_and_batches_modified_and_deleted_baseline_diffs() {
+    let h = Harness::new().await;
+    let docs = Arc::new(TestDocuments::default());
+    let streaming_service = Arc::new(
+        GitReviewService::new(
+            h.database.clone(),
+            Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
+            Arc::new(LcsDiff),
+        )
+        .with_kept_limits(KeptLimits {
+            review_bytes: 80,
+            folder_batch_bytes: 80,
+            ..KeptLimits::default()
+        })
+        .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let pad_path = dir.path().join("01_pad.md");
+    let discussed_path = dir.path().join("02_discussed.md");
+    let del_a_path = dir.path().join("03_deleted_a.md");
+    let del_b_path = dir.path().join("04_deleted_b.md");
+
+    std::fs::write(
+        &pad_path,
+        format!("{}\n", "Padding text to spill earlier batch ".repeat(4)),
+    )
+    .unwrap();
+    std::fs::write(
+        &discussed_path,
+        "Intro line\nSecond line\nAnchored target line\nFooter line with extra bytes to spill batch cleanly\n",
+    )
+    .unwrap();
+    std::fs::write(&del_a_path, "Deleted A line 1\nDeleted A line 2\n").unwrap();
+    std::fs::write(
+        &del_b_path,
+        "Deleted B line 1\nDeleted B line 2\nDeleted B line 3\n",
+    )
+    .unwrap();
+
+    let created = streaming_service
+        .create_with_lens(
+            None,
+            ComparisonSpec::FolderBaseline {
+                root: dir.path().to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let review_id = ReviewId::parse(&created.id).unwrap();
+
+    streaming_service
+        .add_discussion(
+            &review_id,
+            AnchorDto {
+                snapshot_id: created.snapshot.id.clone(),
+                side: SideDto::Head,
+                path: "02_discussed.md".to_owned(),
+                start_line: 3,
+                line_count: 1,
+            },
+            CommentKind::Comment,
+            CommentBody::parse("Check this paragraph.").unwrap(),
+            None,
+            Writer::User,
+        )
+        .await
+        .unwrap();
+
+    // Update pad + discussed file (so discussed file's new version spills into the spool)
+    // and delete both tail files so baseline batch loading covers modified + deleted files.
+    std::fs::write(
+        &pad_path,
+        format!(
+            "{}\n",
+            "Updated padding text to guarantee spool spill ".repeat(4)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &discussed_path,
+        "Inserted preface 1\nInserted preface 2\nIntro line\nSecond line\nAnchored target line\nFooter line with extra bytes to spill batch cleanly\n",
+    )
+    .unwrap();
+    std::fs::remove_file(&del_a_path).unwrap();
+    std::fs::remove_file(&del_b_path).unwrap();
+
+    let refreshed = streaming_service.refresh(&review_id).await.unwrap();
+    assert_eq!(refreshed.review.latest_sequence, 2);
+    assert_eq!(refreshed.moved, 1);
+    assert_eq!(refreshed.outdated, 0);
+    assert_eq!(refreshed.file_gone, 0);
+
+    let discussions = streaming_service
+        .discussions(&review_id, None)
+        .await
+        .unwrap();
+    assert_eq!(discussions.len(), 1);
+    assert_eq!(discussions[0].anchor.start_line, 5);
+
+    let snap2 = SnapshotId::parse(&refreshed.review.snapshot.id).unwrap();
+    let listed = streaming_service
+        .files(&review_id, &snap2, &Filter::default())
+        .await
+        .unwrap();
+    let by_path: HashMap<&str, _> = listed
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    assert_eq!(by_path["02_discussed.md"].status, ChangeKindDto::Modified);
+    assert_eq!(by_path["02_discussed.md"].added, Some(2));
+    assert_eq!(by_path["03_deleted_a.md"].status, ChangeKindDto::Deleted);
+    assert_eq!(by_path["03_deleted_a.md"].removed, Some(2));
+    assert_eq!(by_path["04_deleted_b.md"].status, ChangeKindDto::Deleted);
+    assert_eq!(by_path["04_deleted_b.md"].removed, Some(3));
+
+    let diff = streaming_service
+        .file_diff(
+            &review_id,
+            &snap2,
+            &RepoPath::parse("02_discussed.md").unwrap(),
+            DiffOptions::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(diff.base.as_ref().and_then(|s| s.text.as_deref()).is_some());
+    assert!(diff.head.as_ref().and_then(|s| s.text.as_deref()).is_some());
+    assert!(!diff.diff.changes.is_empty());
 }

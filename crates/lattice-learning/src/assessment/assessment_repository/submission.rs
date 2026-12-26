@@ -2,7 +2,7 @@
 //! transaction; written answers and short-answer near-misses wait as
 //! `pending` for the grading job, and the verdict waits for them.
 use super::{
-    assessment_operation, candidate_in, decode, dimension_for, drawn_candidate, grade_name,
+    assessment_operation, candidates_in, decode, dimension_for, drawn_candidate, grade_name,
     insert_followup, invalid, json, parse_format, parse_grade, parse_mode, parse_purpose,
     stronger_grade, uuid, FollowupSpec, LearningAssessmentRepository, STALE_EVIDENCE_MS,
 };
@@ -272,19 +272,32 @@ impl LearningAssessmentRepository {
             .execute(&mut *tx)
             .await?;
         let facts = form_facts(&mut tx, &req.form_id).await?;
+        let candidate_ids: Vec<String> = form.items.iter().map(|item| item.id.clone()).collect();
+        let candidates = if candidate_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            candidates_in(&mut tx, &req.program_id, &candidate_ids).await?
+        };
+        let drawn_rows: std::collections::HashMap<i64, sqlx::sqlite::SqliteRow> = sqlx::query(
+            "SELECT * FROM learning_assessment_form_items WHERE form_id=? ORDER BY ordinal",
+        )
+        .bind(&req.form_id)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.get::<i64, _>("ordinal"), row))
+        .collect();
         let mut pending = 0usize;
         for (ordinal, item) in form.items.iter().enumerate() {
             let ordinal = ordinal as i64;
-            let bank = candidate_in(&mut tx, &req.program_id, &item.id).await?;
-            let drawn = sqlx::query(
-                "SELECT * FROM learning_assessment_form_items WHERE form_id=? AND ordinal=?",
-            )
-            .bind(&req.form_id)
-            .bind(ordinal)
-            .fetch_one(&mut *tx)
-            .await?;
+            let bank = candidates.get(&item.id).ok_or_else(|| {
+                AppError::InvalidState("This quiz question is no longer available.".into())
+            })?;
+            let drawn = drawn_rows.get(&ordinal).ok_or_else(|| {
+                AppError::InvalidState("Quiz item row is missing during submission.".into())
+            })?;
             let order: Vec<usize> = decode(drawn.get("option_order_json"))?;
-            let stored = drawn_candidate(&bank, &drawn)?;
+            let stored = drawn_candidate(bank, drawn)?;
             let response = engine::LearningAssessmentResponse {
                 item_id: item.id.clone(),
                 selected_indices: item.selected_indices.clone(),

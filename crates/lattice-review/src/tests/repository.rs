@@ -437,6 +437,54 @@ async fn stats_are_written_to_the_round_they_came_from_and_a_binary_file_stays_b
         (summary.added, summary.removed, summary.stats_pending),
         (7, 2, 0)
     );
+
+    // Duplicate paths in a single batched call apply last-wins counts while
+    // preserving MAX(binary, ...) monotonically (including existing binary = 1).
+    repository::update_stats(
+        &db,
+        &snapshot_id("r1-1"),
+        &[
+            FileStats {
+                path: RepoPath::parse("a.rs").unwrap(),
+                stats: Some(LineStats {
+                    added: 3,
+                    removed: 1,
+                }),
+                whitespace_only: Some(false),
+                binary: true,
+            },
+            FileStats {
+                path: RepoPath::parse("a.rs").unwrap(),
+                stats: Some(LineStats {
+                    added: 9,
+                    removed: 4,
+                }),
+                whitespace_only: Some(false),
+                binary: false,
+            },
+            FileStats {
+                path: RepoPath::parse("b.png").unwrap(),
+                stats: None,
+                whitespace_only: None,
+                binary: false,
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    let updated = repository::snapshot_files(&db, &snapshot_id("r1-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        updated[0].stats,
+        Some(LineStats {
+            added: 9,
+            removed: 4
+        })
+    );
+    assert_eq!(updated[0].whitespace_only, Some(false));
+    assert!(updated[0].binary);
+    assert!(updated[1].binary);
 }
 
 #[tokio::test]

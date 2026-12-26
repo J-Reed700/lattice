@@ -116,9 +116,9 @@ pub(super) fn carries_evidence_tables(pack: &DecodedLearningPack) -> bool {
 /// Tables with no `program_id` of their own, owned through the course's
 /// memory deck.
 const DECK_OWNERS: &[(&str, &str)] = &[
-    ("study_decks", "SELECT COALESCE(m.program_id,'') FROM study_decks d LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE d.id=?"),
-    ("study_cards", "SELECT COALESCE(m.program_id,'') FROM study_cards c JOIN study_decks d ON d.id=c.deck_id LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE c.id=?"),
-    ("study_reviews", "SELECT COALESCE(m.program_id,'') FROM study_reviews r JOIN study_cards c ON c.id=r.card_id JOIN study_decks d ON d.id=c.deck_id LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE r.id=?"),
+    ("study_decks", "SELECT d.id AS claimed_id, COALESCE(m.program_id,'') FROM study_decks d LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE d.id IN (SELECT value FROM json_each(?))"),
+    ("study_cards", "SELECT c.id AS claimed_id, COALESCE(m.program_id,'') FROM study_cards c JOIN study_decks d ON d.id=c.deck_id LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE c.id IN (SELECT value FROM json_each(?))"),
+    ("study_reviews", "SELECT r.id AS claimed_id, COALESCE(m.program_id,'') FROM study_reviews r JOIN study_cards c ON c.id=r.card_id JOIN study_decks d ON d.id=c.deck_id LEFT JOIN learning_memory m ON m.deck_id=d.id WHERE r.id IN (SELECT value FROM json_each(?))"),
 ];
 
 pub(super) struct EvidenceTableRows;
@@ -164,7 +164,7 @@ impl SectionRows for EvidenceTableRows {
                         claims.push(IdClaim::owned_by(
                             LearningPackConflictKind::Record,
                             spec.table,
-                            "SELECT COALESCE(program_id,'') FROM learning_operations WHERE operation_id=?",
+                            "SELECT operation_id AS claimed_id, COALESCE(program_id,'') FROM learning_operations WHERE operation_id IN (SELECT value FROM json_each(?))",
                             id,
                         ));
                     }

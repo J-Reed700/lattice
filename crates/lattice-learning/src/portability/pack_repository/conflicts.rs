@@ -22,7 +22,10 @@ use crate::{
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use sqlx::{Row, SqliteConnection};
-use std::{borrow::Cow, collections::HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 impl LearningPackConflictKind {
     /// The policies under which a conflict of this kind goes away, most
@@ -94,14 +97,18 @@ impl IdClaim {
         Self {
             kind: LearningPackConflictKind::Record,
             namespace: table,
-            owner_sql: Cow::Owned(format!("SELECT program_id FROM {table} WHERE {column}=?")),
+            owner_sql: Cow::Owned(format!(
+                "SELECT {column} AS claimed_id, program_id FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))"
+            )),
             id: id.into(),
             title: title.map(str::to_owned),
         }
     }
 
     /// A record owned through another table, or a curriculum record whose
-    /// query also selects its local `title`.
+    /// query also selects its local `title`. The SQL must select
+    /// `(claimed_id, owner_program_id [, title])` filtered by
+    /// `IN (SELECT value FROM json_each(?))`.
     pub(super) fn owned_by(
         kind: LearningPackConflictKind,
         namespace: &'static str,
@@ -116,34 +123,76 @@ impl IdClaim {
             title: None,
         }
     }
+}
 
-    async fn conflict(
-        &self,
-        connection: &mut SqliteConnection,
-        program_id: &str,
-    ) -> Result<Option<LearningPackConflictDto>> {
-        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(&*self.owner_sql))
-            .bind(&self.id)
-            .fetch_optional(connection)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let owner: String = row.try_get(0)?;
-        if owner == program_id {
-            return Ok(None);
+/// Evaluate all deduplicated claims in batched `json_each(?)` queries grouped
+/// by `owner_sql`, preserving each claim's original report order.
+async fn scan_claim_conflicts(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+    claims: &[IdClaim],
+) -> Result<Vec<LearningPackConflictDto>> {
+    let mut seen = HashSet::new();
+    let mut unique: Vec<&IdClaim> = Vec::new();
+    for claim in claims {
+        if seen.insert((claim.namespace, claim.id.as_str())) {
+            unique.push(claim);
         }
-        let title = row
-            .try_get::<String, _>("title")
-            .ok()
-            .or_else(|| self.title.clone());
-        Ok(Some(conflict(
-            self.kind,
-            Some(self.id.clone()),
-            title,
-            None,
-        )))
     }
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut group_index: HashMap<&str, usize> = HashMap::new();
+    for (idx, claim) in unique.iter().enumerate() {
+        let sql = claim.owner_sql.as_ref();
+        if let Some(&pos) = group_index.get(sql) {
+            if let Some((_, indices)) = groups.get_mut(pos) {
+                indices.push(idx);
+            }
+        } else {
+            let pos = groups.len();
+            group_index.insert(sql, pos);
+            groups.push((sql, vec![idx]));
+        }
+    }
+    let mut found: Vec<Option<LearningPackConflictDto>> = vec![None; unique.len()];
+    for (sql, indices) in groups {
+        let ids: Vec<&str> = indices
+            .iter()
+            .filter_map(|&idx| unique.get(idx).map(|claim| claim.id.as_str()))
+            .collect();
+        let ids_json = serde_json::to_string(&ids)
+            .map_err(|e| lattice_core::shared::error::AppError::Serialization(e.to_string()))?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(&ids_json)
+            .fetch_all(&mut *connection)
+            .await?;
+        let mut owners: HashMap<String, (String, Option<String>)> = HashMap::new();
+        for row in rows {
+            let claimed_id: String = row.try_get(0)?;
+            let owner: String = row.try_get(1)?;
+            let title = row.try_get::<String, _>("title").ok();
+            // Keep first non-self owner if multiple rows match the same claimed_id.
+            let entry = owners
+                .entry(claimed_id)
+                .or_insert((owner.clone(), title.clone()));
+            if entry.0 == program_id && owner != program_id {
+                *entry = (owner, title);
+            }
+        }
+        for idx in indices {
+            let Some(claim) = unique.get(idx) else {
+                continue;
+            };
+            if let Some((owner, row_title)) = owners.get(&claim.id) {
+                if owner != program_id {
+                    let title = row_title.clone().or_else(|| claim.title.clone());
+                    if let Some(slot) = found.get_mut(idx) {
+                        *slot = Some(conflict(claim.kind, Some(claim.id.clone()), title, None));
+                    }
+                }
+            }
+        }
+    }
+    Ok(found.into_iter().flatten().collect())
 }
 
 /// Everything a preview reports about importing `program` under `policy`:
@@ -180,12 +229,7 @@ pub(super) async fn scan(
         )),
     }
     if !policy.remaps_ids() {
-        let mut seen = HashSet::new();
-        for claim in &checked.claims {
-            if seen.insert((claim.namespace, claim.id.as_str())) {
-                conflicts.extend(claim.conflict(&mut read, id).await?);
-            }
-        }
+        conflicts.extend(scan_claim_conflicts(&mut read, id, &checked.claims).await?);
     }
     read.commit().await?;
     Ok(PreviewRecord {

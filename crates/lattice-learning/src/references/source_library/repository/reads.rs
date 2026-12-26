@@ -40,13 +40,17 @@ pub(crate) async fn workspace_in(
         .bind(program_id)
         .fetch_all(&mut *connection)
         .await?;
+    // Project explicit summary columns (never `full_text`) and batch versions +
+    // refresh checks once for the whole program instead of 2*N queries per source.
+    let mut versions_by_source = all_version_summaries(connection, program_id).await?;
+    let mut checks_by_source = all_refresh_checks(connection, program_id).await?;
     let mut sources = Vec::with_capacity(rows.len());
     for row in rows {
         let id: String = row.get("id");
-        let versions = version_summaries(connection, program_id, &id).await?;
+        let versions = versions_by_source.remove(&id).unwrap_or_default();
         let active_id: Option<String> = row.try_get("active_version_id")?;
         let pending_id: Option<String> = row.try_get("pending_version_id")?;
-        let checks = refresh_checks(connection, program_id, &id).await?;
+        let checks = checks_by_source.remove(&id).unwrap_or_default();
         sources.push(LearningSourceLibraryItemDto {
             id: id.clone(),
             kind: parse_kind(row.get("kind"))?,
@@ -82,40 +86,50 @@ pub(crate) async fn workspace_in(
     })
 }
 
-async fn version_summaries(
+async fn all_version_summaries(
     connection: &mut SqliteConnection,
     program_id: &str,
-    source_id: &str,
-) -> Result<Vec<LearningSourceVersionSummaryDto>> {
-    let rows = sqlx::query("SELECT * FROM learning_source_versions WHERE program_id=? AND source_id=? ORDER BY version_number DESC")
-        .bind(program_id).bind(source_id).fetch_all(&mut *connection).await?;
-    rows.into_iter().map(|r| Ok(summary(&r))).collect()
-}
-
-async fn refresh_checks(
-    connection: &mut SqliteConnection,
-    program_id: &str,
-    source_id: &str,
-) -> Result<Vec<LearningSourceCheckDto>> {
+) -> Result<HashMap<String, Vec<LearningSourceVersionSummaryDto>>> {
     let rows = sqlx::query(
-        "SELECT * FROM learning_source_refresh_checks WHERE program_id=? AND source_id=? ORDER BY checked_at DESC,rowid DESC",
+        "SELECT source_id,id,version_number,title,publisher,resolved_url,excerpt,content_sha256,word_count,truncated,extraction_version,acquired_at,snapshot_hash FROM learning_source_versions WHERE program_id=? ORDER BY version_number DESC",
     )
     .bind(program_id)
-    .bind(source_id)
     .fetch_all(&mut *connection)
     .await?;
-    rows.into_iter()
-        .map(|r| {
-            Ok(LearningSourceCheckDto {
+    let mut by_source: HashMap<String, Vec<LearningSourceVersionSummaryDto>> = HashMap::new();
+    for r in rows {
+        let source_id: String = r.get("source_id");
+        by_source.entry(source_id).or_default().push(summary(&r));
+    }
+    Ok(by_source)
+}
+
+async fn all_refresh_checks(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+) -> Result<HashMap<String, Vec<LearningSourceCheckDto>>> {
+    let rows = sqlx::query(
+        "SELECT source_id,operation_id,status,checked_at,active_digest,pending_version_id,message FROM learning_source_refresh_checks WHERE program_id=? ORDER BY checked_at DESC,rowid DESC",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut by_source: HashMap<String, Vec<LearningSourceCheckDto>> = HashMap::new();
+    for r in rows {
+        let source_id: String = r.get("source_id");
+        by_source
+            .entry(source_id)
+            .or_default()
+            .push(LearningSourceCheckDto {
                 operation_id: r.get("operation_id"),
                 status: parse_check(r.get("status"))?,
                 checked_at: r.get("checked_at"),
                 active_digest: r.get("active_digest"),
                 pending_version_id: r.get("pending_version_id"),
                 message: r.get("message"),
-            })
-        })
-        .collect()
+            });
+    }
+    Ok(by_source)
 }
 
 /// One stored version: its summary and the whole captured text.

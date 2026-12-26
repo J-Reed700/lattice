@@ -193,11 +193,11 @@ pub(super) async fn practical(
     let turns=sqlx::query("SELECT id,session_id,operation_id,payload_hash,ordinal,speaker,content,citations_json,model_name,created_at FROM learning_simulation_turns WHERE program_id=? ORDER BY session_id,ordinal")
                 .bind(program_id).fetch_all(&mut *tx).await?;
     let simulation_turns:Vec<serde_json::Value>=turns.into_iter().map(|r|serde_json::json!({"id":r.get::<String,_>("id"),"sessionId":r.get::<String,_>("session_id"),"operationId":r.get::<String,_>("operation_id"),"payloadHash":r.get::<String,_>("payload_hash"),"ordinal":r.get::<i64,_>("ordinal"),"speaker":r.get::<String,_>("speaker"),"content":r.get::<String,_>("content"),"citations":r.get::<String,_>("citations_json"),"modelName":r.get::<Option<String>,_>("model_name"),"createdAt":r.get::<i64,_>("created_at")})).collect();
-    let raw_runs=sqlx::query("SELECT id,operation_id,payload_hash,activity_snapshot_json FROM learning_practical_runs WHERE program_id=? ORDER BY created_at,id")
+    let raw_runs=sqlx::query("SELECT id,operation_id,payload_hash,activity_snapshot_json,exercise_session_id,scope FROM learning_practical_runs WHERE program_id=? ORDER BY created_at,id")
                 .bind(program_id).fetch_all(&mut *tx).await?;
     let run_snapshots:Vec<serde_json::Value>=raw_runs.into_iter().map(|r| {
         let activity = super::interview_privacy::public_snapshot(r.get("activity_snapshot_json"))?;
-        Ok(serde_json::json!({"runId":r.get::<String,_>("id"),"operationId":r.get::<String,_>("operation_id"),"payloadHash":r.get::<String,_>("payload_hash"),"activitySnapshot":activity}))
+        Ok(serde_json::json!({"runId":r.get::<String,_>("id"),"operationId":r.get::<String,_>("operation_id"),"payloadHash":r.get::<String,_>("payload_hash"),"activitySnapshot":activity,"exerciseSessionId":r.get::<Option<String>,_>("exercise_session_id"),"scope":r.get::<Option<String>,_>("scope")}))
     }).collect::<Result<_>>()?;
     let snapshot = PracticalPackSnapshot {
         // Export saved data; availability is recomputed on the receiving device.
@@ -305,29 +305,24 @@ pub(super) async fn source_bodies(
     tx: &mut SqliteConnection,
     program_id: &str,
 ) -> Result<Vec<LearningPackEntry>> {
-    let source_workspace = workspace_in(tx, program_id, true).await?;
-    let source_rows =
-        sqlx::query("SELECT id,full_text FROM learning_source_versions WHERE program_id=?")
-            .bind(program_id)
-            .fetch_all(&mut *tx)
-            .await?;
-    let source_bodies: HashMap<String, String> = source_rows
+    let source_rows = sqlx::query(
+        "SELECT v.id,v.full_text FROM learning_source_versions v JOIN learning_source_library s ON s.program_id=v.program_id AND s.id=v.source_id WHERE v.program_id=? ORDER BY s.created_at,s.id,v.version_number DESC",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let entries = source_rows
         .into_iter()
-        .map(|row| (row.get("id"), row.get("full_text")))
-        .collect();
-    let mut entries = Vec::new();
-    for source in &source_workspace.sources {
-        for version in &source.versions {
-            let body = source_bodies.get(&version.id).ok_or_else(|| {
-                AppError::Database("Exported source snapshot is incomplete.".into())
-            })?;
-            entries.push(LearningPackEntry {
-                path: source_body_path(&version.id),
+        .map(|row| {
+            let version_id: String = row.get("id");
+            let body: String = row.get("full_text");
+            LearningPackEntry {
+                path: source_body_path(&version_id),
                 kind: LearningPackEntryKind::SourceBody,
-                bytes: body.as_bytes().to_vec(),
-            });
-        }
-    }
+                bytes: body.into_bytes(),
+            }
+        })
+        .collect();
     Ok(entries)
 }
 

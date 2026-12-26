@@ -244,53 +244,70 @@ pub(super) async fn checked_rows(
         .collect()
 }
 
-/// Write one row with `verb`, its values bound in `columns` order.
-pub(super) async fn insert_row(
+/// SQLite `SQLITE_MAX_VARIABLE_NUMBER` protocol bound for multi-row `VALUES`
+/// inserts; rows are chunked cleanly so arbitrary row counts never exceed it.
+pub(super) const SQLITE_MAX_BIND_PARAMS: usize = 32_000;
+
+/// Write one or more rows with `verb`, chunked into multi-row `VALUES` batches
+/// respecting SQLite's bind-parameter protocol ceiling.
+pub(super) async fn insert_rows(
     tx: &mut WriteTx,
     verb: &str,
     table: &str,
     columns: &[String],
-    object: &serde_json::Map<String, serde_json::Value>,
+    objects: &[serde_json::Map<String, serde_json::Value>],
 ) -> Result<()> {
+    if objects.is_empty() {
+        return Ok(());
+    }
     let col_sql = columns
         .iter()
         .map(|col| format!("\"{col}\""))
         .collect::<Vec<_>>()
         .join(",");
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-        "{verb} INTO {table} ({col_sql}) VALUES ("
-    ));
-    let mut values = query.separated(",");
-    for column in columns {
-        let value = object
-            .get(column)
-            .ok_or_else(|| invalid("Pack aggregate row is missing a column."))?;
-        match value {
-            serde_json::Value::Null => {
-                values.push_bind(Option::<String>::None);
+    let batch_size = (SQLITE_MAX_BIND_PARAMS / columns.len().max(1)).max(1);
+    for chunk in objects.chunks(batch_size) {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{verb} INTO {table} ({col_sql}) VALUES "
+        ));
+        for (row_index, object) in chunk.iter().enumerate() {
+            if row_index > 0 {
+                query.push(",");
             }
-            serde_json::Value::Bool(v) => {
-                values.push_bind(i64::from(*v));
-            }
-            serde_json::Value::Number(v) => {
-                if let Some(i) = v.as_i64() {
-                    values.push_bind(i);
-                } else if let Some(f) = v.as_f64() {
-                    values.push_bind(f);
-                } else {
-                    return Err(invalid("Pack aggregate has an invalid number."));
+            query.push("(");
+            let mut values = query.separated(",");
+            for column in columns {
+                let value = object
+                    .get(column)
+                    .ok_or_else(|| invalid("Pack aggregate row is missing a column."))?;
+                match value {
+                    serde_json::Value::Null => {
+                        values.push_bind(Option::<String>::None);
+                    }
+                    serde_json::Value::Bool(v) => {
+                        values.push_bind(i64::from(*v));
+                    }
+                    serde_json::Value::Number(v) => {
+                        if let Some(i) = v.as_i64() {
+                            values.push_bind(i);
+                        } else if let Some(f) = v.as_f64() {
+                            values.push_bind(f);
+                        } else {
+                            return Err(invalid("Pack aggregate has an invalid number."));
+                        }
+                    }
+                    serde_json::Value::String(v) => {
+                        values.push_bind(v.clone());
+                    }
+                    serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
+                        values.push_bind(json_string(value)?);
+                    }
                 }
             }
-            serde_json::Value::String(v) => {
-                values.push_bind(v.clone());
-            }
-            serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-                values.push_bind(json_string(value)?);
-            }
+            values.push_unseparated(")");
         }
+        query.build().execute(&mut **tx).await?;
     }
-    values.push_unseparated(")");
-    query.build().execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -304,6 +321,7 @@ pub(super) async fn insert_evidence_snapshot(
         return Err(invalid("Pack aggregate table set is incomplete."));
     }
     for (table, spec) in snapshot.tables.iter().zip(EVIDENCE_TABLES) {
+        let mut prepared = Vec::with_capacity(table.rows.len());
         for mut object in checked_rows(tx, spec, table).await? {
             for (column, value) in object.iter_mut() {
                 if column == "program_id" {
@@ -367,13 +385,14 @@ pub(super) async fn insert_evidence_snapshot(
                     );
                 }
             }
-            let verb = if spec.table == "learning_memory" {
-                ["INSERT", " OR REPLACE"].concat()
-            } else {
-                "INSERT".to_owned()
-            };
-            insert_row(tx, &verb, spec.table, &table.columns, &object).await?;
+            prepared.push(object);
         }
+        let verb = if spec.table == "learning_memory" {
+            ["INSERT", " OR REPLACE"].concat()
+        } else {
+            "INSERT".to_owned()
+        };
+        insert_rows(tx, &verb, spec.table, &table.columns, &prepared).await?;
     }
     Ok(())
 }

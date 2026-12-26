@@ -334,29 +334,45 @@ async fn ensure_official_image(engine: LearningContainerEngine, image_ref: &str)
         })
 }
 
-struct TemporaryBuildContext(PathBuf);
+struct TemporaryBuildContext(Option<PathBuf>);
+
+impl TemporaryBuildContext {
+    fn path(&self) -> Option<&std::path::Path> {
+        self.0.as_deref()
+    }
+
+    async fn cleanup(mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_dir_all(path);
+            })
+            .await;
+        }
+    }
+}
 
 impl Drop for TemporaryBuildContext {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
     }
 }
 
 fn node_build_context() -> Result<TemporaryBuildContext> {
-    let root = TemporaryBuildContext(
-        std::env::temp_dir().join(format!("lattice-node-runtime-{}", uuid::Uuid::new_v4())),
-    );
-    std::fs::create_dir(&root.0)?;
+    let dir = std::env::temp_dir().join(format!("lattice-node-runtime-{}", uuid::Uuid::new_v4()));
+    let root = TemporaryBuildContext(Some(dir.clone()));
+    std::fs::create_dir(&dir)?;
     std::fs::write(
-        root.0.join("Dockerfile"),
+        dir.join("Dockerfile"),
         include_str!("../../../lattice-desktop/resources/learning-node/Dockerfile"),
     )?;
     std::fs::write(
-        root.0.join("package.json"),
+        dir.join("package.json"),
         include_str!("../../../lattice-desktop/resources/learning-node/package.json"),
     )?;
     std::fs::write(
-        root.0.join("package-lock.json"),
+        dir.join("package-lock.json"),
         include_str!("../../../lattice-desktop/resources/learning-node/package-lock.json"),
     )?;
     Ok(root)
@@ -364,17 +380,27 @@ fn node_build_context() -> Result<TemporaryBuildContext> {
 
 async fn prepare_node_image(engine: LearningContainerEngine) -> Result<String> {
     let _base_image_id = ensure_official_image(engine, NODE_BASE_IMAGE_REF).await?;
-    let context = node_build_context()?;
-    let context_path = context.0.to_str().ok_or_else(|| {
-        AppError::InvalidInput("Runtime build context path is not valid Unicode.".into())
-    })?;
+    let context = tokio::task::spawn_blocking(node_build_context)
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("Runtime build context task failed: {error}"))
+        })??;
+    let context_path = match context.path().and_then(|path| path.to_str()) {
+        Some(path) => path.to_owned(),
+        None => {
+            context.cleanup().await;
+            return Err(AppError::InvalidInput(
+                "Runtime build context path is not valid Unicode.".into(),
+            ));
+        }
+    };
     let args = vec![
         "build".to_owned(),
         "--tag".to_owned(),
         NODE_PREPARED_IMAGE_REF.to_owned(),
         "--file".to_owned(),
         format!("{context_path}/Dockerfile"),
-        context_path.to_owned(),
+        context_path,
     ];
     // The build has a fixed context containing only app-owned metadata and
     // package pins. Learner files and project manifests never enter the build.
@@ -384,10 +410,11 @@ async fn prepare_node_image(engine: LearningContainerEngine) -> Result<String> {
         BUILD_TIMEOUT,
         "preparing the React and TypeScript runtime image",
     )
-    .await?;
-    // Drop early so the temporary build context does not linger if a later
-    // engine inspection fails.
-    drop(context);
+    .await;
+    // Clean up off the Tokio worker thread before returning or running later
+    // engine inspection, even if the build command errored.
+    context.cleanup().await;
+    let build = build?;
     if !build.success {
         let mut reason = output_hint(&build.stderr);
         if reason.is_empty() {

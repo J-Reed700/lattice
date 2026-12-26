@@ -6,12 +6,15 @@ use crate::errors::{file_not_in_round, review_not_found};
 use crate::kept::Keep;
 use crate::repository::records::{comparison_to_json, lens_to_json};
 use crate::repository::{bind_size, db_error, discussions, kept_blobs};
+use crate::sources::BlobSpoolFile;
 use lattice_core::domain::git_review::{
     CommitId, ComparisonSpec, FileChange, GeneratedReason, RepoPath, ReviewId, ReviewState,
     SnapshotId,
 };
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::{AppError, Result};
+use serde::Serialize;
+use std::collections::HashMap;
 
 fn save_error(error: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Failed to save the review: {error}"))
@@ -26,10 +29,29 @@ pub async fn create_review(
     files: &[FileChange],
     keep: &Keep<'_>,
 ) -> Result<()> {
+    create_review_with_spool(db, review, snapshot, files, keep, None).await
+}
+
+/// Writes a review, its first round, that round's files, any spooled overflow
+/// kept blobs, and the inline kept blobs in a single atomic SQLite write
+/// transaction.
+pub async fn create_review_with_spool(
+    db: &Database,
+    review: &ReviewRecord,
+    snapshot: &SnapshotRecord,
+    files: &[FileChange],
+    keep: &Keep<'_>,
+    spool: Option<BlobSpoolFile>,
+) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
     insert_review_in(&mut tx, review).await?;
     insert_snapshot_in(&mut tx, snapshot).await?;
     insert_files_in(&mut tx, &snapshot.id, files).await?;
+    if let Some(spool) = spool {
+        spool
+            .flush_into_tx(&mut tx, &review.id, review.created_at)
+            .await?;
+    }
     kept_blobs::keep_in(
         &mut tx,
         &review.id,
@@ -50,6 +72,18 @@ pub async fn create_review(
 /// leaves a round whose discussions are still anchored to the one before, nor
 /// a round without the versions it read.
 pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Result<()> {
+    append_snapshot_with_spool(db, append, None).await
+}
+
+/// Appends a round together with any spooled overflow kept blobs in a single
+/// atomic SQLite write transaction. Conflict checks (`ensure_next_round_in`,
+/// `discussions::ensure_unchanged_in`) run before any table or blob write, so
+/// conflicts or crashes leave zero orphaned blobs.
+pub async fn append_snapshot_with_spool(
+    db: &Database,
+    append: &SnapshotAppend<'_>,
+    spool: Option<BlobSpoolFile>,
+) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
     ensure_next_round_in(&mut tx, append.review, append.snapshot.sequence).await?;
     discussions::ensure_unchanged_in(&mut tx, append.review, append.discussions_read).await?;
@@ -67,6 +101,11 @@ pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Resu
         append.now,
     )
     .await?;
+    if let Some(spool) = spool {
+        spool
+            .flush_into_tx(&mut tx, append.review, append.now)
+            .await?;
+    }
     kept_blobs::keep_in(
         &mut tx,
         append.review,
@@ -261,29 +300,69 @@ pub(in crate::repository) async fn touch_review_in(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct StatsUpdateRow<'a> {
+    path: &'a str,
+    added: Option<i64>,
+    removed: Option<i64>,
+    whitespace_only: Option<i64>,
+    binary: i64,
+}
+
 /// Writes what files' first diffs learned (stats, whitespace-only, binary)
-/// into the round they came from, in one unit of work.
+/// into the round they came from, in one batched statement inside a single
+/// unit of work.
 pub async fn update_stats(db: &Database, snapshot: &SnapshotId, stats: &[FileStats]) -> Result<()> {
     if stats.is_empty() {
         return Ok(());
     }
-    let mut tx = db.begin_write().await.map_err(save_error)?;
+    // Fold duplicate paths deterministically before the batched UPDATE ... FROM
+    // so last-wins stats and monotonic `MAX(binary, ?)` match sequential writes.
+    let mut merged: Vec<StatsUpdateRow<'_>> = Vec::with_capacity(stats.len());
+    let mut index_by_path: HashMap<&str, usize> = HashMap::with_capacity(stats.len());
     for file in stats {
-        sqlx::query(
-            "UPDATE git_review_files
-             SET added = ?, removed = ?, whitespace_only = ?, binary = MAX(binary, ?)
-             WHERE snapshot_id = ? AND path = ?",
-        )
-        .bind(file.stats.map(|stats| i64::from(stats.added)))
-        .bind(file.stats.map(|stats| i64::from(stats.removed)))
-        .bind(file.whitespace_only.map(i64::from))
-        .bind(i64::from(file.binary))
-        .bind(snapshot.as_str())
-        .bind(file.path.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(save_error)?;
+        let path = file.path.as_str();
+        let added = file.stats.map(|stats| i64::from(stats.added));
+        let removed = file.stats.map(|stats| i64::from(stats.removed));
+        let whitespace_only = file.whitespace_only.map(i64::from);
+        let binary = i64::from(file.binary);
+        if let Some(&idx) = index_by_path.get(path) {
+            if let Some(existing) = merged.get_mut(idx) {
+                existing.added = added;
+                existing.removed = removed;
+                existing.whitespace_only = whitespace_only;
+                existing.binary = existing.binary.max(binary);
+            }
+        } else {
+            index_by_path.insert(path, merged.len());
+            merged.push(StatsUpdateRow {
+                path,
+                added,
+                removed,
+                whitespace_only,
+                binary,
+            });
+        }
     }
+    let payload = serde_json::to_string(&merged).map_err(|error| {
+        AppError::InternalError(format!("Could not encode file stats: {error}"))
+    })?;
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    sqlx::query(
+        "UPDATE git_review_files
+         SET added = json_extract(u.value, '$.added'),
+             removed = json_extract(u.value, '$.removed'),
+             whitespace_only = json_extract(u.value, '$.whitespace_only'),
+             binary = MAX(git_review_files.binary, json_extract(u.value, '$.binary'))
+         FROM json_each(?2) AS u
+         WHERE git_review_files.snapshot_id = ?1
+           AND git_review_files.path = json_extract(u.value, '$.path')",
+    )
+    .bind(snapshot.as_str())
+    .bind(payload)
+    .execute(&mut *tx)
+    .await
+    .map_err(save_error)?;
     tx.commit().await.map_err(save_error)
 }
 

@@ -370,13 +370,7 @@ pub(crate) fn leads_from_markdown(
                 markdown
                     .find(trimmed)
                     .map(|idx| (idx, idx + trimmed.len()))
-                    .or_else(|| {
-                        let lower_md = markdown.to_lowercase();
-                        let lower_q = trimmed.to_lowercase();
-                        lower_md
-                            .find(&lower_q)
-                            .map(|idx| (idx, (idx + lower_q.len()).min(markdown.len())))
-                    })
+                    .or_else(|| find_case_insensitive_span(markdown, trimmed))
             };
             match span {
                 Some(span) => citation_candidates(markdown, span, &all_links, &citing, |_| {
@@ -424,6 +418,38 @@ pub(crate) fn leads_from_markdown(
         });
     }
     leads
+}
+
+/// Finds the first case-insensitive occurrence of `needle` in `haystack` and
+/// returns its exact byte span `(start, end)` in `haystack`.
+///
+/// Builds a parallel byte-index map from `haystack.to_lowercase()` back to
+/// original UTF-8 character boundaries so case-folding expansions/contractions
+/// (such as `İ` U+0130 2→3 bytes or `K` U+212A 3→1 bytes) never skew offsets
+/// or land inside a multi-byte UTF-8 sequence.
+pub(super) fn find_case_insensitive_span(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    let lower_needle = needle.to_lowercase();
+    if lower_needle.is_empty() {
+        return None;
+    }
+    let mut lower_haystack = String::with_capacity(haystack.len());
+    let mut byte_to_orig: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
+    for (orig_start, ch) in haystack.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lower_ch in ch.to_lowercase() {
+            let mut buf = [0u8; 4];
+            let encoded = lower_ch.encode_utf8(&mut buf);
+            lower_haystack.push_str(encoded);
+            for _ in 0..encoded.len() {
+                byte_to_orig.push((orig_start, orig_end));
+            }
+        }
+    }
+    let lower_start = lower_haystack.find(&lower_needle)?;
+    let lower_end = lower_start + lower_needle.len();
+    let &(orig_start, _) = byte_to_orig.get(lower_start)?;
+    let &(_, orig_end) = byte_to_orig.get(lower_end.checked_sub(1)?)?;
+    Some((orig_start, orig_end))
 }
 
 fn sentence_around(text: &str, start: usize, end: usize) -> String {

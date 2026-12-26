@@ -675,3 +675,124 @@ fn chat_and_reference_extractors_keep_callouts_bylines_and_ssr_opacity_sections(
     assert!(!ref_body.contains("HIDDEN_PROMPT_INJECTION"));
     assert!(!ref_body.contains("HIDDEN_VISIBILITY_TEXT"));
 }
+
+#[test]
+fn https_redirect_hop_validation_refuses_plaintext_downgrade() {
+    let origin = Url::parse("https://cdn.example/start.png").unwrap();
+    assert_eq!(
+        bounded::resolve_redirect_hop(&origin, "http://insecure.example/hop.png", true),
+        Err(BoundedFetchError::Scheme)
+    );
+    assert_eq!(
+        bounded::resolve_redirect_hop(&origin, "ftp://other.example/file.png", true),
+        Err(BoundedFetchError::Scheme)
+    );
+    assert_eq!(
+        bounded::resolve_redirect_hop(&origin, "/next/image.png", true)
+            .unwrap()
+            .as_str(),
+        "https://cdn.example/next/image.png"
+    );
+    assert_eq!(
+        bounded::resolve_redirect_hop(&origin, "//other.example/image.png", true)
+            .unwrap()
+            .as_str(),
+        "https://other.example/image.png"
+    );
+    assert_eq!(
+        bounded::resolve_redirect_hop(&origin, "http://insecure.example/hop.png", false)
+            .unwrap()
+            .as_str(),
+        "http://insecure.example/hop.png"
+    );
+}
+
+#[tokio::test]
+async fn fetch_bytes_bounded_https_rejects_http_before_sending_and_strips_cross_origin_auth() {
+    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let service = test_service();
+    assert_eq!(
+        service
+            .fetch_bytes_bounded_https("http://1.1.1.1/pic.png", HeaderMap::new(), 1024, None)
+            .await
+            .unwrap_err(),
+        BoundedFetchError::Scheme
+    );
+
+    let origin = MockServer::start().await;
+    let target = MockServer::start().await;
+    Mock::given(path("/go"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/final.png", target.uri())),
+        )
+        .mount(&origin)
+        .await;
+    Mock::given(path("/final.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ok-bytes".to_vec()))
+        .mount(&target)
+        .await;
+
+    let hop_client = build_hop_client(Duration::from_secs(5)).unwrap();
+    let pacer = SitePacer::with_interval(Duration::ZERO);
+    let mut headers = HeaderMap::new();
+    headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer secret"));
+
+    // Cross-origin redirect follows cleanly and strips sensitive headers.
+    let body = bounded::fetch_bytes_bounded_with(
+        &hop_client,
+        &pacer,
+        &format!("{}/go", origin.uri()),
+        headers.clone(),
+        1024,
+        None,
+        false,
+        |_| async { Ok(()) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(body.bytes, b"ok-bytes");
+    assert_eq!(body.final_url, format!("{}/final.png", target.uri()));
+    let target_reqs = target.received_requests().await.unwrap();
+    assert_eq!(target_reqs.len(), 1);
+    assert!(
+        !target_reqs[0].headers.contains_key("authorization"),
+        "Authorization leaked across origin redirect"
+    );
+
+    // Refused redirect target is never contacted.
+    let blocked_target = MockServer::start().await;
+    Mock::given(path("/downgrade"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/leak.png", blocked_target.uri())),
+        )
+        .mount(&origin)
+        .await;
+    let err = bounded::fetch_bytes_bounded_with(
+        &hop_client,
+        &pacer,
+        &format!("{}/downgrade", origin.uri()),
+        headers,
+        1024,
+        None,
+        false,
+        |url| async move {
+            if url.path() == "/leak.png" {
+                Err(BoundedFetchError::Scheme)
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, BoundedFetchError::Scheme);
+    assert!(
+        blocked_target.received_requests().await.unwrap().is_empty(),
+        "refused redirect hop was contacted"
+    );
+}

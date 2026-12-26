@@ -13,7 +13,7 @@ import time
 
 BASE = os.path.dirname(globals().get("__file__") or "")
 if BASE and BASE not in sys.path:
-    sys.path.insert(0, BASE)
+    sys.path.append(BASE)
 
 # Capture original stdout before importing learner code so sys.stdout rebinding
 # in solution.py cannot hijack or silence harness framing.
@@ -246,6 +246,8 @@ def literal(value, limit):
             finite = value.real - value.real == 0 and value.imag - value.imag == 0
             put(complex.__repr__(value) if finite else OTHER)
         elif isinstance(value, str):
+            if len(value) > limit:
+                raise TooLarge
             text = str.__repr__(value)
             # Half of a surrogate pair is no character outside Python.
             broken = any("\ud800" <= letter <= "\udfff" for letter in str.__iter__(value))
@@ -253,6 +255,8 @@ def literal(value, limit):
         elif made_by(value, "collections", "UserString"):
             write(value.data, depth)
         elif isinstance(value, (bytes, bytearray)):
+            if len(value) > limit:
+                raise TooLarge
             put(bytes.__repr__(bytes(memoryview(value))))
         elif made_by(value, "decimal", "Decimal") or made_by(value, "fractions", "Fraction"):
             put(ratio(value))
@@ -324,8 +328,8 @@ def canonical(kind, result):
         try:
             return repr(sorted(map(_canonical_repr, result)))
         except TypeError:
-            return repr(result)
-    return repr(result)
+            return _canonical_repr(result)
+    return _canonical_repr(result)
 
 
 def saved_canonical(kind, result):
@@ -378,15 +382,131 @@ class Budget:
         self.cases_left -= 1
 
 
+def _bounded_repr(value, limit):
+    """Bounded `repr(value)` capped to `limit` JSON-encoded bytes without first
+    materializing an unbounded string for huge containers or strings."""
+    if limit < len(TRUNCATED_SUFFIX):
+        return ""
+    raw_cap = limit + 1
+    parts = []
+    size = 0
+    inside = set()
+
+    class _Cut(Exception):
+        pass
+
+    def put(text):
+        nonlocal size
+        parts.append(text)
+        size += len(text)
+        if size > raw_cap:
+            raise _Cut
+
+    def write(val, depth):
+        if val is None or val is True or val is False:
+            put(repr(val))
+        elif isinstance(val, (int, float, complex)):
+            put(repr(val))
+        elif isinstance(val, str):
+            if len(val) > raw_cap:
+                put(repr(val[:raw_cap]))
+                raise _Cut
+            put(repr(val))
+        elif isinstance(val, (bytes, bytearray)):
+            if len(val) > raw_cap:
+                put(repr(val[:raw_cap]))
+                raise _Cut
+            put(repr(val))
+        elif depth >= MAX_DEPTH:
+            put("...")
+        elif type(val) is list:
+            obj_id = id(val)
+            if obj_id in inside:
+                put("[...]")
+                return
+            inside.add(obj_id)
+            try:
+                put("[")
+                for index, item in enumerate(val):
+                    if index:
+                        put(", ")
+                    write(item, depth + 1)
+                put("]")
+            finally:
+                inside.remove(obj_id)
+        elif type(val) is tuple:
+            obj_id = id(val)
+            if obj_id in inside:
+                put("(...)")
+                return
+            inside.add(obj_id)
+            try:
+                put("(")
+                for index, item in enumerate(val):
+                    if index:
+                        put(", ")
+                    write(item, depth + 1)
+                if len(val) == 1:
+                    put(",")
+                put(")")
+            finally:
+                inside.remove(obj_id)
+        elif type(val) is dict:
+            obj_id = id(val)
+            if obj_id in inside:
+                put("{...}")
+                return
+            inside.add(obj_id)
+            try:
+                put("{")
+                for index, (k, v) in enumerate(val.items()):
+                    if index:
+                        put(", ")
+                    write(k, depth + 1)
+                    put(": ")
+                    write(v, depth + 1)
+                put("}")
+            finally:
+                inside.remove(obj_id)
+        elif type(val) is set:
+            if not val:
+                put("set()")
+                return
+            put("{")
+            for index, item in enumerate(val):
+                if index:
+                    put(", ")
+                write(item, depth + 1)
+            put("}")
+        elif type(val) is frozenset:
+            if not val:
+                put("frozenset()")
+                return
+            put("frozenset({")
+            for index, item in enumerate(val):
+                if index:
+                    put(", ")
+                write(item, depth + 1)
+            put("})")
+        else:
+            put(repr(val))
+
+    try:
+        write(value, 0)
+    except _Cut:
+        return cap_text("".join(parts), limit)
+    return cap_text("".join(parts), limit)
+
+
 def returned(kind, result, budget, printed):
     """What a report says of the value a case returned. `actual` is how it reads,
     left out where that is the literal itself; `value` is left out where it does
     not fit."""
-    shown = repr(result)
     try:
         value = literal(compared(kind, result), budget.value_limit(printed))
     except TooLarge:
-        return {"actual": cap_text(shown, budget.text)}
+        return {"actual": _bounded_repr(result, budget.text)}
+    shown = _bounded_repr(result, max(budget.text, encoded_size(value) + 1))
     if shown == value:
         return {"value": value}
     return {"value": value, "actual": cap_text(shown, budget.text)}

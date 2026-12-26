@@ -271,3 +271,74 @@ async fn nothing_new_in_either_list_is_unchanged_and_news_in_one_counts_both() {
         _ => panic!("news in one list is a read of both"),
     }
 }
+
+#[tokio::test]
+async fn multi_page_checks_and_statuses_do_not_persist_page_one_etag() {
+    let server = MockServer::start().await;
+    let runs_link = format!("<{}{RUNS}?per_page=100&page=2>; rel=\"next\"", server.uri());
+    let status_link = format!(
+        "<{}{STATUS}?per_page=100&page=2>; rel=\"next\"",
+        server.uri()
+    );
+    Mock::given(method("GET"))
+        .and(path(RUNS))
+        .and(query_param_is_missing("page"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"runs-p1\"")
+                .insert_header("link", runs_link.as_str())
+                .set_body_json(runs_page(2, json!([success()]))),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(RUNS))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(runs_page(
+            2,
+            json!([{ "status": "completed", "conclusion": "failure" }]),
+        )))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(STATUS))
+        .and(query_param_is_missing("page"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"status-p1\"")
+                .insert_header("link", status_link.as_str())
+                .set_body_json(json!({ "state": "success", "total_count": 2, "statuses": [{ "state": "success" }] })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(STATUS))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({ "state": "failure", "total_count": 2, "statuses": [{ "state": "failure" }] }),
+        ))
+        .mount(&server)
+        .await;
+
+    match read(&server, (None, None)).await {
+        Checks::Read {
+            summary: Some(summary),
+            runs_etag,
+            status_etag,
+        } => {
+            assert_eq!(
+                (summary.state, summary.passed, summary.failed),
+                (ChecksState::Failed, 2, 2)
+            );
+            assert_eq!(
+                runs_etag, None,
+                "multi-page check runs must not cache page-1 ETag"
+            );
+            assert_eq!(
+                status_etag, None,
+                "multi-page commit statuses must not cache page-1 ETag"
+            );
+        }
+        _ => panic!("expected multi-page checks read"),
+    }
+}

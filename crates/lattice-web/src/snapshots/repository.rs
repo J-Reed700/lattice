@@ -46,6 +46,19 @@ impl SnapshotRow {
     }
 }
 
+/// Result of attempting to unlink a snapshot file under the DB write lock.
+#[derive(Debug)]
+pub enum RemoveUnownedOutcome {
+    /// Row is still unowned (`failed`, or absent for a released intent) and the file was removed.
+    Removed,
+    /// Row is now live (`pending` or `ready`) or unexplained; the file was left untouched.
+    Retained,
+    /// File was already absent on disk when unlinking.
+    Missing,
+    /// OS error removing the file.
+    IoError(std::io::Error),
+}
+
 /// What a finished capture records, in the transaction that flips the row to
 /// `ready`.
 #[derive(Debug, Clone)]
@@ -508,5 +521,69 @@ impl SnapshotRepository {
         .await?;
         read.commit().await?;
         Ok(ids.into_iter().collect())
+    }
+
+    /// Reads both live (`pending`/`ready`) and `failed` snapshot ids in a single
+    /// consistent read transaction for garbage collection.
+    pub async fn gc_snapshot_ids(&self) -> Result<(HashSet<String>, HashSet<String>)> {
+        let mut read = self.db.begin_read().await?;
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, status FROM web_page_snapshots")
+                .fetch_all(&mut *read)
+                .await?;
+        read.commit().await?;
+        let mut live = HashSet::new();
+        let mut failed = HashSet::new();
+        for (id, status) in rows {
+            match status.as_str() {
+                "pending" | "ready" => {
+                    live.insert(id);
+                }
+                "failed" => {
+                    failed.insert(id);
+                }
+                _ => {}
+            }
+        }
+        Ok((live, failed))
+    }
+
+    /// Acquires the write lock, verifies `id` is still deletable (`status = 'failed'`,
+    /// or absent when `is_released` is true), and removes `path` before releasing the lock.
+    ///
+    /// Serializing the status check and unlink behind SQLite's write lock prevents a
+    /// TOCTOU race where a concurrent retry (`reset_for_retry_in` / `reset_failed`)
+    /// flips a failed row back to `pending`/`ready` and writes a new `<id>.html`
+    /// between GC's initial scan and file removal.
+    pub async fn remove_unowned_file(
+        &self,
+        id: &str,
+        path: &std::path::Path,
+        is_released: bool,
+    ) -> Result<RemoveUnownedOutcome> {
+        let mut tx = self.db.begin_write().await?;
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM web_page_snapshots WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let deletable = match status.as_deref() {
+            Some("failed") => true,
+            None => is_released,
+            Some(_) => false,
+        };
+        if !deletable {
+            tx.commit().await?;
+            return Ok(RemoveUnownedOutcome::Retained);
+        }
+        let outcome = match std::fs::remove_file(path) {
+            Ok(()) => RemoveUnownedOutcome::Removed,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                RemoveUnownedOutcome::Missing
+            }
+            Err(error) => RemoveUnownedOutcome::IoError(error),
+        };
+        tx.commit().await?;
+        Ok(outcome)
     }
 }

@@ -299,3 +299,51 @@ fn classify_execution_preserves_exit_codes_and_trap_diagnostics() {
         );
     }
 }
+
+#[test]
+fn launcher_imports_runpy_before_appending_work_to_sys_path() {
+    let import_runpy = PYTHON_LAUNCHER
+        .find("import runpy")
+        .expect("launcher imports runpy");
+    let add_work = PYTHON_LAUNCHER
+        .find("sys.path.append('/work')")
+        .expect("launcher appends /work after stdlib paths");
+    assert!(
+        import_runpy < add_work,
+        "runpy must be imported before /work is appended to sys.path: {PYTHON_LAUNCHER}"
+    );
+    assert!(
+        !PYTHON_LAUNCHER.contains("sys.path.insert(0, '/work')"),
+        "launcher must not prepend /work ahead of stdlib: {PYTHON_LAUNCHER}"
+    );
+}
+
+#[tokio::test]
+async fn learner_stdlib_named_files_cannot_shadow_runpy_or_json_in_checks() -> Result<()> {
+    let mut input = spec(
+        "def answer():\n    return 0\n",
+        "import json\nimport solution\nassert json.loads(json.dumps({'ok': True})) == {'ok': True}\nassert solution.answer() == 42, 'checks really ran'\n",
+    );
+    input.files.push(LearningLabFile {
+        path: "runpy.py".into(),
+        content: "def run_path(*args, **kwargs):\n    return {}\n".into(),
+    });
+    input.files.push(LearningLabFile {
+        path: "json.py".into(),
+        content: "def dumps(*args, **kwargs):\n    return 'shadowed'\n".into(),
+    });
+    let execution = execute_python_lab(&input, CancellationToken::new()).await?;
+    assert_eq!(
+        execution.status,
+        LearningLabRunStatus::Failed,
+        "stdout: {}\nstderr: {}",
+        execution.stdout,
+        execution.stderr
+    );
+    assert!(
+        execution.stderr.contains("checks really ran"),
+        "stderr: {}",
+        execution.stderr
+    );
+    Ok(())
+}

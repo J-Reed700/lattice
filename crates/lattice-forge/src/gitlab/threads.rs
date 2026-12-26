@@ -60,7 +60,10 @@ impl GitlabForge {
         })
     }
 
-    async fn fetch_discussions(&self, cr: &ChangeRequestRef) -> Result<Pages<Discussion>> {
+    pub(super) async fn fetch_discussions(
+        &self,
+        cr: &ChangeRequestRef,
+    ) -> Result<Pages<Discussion>> {
         same_host(self.client.host(), cr)?;
         let number = cr.number.to_string();
         let url = self.client.url_with(

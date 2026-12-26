@@ -454,6 +454,14 @@ impl LearningAssessmentRepository {
         connection: &mut SqliteConnection,
         program_id: &str,
     ) -> Result<Vec<MissingOutcome>> {
+        let existing: std::collections::HashSet<(String, i64)> = sqlx::query_as(
+            "SELECT module_id,ordinal FROM learning_outcome_definitions WHERE program_id=? AND lesson_id IS NULL AND module_id IS NOT NULL",
+        )
+        .bind(program_id)
+        .fetch_all(&mut *connection)
+        .await?
+        .into_iter()
+        .collect();
         let mut missing = Vec::new();
         for module in sqlx::query(
             "SELECT id,title,outcomes_json FROM learning_modules WHERE program_id=? ORDER BY ordinal",
@@ -470,15 +478,7 @@ impl LearningAssessmentRepository {
                 if title.is_empty() {
                     continue;
                 }
-                let existing: Option<String> = sqlx::query_scalar(
-                    "SELECT id FROM learning_outcome_definitions WHERE program_id=? AND module_id=? AND ordinal=? AND lesson_id IS NULL",
-                )
-                .bind(program_id)
-                .bind(&module_id)
-                .bind(ordinal as i64)
-                .fetch_optional(&mut *connection)
-                .await?;
-                if existing.is_none() {
+                if !existing.contains(&(module_id.clone(), ordinal as i64)) {
                     missing.push(MissingOutcome {
                         module_id: module_id.clone(),
                         module_title: module_title.clone(),

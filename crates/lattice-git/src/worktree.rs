@@ -246,6 +246,11 @@ pub(crate) struct Present {
 pub(crate) struct Files {
     root: PathBuf,
     scope: Scope,
+    /// Canonical git dir and common dir of the repository, so submodules in
+    /// linked worktrees (whose `.git` gitfile points under `<main>/.git/worktrees/...`
+    /// or `<main>/.git/modules/...`) stay confined to the repository's own git metadata.
+    git_dir: Option<PathBuf>,
+    common_dir: Option<PathBuf>,
     /// Whether the executable bit can be trusted (`core.fileMode`, and a
     /// platform that has one).
     exec_bit: bool,
@@ -263,6 +268,8 @@ impl Files {
         Ok(Self {
             root: root.to_path_buf(),
             scope: Scope::open(text)?,
+            git_dir: std::fs::canonicalize(handle.git_dir()).ok(),
+            common_dir: std::fs::canonicalize(handle.common_dir()).ok(),
             exec_bit: configured && cfg!(unix),
         })
     }
@@ -297,23 +304,35 @@ impl Files {
         }
     }
 
-    /// Whether the folder that holds `path` is inside the repository's folder:
-    /// one reached through a symlink out of it is not. A folder that isn't
-    /// there counts as inside, since nothing of it would be read.
+    /// Whether every existing ancestor folder of `path` stays inside the
+    /// repository's folder: one reached through a symlink out of it is not.
+    ///
+    /// Walks ancestors via `Path::parent` (matching [`Self::reach`], so Windows
+    /// `\` separators are split as the filesystem splits them) and checks every
+    /// existing ancestor up to root, so a missing trailing segment (e.g.
+    /// `escape/nonexistent/file`) or a bounce-back symlink still fails on the
+    /// escaping ancestor.
     pub(crate) fn within(&self, path: &str) -> bool {
-        match path.rsplit_once('/') {
-            Some((parent, _)) => !matches!(
-                self.scope.resolve_exact(parent),
-                Err(AppError::PermissionDenied(_))
-            ),
-            None => true,
+        let mut ancestor = Path::new(path).parent();
+        while let Some(parent) = ancestor.filter(|parent| !parent.as_os_str().is_empty()) {
+            let Some(parent_str) = parent.to_str() else {
+                return false;
+            };
+            match self.scope.resolve_exact(parent_str) {
+                Ok(_) | Err(AppError::NotFound(_)) => {
+                    ancestor = parent.parent();
+                }
+                Err(_) => return false,
+            }
         }
+        true
     }
 
-    /// Whether `path` is a folder on disk. A symlink is a file, as git has it,
-    /// whatever it points to; a path that isn't there is not a folder.
-    pub(crate) fn is_folder(&self, path: &str) -> bool {
-        std::fs::symlink_metadata(self.root.join(path)).is_ok_and(|metadata| metadata.is_dir())
+    /// Whether `path` is a folder on disk inside the repository's scope. A
+    /// symlink is a file, as git has it, whatever it points to; a path that
+    /// isn't there or escapes the scope is not a folder.
+    pub(crate) fn is_folder(&self, path: &RepoPath) -> bool {
+        matches!(self.reach(path), Reach::At(_, metadata) if metadata.is_dir())
     }
 
     /// What is at `path`. `fallback` is the mode the index records for it, used
@@ -417,7 +436,7 @@ impl Files {
         let repo = gix::open_opts(&scoped.canonical, gix::open::Options::isolated()).ok()?;
         // `commondir` can point out of the git folder too.
         for folder in [repo.git_dir(), repo.common_dir()] {
-            if !self.is_inside(folder) {
+            if !self.is_inside_git_boundary(folder) {
                 return None;
             }
         }
@@ -425,28 +444,42 @@ impl Files {
     }
 
     /// Whether the git folder of the repository in `folder` is inside this
-    /// one, read from its `.git` before anything is opened: a gitfile names
-    /// the git folder, wherever that is, and opening it reads its
-    /// configuration. A `.git` that is a link is judged by what it leads to:
-    /// one that leads to a file inside the folder is a gitfile like any
-    /// other, and opening it goes where that file says; one that leads out of
-    /// the folder is not read.
+    /// repository's worktree or git metadata directory, read from its `.git`
+    /// before anything is opened: a gitfile names the git folder, wherever that
+    /// is, and opening it reads its configuration. A `.git` that is a link is
+    /// judged by what it leads to: one that leads to a file inside the worktree
+    /// is a gitfile like any other, and opening it goes where that file says;
+    /// one that leads outside the repository is not read.
     fn git_folder_is_inside(&self, folder: &Path) -> bool {
         let dot_git = folder.join(".git");
         match std::fs::symlink_metadata(&dot_git) {
             // Nothing there: the folder is not a checkout, and gix will say so.
             Err(_) => true,
             Ok(_) if std::fs::metadata(&dot_git).is_ok_and(|real| real.is_file()) => {
-                self.is_inside(&dot_git)
+                self.is_inside_worktree(&dot_git)
                     && gitfile_target(&dot_git)
-                        .is_some_and(|target| self.is_inside(&folder.join(target)))
+                        .is_some_and(|target| self.is_inside_git_boundary(&folder.join(target)))
             }
-            Ok(_) => self.is_inside(&dot_git),
+            Ok(_) => self.is_inside_git_boundary(&dot_git),
         }
     }
 
-    fn is_inside(&self, path: &Path) -> bool {
+    fn is_inside_worktree(&self, path: &Path) -> bool {
         std::fs::canonicalize(path).is_ok_and(|real| real.starts_with(self.scope.root()))
+    }
+
+    fn is_inside_git_boundary(&self, path: &Path) -> bool {
+        std::fs::canonicalize(path).is_ok_and(|real| {
+            real.starts_with(self.scope.root())
+                || self
+                    .git_dir
+                    .as_ref()
+                    .is_some_and(|dir| real.starts_with(dir))
+                || self
+                    .common_dir
+                    .as_ref()
+                    .is_some_and(|dir| real.starts_with(dir))
+        })
     }
 }
 

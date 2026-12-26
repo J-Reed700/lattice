@@ -1,16 +1,20 @@
 //! Replacement backups must describe exactly the database state being removed.
 use super::{
+    bank_entries::BANK_TABLES,
+    evidence_tables::EVIDENCE_TABLES,
     export,
     files::{atomic_write, managed_path},
     guards, hash, invalid, json_string, now,
     records::BackupExportRecord,
+    review_entries::REVIEW_TABLES,
 };
 use crate::{
     pack::encode_learning_pack_with_manifest,
     portability_dto::{ExportLearningPackRequestDto, LearningPackExportOptionsDto},
 };
 use lattice_core::shared::error::Result;
-use lattice_core::shared::persistence::WriteTx;
+use lattice_core::shared::persistence::{Database, WriteTx};
+use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use std::path::Path;
 
@@ -18,38 +22,122 @@ use std::path::Path;
 #[path = "replacement_tests.rs"]
 mod tests;
 
-/// Readies `tx` to apply the preview: it is still pending, no job is preparing the course it
-/// replaces, and that course is backed up first. Returns the backup, if one was made.
-pub(super) async fn prepare_apply(
-    tx: &mut WriteTx,
-    managed_dir: &Path,
+/// Maximum optimistic-concurrency retries when another writer modifies the
+/// replaced course during off-lock backup compression. This bounds retry loops
+/// under sustained contention, not user data.
+const MAX_BACKUP_OCC_ATTEMPTS: usize = 3;
+
+async fn require_pending_preview(
+    connection: &mut SqliteConnection,
     preview_id: &str,
-    program_id: &str,
-    replaces_program: bool,
-) -> Result<Option<BackupExportRecord>> {
-    sqlx::query("PRAGMA defer_foreign_keys=ON")
-        .execute(&mut **tx)
-        .await?;
+) -> Result<()> {
     let pending = sqlx::query_scalar::<_, String>(
         "SELECT status FROM learning_pack_import_previews WHERE id=? AND status='pending'",
     )
     .bind(preview_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *connection)
     .await?;
     if pending.is_none() {
         return Err(invalid("Pack preview changed while it was being applied."));
     }
-    // A job may have started after the preview; deleting the course now would
-    // remove its rows from under the worker.
-    if replaces_program && guards::active_job_exists(tx, program_id).await? {
-        return Err(invalid(guards::PREPARING));
+    Ok(())
+}
+
+/// Readies a `WriteTx` to apply the preview: the preview is still pending, no
+/// job is preparing the course it replaces, and any replacement backup has been
+/// snapshotted, compressed, and written to disk outside the global `WriteTx`
+/// and then verified against the live state under `WriteTx`.
+pub(super) async fn prepare_apply(
+    database: &Database,
+    managed_dir: &Path,
+    preview_id: &str,
+    program_id: &str,
+    replaces_program: bool,
+) -> Result<(WriteTx, Option<BackupExportRecord>)> {
+    for _attempt in 0..MAX_BACKUP_OCC_ATTEMPTS {
+        let (state_before, backup) = if replaces_program {
+            capture_backup_outside_write_tx(database, managed_dir, preview_id, program_id).await?
+        } else {
+            (None, None)
+        };
+
+        let mut tx = database.begin_write().await?;
+        sqlx::query("PRAGMA defer_foreign_keys=ON")
+            .execute(&mut *tx)
+            .await?;
+        if let Err(err) = require_pending_preview(&mut tx, preview_id).await {
+            let _ = tx.rollback().await;
+            cleanup_stale_backup(backup.as_ref()).await;
+            return Err(err);
+        }
+        if !replaces_program {
+            return Ok((tx, None));
+        }
+        // A job may have started after the preview; deleting the course now would
+        // remove its rows from under the worker.
+        if guards::active_job_exists(&mut tx, program_id).await? {
+            let _ = tx.rollback().await;
+            cleanup_stale_backup(backup.as_ref()).await;
+            return Err(invalid(guards::PREPARING));
+        }
+        let exists_now = sqlx::query_scalar::<_, i64>("SELECT 1 FROM learning_programs WHERE id=?")
+            .bind(program_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some();
+        if exists_now {
+            if let Err(err) = require_recoverable_on(&mut tx, program_id).await {
+                let _ = tx.rollback().await;
+                cleanup_stale_backup(backup.as_ref()).await;
+                return Err(err);
+            }
+        }
+        let state_after = if exists_now {
+            Some(program_state_stamp(&mut tx, program_id).await?)
+        } else {
+            None
+        };
+        if state_after == state_before {
+            return Ok((tx, backup));
+        }
+        // A concurrent writer modified the course while we compressed/wrote
+        // the backup outside WriteTx; release WriteTx, discard the stale file,
+        // and re-snapshot the newer committed state.
+        tx.rollback().await?;
+        cleanup_stale_backup(backup.as_ref()).await;
     }
-    let backup = if replaces_program {
-        backup_if_present(tx, managed_dir, program_id).await?
-    } else {
-        None
-    };
-    Ok(backup)
+
+    Err(invalid(
+        "The course changed while preparing its replacement backup. Try applying the import again.",
+    ))
+}
+
+/// Deletes the replaced program and its associated study deck inside the
+/// replacing write transaction.
+pub(super) async fn delete_replaced_program(tx: &mut WriteTx, program_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM study_decks WHERE id=(SELECT deck_id FROM learning_memory WHERE program_id=? AND deck_id IS NOT NULL)")
+        .bind(program_id)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM learning_programs WHERE id=?")
+        .bind(program_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+async fn cleanup_stale_backup(backup: Option<&BackupExportRecord>) {
+    if let Some(record) = backup {
+        if let Err(error) = tokio::fs::remove_file(&record.destination_path).await {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    %error,
+                    path = %record.destination_path,
+                    "could not remove stale replacement backup after concurrent course update"
+                );
+            }
+        }
+    }
 }
 
 pub(super) async fn require_recoverable_on(
@@ -68,13 +156,28 @@ pub(super) async fn unrecoverable_reason(
     connection: &mut SqliteConnection,
     program_id: &str,
 ) -> Result<Option<String>> {
-    // Derived retrieval chunks are rebuildable; hidden evaluator files are
-    // not, and no pack carries them. Lesson note links are re-attached in the
-    // replacing transaction, and runtime profile references survive whenever
-    // the profile exists on this computer. Check under the replacement lock
-    // as well as during preview.
+    // Derived retrieval chunks are rebuildable; hidden evaluator files and V2
+    // course records omitted from this pack format are not. Local links
+    // (lesson notes, deck targets, tangents, tutor chats, verifier consent)
+    // are re-attached in the replacing transaction, and runtime profile
+    // references survive whenever the profile exists on this computer. Check
+    // under the replacement lock as well as during preview.
     const OMITTED: &[(&str, &str)] = &[
         ("hidden practical evaluators", "SELECT COUNT(*) FROM learning_practical_files f JOIN learning_practical_activities a ON a.id=f.activity_id WHERE a.program_id=? AND f.role IN ('check','solution')"),
+        ("exercise sessions", "SELECT COUNT(*) FROM learning_exercise_sessions WHERE program_id=?"),
+        ("exercise session events", "SELECT COUNT(*) FROM learning_exercise_session_events e JOIN learning_exercise_sessions s ON s.id=e.session_id WHERE s.program_id=?"),
+        ("coding examples", "SELECT COUNT(*) FROM learning_coding_examples e JOIN learning_exercise_sessions s ON s.id=e.session_id WHERE s.program_id=?"),
+        ("exercise scorecards", "SELECT COUNT(*) FROM learning_scorecards c JOIN learning_simulation_sessions s ON s.id=c.session_id WHERE s.program_id=?"),
+        ("exercise debriefs", "SELECT COUNT(*) FROM learning_exercise_debriefs d JOIN learning_exercise_sessions s ON s.id=d.session_id WHERE s.program_id=?"),
+        ("practice profiles", "SELECT COUNT(*) FROM learning_practice_profiles WHERE program_id=?"),
+        ("practice fit decisions", "SELECT COUNT(*) FROM learning_practice_fits WHERE program_id=?"),
+        ("course plan entries", "SELECT COUNT(*) FROM learning_course_plan_lessons WHERE program_id=?"),
+        ("course plan history", "SELECT COUNT(*) FROM learning_course_plan_entry_history WHERE program_id=?"),
+        ("drill lesson schedules", "SELECT COUNT(*) FROM learning_drill_lesson_schedules WHERE program_id=?"),
+        ("drill lesson fit decisions", "SELECT COUNT(*) FROM learning_drill_lesson_fits WHERE program_id=?"),
+        ("drill passage checks", "SELECT COUNT(*) FROM learning_drill_passage_checks WHERE program_id=?"),
+        ("drill code checks", "SELECT COUNT(*) FROM learning_drill_code_checks WHERE program_id=?"),
+        ("lesson teaching findings", "SELECT COUNT(*) FROM learning_lesson_teaching_findings f JOIN learning_lessons l ON l.id=f.lesson_id WHERE l.program_id=?"),
     ];
     for &(label, sql) in OMITTED {
         if sqlx::query_scalar::<_, i64>(sql)
@@ -127,11 +230,12 @@ type TangentLink = (
 type VerifierConsent = (String, i64, Option<i64>, Option<String>);
 
 /// What lives on this computer outside any pack: lesson notes in the
-/// notebook, tangent chats, tutor chats, and the Verifier audit consent given
-/// here.
+/// notebook, deck target dates, tangent chats, tutor chats, and the Verifier
+/// audit consent given here.
 /// Taken before the replaced course is deleted, which cascades it away.
 pub(super) struct LocalLinks {
     journal_id: Option<String>,
+    deck_target: Option<i64>,
     notes: Vec<(String, String, i64)>,
     tangents: Vec<TangentLink>,
     /// Each tutor chat's id and the lesson it was opened from.
@@ -150,6 +254,12 @@ pub(super) async fn snapshot_local_links(
     .fetch_optional(&mut *connection)
     .await?
     .flatten();
+    let deck_target = sqlx::query_scalar::<_, i64>(
+        "SELECT t.target_at FROM study_deck_targets t JOIN learning_memory m ON m.deck_id=t.deck_id WHERE m.program_id=?",
+    )
+    .bind(program_id)
+    .fetch_optional(&mut *connection)
+    .await?;
     let notes = sqlx::query(
         "SELECT lesson_id,note_id,created_at FROM learning_lesson_note_links WHERE program_id=? ORDER BY rowid",
     )
@@ -177,6 +287,7 @@ pub(super) async fn snapshot_local_links(
     .await?;
     Ok(LocalLinks {
         journal_id,
+        deck_target,
         notes,
         tangents,
         tutor_chats,
@@ -185,8 +296,9 @@ pub(super) async fn snapshot_local_links(
 }
 
 /// Put back onto the imported course what this computer held for the one it
-/// replaced: notes and tangent chats on every lesson it still has, its
-/// notebook when the pack's memory record has none, and the Verifier consent.
+/// replaced: notes, deck target date, and tangent chats on every lesson it
+/// still has, its notebook when the pack's memory record has none, and the
+/// Verifier consent.
 pub(super) async fn restore_local_links(
     tx: &mut WriteTx,
     program_id: &str,
@@ -206,6 +318,15 @@ pub(super) async fn restore_local_links(
             .bind(journal_id)
             .execute(&mut **tx)
             .await?;
+    }
+    if let Some(target_at) = saved.deck_target {
+        sqlx::query(
+            "INSERT OR REPLACE INTO study_deck_targets(deck_id,target_at) SELECT m.deck_id,? FROM learning_memory m WHERE m.program_id=? AND m.deck_id IS NOT NULL AND EXISTS(SELECT 1 FROM study_decks d WHERE d.id=m.deck_id)",
+        )
+        .bind(target_at)
+        .bind(program_id)
+        .execute(&mut **tx)
+        .await?;
     }
     for (lesson_id, note_id, created_at) in saved.notes {
         sqlx::query("INSERT OR IGNORE INTO learning_lesson_note_links(program_id,lesson_id,note_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM learning_lessons WHERE program_id=? AND id=?) AND EXISTS(SELECT 1 FROM daily_notes_workspace WHERE id=?)")
@@ -265,22 +386,30 @@ pub(super) async fn restore_local_links(
     Ok(())
 }
 
-/// Requires the caller's BEGIN IMMEDIATE transaction. Do not acquire another
-/// pooled connection here: other saves must wait until replacement commits or
-/// rolls back. The durable file is written before any program rows are deleted.
-async fn backup_if_present(
-    connection: &mut SqliteConnection,
+/// Captures a point-in-time read snapshot of the replaced course and compresses
+/// plus fsyncs its durable backup outside any `WriteTx`, returning both the
+/// state stamp observed in that snapshot and the written backup record.
+async fn capture_backup_outside_write_tx(
+    database: &Database,
     managed_dir: &Path,
+    preview_id: &str,
     program_id: &str,
-) -> Result<Option<BackupExportRecord>> {
+) -> Result<(Option<[u8; 32]>, Option<BackupExportRecord>)> {
+    let mut read = database.begin_read().await?;
+    require_pending_preview(&mut read, preview_id).await?;
+    if guards::active_job_exists(&mut read, program_id).await? {
+        return Err(invalid(guards::PREPARING));
+    }
     let exists = sqlx::query_scalar::<_, i64>("SELECT 1 FROM learning_programs WHERE id=?")
         .bind(program_id)
-        .fetch_optional(&mut *connection)
+        .fetch_optional(&mut *read)
         .await?;
     if exists.is_none() {
-        return Ok(None);
+        read.commit().await?;
+        return Ok((None, None));
     }
-    require_recoverable_on(connection, program_id).await?;
+    require_recoverable_on(&mut read, program_id).await?;
+    let state_stamp = program_state_stamp(&mut read, program_id).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let request = ExportLearningPackRequestDto {
         operation_id: uuid::Uuid::new_v4().to_string(),
@@ -292,7 +421,9 @@ async fn backup_if_present(
             source_body_redistribution_confirmed: true,
         },
     };
-    let snapshot = export::snapshot_on(connection, program_id, &request.options).await?;
+    let snapshot = export::snapshot_on(&mut read, program_id, &request.options).await?;
+    read.commit().await?;
+
     let (bytes, manifest) =
         tokio::task::spawn_blocking(move || encode_learning_pack_with_manifest(snapshot))
             .await
@@ -303,17 +434,280 @@ async fn backup_if_present(
             })??;
     let path = managed_path(managed_dir, &format!("backup-{id}")).await?;
     atomic_write(&path, &bytes).await?;
-    Ok(Some(BackupExportRecord {
-        id,
-        program_id: program_id.into(),
-        payload_hash: hash(&request)?,
-        operation_id: request.operation_id,
-        format_version: i64::from(manifest.version),
-        root_sha256: manifest.root_sha256.clone(),
-        destination_path: path.to_string_lossy().into_owned(),
-        privacy_manifest_json: json_string(&manifest.privacy)?,
-        entry_manifest_json: json_string(&manifest.entries)?,
-        manifest_json: json_string(&manifest)?,
-        created_at: now(),
-    }))
+    Ok((
+        Some(state_stamp),
+        Some(BackupExportRecord {
+            id,
+            program_id: program_id.into(),
+            payload_hash: hash(&request)?,
+            operation_id: request.operation_id,
+            format_version: i64::from(manifest.version),
+            root_sha256: manifest.root_sha256.clone(),
+            destination_path: path.to_string_lossy().into_owned(),
+            privacy_manifest_json: json_string(&manifest.privacy)?,
+            entry_manifest_json: json_string(&manifest.entries)?,
+            manifest_json: json_string(&manifest)?,
+            created_at: now(),
+        }),
+    ))
+}
+
+fn hash_opt_str(hasher: &mut Sha256, value: Option<&str>) {
+    match value {
+        Some(text) => {
+            hasher.update([1u8]);
+            hasher.update((text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+        None => hasher.update([0u8]),
+    }
+}
+
+fn hash_opt_i64(hasher: &mut Sha256, value: Option<i64>) {
+    match value {
+        Some(v) => {
+            hasher.update([1u8]);
+            hasher.update(v.to_le_bytes());
+        }
+        None => hasher.update([0u8]),
+    }
+}
+
+/// Fast metadata-and-content digest of a program's live database state without
+/// loading source `full_text` blobs. Detects in-place edits even when
+/// `learning_programs.revision` is not bumped.
+async fn program_state_stamp(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+) -> Result<[u8; 32]> {
+    let mut hasher = Sha256::new();
+    let program = sqlx::query(
+        "SELECT title,goal,status,revision,prior_knowledge,minutes_per_session,course_depth,model_name,current_lesson_id,created_at,verifier_audit,verifier_web_search,verifier_consent_at,verifier_consent_provider FROM learning_programs WHERE id=?",
+    )
+    .bind(program_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    if let Some(r) = program {
+        for col in [
+            "title",
+            "goal",
+            "status",
+            "prior_knowledge",
+            "model_name",
+            "verifier_audit",
+        ] {
+            hash_opt_str(&mut hasher, Some(r.get::<String, _>(col).as_str()));
+        }
+        for col in [
+            "course_depth",
+            "current_lesson_id",
+            "verifier_consent_provider",
+        ] {
+            hash_opt_str(&mut hasher, r.get::<Option<String>, _>(col).as_deref());
+        }
+        for col in [
+            "revision",
+            "minutes_per_session",
+            "created_at",
+            "verifier_web_search",
+        ] {
+            hash_opt_i64(&mut hasher, Some(r.get::<i64, _>(col)));
+        }
+        hash_opt_i64(&mut hasher, r.get::<Option<i64>, _>("verifier_consent_at"));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,ordinal,title,summary,outcomes_json,prerequisite_ids_json,project_json FROM learning_modules WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        for col in [
+            "id",
+            "title",
+            "summary",
+            "outcomes_json",
+            "prerequisite_ids_json",
+            "project_json",
+        ] {
+            hash_opt_str(&mut hasher, Some(r.get::<String, _>(col).as_str()));
+        }
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("ordinal")));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,module_id,ordinal,title,objective,estimated_minutes,preparation,completed,curriculum_state,replacement_lesson_id FROM learning_lessons WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        for col in ["id", "module_id", "title", "objective", "preparation", "curriculum_state"] {
+            hash_opt_str(&mut hasher, Some(r.get::<String, _>(col).as_str()));
+        }
+        hash_opt_str(
+            &mut hasher,
+            r.get::<Option<String>, _>("replacement_lesson_id")
+                .as_deref(),
+        );
+        for col in ["ordinal", "estimated_minutes", "completed"] {
+            hash_opt_i64(&mut hasher, Some(r.get::<i64, _>(col)));
+        }
+    }
+
+    for r in sqlx::query(
+        "SELECT b.lesson_id,b.ordinal,b.kind,b.title,b.body,b.source_ids_json,b.rubric_json FROM learning_blocks b JOIN learning_lessons l ON l.id=b.lesson_id WHERE l.program_id=? ORDER BY b.lesson_id,b.ordinal",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        for col in ["lesson_id", "kind", "title", "body", "source_ids_json", "rubric_json"] {
+            hash_opt_str(&mut hasher, Some(r.get::<String, _>(col).as_str()));
+        }
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("ordinal")));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,revision,updated_at,active_version_id,pending_version_id,deleted_at FROM learning_source_library WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("id").as_str()));
+        hash_opt_str(
+            &mut hasher,
+            r.get::<Option<String>, _>("active_version_id").as_deref(),
+        );
+        hash_opt_str(
+            &mut hasher,
+            r.get::<Option<String>, _>("pending_version_id").as_deref(),
+        );
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("revision")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("updated_at")));
+        hash_opt_i64(&mut hasher, r.get::<Option<i64>, _>("deleted_at"));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,source_id,version_number,content_sha256,length(full_text) AS full_len,snapshot_hash FROM learning_source_versions WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        for col in ["id", "source_id", "content_sha256"] {
+            hash_opt_str(&mut hasher, Some(r.get::<String, _>(col).as_str()));
+        }
+        hash_opt_str(
+            &mut hasher,
+            r.get::<Option<String>, _>("snapshot_hash").as_deref(),
+        );
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("version_number")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("full_len")));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,status,revision,updated_at FROM learning_practical_activities WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("id").as_str()));
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("status").as_str()));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("revision")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("updated_at")));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,status,completed_at FROM learning_practical_runs WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("id").as_str()));
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("status").as_str()));
+        hash_opt_i64(&mut hasher, r.get::<Option<i64>, _>("completed_at"));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,status,revision,updated_at,submitted_at FROM learning_simulation_sessions WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("id").as_str()));
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("status").as_str()));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("revision")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("updated_at")));
+        hash_opt_i64(&mut hasher, r.get::<Option<i64>, _>("submitted_at"));
+    }
+
+    for r in sqlx::query(
+        "SELECT id,revision,updated_at FROM learning_canvases WHERE program_id=? ORDER BY id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("id").as_str()));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("revision")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("updated_at")));
+    }
+
+    for r in sqlx::query(
+        "SELECT lesson_id,state,revision,updated_at FROM learning_lesson_reviews WHERE program_id=? ORDER BY lesson_id",
+    )
+    .bind(program_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("lesson_id").as_str()));
+        hash_opt_str(&mut hasher, Some(r.get::<String, _>("state").as_str()));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("revision")));
+        hash_opt_i64(&mut hasher, Some(r.get::<i64, _>("updated_at")));
+    }
+
+    const AUX_COUNTERS: &[&str] = &[
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_sources WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_source_refresh_checks WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_source_selectors WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_outcome_definitions WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_evidence_events WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_follow_up_recommendations WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_simulation_turns WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM learning_canvas_snapshots WHERE program_id=?",
+        "SELECT COUNT(*),COALESCE(MAX(d.rowid),0) FROM learning_block_deep_dives d JOIN learning_lessons l ON l.id=d.lesson_id WHERE l.program_id=?",
+    ];
+    for &sql in AUX_COUNTERS {
+        let (count, max_rowid): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(program_id)
+            .fetch_one(&mut *connection)
+            .await?;
+        hasher.update(count.to_le_bytes());
+        hasher.update(max_rowid.to_le_bytes());
+    }
+
+    for spec in BANK_TABLES
+        .iter()
+        .chain(EVIDENCE_TABLES)
+        .chain(REVIEW_TABLES)
+    {
+        let sql = format!(
+            "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM {} WHERE {}",
+            spec.table, spec.filter
+        );
+        let (count, max_rowid): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(program_id)
+            .fetch_one(&mut *connection)
+            .await?;
+        hasher.update(count.to_le_bytes());
+        hasher.update(max_rowid.to_le_bytes());
+    }
+
+    Ok(hasher.finalize().into())
 }

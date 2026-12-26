@@ -10,7 +10,7 @@ use super::{
     conflicts::IdClaim,
     entries::{fresh, ExportScope, ImportScope, SectionRows},
     evidence_tables::{
-        checked_rows, insert_row, snapshot_table, AggregateTableSnapshot, AggregateTableSpec,
+        checked_rows, insert_rows, snapshot_table, AggregateTableSnapshot, AggregateTableSpec,
     },
     invalid, json, parse,
 };
@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 /// In insert order; each filter binds the course once. Only finished
 /// reviews go, so every job here completed and published its lessons.
-const REVIEW_TABLES: &[AggregateTableSpec] = &[
+pub(super) const REVIEW_TABLES: &[AggregateTableSpec] = &[
     AggregateTableSpec { table: "jobs", filter: "id IN (SELECT job_id FROM learning_lesson_reviews WHERE program_id=? AND state='ready')" },
     AggregateTableSpec { table: "learning_jobs", filter: "job_id IN (SELECT job_id FROM learning_lesson_reviews WHERE program_id=? AND state='ready')" },
     AggregateTableSpec { table: "learning_lesson_reviews", filter: "program_id=? AND state='ready'" },
@@ -233,13 +233,13 @@ impl SectionRows for ReviewTableRows {
                     "jobs" => IdClaim::owned_by(
                         LearningPackConflictKind::Record,
                         spec.table,
-                        "SELECT COALESCE((SELECT program_id FROM learning_jobs WHERE job_id=jobs.id),'') FROM jobs WHERE id=?",
+                        "SELECT id AS claimed_id, COALESCE((SELECT program_id FROM learning_jobs WHERE job_id=jobs.id),'') FROM jobs WHERE id IN (SELECT value FROM json_each(?))",
                         text(row, "id")?,
                     ),
                     "learning_lesson_claims" => IdClaim::owned_by(
                         LearningPackConflictKind::Record,
                         spec.table,
-                        "SELECT COALESCE((SELECT r.program_id FROM learning_lesson_reviews r WHERE r.lesson_id=c.lesson_id),'') FROM learning_lesson_claims c WHERE c.claim_id=?",
+                        "SELECT c.claim_id AS claimed_id, COALESCE((SELECT r.program_id FROM learning_lesson_reviews r WHERE r.lesson_id=c.lesson_id),'') FROM learning_lesson_claims c WHERE c.claim_id IN (SELECT value FROM json_each(?))",
                         text(row, "claim_id")?,
                     ),
                     "learning_checker_examples" => {
@@ -277,8 +277,9 @@ impl SectionRows for ReviewTableRows {
     async fn insert(&self, tx: &mut WriteTx, scope: &ImportScope<'_>) -> Result<()> {
         let program_id = &scope.program.summary.id;
         for (table, spec) in decode_reviews(scope.pack)?.iter().zip(REVIEW_TABLES) {
-            for mut object in checked_rows(tx, spec, table).await? {
-                rewrite(&mut object, program_id, scope.ids);
+            let mut rows = checked_rows(tx, spec, table).await?;
+            for object in &mut rows {
+                rewrite(object, program_id, scope.ids);
                 match spec.table {
                     // The retry lineage and the course content the job was
                     // current with stay on the computer that ran it: here
@@ -292,8 +293,8 @@ impl SectionRows for ReviewTableRows {
                     }
                     _ => {}
                 }
-                insert_row(tx, "INSERT", spec.table, &table.columns, &object).await?;
             }
+            insert_rows(tx, "INSERT", spec.table, &table.columns, &rows).await?;
         }
         Ok(())
     }

@@ -615,3 +615,60 @@ async fn list_requests_paginates_up_to_rate_limit_page_budget() {
         vec![1, 2]
     );
 }
+
+#[tokio::test]
+async fn me_refreshes_automatically_when_token_rotates() {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use parking_lot::Mutex;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct SwappableToken(Mutex<String>);
+
+    #[async_trait]
+    impl crate::TokenSource for SwappableToken {
+        async fn token(&self, _host: &ForgeHost) -> Result<Option<String>> {
+            Ok(Some(self.0.lock().clone()))
+        }
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/user"))
+        .and(header("private-token", "glpat-alice"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(user("alice", 1)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/user"))
+        .and(header("private-token", "glpat-bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(user("bob", 2)))
+        .mount(&server)
+        .await;
+
+    let tokens = Arc::new(SwappableToken(Mutex::new("glpat-alice".to_owned())));
+    let client = Arc::new(
+        crate::client::ApiClient::new(
+            ForgeHost::parse("gitlab.test").unwrap(),
+            ForgeKind::GitLab,
+            &format!("{}/api/v4", server.uri()),
+            false,
+            Arc::clone(&tokens) as Arc<dyn crate::TokenSource>,
+            crate::test_support::quick(),
+        )
+        .unwrap(),
+    );
+    let (cache, _dir) = crate::test_support::cache();
+    let forge = GitlabForge::new(client, cache, "https://gitlab.test".to_owned());
+
+    assert_eq!(forge.me().await.unwrap().user.login, "alice");
+    assert_eq!(forge.me().await.unwrap().user.login, "alice");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    *tokens.0.lock() = "glpat-bob".to_owned();
+    let rotated = forge.me().await.unwrap();
+    assert_eq!((rotated.id, rotated.user.login.as_str()), (2, "bob"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}

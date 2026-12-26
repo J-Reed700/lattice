@@ -20,38 +20,8 @@ fn save_error(error: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Failed to keep a version of a file: {error}"))
 }
 
-async fn upsert_blobs_in(
+pub async fn upsert_blobs_in(
     tx: &mut WriteTx,
-    review: &ReviewId,
-    blobs: &[KeptBlob],
-    now: i64,
-) -> Result<()> {
-    for blob in blobs {
-        sqlx::query(
-            "INSERT INTO git_review_kept_blobs (review_id, blob, text, size, kept_at)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(review_id, blob) DO UPDATE SET kept_at = excluded.kept_at",
-        )
-        .bind(review.as_str())
-        .bind(blob.id.as_str())
-        .bind(&blob.text)
-        .bind(bind_size(
-            u64::try_from(blob.text.len()).unwrap_or(u64::MAX),
-        ))
-        .bind(now)
-        .execute(&mut **tx)
-        .await
-        .map_err(save_error)?;
-    }
-    Ok(())
-}
-
-/// Persists one bounded batch of kept blobs for an existing review in its own
-/// short write transaction, without running eviction. Streaming folder
-/// captures flush through this helper so peak RAM and per-transaction WAL
-/// growth stay bounded regardless of total folder size.
-pub async fn store_kept_blobs_batch(
-    db: &Database,
     review: &ReviewId,
     blobs: &[KeptBlob],
     now: i64,
@@ -59,9 +29,30 @@ pub async fn store_kept_blobs_batch(
     if blobs.is_empty() {
         return Ok(());
     }
-    let mut tx = db.begin_write().await.map_err(save_error)?;
-    upsert_blobs_in(&mut tx, review, blobs, now).await?;
-    tx.commit().await.map_err(save_error)
+    // 5 bind parameters per row -> batch at SQLite's bind-parameter ceiling
+    // instead of executing one INSERT per blob while holding the write lock.
+    let chunk_size = lattice_core::shared::persistence::bind_limit::rows_per_statement(5, 0);
+    for chunk in blobs.chunks(chunk_size) {
+        let mut builder: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+            "INSERT INTO git_review_kept_blobs (review_id, blob, text, size, kept_at) ",
+        );
+        builder.push_values(chunk, |mut b, blob| {
+            b.push_bind(review.as_str())
+                .push_bind(blob.id.as_str())
+                .push_bind(&blob.text)
+                .push_bind(bind_size(
+                    u64::try_from(blob.text.len()).unwrap_or(u64::MAX),
+                ))
+                .push_bind(now);
+        });
+        builder.push(" ON CONFLICT(review_id, blob) DO UPDATE SET kept_at = excluded.kept_at");
+        builder
+            .build()
+            .execute(&mut **tx)
+            .await
+            .map_err(save_error)?;
+    }
+    Ok(())
 }
 
 /// Keeps `blobs` for the review and drops what its bound `cap` no longer has
@@ -83,13 +74,22 @@ pub(super) async fn keep_in(
     upsert_blobs_in(tx, review, blobs, now).await?;
     let protected = protected_non_git_blobs_in(tx, review, latest).await?;
     let held = held_in(tx, review, latest, &protected).await?;
-    for blob in eviction_protecting(&held, &protected, cap) {
-        sqlx::query("DELETE FROM git_review_kept_blobs WHERE review_id = ? AND blob = ?")
-            .bind(review.as_str())
-            .bind(blob.as_str())
-            .execute(&mut **tx)
-            .await
-            .map_err(save_error)?;
+    let evicted = eviction_protecting(&held, &protected, cap);
+    if !evicted.is_empty() {
+        let evicted_json =
+            serde_json::to_string(&evicted.iter().map(BlobId::as_str).collect::<Vec<_>>())
+                .map_err(|error| {
+                    AppError::InternalError(format!("Could not list evicted versions: {error}"))
+                })?;
+        sqlx::query(
+            "DELETE FROM git_review_kept_blobs
+             WHERE review_id = ?1 AND blob IN (SELECT value FROM json_each(?2))",
+        )
+        .bind(review.as_str())
+        .bind(evicted_json)
+        .execute(&mut **tx)
+        .await
+        .map_err(save_error)?;
     }
     Ok(())
 }
@@ -219,27 +219,6 @@ async fn held_in(
             })
         })
         .collect()
-}
-
-/// Loads the kept text for a single `blob` on demand (primary-key lookup),
-/// avoiding bulk-loading an entire folder's baseline blobs into RAM.
-pub async fn kept_text(db: &Database, review: &ReviewId, id: &BlobId) -> Result<Option<String>> {
-    let mut read = db
-        .begin_read()
-        .await
-        .map_err(db_error("read the kept version"))?;
-    let text: Option<String> = sqlx::query_scalar(
-        "SELECT text FROM git_review_kept_blobs WHERE review_id = ?1 AND blob = ?2",
-    )
-    .bind(review.as_str())
-    .bind(id.as_str())
-    .fetch_optional(&mut *read)
-    .await
-    .map_err(db_error("read the kept version"))?;
-    read.commit()
-        .await
-        .map_err(db_error("read the kept version"))?;
-    Ok(text)
 }
 
 /// The kept text of each of `ids` that the review kept.

@@ -368,10 +368,10 @@ impl SectionRows for Practical {
         for activity in &snapshot.activities {
             if activity.files.iter().any(|file| {
                 file.path == crate::practical_generation::INTERVIEW_PLAN_FILE_PATH
-                    || file.path == crate::practice::interview_answers::INTERVIEW_ANSWERS_FILE_PATH
+                    || super::interview_privacy::is_private_snapshot_path(&file.path)
             }) {
                 return Err(invalid(
-                    "A pack cannot replace internal interview metadata with a public file.",
+                    "A pack cannot replace internal interview or evaluator metadata with a public file.",
                 ));
             }
             if let Some(plan) = &activity.interview_plan {

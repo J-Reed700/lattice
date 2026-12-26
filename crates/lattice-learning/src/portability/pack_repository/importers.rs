@@ -3,11 +3,10 @@
 //! identifier map; nothing here decides whether a section is imported.
 use super::{
     canvas_entries::CanvasPackSnapshot,
-    entries::{ImportScope, PracticalPackSnapshot, SECTION_ROWS},
+    entries::{ImportScope, SECTION_ROWS},
     invalid, json_string, parse,
-    remap::{remap, remap_json_field, remap_json_string_field, remap_refs},
+    remap::{remap, remap_json_field, remap_refs},
     source_entries::SourceHistorySnapshot,
-    validate_uuid,
     validation::validate_source_id,
     value_i64, value_option_str, value_str,
 };
@@ -36,6 +35,28 @@ fn enum_label<T: Serialize>(value: &T) -> Result<String> {
         .ok_or_else(|| invalid("Pack contains an invalid enum value."))
 }
 
+/// Multi-row `VALUES` insert chunked to stay within SQLite's bind-parameter
+/// protocol bound (`SQLITE_MAX_BIND_PARAMS`), avoiding row-by-row writes in `WriteTx`.
+macro_rules! batch_insert {
+    ($tx:expr, $prefix:expr, $cols:expr, $rows:expr, |$b:ident, $row:ident| $body:block) => {{
+        let rows = $rows;
+        if !rows.is_empty() {
+            let batch_size =
+                (crate::portability::pack_repository::evidence_tables::SQLITE_MAX_BIND_PARAMS
+                    / usize::max($cols, 1))
+                .max(1);
+            for chunk in rows.chunks(batch_size) {
+                let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new($prefix);
+                query.push_values(chunk, |mut $b, $row| $body);
+                query.build().execute(&mut **$tx).await?;
+            }
+        }
+    }};
+}
+
+mod practical;
+pub(super) use practical::{insert_practical_snapshot, remap_practical};
+
 /// Write every section, in the order of `SECTION_ROWS`.
 pub(super) async fn run(tx: &mut WriteTx, scope: &ImportScope<'_>) -> Result<()> {
     for rows in SECTION_ROWS {
@@ -57,21 +78,112 @@ pub(super) async fn insert_program(
     };
     sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,course_depth,model_name,current_lesson_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&summary.id).bind(&summary.title).bind(&summary.goal).bind(status).bind(summary.revision).bind(&program.prior_knowledge).bind(program.minutes_per_session).bind(program.course_depth.map(crate::dto::LearningCourseDepth::as_str)).bind(&program.model_name).bind(&summary.current_lesson_id).bind(summary.created_at).execute(&mut **tx).await?;
+
+    let mut module_rows = Vec::with_capacity(program.modules.len());
+    let mut lesson_rows = Vec::new();
+    let mut block_rows = Vec::new();
     for (mi, module) in program.modules.iter().enumerate() {
-        sqlx::query("INSERT INTO learning_modules(id,program_id,ordinal,title,summary,outcomes_json,prerequisite_ids_json,project_json) VALUES(?,?,?,?,?,?,?,?)").bind(&module.id).bind(&summary.id).bind(mi as i64).bind(&module.title).bind(&module.summary).bind(json_string(&module.outcomes)?).bind(json_string(&module.prerequisite_module_ids)?).bind(json_string(&module.project)?).execute(&mut **tx).await?;
+        module_rows.push((
+            &module.id,
+            mi as i64,
+            &module.title,
+            &module.summary,
+            json_string(&module.outcomes)?,
+            json_string(&module.prerequisite_module_ids)?,
+            json_string(&module.project)?,
+        ));
         for (li, lesson) in module.lessons.iter().enumerate() {
-            sqlx::query("INSERT INTO learning_lessons(id,program_id,module_id,ordinal,title,objective,estimated_minutes,preparation,completed) VALUES(?,?,?,?,?,?,?,?,?)")
-                .bind(&lesson.id).bind(&summary.id).bind(&module.id).bind(li as i64).bind(&lesson.title).bind(&lesson.objective).bind(lesson.estimated_minutes).bind(if lesson.preparation==LearningPreparation::Ready{"ready"}else{"outline"}).bind(lesson.completed as i64).execute(&mut **tx).await?;
+            lesson_rows.push((
+                &lesson.id,
+                &module.id,
+                li as i64,
+                &lesson.title,
+                &lesson.objective,
+                lesson.estimated_minutes,
+                if lesson.preparation == LearningPreparation::Ready {
+                    "ready"
+                } else {
+                    "outline"
+                },
+                i64::from(lesson.completed),
+            ));
             for (bi, block) in lesson.blocks.iter().enumerate() {
                 let mut sources = block.source_ids.clone();
                 remap_refs(map, &mut sources);
-                sqlx::query("INSERT INTO learning_blocks(lesson_id,ordinal,kind,title,body,source_ids_json,rubric_json) VALUES(?,?,?,?,?,?,?)").bind(&lesson.id).bind(bi as i64).bind(block.kind.as_str()).bind(&block.title).bind(&block.body).bind(json_string(&sources)?).bind(json_string(&block.rubric)?).execute(&mut **tx).await?;
+                block_rows.push((
+                    &lesson.id,
+                    bi as i64,
+                    block.kind.as_str(),
+                    &block.title,
+                    &block.body,
+                    json_string(&sources)?,
+                    json_string(&block.rubric)?,
+                ));
             }
         }
     }
-    for source in &program.sources {
-        sqlx::query("INSERT INTO learning_sources(id,program_id,title,url,excerpt,acquired_at) VALUES(?,?,?,?,?,?)").bind(&source.id).bind(&summary.id).bind(&source.title).bind(&source.url).bind(&source.excerpt).bind(source.acquired_at).execute(&mut **tx).await?;
-    }
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_modules(id,program_id,ordinal,title,summary,outcomes_json,prerequisite_ids_json,project_json) ",
+        8,
+        &module_rows,
+        |b, r| {
+            b.push_bind(r.0)
+                .push_bind(&summary.id)
+                .push_bind(r.1)
+                .push_bind(r.2)
+                .push_bind(r.3)
+                .push_bind(&r.4)
+                .push_bind(&r.5)
+                .push_bind(&r.6);
+        }
+    );
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_lessons(id,program_id,module_id,ordinal,title,objective,estimated_minutes,preparation,completed) ",
+        9,
+        &lesson_rows,
+        |b, r| {
+            b.push_bind(r.0)
+                .push_bind(&summary.id)
+                .push_bind(r.1)
+                .push_bind(r.2)
+                .push_bind(r.3)
+                .push_bind(r.4)
+                .push_bind(r.5)
+                .push_bind(r.6)
+                .push_bind(r.7);
+        }
+    );
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_blocks(lesson_id,ordinal,kind,title,body,source_ids_json,rubric_json) ",
+        7,
+        &block_rows,
+        |b, r| {
+            b.push_bind(r.0)
+                .push_bind(r.1)
+                .push_bind(r.2)
+                .push_bind(r.3)
+                .push_bind(r.4)
+                .push_bind(&r.5)
+                .push_bind(&r.6);
+        }
+    );
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_sources(id,program_id,title,url,excerpt,acquired_at) ",
+        6,
+        &program.sources,
+        |b, source| {
+            b.push_bind(&source.id)
+                .push_bind(&summary.id)
+                .push_bind(&source.title)
+                .push_bind(&source.url)
+                .push_bind(&source.excerpt)
+                .push_bind(source.acquired_at);
+        }
+    );
     Ok(())
 }
 
@@ -111,20 +223,37 @@ pub(super) async fn insert_outcomes(
         return Ok(());
     };
     let rows: Vec<serde_json::Value> = parse(bytes)?;
+    let mut prepared = Vec::with_capacity(rows.len());
     for row in rows {
         let old_id = value_str(&row, "id")?;
         let id = remap(map, old_id);
         let module = value_option_str(&row, "moduleId")?.map(|v| remap(map, &v));
         let lesson = value_option_str(&row, "lessonId")?.map(|v| remap(map, &v));
-        let title = value_str(&row, "title")?;
-        let description = value_str(&row, "description")?;
+        let title = value_str(&row, "title")?.to_owned();
+        let description = value_str(&row, "description")?.to_owned();
         let ordinal = value_i64(&row, "ordinal")?;
         let created = value_i64(&row, "createdAt")?;
         if title.trim().is_empty() || ordinal < 0 {
             return Err(invalid("Pack outcome metadata is invalid."));
         }
-        sqlx::query("INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id).bind(program_id).bind(module).bind(lesson).bind(title).bind(description).bind(ordinal).bind(created).execute(&mut **tx).await?;
+        prepared.push((id, module, lesson, title, description, ordinal, created));
     }
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) ",
+        8,
+        &prepared,
+        |b, r| {
+            b.push_bind(&r.0)
+                .push_bind(program_id)
+                .push_bind(&r.1)
+                .push_bind(&r.2)
+                .push_bind(&r.3)
+                .push_bind(&r.4)
+                .push_bind(r.5)
+                .push_bind(r.6);
+        }
+    );
     Ok(())
 }
 
@@ -134,27 +263,86 @@ pub(super) async fn insert_canvas_snapshot(
     snapshot: &mut CanvasPackSnapshot,
     map: &HashMap<String, String>,
 ) -> Result<()> {
+    let mut canvas_rows = Vec::with_capacity(snapshot.canvases.len());
     for row in &mut snapshot.canvases {
         remap_json_field(row, "id", map)?;
         remap_json_field(row, "lessonId", map)?;
-        let scene = value_str(row, "sceneJson")?;
+        let scene = value_str(row, "sceneJson")?.to_owned();
         let _: serde_json::Value = parse(scene.as_bytes())?;
         let count = value_i64(row, "elementCount")?;
         let revision = value_i64(row, "revision")?;
         if count < 0 || revision < 0 {
             return Err(invalid("Pack canvas data is invalid."));
         }
-        sqlx::query("INSERT INTO learning_canvases(id,program_id,lesson_id,title,description,scene_json,element_count,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-            .bind(value_str(row,"id")?).bind(program_id).bind(row.get("lessonId").filter(|v|!v.is_null()).and_then(serde_json::Value::as_str)).bind(value_str(row,"title")?).bind(value_str(row,"description")?).bind(scene).bind(count).bind(revision).bind(value_i64(row,"createdAt")?).bind(value_i64(row,"updatedAt")?).execute(&mut **tx).await?;
+        canvas_rows.push((
+            value_str(row, "id")?.to_owned(),
+            row.get("lessonId")
+                .filter(|v| !v.is_null())
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            value_str(row, "title")?.to_owned(),
+            value_str(row, "description")?.to_owned(),
+            scene,
+            count,
+            revision,
+            value_i64(row, "createdAt")?,
+            value_i64(row, "updatedAt")?,
+        ));
     }
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_canvases(id,program_id,lesson_id,title,description,scene_json,element_count,revision,created_at,updated_at) ",
+        10,
+        &canvas_rows,
+        |b, r| {
+            b.push_bind(&r.0)
+                .push_bind(program_id)
+                .push_bind(&r.1)
+                .push_bind(&r.2)
+                .push_bind(&r.3)
+                .push_bind(&r.4)
+                .push_bind(r.5)
+                .push_bind(r.6)
+                .push_bind(r.7)
+                .push_bind(r.8);
+        }
+    );
+    let mut snapshot_rows = Vec::with_capacity(snapshot.snapshots.len());
     for row in &mut snapshot.snapshots {
         remap_json_field(row, "id", map)?;
         remap_json_field(row, "canvasId", map)?;
-        let scene = value_str(row, "sceneJson")?;
+        let scene = value_str(row, "sceneJson")?.to_owned();
         let _: serde_json::Value = parse(scene.as_bytes())?;
-        sqlx::query("INSERT INTO learning_canvas_snapshots(id,program_id,canvas_id,name,title,description,scene_json,element_count,canvas_revision,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-            .bind(value_str(row,"id")?).bind(program_id).bind(value_str(row,"canvasId")?).bind(value_str(row,"name")?).bind(value_str(row,"title")?).bind(value_str(row,"description")?).bind(scene).bind(value_i64(row,"elementCount")?).bind(value_i64(row,"canvasRevision")?).bind(value_i64(row,"createdAt")?).execute(&mut **tx).await?;
+        snapshot_rows.push((
+            value_str(row, "id")?.to_owned(),
+            value_str(row, "canvasId")?.to_owned(),
+            value_str(row, "name")?.to_owned(),
+            value_str(row, "title")?.to_owned(),
+            value_str(row, "description")?.to_owned(),
+            scene,
+            value_i64(row, "elementCount")?,
+            value_i64(row, "canvasRevision")?,
+            value_i64(row, "createdAt")?,
+        ));
     }
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_canvas_snapshots(id,program_id,canvas_id,name,title,description,scene_json,element_count,canvas_revision,created_at) ",
+        10,
+        &snapshot_rows,
+        |b, r| {
+            b.push_bind(&r.0)
+                .push_bind(program_id)
+                .push_bind(&r.1)
+                .push_bind(&r.2)
+                .push_bind(&r.3)
+                .push_bind(&r.4)
+                .push_bind(&r.5)
+                .push_bind(r.6)
+                .push_bind(r.7)
+                .push_bind(r.8);
+        }
+    );
     Ok(())
 }
 pub(super) async fn insert_events(
@@ -165,36 +353,69 @@ pub(super) async fn insert_events(
 ) -> Result<()> {
     if let Some(bytes) = pack.entries.get(EVIDENCE_ENTRY) {
         let rows: Vec<serde_json::Value> = parse(bytes)?;
+        let mut prepared = Vec::with_capacity(rows.len());
         for row in rows {
             let id = remap(map, value_str(&row, "id")?);
             let outcome = value_option_str(&row, "outcomeId")?.map(|v| remap(map, &v));
-            let source_kind = value_str(&row, "sourceKind")?;
+            let source_kind = value_str(&row, "sourceKind")?.to_owned();
             let source_id = remap(map, value_str(&row, "sourceId")?);
-            let dimension = value_str(&row, "dimension")?;
-            let result = value_str(&row, "result")?;
+            let dimension = value_str(&row, "dimension")?.to_owned();
+            let result = value_str(&row, "result")?.to_owned();
             let score = row
                 .get("score")
                 .filter(|v| !v.is_null())
                 .and_then(serde_json::Value::as_f64);
-            let observation = value_str(&row, "observation")?;
+            let observation = value_str(&row, "observation")?.to_owned();
             let quote = value_option_str(&row, "evidenceQuote")?;
-            let assistance = value_str(&row, "assistance")?;
+            let assistance = value_str(&row, "assistance")?.to_owned();
             let observed = value_i64(&row, "observedAt")?;
             if !matches!(
-                source_kind,
+                source_kind.as_str(),
                 "practice" | "assessment" | "recall" | "practical" | "simulation" | "manual"
             ) || !matches!(
-                dimension,
+                dimension.as_str(),
                 "recall" | "explanation" | "application" | "transfer"
             ) || !matches!(
-                result,
+                result.as_str(),
                 "observed" | "not_observed" | "uncertain" | "not_assessed"
             ) || score.is_some_and(|v| !(0.0..=1.0).contains(&v))
             {
                 return Err(invalid("Pack evidence record is invalid."));
             }
-            sqlx::query("INSERT INTO learning_evidence_events(id,program_id,outcome_id,source_kind,source_id,dimension,result,score,observation,evidence_quote,assistance_json,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(id).bind(program_id).bind(outcome).bind(source_kind).bind(source_id).bind(dimension).bind(result).bind(score).bind(observation).bind(quote).bind(assistance).bind(observed).execute(&mut **tx).await?;
+            prepared.push((
+                id,
+                outcome,
+                source_kind,
+                source_id,
+                dimension,
+                result,
+                score,
+                observation,
+                quote,
+                assistance,
+                observed,
+            ));
         }
+        batch_insert!(
+            tx,
+            "INSERT INTO learning_evidence_events(id,program_id,outcome_id,source_kind,source_id,dimension,result,score,observation,evidence_quote,assistance_json,observed_at) ",
+            12,
+            &prepared,
+            |b, r| {
+                b.push_bind(&r.0)
+                    .push_bind(program_id)
+                    .push_bind(&r.1)
+                    .push_bind(&r.2)
+                    .push_bind(&r.3)
+                    .push_bind(&r.4)
+                    .push_bind(&r.5)
+                    .push_bind(r.6)
+                    .push_bind(&r.7)
+                    .push_bind(&r.8)
+                    .push_bind(&r.9)
+                    .push_bind(r.10);
+            }
+        );
     }
     Ok(())
 }
@@ -207,14 +428,15 @@ pub(super) async fn insert_follow_ups(
 ) -> Result<()> {
     if let Some(bytes) = pack.entries.get(FOLLOW_UP_ENTRY) {
         let rows: Vec<serde_json::Value> = parse(bytes)?;
+        let mut prepared = Vec::with_capacity(rows.len());
         for row in rows {
             let id = remap(map, value_str(&row, "id")?);
             let outcome = value_option_str(&row, "outcomeId")?.map(|v| remap(map, &v));
-            let reason = value_str(&row, "reasonCode")?;
-            let explanation = value_str(&row, "explanation")?;
-            let kind = value_str(&row, "actionKind")?;
+            let reason = value_str(&row, "reasonCode")?.to_owned();
+            let explanation = value_str(&row, "explanation")?.to_owned();
+            let kind = value_str(&row, "actionKind")?.to_owned();
             let action = value_option_str(&row, "actionRef")?.map(|v| remap(map, &v));
-            let status = value_str(&row, "status")?;
+            let status = value_str(&row, "status")?.to_owned();
             let evidence_json = value_str(&row, "evidenceEventIds")?;
             let mut evidence: Vec<String> = parse(evidence_json.as_bytes())?;
             remap_refs(map, &mut evidence);
@@ -224,180 +446,53 @@ pub(super) async fn insert_follow_ups(
                 .filter(|v| !v.is_null())
                 .and_then(serde_json::Value::as_i64);
             if !matches!(
-                reason,
+                reason.as_str(),
                 "missed_outcome"
                     | "assisted_success"
                     | "low_transfer"
                     | "stale_evidence"
                     | "uncertain_grade"
             ) || !matches!(
-                kind,
+                kind.as_str(),
                 "lesson" | "practice" | "assessment" | "recall" | "practical"
-            ) || !matches!(status, "pending" | "accepted" | "dismissed" | "completed")
-            {
+            ) || !matches!(
+                status.as_str(),
+                "pending" | "accepted" | "dismissed" | "completed"
+            ) {
                 return Err(invalid("Pack follow-up record is invalid."));
             }
-            sqlx::query("INSERT INTO learning_follow_up_recommendations(id,program_id,outcome_id,reason_code,explanation,action_kind,action_ref,status,evidence_event_ids_json,created_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(id).bind(program_id).bind(outcome).bind(reason).bind(explanation).bind(kind).bind(action).bind(status).bind(json_string(&evidence)?).bind(created).bind(decided).execute(&mut **tx).await?;
+            prepared.push((
+                id,
+                outcome,
+                reason,
+                explanation,
+                kind,
+                action,
+                status,
+                json_string(&evidence)?,
+                created,
+                decided,
+            ));
         }
-    }
-    Ok(())
-}
-
-pub(super) async fn insert_practical_snapshot(
-    tx: &mut WriteTx,
-    program_id: &str,
-    snapshot: &PracticalPackSnapshot,
-) -> Result<()> {
-    use crate::practical_dto::{LearningPracticalPublicFileRole, LearningPracticalRuntimeKind};
-    for activity in &snapshot.activities {
-        validate_uuid(&activity.id, "practical activity")?;
-        validate_uuid(&activity.lesson_id, "practical lesson")?;
-        let profile_available = if let Some(profile) = activity.runtime_profile_id.as_deref() {
-            sqlx::query_scalar::<_, i64>("SELECT 1 FROM learning_runtime_profiles WHERE id=?")
-                .bind(profile)
-                .fetch_optional(&mut **tx)
-                .await?
-                .is_some()
-        } else {
-            false
-        };
-        let runtime = if profile_available
-            && activity.runtime_kind == LearningPracticalRuntimeKind::Container
-        {
-            activity.runtime_kind
-        } else {
-            LearningPracticalRuntimeKind::None
-        };
-        let kind = enum_label(&activity.kind)?;
-        let status = enum_label(&activity.status)?;
-        let mode = enum_label(&activity.practice_mode)?;
-        let runtime_name = enum_label(&runtime)?;
-        let runtime_profile = if profile_available {
-            activity.runtime_profile_id.as_deref()
-        } else {
-            None
-        };
-        let engine = if profile_available {
-            activity
-                .runtime_engine
-                .as_ref()
-                .map(enum_label)
-                .transpose()?
-        } else {
-            None
-        };
-        let image = if profile_available {
-            activity.runtime_image_id.as_deref()
-        } else {
-            None
-        };
-        let command = if profile_available {
-            activity
-                .runtime_command
-                .as_ref()
-                .map(json_string)
-                .transpose()?
-        } else {
-            None
-        };
-        let limits = if profile_available {
-            activity
-                .runtime_limits
-                .as_ref()
-                .map(json_string)
-                .transpose()?
-        } else {
-            None
-        };
-        sqlx::query("INSERT INTO learning_practical_activities(id,program_id,lesson_id,predecessor_id,kind,title,brief,status,practice_mode,allowed_aids_json,outcome_ids_json,source_version_ids_json,rubric_json,runtime_kind,runtime_profile_id,runtime_engine,runtime_image_id,runtime_command_json,runtime_limits_json,generator_model,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(&activity.id).bind(program_id).bind(&activity.lesson_id).bind(Option::<&str>::None).bind(kind).bind(&activity.title).bind(&activity.brief).bind(status).bind(mode).bind(json_string(&activity.allowed_aids)?).bind(json_string(&activity.outcome_ids)?).bind(json_string(&activity.source_version_ids)?).bind(json_string(&activity.rubric)?).bind(runtime_name).bind(runtime_profile).bind(engine).bind(image).bind(command).bind(limits).bind(&activity.generator_model).bind(activity.revision).bind(activity.created_at).bind(activity.updated_at).execute(&mut **tx).await?;
-        for (ordinal, file) in activity.files.iter().enumerate() {
-            if !matches!(
-                file.role,
-                LearningPracticalPublicFileRole::Starter
-                    | LearningPracticalPublicFileRole::Reference
-            ) {
-                return Err(invalid(
-                    "A pack cannot import hidden practical evaluator files.",
-                ));
+        batch_insert!(
+            tx,
+            "INSERT INTO learning_follow_up_recommendations(id,program_id,outcome_id,reason_code,explanation,action_kind,action_ref,status,evidence_event_ids_json,created_at,decided_at) ",
+            11,
+            &prepared,
+            |b, r| {
+                b.push_bind(&r.0)
+                    .push_bind(program_id)
+                    .push_bind(&r.1)
+                    .push_bind(&r.2)
+                    .push_bind(&r.3)
+                    .push_bind(&r.4)
+                    .push_bind(&r.5)
+                    .push_bind(&r.6)
+                    .push_bind(&r.7)
+                    .push_bind(r.8)
+                    .push_bind(r.9);
             }
-            if sha256_hex(&file.content) != file.content_sha256 {
-                return Err(invalid("Practical activity file checksum does not match."));
-            }
-            let role = enum_label(&file.role)?;
-            sqlx::query("INSERT INTO learning_practical_files(activity_id,ordinal,path,role,content,content_sha256,editable) VALUES(?,?,?,?,?,?,?)").bind(&activity.id).bind(ordinal as i64).bind(&file.path).bind(role).bind(&file.content).bind(&file.content_sha256).bind(file.editable as i64).execute(&mut **tx).await?;
-        }
-        if let Some(plan) = &activity.interview_plan {
-            let content = json_string(plan)?;
-            let checksum = sha256_hex(&content);
-            sqlx::query("INSERT INTO learning_practical_files(activity_id,ordinal,path,role,content,content_sha256,editable) VALUES(?,?,?,'reference',?,?,0)")
-                .bind(&activity.id)
-                .bind(activity.files.len() as i64)
-                .bind(crate::practice::practical_generation::INTERVIEW_PLAN_FILE_PATH)
-                .bind(&content)
-                .bind(&checksum)
-                .execute(&mut **tx)
-                .await?;
-        }
-    }
-    for activity in &snapshot.activities {
-        if let Some(predecessor) = &activity.predecessor_id {
-            sqlx::query("UPDATE learning_practical_activities SET predecessor_id=? WHERE program_id=? AND id=?")
-                .bind(predecessor).bind(program_id).bind(&activity.id).execute(&mut **tx).await?;
-        }
-    }
-    for run in &snapshot.runs {
-        validate_uuid(&run.id, "practical run")?;
-        let _activity = snapshot
-            .activities
-            .iter()
-            .find(|a| a.id == run.activity_id)
-            .ok_or_else(|| invalid("Practical run references a missing activity."))?;
-        let status = enum_label(&run.status)?;
-        let engine = run.engine.as_ref().map(enum_label).transpose()?;
-        let checks = json_string(&run.checks)?;
-        let raw_snapshot = snapshot
-            .run_snapshots
-            .iter()
-            .find(|raw| {
-                raw.get("runId").and_then(serde_json::Value::as_str) == Some(run.id.as_str())
-            })
-            .ok_or_else(|| invalid("Pack omits a practical run's immutable activity snapshot."))?;
-        let snapshot_json = value_str(raw_snapshot, "activitySnapshot")?.to_owned();
-        let _: serde_json::Value = parse(snapshot_json.as_bytes())?;
-        let files = json_string(&run.learner_files)?;
-        let operation_id = value_str(raw_snapshot, "operationId")?;
-        let payload_hash = value_str(raw_snapshot, "payloadHash")?;
-        sqlx::query("INSERT INTO learning_practical_runs(id,program_id,activity_id,activity_revision,activity_snapshot_json,practice_session_id,operation_id,payload_hash,engine,image_id,status,learner_files_json,stdout,stderr,output_truncated,exit_code,duration_ms,check_results_json,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(&run.id).bind(program_id).bind(&run.activity_id).bind(run.activity_revision).bind(snapshot_json).bind(&run.practice_session_id).bind(operation_id).bind(payload_hash).bind(engine).bind(&run.image_id).bind(status).bind(files).bind(&run.stdout).bind(&run.stderr).bind(run.output_truncated as i64).bind(run.exit_code).bind(run.duration_ms).bind(checks).bind(run.created_at).bind(run.completed_at).execute(&mut **tx).await?;
-        for (ordinal, check) in run.checks.iter().enumerate() {
-            let status = enum_label(&check.status)?;
-            sqlx::query("INSERT INTO learning_practical_run_checks(run_id,ordinal,name,status,message,duration_ms) VALUES(?,?,?,?,?,?)").bind(&run.id).bind(ordinal as i64).bind(&check.name).bind(status).bind(&check.message).bind(check.duration_ms).execute(&mut **tx).await?;
-        }
-    }
-    for session in &snapshot.simulations {
-        let id = value_str(session, "id")?;
-        let activity = value_str(session, "activityId")?;
-        let revision = value_i64(session, "activityRevision")?;
-        let snapshot_json = value_str(session, "activitySnapshot")?;
-        let operation = value_str(session, "operationId")?;
-        let payload = value_str(session, "payloadHash")?;
-        let status = value_str(session, "status")?;
-        if !matches!(status, "active" | "submitted" | "cancelled") {
-            return Err(invalid("Pack simulation status is invalid."));
-        }
-        sqlx::query("INSERT INTO learning_simulation_sessions(id,program_id,activity_id,activity_revision,activity_snapshot_json,practice_session_id,operation_id,payload_hash,learner_role,counterpart_role,status,revision,created_at,updated_at,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(id).bind(program_id).bind(activity).bind(revision).bind(snapshot_json).bind(session.get("practiceSessionId").filter(|v|!v.is_null()).and_then(serde_json::Value::as_str)).bind(operation).bind(payload).bind(value_str(session,"learnerRole")?).bind(value_str(session,"counterpartRole")?).bind(status).bind(value_i64(session,"revision")?).bind(value_i64(session,"createdAt")?).bind(value_i64(session,"updatedAt")?).bind(session.get("submittedAt").filter(|v|!v.is_null()).and_then(serde_json::Value::as_i64)).execute(&mut **tx).await?;
-    }
-    for turn in &snapshot.simulation_turns {
-        let speaker = value_str(turn, "speaker")?;
-        if !matches!(speaker, "learner" | "counterpart" | "coach") {
-            return Err(invalid("Pack simulation turn speaker is invalid."));
-        }
-        let citations = value_str(turn, "citations")?;
-        let _: serde_json::Value = parse(citations.as_bytes())?;
-        sqlx::query("INSERT INTO learning_simulation_turns(id,program_id,session_id,operation_id,payload_hash,ordinal,speaker,content,citations_json,model_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(value_str(turn,"id")?).bind(program_id).bind(value_str(turn,"sessionId")?).bind(value_str(turn,"operationId")?).bind(value_str(turn,"payloadHash")?).bind(value_i64(turn,"ordinal")?).bind(speaker).bind(value_str(turn,"content")?).bind(citations).bind(turn.get("modelName").and_then(serde_json::Value::as_str)).bind(value_i64(turn,"createdAt")?).execute(&mut **tx).await?;
+        );
     }
     Ok(())
 }
@@ -498,77 +593,53 @@ pub(super) async fn insert_source_history(
     history: &mut SourceHistorySnapshot,
     map: &HashMap<String, String>,
 ) -> Result<()> {
+    let mut rows = Vec::with_capacity(history.checks.len());
     for check in &mut history.checks {
         remap_json_field(check, "operationId", map)?;
         remap_json_field(check, "sourceId", map)?;
         remap_json_field(check, "pendingVersionId", map)?;
-        let status = value_str(check, "status")?;
-        if !matches!(status, "unchanged" | "update_available" | "failed") {
+        let status = value_str(check, "status")?.to_owned();
+        if !matches!(status.as_str(), "unchanged" | "update_available" | "failed") {
             return Err(invalid("Pack source check status is invalid."));
         }
-        sqlx::query("INSERT INTO learning_source_refresh_checks(operation_id,program_id,source_id,status,checked_at,active_digest,pending_version_id,message) VALUES(?,?,?,?,?,?,?,?)")
-            .bind(value_str(check,"operationId")?).bind(program_id).bind(value_str(check,"sourceId")?).bind(status).bind(value_i64(check,"checkedAt")?).bind(check.get("activeDigest").filter(|v|!v.is_null()).and_then(serde_json::Value::as_str)).bind(check.get("pendingVersionId").filter(|v|!v.is_null()).and_then(serde_json::Value::as_str)).bind(check.get("message").filter(|v|!v.is_null()).and_then(serde_json::Value::as_str)).execute(&mut **tx).await?;
+        rows.push((
+            value_str(check, "operationId")?.to_owned(),
+            value_str(check, "sourceId")?.to_owned(),
+            status,
+            value_i64(check, "checkedAt")?,
+            check
+                .get("activeDigest")
+                .filter(|v| !v.is_null())
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            check
+                .get("pendingVersionId")
+                .filter(|v| !v.is_null())
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            check
+                .get("message")
+                .filter(|v| !v.is_null())
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        ));
     }
-    Ok(())
-}
-
-/// Point a practical snapshot at the imported course. Without learner
-/// evidence the practice sessions it cites are not imported, so the links go.
-pub(super) fn remap_practical(
-    snapshot: &mut PracticalPackSnapshot,
-    program_id: &str,
-    map: &HashMap<String, String>,
-    with_evidence: bool,
-    remaps_ids: bool,
-) -> Result<()> {
-    for activity in &mut snapshot.activities {
-        activity.id = remap(map, &activity.id);
-        activity.program_id = program_id.to_owned();
-        activity.lesson_id = remap(map, &activity.lesson_id);
-        activity.predecessor_id = activity.predecessor_id.as_deref().map(|id| remap(map, id));
-        remap_refs(map, &mut activity.outcome_ids);
-        remap_refs(map, &mut activity.source_version_ids);
-        if let Some(plan) = &mut activity.interview_plan {
-            remap_refs(map, &mut plan.researched_source_version_ids);
+    batch_insert!(
+        tx,
+        "INSERT INTO learning_source_refresh_checks(operation_id,program_id,source_id,status,checked_at,active_digest,pending_version_id,message) ",
+        8,
+        &rows,
+        |b, r| {
+            b.push_bind(&r.0)
+                .push_bind(program_id)
+                .push_bind(&r.1)
+                .push_bind(&r.2)
+                .push_bind(r.3)
+                .push_bind(&r.4)
+                .push_bind(&r.5)
+                .push_bind(&r.6);
         }
-    }
-    for run in &mut snapshot.runs {
-        run.id = remap(map, &run.id);
-        run.program_id = program_id.to_owned();
-        run.activity_id = remap(map, &run.activity_id);
-        run.practice_session_id = if with_evidence {
-            run.practice_session_id.as_deref().map(|id| remap(map, id))
-        } else {
-            None
-        };
-    }
-    for raw in &mut snapshot.run_snapshots {
-        remap_json_field(raw, "runId", map)?;
-        remap_json_field(raw, "operationId", map)?;
-        if remaps_ids {
-            remap_json_string_field(raw, "activitySnapshot", map)?;
-        }
-    }
-    for session in &mut snapshot.simulations {
-        remap_json_field(session, "id", map)?;
-        remap_json_field(session, "activityId", map)?;
-        remap_json_field(session, "practiceSessionId", map)?;
-        remap_json_field(session, "operationId", map)?;
-        if remaps_ids {
-            remap_json_string_field(session, "activitySnapshot", map)?;
-        }
-        if !with_evidence {
-            session["practiceSessionId"] = serde_json::Value::Null;
-        }
-    }
-    for turn in &mut snapshot.simulation_turns {
-        remap_json_field(turn, "id", map)?;
-        remap_json_field(turn, "sessionId", map)?;
-        remap_json_field(turn, "operationId", map)?;
-        if remaps_ids {
-            remap_json_string_field(turn, "citations", map)?;
-        }
-    }
+    );
     Ok(())
 }
 
@@ -581,6 +652,7 @@ pub(super) async fn insert_selectors(
 ) -> Result<()> {
     if let Some(bytes) = pack.entries.get(SOURCE_SELECTORS_ENTRY) {
         let selectors: Vec<serde_json::Value> = parse(bytes)?;
+        let mut rows = Vec::with_capacity(selectors.len());
         for selector in selectors {
             let old_source = selector
                 .get("sourceId")
@@ -604,22 +676,25 @@ pub(super) async fn insert_selectors(
                 return Err(invalid("Pack selector has an invalid status."));
             }
             let status = if body_included {
-                old_status
+                old_status.to_owned()
             } else {
-                "not_found"
+                "not_found".to_owned()
             };
             let exact = selector
                 .get("exactText")
                 .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| invalid("Pack selector has no exact text."))?;
+                .ok_or_else(|| invalid("Pack selector has no exact text."))?
+                .to_owned();
             let prefix = selector
                 .get("prefixText")
                 .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| invalid("Pack selector has no prefix text."))?;
+                .ok_or_else(|| invalid("Pack selector has no prefix text."))?
+                .to_owned();
             let suffix = selector
                 .get("suffixText")
                 .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| invalid("Pack selector has no suffix text."))?;
+                .ok_or_else(|| invalid("Pack selector has no suffix text."))?
+                .to_owned();
             let start = if body_included {
                 selector
                     .get("startByte")
@@ -645,11 +720,11 @@ pub(super) async fn insert_selectors(
                 .and_then(serde_json::Value::as_i64)
                 .ok_or_else(|| invalid("Pack selector has an invalid timestamp."))?;
             if candidate_count < 0
-                || (matches!(status, "exact" | "contextual") && candidate_count < 1)
+                || (matches!(status.as_str(), "exact" | "contextual") && candidate_count < 1)
                 || (status == "not_found" && candidate_count != 0)
                 || start.is_some_and(|v| v < 0)
                 || end.is_some_and(|v| v < 0)
-                || matches!(status, "exact" | "contextual")
+                || matches!(status.as_str(), "exact" | "contextual")
                     && start.zip(end).is_none_or(|(s, e)| e <= s)
             {
                 return Err(invalid("Pack selector offsets are invalid."));
@@ -663,9 +738,40 @@ pub(super) async fn insert_selectors(
                     .ok_or_else(|| invalid("Pack selector has no ID."))?
                     .to_owned()
             };
-            sqlx::query("INSERT INTO learning_source_selectors(id,program_id,source_id,source_version_id,exact_text,prefix_text,suffix_text,start_byte,end_byte,candidate_count,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(selector_id).bind(program_id).bind(source_id).bind(version_id).bind(exact).bind(prefix).bind(suffix).bind(start).bind(end).bind(candidate_count).bind(status).bind(created_at).execute(&mut **tx).await?;
+            rows.push((
+                selector_id,
+                source_id,
+                version_id,
+                exact,
+                prefix,
+                suffix,
+                start,
+                end,
+                candidate_count,
+                status,
+                created_at,
+            ));
         }
+        batch_insert!(
+            tx,
+            "INSERT INTO learning_source_selectors(id,program_id,source_id,source_version_id,exact_text,prefix_text,suffix_text,start_byte,end_byte,candidate_count,status,created_at) ",
+            12,
+            &rows,
+            |b, r| {
+                b.push_bind(&r.0)
+                    .push_bind(program_id)
+                    .push_bind(&r.1)
+                    .push_bind(&r.2)
+                    .push_bind(&r.3)
+                    .push_bind(&r.4)
+                    .push_bind(&r.5)
+                    .push_bind(r.6)
+                    .push_bind(r.7)
+                    .push_bind(r.8)
+                    .push_bind(&r.9)
+                    .push_bind(r.10);
+            }
+        );
     }
     Ok(())
 }

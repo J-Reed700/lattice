@@ -705,3 +705,29 @@ async fn following_a_page_names_the_status_it_answered_and_a_dead_server_as_netw
         "{error:?}"
     );
 }
+
+#[test]
+fn case_insensitive_quote_span_handles_utf8_case_fold_length_changes() {
+    use lattice_core::domain::sourcing::Near;
+
+    // `İ` (U+0130, 2 bytes) lowercases to `i` + U+0307 (3 bytes);
+    // `K` (U+212A, 3 bytes) lowercases to `k` (1 byte).
+    let markdown = "İstanbul and Kelvin notes. Far [early](https://early.example/1).\n\n\
+                    Many İİİİİ characters before TARGET PHRASE right next to [close](https://close.example/2).";
+    let (start, end) =
+        super::service::find_case_insensitive_span(markdown, "target phrase").unwrap();
+    assert_eq!(&markdown[start..end], "TARGET PHRASE");
+
+    let (k_start, k_end) = super::service::find_case_insensitive_span(markdown, "kelvin").unwrap();
+    assert_eq!(&markdown[k_start..k_end], "Kelvin");
+
+    // End-to-end: `leads_from_markdown` selects the link in the quote's paragraph.
+    let page = url::Url::parse("https://notes.example/article").unwrap();
+    let leads = super::service::leads_from_markdown(
+        &page,
+        markdown,
+        Some(&Near::Quote("target phrase".to_string())),
+    );
+    assert_eq!(leads.len(), 1);
+    assert_eq!(leads[0].url.as_str(), "https://close.example/2");
+}

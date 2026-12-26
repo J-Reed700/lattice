@@ -46,11 +46,15 @@ pub fn normalize_answer(value: &str) -> String {
 /// the answer is not a number (or carries a unit the key does not accept).
 pub fn parse_number(value: &str, unit_variants: &[String]) -> Option<f64> {
     let mut text = folded(value).trim().replace(['\u{2212}', '\u{2013}'], "-");
-    for unit in unit_variants
+    let mut units: Vec<String> = unit_variants
         .iter()
         .map(|u| folded(u).trim().to_string())
         .filter(|u| !u.is_empty())
-    {
+        .collect();
+    // Strip longer unit variants first so shorter suffixes (e.g. "s" vs "ms",
+    // "m" vs "km", "b" vs "mb") cannot shadow longer ones.
+    units.sort_by_key(|a| std::cmp::Reverse(a.len()));
+    for unit in units {
         if let Some(stripped) = text.strip_suffix(unit.as_str()) {
             text = stripped.trim().to_string();
             break;
@@ -71,7 +75,7 @@ pub fn parse_number(value: &str, unit_variants: &[String]) -> Option<f64> {
             .map(|(_, c)| *c)
             .collect()
     };
-    let cleaned = cleaned.trim().trim_start_matches('+');
+    let cleaned = cleaned.trim();
     if cleaned.is_empty() {
         return None;
     }
@@ -82,7 +86,7 @@ pub fn parse_number(value: &str, unit_variants: &[String]) -> Option<f64> {
     }
     if !cleaned
         .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e'))
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e'))
     {
         return None;
     }
@@ -167,4 +171,31 @@ pub fn text_matches(answer: &str, key: &LearningTextKey) -> Option<bool> {
         return Some(true);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_number_accepts_positive_exponents_and_prefers_longest_unit_suffix() {
+        assert_eq!(parse_number("1e+6", &[]), Some(1_000_000.0));
+        assert_eq!(parse_number("6.022E+23", &[]), Some(6.022e23));
+        assert_eq!(parse_number("+42.5", &[]), Some(42.5));
+        assert_eq!(parse_number("-1.5e+2", &[]), Some(-150.0));
+        assert_eq!(parse_number("++42", &[]), None);
+        assert_eq!(parse_number("1+2", &[]), None);
+        assert_eq!(parse_number("inf", &[]), None);
+        assert_eq!(parse_number("NaN", &[]), None);
+
+        let time_units = vec!["s".into(), "ms".into()];
+        assert_eq!(parse_number("500 ms", &time_units), Some(500.0));
+        assert_eq!(parse_number("2 s", &time_units), Some(2.0));
+
+        let distance_units = vec!["m".into(), "km".into()];
+        assert_eq!(parse_number("10 km", &distance_units), Some(10.0));
+
+        let size_units = vec!["b".into(), "mb".into()];
+        assert_eq!(parse_number("256 MB", &size_units), Some(256.0));
+    }
 }

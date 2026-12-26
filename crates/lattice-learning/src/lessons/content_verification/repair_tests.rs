@@ -1956,3 +1956,64 @@ async fn bundling_other_failed_claims_into_one_entry_is_refused_and_reasked_sepa
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn still_repairable_filters_resolved_example_claims_and_matching_executions() -> Result<()> {
+    let body = "```python\nprint(1)\n```\n\n```python\nprint(2)\n```";
+    let llm = recording(vec![]);
+    let mut ledger = failed_ledger(
+        &llm,
+        body,
+        &[("ex-open", "print(1)", 0), ("ex-done", "print(2)", 0)],
+    )
+    .await?;
+    ledger
+        .append(
+            &ClaimId("ex-done".into()),
+            ClaimEvent::UserAction {
+                action: lattice_core::domain::learning::claim_review::UserAction::Remove,
+                note: None,
+            },
+        )
+        .await?;
+    let context = json!({
+        "failedClaims": [],
+        "exampleClaims": [
+            {"unit": 0, "claimId": "ex-open"},
+            {"unit": 0, "claimId": "ex-done"}
+        ],
+        "executions": [
+            {"id": "obs-open", "unit": 0},
+            {"id": "obs-done", "unit": 0}
+        ]
+    });
+
+    let remaining =
+        super::super::repair_work::still_repairable(&ledger, &StandardPolicy::new(), context)
+            .expect("one unresolved example claim remains");
+    assert_eq!(
+        remaining["exampleClaims"],
+        json!([{"unit": 0, "claimId": "ex-open"}])
+    );
+    assert_eq!(
+        remaining["executions"],
+        json!([{"id": "obs-open", "unit": 0}])
+    );
+
+    ledger
+        .append(
+            &ClaimId("ex-open".into()),
+            ClaimEvent::UserAction {
+                action: lattice_core::domain::learning::claim_review::UserAction::Remove,
+                note: None,
+            },
+        )
+        .await?;
+    assert!(super::super::repair_work::still_repairable(
+        &ledger,
+        &StandardPolicy::new(),
+        remaining
+    )
+    .is_none());
+    Ok(())
+}

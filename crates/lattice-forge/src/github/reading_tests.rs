@@ -333,3 +333,117 @@ async fn list_requests_fetches_single_search_page_to_protect_github_rate_limit()
     assert_eq!(listed[99].cr.number, 100);
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn me_refreshes_automatically_when_token_rotates_and_multi_page_reviews_omit_etag() {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use lattice_core::domain::git_review::ForgeHost;
+    use parking_lot::Mutex;
+    use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct SwappableToken(Mutex<String>);
+
+    #[async_trait]
+    impl crate::TokenSource for SwappableToken {
+        async fn token(&self, _host: &ForgeHost) -> Result<Option<String>> {
+            Ok(Some(self.0.lock().clone()))
+        }
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/user"))
+        .and(header("authorization", "Bearer tok-alice"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "login": "alice" })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/user"))
+        .and(header("authorization", "Bearer tok-bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "login": "bob" })))
+        .mount(&server)
+        .await;
+
+    let tokens = Arc::new(SwappableToken(Mutex::new("tok-alice".to_owned())));
+    let client = Arc::new(
+        crate::client::ApiClient::new(
+            ForgeHost::parse("github.test").unwrap(),
+            ForgeKind::GitHub,
+            &server.uri(),
+            false,
+            Arc::clone(&tokens) as Arc<dyn crate::TokenSource>,
+            crate::test_support::quick(),
+        )
+        .unwrap(),
+    );
+    let (cache, _dir) = crate::test_support::cache();
+    let forge = GithubForge::new(Arc::clone(&client), cache);
+
+    assert_eq!(forge.me().await.unwrap().login, "alice");
+    // Same token reuses cache (still 1 `/user` call).
+    assert_eq!(forge.me().await.unwrap().login, "alice");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // Token rotates dynamically: cached `self.me` must invalidate and re-fetch.
+    *tokens.0.lock() = "tok-bob".to_owned();
+    assert_eq!(forge.me().await.unwrap().login, "bob");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    // Multi-page `get_pages_etag` must omit page-1 ETag, whereas single-page preserves it.
+    let uri = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/multi"))
+        .and(query_param_is_missing("page"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"p1\"")
+                .insert_header(
+                    "link",
+                    format!("<{uri}/multi?page=2>; rel=\"next\"").as_str(),
+                )
+                .set_body_json(json!([1])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/multi"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([2])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/single"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"only\"")
+                .set_body_json(json!([1])),
+        )
+        .mount(&server)
+        .await;
+
+    let multi = client
+        .get_pages_etag::<u32>(client.url(&["multi"]).unwrap(), None, 10)
+        .await
+        .unwrap();
+    match multi {
+        Conditional::Modified { value, etag } => {
+            assert_eq!(value.items, vec![1, 2]);
+            assert_eq!(etag, None);
+        }
+        Conditional::NotModified => panic!("expected modified"),
+    }
+    let single = client
+        .get_pages_etag::<u32>(client.url(&["single"]).unwrap(), None, 10)
+        .await
+        .unwrap();
+    match single {
+        Conditional::Modified { value, etag } => {
+            assert_eq!(value.items, vec![1]);
+            assert_eq!(etag.as_deref(), Some("\"only\""));
+        }
+        Conditional::NotModified => panic!("expected modified"),
+    }
+}

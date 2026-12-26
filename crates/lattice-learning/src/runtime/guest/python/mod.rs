@@ -42,6 +42,13 @@ const COMPILED_DIGEST_EXTENSION: &str = "sha256";
 /// the above, so the stale-artifact sweep keeps it.
 const COMPILE_LOCK_NAME: &str = "compile.lock";
 
+/// Trusted launcher executed by CPython inside WASI.
+/// Restricts `sys.path` to `/runtime/*` and imports `runpy` BEFORE appending
+/// `/work`, so stdlib modules (`/runtime/*`) always resolve ahead of
+/// learner-authored files (`/work/runpy.py`, `/work/json.py`, etc.) while
+/// learner modules (`import solution`) still load from `/work`.
+const PYTHON_LAUNCHER: &str = "import sys; sys.path[:] = [p for p in sys.path if p.startswith('/runtime/')]; import runpy; sys.path.append('/work'); runpy.run_path('/work/checks.py', run_name='__main__')";
+
 #[derive(Debug, PartialEq, Eq)]
 enum ModuleExit {
     Exited(i32),
@@ -191,13 +198,7 @@ async fn execute_python_guest(
     wasi.env("PYTHONHOME", "/runtime")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTHONNOUSERSITE", "1")
-        .args(&[
-            "/runtime/python.wasm",
-            "-S",
-            "-B",
-            "-c",
-            "import sys; sys.path[:] = ['/work'] + [p for p in sys.path if p.startswith('/runtime/')]; import runpy; runpy.run_path('/work/checks.py', run_name='__main__')",
-        ])
+        .args(&["/runtime/python.wasm", "-S", "-B", "-c", PYTHON_LAUNCHER])
         .stdin(std::io::empty())
         .stdout(stdout)
         .stderr(stderr)
@@ -324,13 +325,31 @@ fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Mo
     let Some(cached) = compiled_module_path(engine, bundle) else {
         return Module::from_file(engine, &wasm).map_err(|error| error.to_string());
     };
-    {
-        let _reading = lock_cache(&cached, true);
-        if let Some(module) = load_cached_module(engine, &cached) {
-            return Ok(module);
+    match lock_cache(&cached, true) {
+        Ok(_reading) => {
+            if let Some(module) = load_cached_module(engine, &cached) {
+                return Ok(module);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %cached.display(),
+                "Could not acquire shared Python module cache lock; skipping disk cache read"
+            );
         }
     }
-    let _compiling = lock_cache(&cached, false);
+    let _compiling = match lock_cache(&cached, false) {
+        Ok(lock) => lock,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %cached.display(),
+                "Could not acquire exclusive Python module cache lock; compiling in memory without disk cache"
+            );
+            return Module::from_file(engine, &wasm).map_err(|err| err.to_string());
+        }
+    };
     if let Some(module) = load_cached_module(engine, &cached) {
         return Ok(module);
     }
@@ -383,24 +402,25 @@ fn write_atomic_private(directory: &Path, target: &Path, bytes: &[u8]) -> io::Re
     Ok(())
 }
 
-fn lock_cache(cached: &Path, shared: bool) -> Option<fs::File> {
-    let directory = cached.parent()?;
-    ensure_cache_dir(directory).ok()?;
+fn lock_cache(cached: &Path, shared: bool) -> io::Result<fs::File> {
+    let directory = cached
+        .parent()
+        .ok_or_else(|| io::Error::other("The module cache path has no parent directory"))?;
+    ensure_cache_dir(directory)?;
     let lock_path = directory.join(COMPILE_LOCK_NAME);
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&lock_path)
-        .ok()?;
+        .open(&lock_path)?;
     let _ = set_unix_mode(&lock_path, 0o600);
     if shared {
-        file.lock_shared().ok()?;
+        file.lock_shared()?;
     } else {
-        file.lock().ok()?;
+        file.lock()?;
     }
-    Some(file)
+    Ok(file)
 }
 
 fn compiled_digest_path(compiled: &Path) -> PathBuf {

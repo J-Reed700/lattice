@@ -93,6 +93,9 @@ const PAGE_CACHE_DIR_NAME: &str = "web-cache";
 pub struct WebService {
     /// The guarded public client (no cookie jar, no proxy).
     client: Client,
+    /// Guarded public client that follows no redirects itself, used when callers
+    /// need per-hop policy enforcement (e.g. HTTPS-only image fetches).
+    hop_client: Client,
     /// The client for the user's own SearXNG server, and nothing else
     /// ([`build_instance_client`]).
     instance_client: Client,
@@ -148,6 +151,7 @@ impl WebService {
     /// app runs at startup and on every change (design §3.14).
     pub fn with_timeout(timeout: Duration, data_dir: &Path) -> Result<Self> {
         let client = build_public_client(timeout)?;
+        let hop_client = build_hop_client(timeout)?;
         let instance_client = build_instance_client(timeout)?;
         let pacer = Arc::new(SitePacer::default());
         let html_parsers = Arc::new(Semaphore::new(MAX_HTML_PARSERS));
@@ -167,10 +171,7 @@ impl WebService {
             lattice_core::domain::sourcing::SourcingPolicy::default(),
         ));
         let site_homes = Arc::new(crate::services::sourcing::SiteHomes::with_system_clock(
-            Arc::new(HttpHops::new(
-                build_hop_client(timeout)?,
-                Arc::clone(&pacer),
-            )),
+            Arc::new(HttpHops::new(hop_client.clone(), Arc::clone(&pacer))),
             lattice_core::domain::sourcing::SourcingPolicy::default(),
         ));
         let sourcing = Arc::new(
@@ -180,6 +181,7 @@ impl WebService {
         );
         Ok(Self {
             client,
+            hop_client,
             instance_client,
             pacer,
             page_cache: PageCache::new(data_dir.join(PAGE_CACHE_DIR_NAME)),

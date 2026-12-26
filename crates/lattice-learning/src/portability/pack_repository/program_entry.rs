@@ -75,14 +75,14 @@ impl SectionRows for ProgramRows {
             claims.push(IdClaim::owned_by(
                 LearningPackConflictKind::Module,
                 "learning_modules",
-                "SELECT program_id,title FROM learning_modules WHERE id=?",
+                "SELECT id AS claimed_id, program_id, title FROM learning_modules WHERE id IN (SELECT value FROM json_each(?))",
                 &module.id,
             ));
             for lesson in &module.lessons {
                 claims.push(IdClaim::owned_by(
                     LearningPackConflictKind::Lesson,
                     "learning_lessons",
-                    "SELECT program_id,title FROM learning_lessons WHERE id=?",
+                    "SELECT id AS claimed_id, program_id, title FROM learning_lessons WHERE id IN (SELECT value FROM json_each(?))",
                     &lesson.id,
                 ));
             }

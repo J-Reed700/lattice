@@ -303,6 +303,28 @@ async fn bounded_reader_drains_but_retains_only_the_limit() -> anyhow::Result<()
     write.await?;
     assert_eq!(bytes.len(), 1_024);
     assert!(truncated);
+
+    // An output whose length equals the limit exactly is not truncated.
+    let (mut writer, reader) = tokio::io::duplex(128);
+    let write = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        writer.write_all(&vec![b'y'; 1_024]).await.unwrap();
+    });
+    let (exact_bytes, exact_truncated) = bounded_read(reader, 1_024).await?;
+    write.await?;
+    assert_eq!(exact_bytes.len(), 1_024);
+    assert!(!exact_truncated);
+
+    // One byte beyond the limit sets truncated while retaining exactly `limit` bytes.
+    let (mut writer, reader) = tokio::io::duplex(128);
+    let write = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        writer.write_all(&vec![b'z'; 1_025]).await.unwrap();
+    });
+    let (over_bytes, over_truncated) = bounded_read(reader, 1_024).await?;
+    write.await?;
+    assert_eq!(over_bytes.len(), 1_024);
+    assert!(over_truncated);
     Ok(())
 }
 
