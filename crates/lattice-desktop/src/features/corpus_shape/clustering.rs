@@ -124,6 +124,12 @@ pub fn cluster(inputs: Vec<ClusteringInput>, params: ClusteringParams) -> Result
                 input.doc_id
             )));
         }
+        if input.vector.iter().any(|v| !v.is_finite()) {
+            return Err(AppError::InvalidInput(format!(
+                "Embedding contains non-finite value for doc {}",
+                input.doc_id
+            )));
+        }
     }
 
     let n = inputs.len();
@@ -205,7 +211,7 @@ pub fn cluster(inputs: Vec<ClusteringInput>, params: ClusteringParams) -> Result
             .zip(member_doc_ids.iter())
             .map(|(v, id)| (id.clone(), euclidean_distance(v, &centroid)))
             .collect();
-        distances.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        distances.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         let representatives: Vec<String> = distances.into_iter().map(|(id, _)| id).collect();
 
         let membership_probabilities = vec![1.0_f32; member_doc_ids.len()];
@@ -249,6 +255,9 @@ pub fn mean_pool(chunks: &[Vec<f32>]) -> Option<Vec<f32>> {
             return None;
         }
         for (i, &x) in chunk.iter().enumerate() {
+            if !x.is_finite() {
+                return None;
+            }
             if let Some(slot) = sum.get_mut(i) {
                 *slot += x;
             }
@@ -288,6 +297,9 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     let mut norm_a = 0.0_f64;
     let mut norm_b = 0.0_f64;
     for (&x, &y) in a.iter().zip(b.iter()) {
+        if !x.is_finite() || !y.is_finite() {
+            return -1.0;
+        }
         let xf = f64::from(x);
         let yf = f64::from(y);
         dot += xf * yf;
@@ -295,10 +307,15 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         norm_b += yf * yf;
     }
     let denom = (norm_a * norm_b).sqrt();
-    if denom <= f64::EPSILON {
+    if !denom.is_finite() || denom <= f64::EPSILON {
         return -1.0;
     }
-    (dot / denom) as f32
+    let sim = (dot / denom) as f32;
+    if sim.is_finite() {
+        sim
+    } else {
+        -1.0
+    }
 }
 
 /// Assigns out-of-sample documents (beyond the `MAX_CLUSTERING_DOCS` HDBSCAN
@@ -308,7 +325,8 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 /// If HDBSCAN found zero clusters (all core documents were noise), valid
 /// remaining documents are recorded in `noise_doc_ids` so every embedded vault
 /// document is accounted for. Vectors whose dimensionality differs from
-/// `output.embedding_dim` are skipped. Returns the count of included documents.
+/// `output.embedding_dim` or that contain non-finite values are skipped.
+/// Returns the count of included documents.
 pub fn assign_to_nearest_centroids(
     output: &mut ClusteringOutput,
     remaining: Vec<ClusteringInput>,
@@ -319,7 +337,8 @@ pub fn assign_to_nearest_centroids(
 
     let mut included = 0usize;
     for input in remaining {
-        if input.vector.len() != output.embedding_dim {
+        if input.vector.len() != output.embedding_dim || input.vector.iter().any(|v| !v.is_finite())
+        {
             continue;
         }
         included += 1;
@@ -333,17 +352,20 @@ pub fn assign_to_nearest_centroids(
         let mut best_sim = f32::NEG_INFINITY;
         for (idx, cluster) in output.clusters.iter().enumerate() {
             let sim = cosine_similarity(&input.vector, &cluster.centroid);
-            if sim > best_sim {
+            if sim.is_finite() && sim > best_sim {
                 best_sim = sim;
                 best_idx = idx;
             }
         }
 
         if let Some(target) = output.clusters.get_mut(best_idx) {
+            let membership = if best_sim.is_finite() {
+                best_sim.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             target.member_doc_ids.push(input.doc_id.clone());
-            target
-                .membership_probabilities
-                .push(best_sim.clamp(0.0, 1.0));
+            target.membership_probabilities.push(membership);
             target.representatives.push(input.doc_id);
         }
     }
@@ -570,5 +592,40 @@ mod tests {
         assert_eq!(output.clusters[1].member_doc_ids, vec!["core-y", "near-y"]);
         assert_eq!(output.clusters[1].membership_probabilities.len(), 2);
         assert_eq!(output.clusters[1].representatives.len(), 2);
+    }
+
+    #[test]
+    fn non_finite_vectors_are_rejected_and_cosine_never_returns_nan() {
+        let inputs = vec![ClusteringInput {
+            doc_id: "bad".into(),
+            vector: vec![1.0, f32::NAN, 0.0],
+        }];
+        let err = cluster(inputs, ClusteringParams::default()).unwrap_err();
+        assert!(matches!(err, AppError::InvalidInput(_)));
+
+        let sim = cosine_similarity(&[1.0, f32::NAN, 0.0], &[1.0, 0.0, 0.0]);
+        assert!(sim.is_finite());
+        assert_eq!(sim, -1.0);
+        assert!(mean_pool(&[vec![1.0, f32::NAN]]).is_none());
+
+        let mut output = ClusteringOutput {
+            clusters: vec![RawCluster {
+                member_doc_ids: vec!["core".into()],
+                centroid: vec![1.0, 0.0, 0.0],
+                membership_probabilities: vec![1.0],
+                representatives: vec!["core".into()],
+            }],
+            noise_doc_ids: Vec::new(),
+            embedding_dim: 3,
+        };
+        let assigned = assign_to_nearest_centroids(
+            &mut output,
+            vec![ClusteringInput {
+                doc_id: "nan-doc".into(),
+                vector: vec![f32::NAN, 0.0, 0.0],
+            }],
+        );
+        assert_eq!(assigned, 0);
+        assert_eq!(output.clusters[0].member_doc_ids.len(), 1);
     }
 }

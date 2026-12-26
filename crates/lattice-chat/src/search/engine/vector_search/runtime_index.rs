@@ -32,6 +32,7 @@ pub fn generation_name(identity: Option<&str>, compression: &VectorIndexCompress
 
 struct BoundIndex {
     identity: String,
+    path: PathBuf,
     index: Arc<USearchVectorIndex>,
     persistence: Option<Arc<IndexPersistence>>,
     persistence_task: Option<tokio::task::JoinHandle<()>>,
@@ -59,8 +60,12 @@ impl RuntimeVectorIndex {
         database: Database,
         background: Arc<BackgroundTasks>,
     ) -> Self {
+        let initial_path = persistence
+            .as_ref()
+            .map_or_else(|| path.clone(), |p| p.index_path().to_path_buf());
         let bound = identity.map(|identity| BoundIndex {
             identity,
+            path: initial_path,
             index: Arc::clone(&initial),
             persistence,
             persistence_task: None,
@@ -126,6 +131,37 @@ impl RuntimeVectorIndex {
         let path = self
             .path
             .with_file_name(format!("usearch-{generation}.usearch"));
+
+        // When hot-rebinding to the same on-disk path (e.g. same model identity
+        // with a new vector dimension), stop and drain the superseded
+        // persistence worker and suppress drop-time flushes on the superseded
+        // index BEFORE wiping or rebuilding `path` so old-dimension data can
+        // never overwrite the rebuilt index.
+        let same_path_previous = {
+            let mut guard = self.bound.write();
+            if guard.as_ref().is_some_and(|current| current.path == path) {
+                guard.as_mut().map(|current| {
+                    (
+                        Arc::clone(&current.index),
+                        current.persistence.take(),
+                        current.persistence_task.take(),
+                    )
+                })
+            } else {
+                None
+            }
+        };
+        if let Some((old_index, old_persistence, old_task)) = same_path_previous {
+            if let Some(old_persistence) = old_persistence {
+                old_persistence.stop_and_discard().await;
+                drop(old_persistence);
+            }
+            if let Some(task) = old_task {
+                let _ = task.await;
+            }
+            old_index.discard_pending_saves();
+        }
+
         let compression = self.compression.clone();
         let open_path = path.clone();
         let index = tokio::task::spawn_blocking(move || {
@@ -169,7 +205,7 @@ impl RuntimeVectorIndex {
             identity.clone(),
             generation,
             dimension,
-            path,
+            path.clone(),
         ));
         let persistence_task = self
             .background
@@ -179,6 +215,7 @@ impl RuntimeVectorIndex {
             let mut guard = self.bound.write();
             guard.replace(BoundIndex {
                 identity,
+                path: path.clone(),
                 index,
                 persistence: Some(persistence),
                 persistence_task,
@@ -186,14 +223,22 @@ impl RuntimeVectorIndex {
         };
 
         if let Some(previous) = previous {
+            let shared_path = previous.path == path;
+            if shared_path {
+                previous.index.discard_pending_saves();
+            }
             if let Some(old_persistence) = previous.persistence {
-                old_persistence.stop();
-                if let Err(error) = old_persistence.flush_if_dirty().await {
-                    tracing::warn!(
-                        %error,
-                        identity = %previous.identity,
-                        "Failed to flush superseded vector index during hot-rebind"
-                    );
+                if shared_path {
+                    old_persistence.stop_and_discard().await;
+                } else {
+                    old_persistence.stop();
+                    if let Err(error) = old_persistence.flush_if_dirty().await {
+                        tracing::warn!(
+                            %error,
+                            identity = %previous.identity,
+                            "Failed to flush superseded vector index during hot-rebind"
+                        );
+                    }
                 }
                 drop(old_persistence);
             }

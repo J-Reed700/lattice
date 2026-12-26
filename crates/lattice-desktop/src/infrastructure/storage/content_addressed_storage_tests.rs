@@ -449,3 +449,39 @@ async fn sweep_stale_tmp_files_removes_only_aged_temp_files() {
     );
     assert!(!stale.exists() && fresh.exists() && keep.exists());
 }
+
+#[tokio::test]
+async fn lease_existing_by_hash_blocks_removal_until_lease_drops() {
+    let temp_dir = TempDir::new().unwrap();
+    let library_root = temp_dir.path().join("library");
+    let source_file = write_source(temp_dir.path(), "dedup.txt", "hub dedup blob").await;
+
+    let storage = ContentAddressedStorage::with_root(library_root);
+    let hash = storage.import_file(&source_file).await.unwrap().hash;
+
+    let (leased_path, lease) = storage
+        .lease_existing_by_hash(&hash)
+        .await
+        .unwrap()
+        .expect("existing blob should be leased");
+    assert!(leased_path.exists());
+
+    // While leased, GC removal must retain the blob even with zero DB refs.
+    assert_eq!(
+        storage
+            .remove_if_unreferenced(&hash, &Refs(false))
+            .await
+            .unwrap(),
+        BlobRemoval::Retained(RetainReason::Leased)
+    );
+    assert!(leased_path.exists());
+
+    // Once the lease drops, unreferenced removal succeeds.
+    drop(lease);
+    assert!(storage
+        .remove_if_unreferenced(&hash, &Refs(false))
+        .await
+        .unwrap()
+        .was_removed());
+    assert!(!leased_path.exists());
+}

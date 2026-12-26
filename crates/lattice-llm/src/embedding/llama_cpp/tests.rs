@@ -553,6 +553,37 @@ async fn a_server_that_cannot_move_keeps_indexing_where_it_is() {
     assert_eq!(sent(&server).await.len(), 1);
 }
 
+#[tokio::test]
+async fn move_to_gpu_backs_off_and_preserves_live_when_server_stays_off_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = echo_server(DIMENSION, false).await;
+    let shared_cpu = off_the_gpu(&server.uri());
+    let starter = FakeStarter::with_gpu(vec![
+        Arc::clone(&shared_cpu),
+        Arc::clone(&shared_cpu),
+        Arc::clone(&shared_cpu),
+    ]);
+    let service =
+        LlamaEmbeddingService::start(starter.clone(), &local_model(dir.path()), identity())
+            .await
+            .unwrap();
+    let initial_live = service.current();
+
+    service.embed_batch(&full_batch()).await.unwrap();
+    service.embed_batch(&full_batch()).await.unwrap();
+    service.embed_batch(&full_batch()).await.unwrap();
+
+    assert_eq!(
+        starter.starts.load(Ordering::SeqCst),
+        2,
+        "initial start + one throttled move_to_gpu probe; subsequent batches respect backoff"
+    );
+    assert!(
+        Arc::ptr_eq(&initial_live, &service.current()),
+        "Live (and its tokenizer cache) must not be replaced when the same server handle is returned"
+    );
+}
+
 /// What brings a dead server back decides what it may take for the GPU: a chat
 /// model unloaded for one query would reload for the next message.
 #[tokio::test]

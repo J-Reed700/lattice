@@ -197,3 +197,68 @@ fn a_document_part_follows_each_calls_room_and_keeps_its_offset() {
     let asked_less = serde_json::json!({"document_id": "doc", "max_content_length": 50});
     assert_eq!(size(&document_part_sized_to(&asked_less, 400_000)), 50);
 }
+
+#[tokio::test]
+async fn buffered_waves_share_single_deadline_and_skip_work_after_expiry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cancel = CancellationToken::new();
+    let deadline = Instant::now() + Duration::from_millis(40);
+    let second_wave_started = Arc::new(AtomicUsize::new(0));
+    let mut runs = Vec::with_capacity(MAX_CONCURRENT_CALLS * 2);
+
+    for _ in 0..MAX_CONCURRENT_CALLS {
+        let cancel = cancel.clone();
+        runs.push(
+            async move { run_tool_until(std::future::pending::<usize>(), deadline, &cancel).await }
+                .boxed(),
+        );
+    }
+    for _ in 0..MAX_CONCURRENT_CALLS {
+        let cancel = cancel.clone();
+        let started = Arc::clone(&second_wave_started);
+        runs.push(
+            async move {
+                run_tool_until(
+                    async move {
+                        started.fetch_add(1, Ordering::SeqCst);
+                        1usize
+                    },
+                    deadline,
+                    &cancel,
+                )
+                .await
+            }
+            .boxed(),
+        );
+    }
+
+    let outcomes: Vec<_> = futures::stream::iter(runs)
+        .buffered(MAX_CONCURRENT_CALLS)
+        .collect()
+        .await;
+    assert_eq!(outcomes.len(), MAX_CONCURRENT_CALLS * 2);
+    assert!(outcomes
+        .iter()
+        .all(|outcome| matches!(outcome, ToolRun::TimedOut)));
+    assert_eq!(
+        second_wave_started.load(Ordering::SeqCst),
+        0,
+        "later buffered waves must not start after the shared deadline expires"
+    );
+
+    cancel.cancel();
+    let cancelled_started = Arc::new(AtomicUsize::new(0));
+    let started = Arc::clone(&cancelled_started);
+    let cancelled = run_tool_until(
+        async move {
+            started.fetch_add(1, Ordering::SeqCst);
+            1usize
+        },
+        Instant::now() + Duration::from_secs(60),
+        &cancel,
+    )
+    .await;
+    assert!(matches!(cancelled, ToolRun::Cancelled));
+    assert_eq!(cancelled_started.load(Ordering::SeqCst), 0);
+}

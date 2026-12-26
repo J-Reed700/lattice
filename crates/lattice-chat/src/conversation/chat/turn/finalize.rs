@@ -26,7 +26,20 @@ pub(super) async fn finalize_turn(
         summary_refold,
         work_summary,
     } = generated;
-    turn.names.save().await?;
+    if let Err(error) = turn.names.save().await {
+        tracing::error!(
+            conversation_id = turn.conv_id.as_str(),
+            error = %error,
+            "chat_with_conversation: failed to save turn names before commit"
+        );
+        let reason = human_readable_error(&error);
+        mark_user_message_failed_with_reason(&turn.conv_service, user_message_id, Some(&reason))
+            .await;
+        crate::conversation::chat::persistence::release_turn_images(container, &turn.turn_id).await;
+        metrics.total_ms = elapsed_ms(flow_start);
+        log_flow_timing(&turn.conv_id, &metrics, true);
+        return Err(error);
+    }
     tracing::info!(
         conversation_id = turn.conv_id.as_str(),
         response_length = response.len(),
@@ -101,7 +114,7 @@ pub(super) async fn finalize_turn(
     // Finalization marks the question failed itself when the commit does not
     // land, and reports success once it has: a failure after the answer is
     // saved is not a failed turn.
-    let saved = finalize_successful_turn(
+    let saved = match finalize_successful_turn(
         container,
         turn.chat_turn(),
         user_message_id,
@@ -118,7 +131,15 @@ pub(super) async fn finalize_turn(
             work_summary,
         },
     )
-    .await?;
+    .await
+    {
+        Ok(saved) => saved,
+        Err(error) => {
+            metrics.total_ms = elapsed_ms(flow_start);
+            log_flow_timing(&turn.conv_id, &metrics, true);
+            return Err(error);
+        }
+    };
     metrics.finalize_persistence_ms = elapsed_ms(finalize_start);
 
     let verification = background_verification.map(|(reply, sources, record)| {
@@ -396,6 +417,132 @@ pub(super) fn log_flow_timing(
             conversation_id,
             metrics,
             "chat_with_conversation: flow timing metrics"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::chat::test_runtime::FakeRuntime;
+    use crate::conversation::ConversationServiceTrait;
+    use crate::testing::MockLLMPort;
+    use lattice_core::application::ports::conversation_names::ConversationNames;
+    use lattice_core::application::services::model_contract::kept::KeptNames;
+    use lattice_core::application::services::model_contract::shown::{Drawn, Kind, Record};
+    use lattice_core::domain::conversation::MessageRole;
+
+    struct TestPassage(&'static str);
+
+    impl Kind for TestPassage {
+        const PREFIX: &'static str = "s";
+        const DRAWN: Drawn = Drawn::Number;
+        type Ref = String;
+
+        fn reference(&self) -> String {
+            self.0.to_owned()
+        }
+    }
+
+    struct FailingNames;
+
+    #[async_trait::async_trait]
+    impl ConversationNames for FailingNames {
+        async fn names(&self, _conversation_id: &str) -> Result<Vec<Record>> {
+            Ok(Vec::new())
+        }
+
+        async fn keep(
+            &self,
+            _conversation_id: &str,
+            _first: usize,
+            _fresh: &[Record],
+        ) -> Result<()> {
+            Err(AppError::Database("injected names save failure".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn finalize_turn_marks_user_message_failed_and_releases_images_when_names_save_fails() {
+        let runtime = FakeRuntime::default();
+        let conversation = runtime
+            .conversations
+            .create_conversation("Chat".into(), None)
+            .await
+            .unwrap();
+        let conv_id = conversation.id.to_string();
+        let user = runtime
+            .conversations
+            .add_message_with_status(
+                &conv_id,
+                MessageRole::User,
+                "question".into(),
+                2,
+                "pending".into(),
+            )
+            .await
+            .unwrap();
+
+        let llm: Arc<dyn lattice_core::application::ports::LLMPort> = Arc::new(MockLLMPort::new());
+        let mut turn = PreparedTurn::for_test(
+            &conv_id,
+            "turn-names-fail",
+            llm,
+            runtime.conversations.clone(),
+            runtime.turn_cancellation.clone(),
+        )
+        .unwrap();
+        turn.names = KeptNames::new(Arc::new(FailingNames))
+            .open(&conv_id)
+            .await
+            .unwrap();
+        turn.names.name(TestPassage("doc-1")).unwrap();
+
+        let sink: ChatEventSink = Arc::new(|_| Ok(()));
+        let generated = GeneratedAnswer {
+            response: "Answer".into(),
+            sources: Vec::new(),
+            retrieval_trace: None,
+            tokens: TurnTokensDto::default(),
+            memory_usage: None,
+            summary_refold: None,
+            work_summary: None,
+        };
+
+        let result = finalize_turn(
+            &runtime,
+            &turn,
+            SearchFlags::from_preferences(None),
+            generated,
+            None,
+            &user.id,
+            2,
+            &sink,
+            Instant::now(),
+            ConversationFlowTimingMetrics::default(),
+        )
+        .await;
+
+        assert!(result.is_err());
+        let saved = runtime
+            .conversations
+            .get_conversation(&conv_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let saved_user = saved
+            .messages()
+            .iter()
+            .find(|message| message.id == user.id)
+            .unwrap();
+        assert_eq!(saved_user.status, "failed");
+        assert!(
+            runtime
+                .images
+                .calls()
+                .iter()
+                .any(|call| call == "release_request turn-names-fail"),
+            "turn images must be released when turn.names.save() fails"
         );
     }
 }

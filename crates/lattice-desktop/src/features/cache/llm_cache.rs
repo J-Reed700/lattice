@@ -1,6 +1,5 @@
 use lru::LruCache;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use sha2::{Digest, Sha256};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -10,9 +9,17 @@ const DEFAULT_CACHE_SIZE: usize = 500;
 const TAG_CACHE_SIZE: usize = 1000;
 
 #[derive(Clone)]
+struct CacheEntry<V> {
+    key: String,
+    value: V,
+}
+
+type SharedCache<V> = Arc<RwLock<LruCache<[u8; 32], CacheEntry<V>>>>;
+
+#[derive(Clone)]
 pub struct LlmCache {
-    tag_cache: Arc<RwLock<LruCache<u64, Vec<String>>>>,
-    query_cache: Arc<RwLock<LruCache<u64, String>>>,
+    tag_cache: SharedCache<Vec<String>>,
+    query_cache: SharedCache<String>,
     tag_hits: Arc<AtomicU64>,
     tag_misses: Arc<AtomicU64>,
     query_hits: Arc<AtomicU64>,
@@ -50,46 +57,73 @@ impl LlmCache {
         }
     }
 
-    fn hash_content(content: &str) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-        hasher.finish()
+    fn hash_content(content: &str) -> [u8; 32] {
+        Sha256::digest(content.as_bytes()).into()
     }
 
     pub async fn get_tags(&self, content: &str) -> Option<Vec<String>> {
         let key = Self::hash_content(content);
-        let mut cache = self.tag_cache.write().await;
-        let result = cache.get(&key).cloned();
-        if result.is_some() {
+        let value = {
+            let cache = self.tag_cache.read().await;
+            cache
+                .peek(&key)
+                .filter(|entry| entry.key == content)
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(tags) = value {
+            // Touch LRU order only on hits so misses never contend on write lock.
+            let mut cache = self.tag_cache.write().await;
+            let _ = cache.get(&key);
             self.tag_hits.fetch_add(1, Ordering::Relaxed);
+            Some(tags)
         } else {
             self.tag_misses.fetch_add(1, Ordering::Relaxed);
+            None
         }
-        result
     }
 
     pub async fn put_tags(&self, content: &str, tags: Vec<String>) {
         let key = Self::hash_content(content);
         let mut cache = self.tag_cache.write().await;
-        cache.put(key, tags);
+        cache.put(
+            key,
+            CacheEntry {
+                key: content.to_owned(),
+                value: tags,
+            },
+        );
     }
 
     pub async fn get_query_rewrite(&self, query: &str) -> Option<String> {
         let key = Self::hash_content(query);
-        let mut cache = self.query_cache.write().await;
-        let result = cache.get(&key).cloned();
-        if result.is_some() {
+        let value = {
+            let cache = self.query_cache.read().await;
+            cache
+                .peek(&key)
+                .filter(|entry| entry.key == query)
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(rewritten) = value {
+            let mut cache = self.query_cache.write().await;
+            let _ = cache.get(&key);
             self.query_hits.fetch_add(1, Ordering::Relaxed);
+            Some(rewritten)
         } else {
             self.query_misses.fetch_add(1, Ordering::Relaxed);
+            None
         }
-        result
     }
 
     pub async fn put_query_rewrite(&self, query: &str, rewritten: String) {
         let key = Self::hash_content(query);
         let mut cache = self.query_cache.write().await;
-        cache.put(key, rewritten);
+        cache.put(
+            key,
+            CacheEntry {
+                key: query.to_owned(),
+                value: rewritten,
+            },
+        );
     }
 
     pub async fn clear_tag_cache(&self) {
@@ -479,5 +513,36 @@ mod tests {
                 "All items should remain in large capacity cache"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_read_miss_avoids_write_lock_and_verifies_full_key() {
+        let cache = LlmCache::new();
+        {
+            // Holding a read lock must not block a read miss (which never takes a write lock).
+            let _reader = cache.tag_cache.read().await;
+            let miss = tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                cache.get_tags("absent-key"),
+            )
+            .await
+            .expect("read miss must not contend on write lock");
+            assert!(miss.is_none());
+        }
+
+        // Simulate a hash collision by storing an entry with a different full key
+        // under the SHA-256 digest of "real-key".
+        let digest = LlmCache::hash_content("real-key");
+        cache.tag_cache.write().await.put(
+            digest,
+            CacheEntry {
+                key: "colliding-other-key".to_owned(),
+                value: vec!["poisoned".to_owned()],
+            },
+        );
+        assert!(
+            cache.get_tags("real-key").await.is_none(),
+            "key equality check must reject hash collisions"
+        );
     }
 }

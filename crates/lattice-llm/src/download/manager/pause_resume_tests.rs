@@ -365,3 +365,140 @@ async fn gated_huggingface_download_reloads_token_for_size_probe_pause_resume_re
         Some("hf_secret_123".to_string())
     );
 }
+
+#[tokio::test]
+async fn pausing_active_download_promotes_queued_pending_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = Arc::new(MockDownloadRepository::new());
+    let engine = Arc::new(MockDownloadEngine::new());
+    let first_url = "https://example.com/first.bin";
+    let second_url = "https://example.com/second.bin";
+    engine.set_file_size(first_url, Some(10_000));
+    engine.set_file_size(second_url, Some(10_000));
+    engine.set_stall(true);
+
+    let manager = DownloadManagerService::new(
+        repository.clone(),
+        engine.clone(),
+        dir.path().to_path_buf(),
+        Arc::default(),
+    )
+    .with_max_concurrent(1);
+
+    let first = manager
+        .start_download(DownloadRequest {
+            url: first_url.to_string(),
+            destination: dir.path().join("first.bin"),
+            checksum: None,
+            auth_token: None,
+            model_name: None,
+            model_id: None,
+            model_file_name: None,
+            expected_bytes: None,
+        })
+        .await
+        .unwrap();
+    let second = manager
+        .start_download(DownloadRequest {
+            url: second_url.to_string(),
+            destination: dir.path().join("second.bin"),
+            checksum: None,
+            auth_token: None,
+            model_name: None,
+            model_id: None,
+            model_file_name: None,
+            expected_bytes: None,
+        })
+        .await
+        .unwrap();
+
+    assert!(manager.active_downloads.read().await.contains_key(&first));
+    assert!(!manager.active_downloads.read().await.contains_key(&second));
+
+    manager.pause_download(&first).await.unwrap();
+
+    assert!(
+        !manager.active_downloads.read().await.contains_key(&first),
+        "paused download must release its active slot"
+    );
+    assert!(
+        manager.active_downloads.read().await.contains_key(&second),
+        "pausing must immediately promote the next queued download"
+    );
+}
+
+#[tokio::test]
+async fn retry_download_does_not_duplicate_queue_entries_and_delete_stops_active_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = Arc::new(MockDownloadRepository::new());
+    let engine = Arc::new(MockDownloadEngine::new());
+    let active_url = "https://example.com/active.bin";
+    let failed_url = "https://example.com/failed.bin";
+    engine.set_file_size(active_url, Some(10_000));
+    engine.set_file_size(failed_url, Some(10_000));
+    engine.set_stall(true);
+
+    let manager = DownloadManagerService::new(
+        repository.clone(),
+        engine.clone(),
+        dir.path().to_path_buf(),
+        Arc::default(),
+    )
+    .with_max_concurrent(1);
+
+    // Occupy the only concurrency slot so `retry_download` leaves the retried
+    // session queued in `download_queue`.
+    let active_id = manager
+        .start_download(DownloadRequest {
+            url: active_url.to_string(),
+            destination: dir.path().join("active.bin"),
+            checksum: None,
+            auth_token: None,
+            model_name: None,
+            model_id: None,
+            model_file_name: None,
+            expected_bytes: None,
+        })
+        .await
+        .unwrap();
+
+    let mut failed = lattice_core::domain::download::DownloadSession::new(
+        "failed-retry".to_string(),
+        failed_url.to_string(),
+        dir.path().join("failed.bin"),
+        Some(10_000),
+        None,
+    )
+    .unwrap();
+    failed.start().unwrap();
+    failed.fail("network".to_string()).unwrap();
+    repository.create(&failed).await.unwrap();
+
+    // Seed a duplicate entry to verify retry deduplicates before pushing.
+    manager
+        .download_queue
+        .write()
+        .await
+        .push_back("failed-retry".to_string());
+    manager.retry_download("failed-retry").await.unwrap();
+    let occurrences = manager
+        .download_queue
+        .read()
+        .await
+        .iter()
+        .filter(|id| id.as_str() == "failed-retry")
+        .count();
+    assert_eq!(
+        occurrences, 1,
+        "retry_download must not duplicate queue entries"
+    );
+
+    // Deleting an active download under `queue_gate` must stop its worker and remove DB row.
+    manager.delete_download(&active_id).await.unwrap();
+    assert!(!manager
+        .active_downloads
+        .read()
+        .await
+        .contains_key(&active_id));
+    assert!(repository.get(&active_id).await.unwrap().is_none());
+}

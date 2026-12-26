@@ -184,6 +184,33 @@ pub(super) async fn run_tool_bounded<T>(
     }
 }
 
+/// Run one tool call against a shared absolute deadline, short-circuiting
+/// immediately without starting the call if the turn is already stopped or the
+/// deadline has already passed.
+pub(super) async fn run_tool_until<T>(
+    tool: impl std::future::Future<Output = T>,
+    deadline: Instant,
+    cancel: &CancellationToken,
+) -> ToolRun<T> {
+    if cancel.is_cancelled() {
+        return ToolRun::Cancelled;
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return ToolRun::TimedOut;
+    }
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => ToolRun::Cancelled,
+        finished = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), tool) => {
+            match finished {
+                Ok(result) => ToolRun::Finished(result),
+                Err(_) => ToolRun::TimedOut,
+            }
+        }
+    }
+}
+
 impl<'a> ToolCalls<'a> {
     pub(super) fn new(
         scope: CallScope<'a>,
@@ -522,14 +549,16 @@ impl<'a> ToolCalls<'a> {
         }
         // A fetch can sit in a site's queue, then its HTTP timeout, then the
         // browser fallback. Stop and the turn's deadline must not wait for
-        // all three.
-        let remaining = self.scope.clock.remaining()?;
+        // all three, and later `buffered` waves must share the same absolute
+        // deadline rather than each receiving a fresh timeout window.
+        let _ = self.scope.clock.remaining()?;
+        let deadline = self.scope.clock.deadline();
         // Boxed one by one rather than mapped by a closure: a closure over
         // the borrowed plans makes the future's `Send` depend on a
         // higher-ranked lifetime the compiler cannot prove.
         let mut runs = Vec::with_capacity(planned.len());
         for plan in planned {
-            runs.push(self.run_planned(plan, remaining).boxed());
+            runs.push(self.run_planned(plan, deadline).boxed());
         }
         // `buffered`, not `buffer_unordered`: outcomes come back in the order
         // the calls were made.
@@ -542,19 +571,12 @@ impl<'a> ToolCalls<'a> {
     async fn run_planned(
         &self,
         plan: &Planned<'_>,
-        remaining: Duration,
+        deadline: Instant,
     ) -> Option<ToolRun<Result<FunctionResult>>> {
         let Planned::Run(pending) = plan else {
             return None;
         };
-        Some(
-            run_tool_bounded(
-                self.execute_one(pending),
-                remaining,
-                self.scope.cancel.cancelled(),
-            )
-            .await,
-        )
+        Some(run_tool_until(self.execute_one(pending), deadline, self.scope.cancel).await)
     }
 
     async fn execute_one(&self, pending: &Pending<'_>) -> Result<FunctionResult> {

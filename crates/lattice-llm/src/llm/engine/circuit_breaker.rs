@@ -52,11 +52,53 @@ pub struct CircuitBreaker {
     config: CircuitBreakerConfig,
 }
 
+/// Maximum concurrent recovery probes allowed while the circuit is `HalfOpen`
+/// (prevents a thundering herd against a recovering backend).
+const MAX_HALF_OPEN_PROBES: usize = 1;
+
 struct CircuitBreakerState {
     current_state: CircuitState,
     failure_count: usize,
     success_count: usize,
+    half_open_in_flight: usize,
     last_failure_time: Option<Instant>,
+}
+
+/// RAII permit tracking an in-flight call under [`CircuitBreaker`].
+///
+/// If the caller's future is cancelled/dropped mid-flight (for example, by an
+/// outer wall-clock timeout budget), dropping an unsettled permit releases any
+/// `HalfOpen` probe slot and records a failure so repeated timeouts still trip
+/// the breaker.
+struct CallPermit<'a> {
+    breaker: &'a CircuitBreaker,
+    is_half_open_probe: bool,
+    settled: bool,
+}
+
+impl CallPermit<'_> {
+    fn record_success(mut self) {
+        self.settled = true;
+        self.breaker.finish_success(self.is_half_open_probe);
+    }
+
+    fn record_failure(mut self) {
+        self.settled = true;
+        self.breaker.finish_failure(self.is_half_open_probe);
+    }
+
+    fn record_ignored(mut self) {
+        self.settled = true;
+        self.breaker.finish_ignored(self.is_half_open_probe);
+    }
+}
+
+impl Drop for CallPermit<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.breaker.finish_failure(self.is_half_open_probe);
+        }
+    }
 }
 
 impl CircuitBreaker {
@@ -67,6 +109,7 @@ impl CircuitBreaker {
                 current_state: CircuitState::Closed,
                 failure_count: 0,
                 success_count: 0,
+                half_open_in_flight: 0,
                 last_failure_time: None,
             })),
             config,
@@ -93,6 +136,10 @@ impl CircuitBreaker {
     /// responses) should return `false` so deterministic user errors never
     /// trip the circuit breaker and block healthy requests.
     ///
+    /// Dropping the returned future before `f` completes counts as a failure
+    /// and releases any `HalfOpen` probe slot so outer timeouts still trip the
+    /// breaker.
+    ///
     /// # Errors
     ///
     /// - `CircuitBreakerError::Open` - Circuit is open, failing fast
@@ -106,18 +153,20 @@ impl CircuitBreaker {
         F: std::future::Future<Output = Result<T, E>>,
         P: FnOnce(&E) -> bool,
     {
-        if !self.try_acquire() {
+        let Some(permit) = self.try_acquire() else {
             return Err(CircuitBreakerError::Open);
-        }
+        };
 
         match f.await {
             Ok(result) => {
-                self.record_success();
+                permit.record_success();
                 Ok(result)
             }
             Err(e) => {
                 if is_backend_failure(&e) {
-                    self.record_failure();
+                    permit.record_failure();
+                } else {
+                    permit.record_ignored();
                 }
                 Err(CircuitBreakerError::CallFailed(e))
             }
@@ -125,34 +174,64 @@ impl CircuitBreaker {
     }
 
     /// Check state and transition `Open -> HalfOpen` atomically to prevent TOCTOU.
-    /// Returns `true` when the caller may proceed.
-    fn try_acquire(&self) -> bool {
+    /// Returns a [`CallPermit`] when the caller may proceed, bounding concurrent
+    /// `HalfOpen` recovery probes to [`MAX_HALF_OPEN_PROBES`].
+    fn try_acquire(&self) -> Option<CallPermit<'_>> {
         let mut state = self.state.write();
 
-        if state.current_state == CircuitState::Open {
-            if let Some(last_failure) = state.last_failure_time {
-                if last_failure.elapsed() >= self.config.timeout {
-                    state.current_state = CircuitState::HalfOpen;
-                    state.success_count = 0; // Reset success count for fresh test
-                    info!("Circuit breaker transitioning to HalfOpen - testing recovery");
+        match state.current_state {
+            CircuitState::Closed => Some(CallPermit {
+                breaker: self,
+                is_half_open_probe: false,
+                settled: false,
+            }),
+            CircuitState::Open => {
+                if let Some(last_failure) = state.last_failure_time {
+                    if last_failure.elapsed() >= self.config.timeout {
+                        state.current_state = CircuitState::HalfOpen;
+                        state.success_count = 0; // Reset success count for fresh test
+                        state.half_open_in_flight = 1;
+                        info!("Circuit breaker transitioning to HalfOpen - testing recovery");
+                        Some(CallPermit {
+                            breaker: self,
+                            is_half_open_probe: true,
+                            settled: false,
+                        })
+                    } else {
+                        let remaining = self.config.timeout.saturating_sub(last_failure.elapsed());
+                        warn!(
+                            "Circuit breaker is open - failing fast (retry in {:?})",
+                            remaining
+                        );
+                        None
+                    }
                 } else {
-                    let remaining = self.config.timeout.saturating_sub(last_failure.elapsed());
-                    warn!(
-                        "Circuit breaker is open - failing fast (retry in {:?})",
-                        remaining
-                    );
-                    return false;
+                    // No last_failure_time recorded, shouldn't happen but fail fast
+                    None
                 }
-            } else {
-                // No last_failure_time recorded, shouldn't happen but fail fast
-                return false;
+            }
+            CircuitState::HalfOpen => {
+                if state.half_open_in_flight >= MAX_HALF_OPEN_PROBES {
+                    warn!(
+                        "Circuit breaker HalfOpen recovery probe already in flight - failing fast"
+                    );
+                    return None;
+                }
+                state.half_open_in_flight += 1;
+                Some(CallPermit {
+                    breaker: self,
+                    is_half_open_probe: true,
+                    settled: false,
+                })
             }
         }
-        true
     }
 
-    fn record_success(&self) {
+    fn finish_success(&self, is_half_open_probe: bool) {
         let mut state = self.state.write();
+        if is_half_open_probe {
+            state.half_open_in_flight = state.half_open_in_flight.saturating_sub(1);
+        }
 
         match state.current_state {
             CircuitState::HalfOpen => {
@@ -161,6 +240,7 @@ impl CircuitBreaker {
                     state.current_state = CircuitState::Closed;
                     state.failure_count = 0;
                     state.success_count = 0;
+                    state.half_open_in_flight = 0;
                     state.last_failure_time = None;
                     info!(
                         "Circuit breaker closed - service recovered (threshold: {})",
@@ -183,8 +263,11 @@ impl CircuitBreaker {
         }
     }
 
-    fn record_failure(&self) {
+    fn finish_failure(&self, is_half_open_probe: bool) {
         let mut state = self.state.write();
+        if is_half_open_probe {
+            state.half_open_in_flight = state.half_open_in_flight.saturating_sub(1);
+        }
 
         match state.current_state {
             CircuitState::Closed => {
@@ -192,6 +275,7 @@ impl CircuitBreaker {
                 if state.failure_count >= self.config.failure_threshold {
                     state.current_state = CircuitState::Open;
                     state.last_failure_time = Some(Instant::now());
+                    state.half_open_in_flight = 0;
                     error!(
                         "Circuit breaker opened - service failing (threshold: {}, timeout: {:?})",
                         self.config.failure_threshold, self.config.timeout
@@ -207,6 +291,7 @@ impl CircuitBreaker {
                 state.current_state = CircuitState::Open;
                 state.last_failure_time = Some(Instant::now());
                 state.success_count = 0;
+                state.half_open_in_flight = 0;
                 error!("Circuit breaker reopened - recovery test failed");
             }
             CircuitState::Open => {
@@ -214,6 +299,13 @@ impl CircuitBreaker {
                 // This prevents infinite timeout extension when service is permanently down
                 // The timeout window should only reset on actual call failures, not circuit-open rejections
             }
+        }
+    }
+
+    fn finish_ignored(&self, is_half_open_probe: bool) {
+        if is_half_open_probe {
+            let mut state = self.state.write();
+            state.half_open_in_flight = state.half_open_in_flight.saturating_sub(1);
         }
     }
 
@@ -242,6 +334,7 @@ impl CircuitBreaker {
         state.current_state = CircuitState::Closed;
         state.failure_count = 0;
         state.success_count = 0;
+        state.half_open_in_flight = 0;
         state.last_failure_time = None;
         info!("Circuit breaker manually reset to Closed state");
     }
@@ -452,6 +545,77 @@ mod tests {
         let _ = cb
             .call_classified(async { Err::<(), u16>(503) }, |status| *status >= 500)
             .await;
+        assert_eq!(cb.state(), CircuitState::Open);
+    }
+
+    #[tokio::test]
+    async fn test_half_open_bounds_concurrent_probes_and_releases_on_client_error() {
+        let config = CircuitBreakerConfig {
+            failure_threshold: 1,
+            timeout: Duration::from_millis(30),
+            success_threshold: 1,
+        };
+        let cb = Arc::new(CircuitBreaker::new(config));
+
+        let _ = cb.call(async { Err::<(), _>("boom") }).await;
+        assert_eq!(cb.state(), CircuitState::Open);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let probe = {
+            let cb = Arc::clone(&cb);
+            tokio::spawn(async move {
+                cb.call_classified(
+                    async move {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.await;
+                        Err::<(), u16>(400)
+                    },
+                    |status| *status >= 500,
+                )
+                .await
+            })
+        };
+        let _ = entered_rx.await;
+        assert_eq!(cb.state(), CircuitState::HalfOpen);
+
+        // Second concurrent caller must fail fast while the single probe is in flight.
+        let blocked = cb.call(async { Ok::<_, String>("should not run") }).await;
+        assert!(matches!(blocked, Err(CircuitBreakerError::Open)));
+
+        // Non-backend 4xx completes the probe and releases the HalfOpen slot without reopening.
+        let _ = release_tx.send(());
+        let probe_res = probe.await.expect("probe task");
+        assert!(matches!(
+            probe_res,
+            Err(CircuitBreakerError::CallFailed(400))
+        ));
+        assert_eq!(cb.state(), CircuitState::HalfOpen);
+
+        // Next probe can now proceed and close the circuit.
+        let ok = cb.call(async { Ok::<_, String>("recovered") }).await;
+        assert!(ok.is_ok());
+        assert_eq!(cb.state(), CircuitState::Closed);
+    }
+
+    #[tokio::test]
+    async fn test_cancelled_or_timed_out_call_counts_as_failure() {
+        let config = CircuitBreakerConfig {
+            failure_threshold: 2,
+            timeout: Duration::from_secs(60),
+            success_threshold: 1,
+        };
+        let cb = CircuitBreaker::new(config);
+
+        for _ in 0..2 {
+            let timed_out = tokio::time::timeout(
+                Duration::from_millis(20),
+                cb.call(std::future::pending::<Result<(), String>>()),
+            )
+            .await;
+            assert!(timed_out.is_err());
+        }
         assert_eq!(cb.state(), CircuitState::Open);
     }
 }

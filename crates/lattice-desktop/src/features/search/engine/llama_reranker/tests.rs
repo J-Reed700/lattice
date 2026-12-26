@@ -361,3 +361,130 @@ async fn the_real_server_scores_the_answering_passage_highest() {
     assert!(results[1].score > 0.5, "{results:?}");
     assert!(results[0].score < 0.5, "{results:?}");
 }
+
+#[tokio::test]
+async fn timeout_on_dead_server_respects_too_slow_rest_and_does_not_restart() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/rerank"))
+        .respond_with(Delayed)
+        .mount(&server)
+        .await;
+    let (_dir, gguf) = gguf();
+    let alive = Arc::new(AtomicBool::new(true));
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    struct SlowThenDeadStarter {
+        uri: String,
+        alive: Arc<AtomicBool>,
+        starts: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl RerankServerStarter for SlowThenDeadStarter {
+        async fn accelerated(&self) -> bool {
+            true
+        }
+        async fn start(&self, _launch: &RerankLaunch) -> Result<Arc<RunningLlamaServer>> {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            let alive = Arc::clone(&self.alive);
+            Ok(Arc::new(RunningLlamaServer::new(
+                &self.uri,
+                KEY,
+                None,
+                Arc::new(move || alive.load(Ordering::SeqCst)),
+            )))
+        }
+    }
+
+    let starter = Arc::new(SlowThenDeadStarter {
+        uri: server.uri(),
+        alive: Arc::clone(&alive),
+        starts: Arc::clone(&starts),
+    });
+    let mut reranker = LlamaReranker::new(&gguf, starter).expect("loopback client");
+    reranker.request_timeout = Duration::from_millis(40);
+    // Flip alive=false before timeout triggers so `!server.alive()` is true when timeout lands.
+    alive.store(false, Ordering::SeqCst);
+
+    assert!(reranker.rerank("which", documents(), 3).await.is_err());
+    assert_eq!(
+        starts.load(Ordering::SeqCst),
+        1,
+        "timeout must return Err immediately without restarting despite !server.alive()"
+    );
+    assert!(!reranker.is_available());
+    // Subsequent call while resting must not start a new server under lock.
+    assert!(reranker.rerank("which", documents(), 3).await.is_err());
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn timeout_does_not_clear_replacement_server() {
+    let slow_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/rerank"))
+        .respond_with(Delayed)
+        .mount(&slow_server)
+        .await;
+    let fast_server = rerank_server().await;
+    let (_dir, gguf) = gguf();
+    let (_other_dir, other_gguf) = self::gguf();
+    let slow_starter = FakeStarter::at(&slow_server.uri());
+    let fast_starter = FakeStarter::at(&fast_server.uri());
+
+    let mut reranker = LlamaReranker::new(&gguf, slow_starter).expect("loopback client");
+    reranker.request_timeout = Duration::from_millis(120);
+    let reranker = Arc::new(reranker);
+
+    let slow_call = {
+        let reranker = Arc::clone(&reranker);
+        tokio::spawn(async move { reranker.rerank("which", documents(), 3).await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    reranker.serve_from(&other_gguf, fast_starter.clone()).await;
+    reranker.rerank("which", documents(), 3).await.unwrap();
+
+    assert!(slow_call.await.unwrap().is_err());
+    assert!(
+        reranker.server.lock().await.is_some(),
+        "stale timeout must not clear replacement server"
+    );
+    assert!(reranker.is_available());
+    assert_eq!(fast_starter.starts(), 1);
+}
+
+#[tokio::test]
+async fn timeout_after_serve_from_before_new_server_starts_does_not_rest_new_model() {
+    let slow_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/rerank"))
+        .respond_with(Delayed)
+        .mount(&slow_server)
+        .await;
+    let fast_server = rerank_server().await;
+    let (_dir, gguf) = gguf();
+    let (_other_dir, other_gguf) = self::gguf();
+    let slow_starter = FakeStarter::at(&slow_server.uri());
+    let fast_starter = FakeStarter::at(&fast_server.uri());
+
+    let mut reranker = LlamaReranker::new(&gguf, slow_starter).expect("loopback client");
+    reranker.request_timeout = Duration::from_millis(80);
+    let reranker = Arc::new(reranker);
+
+    let slow_call = {
+        let reranker = Arc::clone(&reranker);
+        tokio::spawn(async move { reranker.rerank("which", documents(), 3).await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // Switch models without starting the replacement yet (`self.server` is `None`).
+    reranker.serve_from(&other_gguf, fast_starter.clone()).await;
+
+    assert!(slow_call.await.unwrap().is_err());
+    assert!(
+        reranker.is_available(),
+        "stale timeout when server was cleared by serve_from must not rest the new model"
+    );
+    reranker.rerank("which", documents(), 3).await.unwrap();
+    assert_eq!(fast_starter.starts(), 1);
+}

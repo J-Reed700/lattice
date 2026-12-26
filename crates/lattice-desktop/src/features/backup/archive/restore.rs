@@ -247,12 +247,14 @@ impl ArchiveRestorer {
         self.merge_chat_images(extracted.chat_images_dir.as_deref())
             .await;
         self.swap_database(&extracted.db_path).await?;
-        self.mark_owner_restore_pending().await;
+        let owner_res = self.mark_owner_restore_pending().await;
+        let reembed_res = self.mark_reembed_required().await;
+        owner_res?;
+        reembed_res?;
 
         let vault_restored_to = self.restore_vault(extracted.vault_dir.as_deref()).await?;
         self.restore_settings_file(extracted.settings_file.as_deref())
             .await;
-        self.mark_reembed_required().await;
 
         Ok(RestoreOutcome::Restored {
             restart_required: true,
@@ -580,34 +582,30 @@ impl ArchiveRestorer {
     /// Embeddings and clusters were stripped from the snapshot;
     /// the app has to rebuild them. The marker survives the restart that the
     /// database swap requires, which an in-memory flag would not.
-    async fn mark_reembed_required(&self) {
+    async fn mark_reembed_required(&self) -> Result<(), ArchiveError> {
         let marker = self.app_data_dir.join(REEMBED_MARKER);
         let body = chrono::Utc::now().to_rfc3339();
-        match tokio::fs::write(&marker, body.as_bytes()).await {
-            Ok(()) => info!(path = %marker.display(), "flagged the corpus for re-embedding"),
-            Err(e) => warn!(error = %e, "could not write the re-embed marker"),
-        }
+        write_marker_atomic(&marker, body.as_bytes()).await?;
+        info!(path = %marker.display(), "flagged the corpus for re-embedding");
+        Ok(())
     }
 
     /// Tell startup `library_owner` reconciliation that this database was just
     /// restored from a snapshot whose `library_owner` table was excluded, so an
     /// existing host `owner` file should be adopted rather than treated as
     /// belonging to a separate install.
-    async fn mark_owner_restore_pending(&self) {
+    async fn mark_owner_restore_pending(&self) -> Result<(), ArchiveError> {
         let Some(marker) = format::owner_restore_marker_beside(
             self.files_root.as_deref(),
             self.web_archive_root.as_deref(),
         ) else {
             debug!("no lattice home root; skipping owner.restore marker");
-            return;
+            return Ok(());
         };
         let body = chrono::Utc::now().to_rfc3339();
-        match tokio::fs::write(&marker, body.as_bytes()).await {
-            Ok(()) => {
-                debug!(path = %marker.display(), "marked library_owner for post-restore adoption")
-            }
-            Err(e) => warn!(error = %e, "could not write owner.restore marker"),
-        }
+        write_marker_atomic(&marker, body.as_bytes()).await?;
+        debug!(path = %marker.display(), "marked library_owner for post-restore adoption");
+        Ok(())
     }
 
     /// After a secret-based restore on a new machine, keep the key and make
@@ -633,6 +631,43 @@ impl ArchiveRestorer {
         info!("adopted the backup key from the restored archive");
         Ok(())
     }
+}
+
+/// Atomically stage, fsync, and persist a post-restore marker file so a power
+/// loss or write failure never leaves a truncated or missing marker, including
+/// overwriting an existing marker on Windows.
+async fn write_marker_atomic(marker: &Path, body: &[u8]) -> Result<(), ArchiveError> {
+    let parent = marker
+        .parent()
+        .ok_or_else(|| {
+            ArchiveError::Other(format!(
+                "restore marker path '{}' has no parent directory",
+                marker.display()
+            ))
+        })?
+        .to_path_buf();
+    tokio::fs::create_dir_all(&parent).await?;
+    let marker_path = marker.to_path_buf();
+    let payload = body.to_vec();
+    tokio::task::spawn_blocking(move || -> Result<(), ArchiveError> {
+        use std::io::Write;
+
+        let prefix = marker_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map_or_else(|| ".marker.".to_string(), |name| format!(".{name}."));
+        let mut temp_file = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempfile_in(&parent)?;
+        temp_file.write_all(&payload)?;
+        temp_file.as_file().sync_all()?;
+        temp_file
+            .persist(&marker_path)
+            .map_err(|err| ArchiveError::Io(err.error))?;
+        Ok(())
+    })
+    .await
+    .map_err(|err| ArchiveError::Other(format!("restore marker task failed: {err}")))?
 }
 
 /// `placeholder::wait_for_hydration` takes a `&mut dyn FnMut` progress sink,

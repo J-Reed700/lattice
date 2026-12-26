@@ -95,6 +95,7 @@ impl DownloadManager for DownloadManagerService {
 
     async fn enqueue_download(&self, request: DownloadRequest) -> Result<String, DownloadError> {
         let prepared = self.prepare_download(request).await?;
+        let _queue_guard = self.queue_gate.lock().await;
         self.register_downloads(vec![prepared])
             .await?
             .pop()
@@ -110,6 +111,7 @@ impl DownloadManager for DownloadManagerService {
             .await?
             .ok_or_else(|| DownloadError::SessionNotFound(id.to_string()))?;
         if session.state().is_terminal() {
+            self.process_queue().await?;
             return Ok(());
         }
         session.pause()?;
@@ -119,6 +121,7 @@ impl DownloadManager for DownloadManagerService {
             .write()
             .await
             .retain(|queued| queued != id);
+        self.process_queue().await?;
         drop(_queue_guard);
         send_control_event(
             &self.event_tx,
@@ -181,30 +184,16 @@ impl DownloadManager for DownloadManagerService {
 
     async fn cancel_download(&self, id: &str) -> Result<(), DownloadError> {
         let _queue_guard = self.queue_gate.lock().await;
-        self.stop_transfer(id, StopReason::Cancel).await;
-        let mut session = self
-            .repository
-            .get(id)
-            .await?
-            .ok_or_else(|| DownloadError::SessionNotFound(id.to_string()))?;
-        if session.state().is_terminal() {
-            return Ok(());
-        }
-        session.cancel()?;
-        self.repository.update(&session).await?;
-        self.auth_tokens.write().await.remove(id);
-        self.download_queue
-            .write()
-            .await
-            .retain(|queued| queued != id);
-        self.discard_working_file(&session).await;
+        let emit_cancelled = self.cancel_download_locked(id).await?;
         drop(_queue_guard);
-        send_terminal_event(
-            &self.event_tx,
-            &self.shutdown,
-            DownloadEvent::Cancelled { id: id.to_string() },
-        )
-        .await;
+        if emit_cancelled {
+            send_terminal_event(
+                &self.event_tx,
+                &self.shutdown,
+                DownloadEvent::Cancelled { id: id.to_string() },
+            )
+            .await;
+        }
         Ok(())
     }
 
@@ -252,10 +241,12 @@ impl DownloadManager for DownloadManagerService {
             self.auth_tokens.write().await.insert(id.to_string(), token);
         }
 
-        // Queue for download (reuse existing queue logic)
+        // Queue for download (reuse existing queue logic, avoiding duplicates)
         {
             let mut queue = self.download_queue.write().await;
-            queue.push_back(id.to_string());
+            if !queue.iter().any(|queued| queued == id) {
+                queue.push_back(id.to_string());
+            }
         }
 
         self.process_queue().await?;
@@ -272,45 +263,48 @@ impl DownloadManager for DownloadManagerService {
     }
 
     async fn delete_download(&self, id: &str) -> Result<(), DownloadError> {
-        let session = self.repository.get(id).await?;
-        let mut queue_guard = None;
+        // Hold `queue_gate` from entry so a concurrent `retry_download` or
+        // `resume_download` cannot launch a live worker between the state
+        // check, working-file cleanup, and row deletion. Stop any active or
+        // unwinding worker before touching the `.part` file so file handles
+        // are closed on Windows even if the session just transitioned to
+        // `Failed`.
+        let _queue_guard = self.queue_gate.lock().await;
+        self.stop_transfer(id, StopReason::Cancel).await;
+        let mut emit_cancelled = false;
 
-        if let Some(session) = session {
-            // If download is active, cancel it first.
-            // If it disappears between lookups, treat as already deleted.
-            if !session.state().is_terminal() {
-                match self.cancel_download(id).await {
-                    Ok(_) => {}
+        if let Some(session) = self.repository.get(id).await? {
+            let session = if !session.state().is_terminal() {
+                match self.cancel_download_locked(id).await {
+                    Ok(cancelled) => {
+                        emit_cancelled = cancelled;
+                        self.repository.get(id).await?
+                    }
                     Err(DownloadError::SessionNotFound(_)) => {
                         debug!(download_id = %id, "Download disappeared during delete; treating as removed");
+                        None
                     }
                     Err(e) => return Err(e),
                 }
+            } else {
+                Some(session)
+            };
+
+            if let Some(session) = session {
+                // A Failed (or Cancelled) row no longer owns anything but its
+                // `.part`; a Completed one owns the finished file, which stays.
+                if matches!(
+                    session.state(),
+                    DownloadState::Failed | DownloadState::Cancelled
+                ) {
+                    self.discard_working_file(&session).await;
+                }
+
+                self.repository.delete(id).await?;
             }
-
-            // From here the gate is held to the end: a start of the same file
-            // must not register and begin resuming this `.part` between the
-            // discard and the row delete, then lose it.
-            queue_guard = Some(self.queue_gate.lock().await);
-
-            // A Failed (or Cancelled) row no longer owns anything but its
-            // `.part`; a Completed one owns the finished file, which stays.
-            if matches!(
-                session.state(),
-                DownloadState::Failed | DownloadState::Cancelled
-            ) {
-                self.discard_working_file(&session).await;
-            }
-
-            self.repository.delete(id).await?;
         } else {
             // Idempotent behavior: removing an already-missing session is a success.
             debug!(download_id = %id, "Download not found during delete; treating as already removed");
-        }
-
-        {
-            let mut active = self.active_downloads.write().await;
-            active.remove(id);
         }
 
         {
@@ -323,7 +317,15 @@ impl DownloadManager for DownloadManagerService {
             queue.retain(|download_id| download_id != id);
         }
 
-        drop(queue_guard);
+        drop(_queue_guard);
+        if emit_cancelled {
+            send_terminal_event(
+                &self.event_tx,
+                &self.shutdown,
+                DownloadEvent::Cancelled { id: id.to_string() },
+            )
+            .await;
+        }
         Ok(())
     }
 
@@ -388,6 +390,30 @@ struct PreparedDownload {
 }
 
 impl DownloadManagerService {
+    /// Cancels a download while the caller already holds `queue_gate`.
+    /// Returns `Ok(true)` if the session transitioned to `Cancelled` so the
+    /// caller can emit `DownloadEvent::Cancelled` after dropping `queue_gate`.
+    async fn cancel_download_locked(&self, id: &str) -> Result<bool, DownloadError> {
+        self.stop_transfer(id, StopReason::Cancel).await;
+        let mut session = self
+            .repository
+            .get(id)
+            .await?
+            .ok_or_else(|| DownloadError::SessionNotFound(id.to_string()))?;
+        if session.state().is_terminal() {
+            return Ok(false);
+        }
+        session.cancel()?;
+        self.repository.update(&session).await?;
+        self.auth_tokens.write().await.remove(id);
+        self.download_queue
+            .write()
+            .await
+            .retain(|queued| queued != id);
+        self.discard_working_file(&session).await;
+        Ok(true)
+    }
+
     /// Stop and join before another transfer may use this session or its slot.
     /// The task flushes its last progress before the caller changes state.
     async fn stop_transfer(&self, id: &str, reason: StopReason) {

@@ -21,6 +21,7 @@ impl USearchVectorIndex {
 
     /// Start a rebuild before streaming bounded pages from SQLite.
     pub fn begin_rebuild(&self) -> Result<()> {
+        self.rebuilding.store(true, Ordering::Release);
         self.clear()
     }
 
@@ -62,7 +63,9 @@ impl USearchVectorIndex {
 
     /// Persist the completed streamed rebuild once, after all rows validate.
     pub fn finish_rebuild(&self) -> Result<()> {
-        self.save_to_disk()
+        self.save_to_disk()?;
+        self.rebuilding.store(false, Ordering::Release);
+        Ok(())
     }
 
     /// Guarantees the index has room for `additional` more vectors.
@@ -115,6 +118,7 @@ impl USearchVectorIndex {
         document_id: Option<String>,
     ) -> Result<()> {
         self.insert_internal(id, embedding, content, chunk_id, document_id, false)
+            .map(|_| ())
     }
 
     pub(super) fn insert_internal(
@@ -125,7 +129,7 @@ impl USearchVectorIndex {
         chunk_id: Option<String>,
         document_id: Option<String>,
         allow_existing: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if embedding.len() != self.dimension {
             return Err(AppError::InvalidInput(format!(
                 "Embedding dimension mismatch: expected {}, got {}",
@@ -134,13 +138,18 @@ impl USearchVectorIndex {
             )));
         }
 
+        // Validate and project before mutating keys or the rescore side store.
+        // `project` borrows for the uncompressed path, so this costs nothing
+        // when compression is off.
+        let stored = self.compression.project(&embedding)?;
+
         // Single write lock for the entire check-allocate-insert sequence
         let mut state = self.state.write();
 
         // Check for duplicate (atomic with insert — no TOCTOU race)
         if state.id_to_key.contains_key(&id) {
             if allow_existing {
-                return Ok(());
+                return Ok(false);
             }
             return Err(AppError::InvalidInput(format!(
                 "Embedding with id '{}' already exists",
@@ -162,13 +171,15 @@ impl USearchVectorIndex {
             store.put(key, &embedding)?;
         }
 
-        // Truncate + renormalize (and let USearch quantize) when configured.
-        // `project` borrows for the uncompressed path, so this costs nothing
-        // when compression is off.
-        let stored = self.compression.project(&embedding)?;
-        self.index.add(key, stored.as_ref()).map_err(|e| {
-            AppError::InternalError(format!("Failed to add embedding to USearch: {}", e))
-        })?;
+        if let Err(e) = self.index.add(key, stored.as_ref()) {
+            if let Some(store) = self.rescore.as_ref() {
+                let _ = store.remove(key);
+            }
+            return Err(AppError::InternalError(format!(
+                "Failed to add embedding to USearch: {}",
+                e
+            )));
+        }
 
         state.id_to_key.insert(id.clone(), key);
         state.key_to_id.insert(key, id.clone());
@@ -200,6 +211,6 @@ impl USearchVectorIndex {
                 .insert(key);
         }
 
-        Ok(())
+        Ok(true)
     }
 }

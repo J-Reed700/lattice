@@ -122,13 +122,19 @@ impl Ingestor for CasHubIngestor {
                 else {
                     return Err(HubError::BlobNotFound);
                 };
-                if let Some(existing_path) = self
+                if let Some((existing_path, existing_lease)) = self
                     .content_storage
-                    .get_path_by_hash(&hex)
+                    .lease_existing_by_hash(&hex)
                     .await
                     .map_err(|err| HubError::Internal(format!("CAS lookup failed: {err}")))?
                 {
-                    (existing_path, doc_size_bytes, None, false, None)
+                    (
+                        existing_path,
+                        doc_size_bytes,
+                        Some(existing_lease),
+                        false,
+                        None,
+                    )
                 } else {
                     let Some(existing) = ingest_repo::find_existing_document_for_import(
                         &self.database,

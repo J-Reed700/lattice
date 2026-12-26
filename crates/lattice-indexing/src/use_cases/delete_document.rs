@@ -152,6 +152,16 @@ impl DeleteDocumentUseCase {
         } = delete_rows(&mut tx, self.library.as_ref(), &document_id).await?;
         tx.commit().await?;
 
+        // The rows are durably deleted in SQLite. Invalidate cached search
+        // results and dispose of any Lattice-owned artifact immediately after
+        // commit so a vector-index removal error cannot leave deleted documents
+        // cached until TTL or strand owned files on disk.
+        if let Some(cache) = &self.query_cache {
+            cache.invalidate_corpus();
+        }
+        self.dispose_artifact(&document_id, &file_path, &checksum)
+            .await;
+
         let chunks_count = chunks.len();
 
         // 3. Remove vector embeddings AFTER DB commit.
@@ -171,12 +181,8 @@ impl DeleteDocumentUseCase {
             .await
             .map_err(|e| AppError::Other(format!("Vector deletion task failed: {}", e)))??;
 
-        // 4. Dispose of the artifact on disk, if it is ours to dispose of.
-        self.dispose_artifact(&document_id, &file_path, &checksum)
-            .await;
-
-        // The corpus changed, so cached search results are wrong: without this a
-        // deleted document keeps appearing for up to the cache TTL.
+        // Re-invalidate after vector removal in case a concurrent search raced
+        // between SQLite commit and USearch cleanup.
         if let Some(cache) = &self.query_cache {
             cache.invalidate_corpus();
         }

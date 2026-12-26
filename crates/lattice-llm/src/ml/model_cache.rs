@@ -127,7 +127,12 @@ impl<K: PartialEq, V: Clone + CachedModel> ModelCache<K, V> {
             return Ok(Some(value));
         }
         let _guard = self.load_lock.lock().await;
-        if let Some(value) = self.get(&key, generation) {
+        // Refresh generation under `load_lock`: if an invalidation and fresh
+        // load of `key` landed while this caller waited, reuse that current
+        // entry instead of executing a redundant `load()` whose result would
+        // be discarded uncached.
+        let current_generation = self.generation();
+        if let Some(value) = self.get(&key, current_generation) {
             return Ok(Some(value));
         }
         self.evict_dead();
@@ -336,5 +341,57 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result, Ok(Some(42)));
+    }
+
+    #[tokio::test]
+    async fn queued_waiter_with_stale_generation_reuses_refreshed_entry_without_redundant_load() {
+        let cache = Arc::new(ModelCache::new());
+        let old_gen = cache.generation();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let stale_loads = Arc::new(AtomicUsize::new(0));
+
+        // Holder acquires `load_lock`, invalidates, then finishes.
+        let holder = {
+            let cache = Arc::clone(&cache);
+            let cache_for_loader = Arc::clone(&cache);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("same-key", old_gen, || async move {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.await;
+                        cache_for_loader.invalidate();
+                        Ok::<_, ()>(Some(1))
+                    })
+                    .await
+            })
+        };
+        let _ = entered_rx.await;
+
+        // Fresh waiter queues behind holder with the post-invalidation generation
+        // once we install a fresh entry, while stale waiter captured `old_gen`.
+        let _ = release_tx.send(());
+        assert_eq!(holder.await.unwrap(), Ok(Some(1)));
+
+        // Populate the new generation with key "same-key".
+        let new_gen = cache.generation();
+        assert_eq!(
+            cache
+                .get_or_load("same-key", new_gen, || async { Ok::<_, ()>(Some(2)) })
+                .await,
+            Ok(Some(2))
+        );
+
+        // Stale caller carrying `old_gen` must hit the refreshed entry under
+        // `load_lock` instead of running a redundant uncached `load()`.
+        let stale_loads_clone = Arc::clone(&stale_loads);
+        let result = cache
+            .get_or_load("same-key", old_gen, || async move {
+                stale_loads_clone.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, ()>(Some(99))
+            })
+            .await;
+        assert_eq!(result, Ok(Some(2)));
+        assert_eq!(stale_loads.load(Ordering::SeqCst), 0);
     }
 }

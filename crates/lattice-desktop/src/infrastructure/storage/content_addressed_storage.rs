@@ -15,8 +15,8 @@
 use crate::infrastructure::file_system::compute_file_sha256_async;
 use async_trait::async_trait;
 use lattice_core::application::ports::content_addressed_storage_port::{
-    is_blob_hash, BlobLeases, BlobReferenceCheck, BlobRemoval, ContentAddressedStoragePort,
-    ImportedBlob, RetainReason,
+    is_blob_hash, BlobLease, BlobLeases, BlobReferenceCheck, BlobRemoval,
+    ContentAddressedStoragePort, ImportedBlob, RetainReason,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::fs::owned_folder::OwnedFolder;
@@ -203,11 +203,16 @@ impl ContentAddressedStorage {
         filename: &str,
     ) -> Result<(PathBuf, bool)> {
         let hash_dir = self.hash_directory(hash);
+        let hash_dir_existed = fs::try_exists(&hash_dir)
+            .await
+            .map_err(|e| AppError::FileStorage(format!("Failed to check hash directory: {}", e)))?;
 
-        if hash_dir.exists() {
+        if hash_dir_existed {
             let library_path = hash_dir.join(filename);
 
-            if library_path.exists() {
+            if fs::try_exists(&library_path).await.map_err(|e| {
+                AppError::FileStorage(format!("Failed to check library file: {}", e))
+            })? {
                 tracing::info!(
                     %hash,
                     path = %library_path.display(),
@@ -237,7 +242,6 @@ impl ContentAddressedStorage {
             // Directory exists but is empty — fall through and copy.
         }
 
-        let hash_dir_existed = hash_dir.exists();
         let tmp_path = self
             .library_root
             .join(format!(".tmp-{hash}-{}", uuid::Uuid::new_v4()));
@@ -428,7 +432,9 @@ impl ContentAddressedStoragePort for ContentAddressedStorage {
         if !is_blob_hash(hash) {
             return Ok(false);
         }
-        Ok(self.hash_directory(hash).exists())
+        fs::try_exists(self.hash_directory(hash))
+            .await
+            .map_err(|e| AppError::FileStorage(format!("Failed to check hash directory: {e}")))
     }
 
     async fn get_path_by_hash(&self, hash: &str) -> Result<Option<PathBuf>> {
@@ -452,6 +458,19 @@ impl ContentAddressedStoragePort for ContentAddressedStorage {
             .map_err(|e| AppError::FileStorage(format!("Failed to read directory entry: {}", e)))?;
 
         Ok(entry.map(|entry| entry.path()))
+    }
+
+    async fn lease_existing_by_hash(&self, hash: &str) -> Result<Option<(PathBuf, BlobLease)>> {
+        if !is_blob_hash(hash) {
+            return Ok(None);
+        }
+        let lock = self.hash_lock(hash);
+        let _guard = lock.lock().await;
+        let Some(path) = self.get_path_by_hash(hash).await? else {
+            return Ok(None);
+        };
+        let lease = self.leases.acquire(hash);
+        Ok(Some((path, lease)))
     }
 
     fn owns(&self, path: &Path) -> bool {

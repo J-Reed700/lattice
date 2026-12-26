@@ -297,7 +297,7 @@ impl USearchVectorIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::super::DirtyState;
+    use super::super::{DirtyState, USearchVectorIndex};
     use std::time::{Duration, Instant};
 
     /// An age kept from before the save would stay past the checkpoint
@@ -320,5 +320,53 @@ mod tests {
         dirty.saved_up_to(Some(during), during);
         assert_eq!(dirty.dirty_since, None);
         assert_eq!(dirty.last_mutation, None);
+    }
+
+    #[test]
+    fn dropping_incomplete_rebuild_does_not_overwrite_existing_disk_snapshot() {
+        use lattice_core::application::ports::VectorSearchPort;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rebuild_drop.usearch");
+
+        {
+            let index = USearchVectorIndex::open_or_create(4, path.clone()).unwrap();
+            index
+                .add_embedding_with_content(
+                    "emb_1".into(),
+                    vec![1.0, 0.0, 0.0, 0.0],
+                    String::new(),
+                    "chunk_1".into(),
+                    "doc_1".into(),
+                )
+                .unwrap();
+            index
+                .add_embedding_with_content(
+                    "emb_2".into(),
+                    vec![0.0, 1.0, 0.0, 0.0],
+                    String::new(),
+                    "chunk_2".into(),
+                    "doc_2".into(),
+                )
+                .unwrap();
+            index.save_to_disk().unwrap();
+        }
+
+        // Simulate a streaming rebuild that fails/cancels after `begin_rebuild`
+        // before `finish_rebuild`. `Drop` must leave the valid snapshot intact.
+        {
+            let index = USearchVectorIndex::open_or_create(4, path.clone())
+                .unwrap()
+                .with_coalesced_saves();
+            index.begin_rebuild().unwrap();
+            assert!(!index.is_dirty());
+        }
+
+        let reloaded = USearchVectorIndex::open_or_create(4, path).unwrap();
+        assert_eq!(
+            reloaded.count(),
+            2,
+            "incomplete rebuild drop must not overwrite valid on-disk index"
+        );
     }
 }

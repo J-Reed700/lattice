@@ -56,7 +56,9 @@ impl BackupScheduler {
             let _ = shutdown.send(());
         }
         if let Some(handle) = state.handle.take() {
-            handle.abort();
+            if let Err(err) = handle.await {
+                warn!(error = %err, "Previous backup scheduler task exited abnormally");
+            }
         }
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
@@ -71,6 +73,13 @@ impl BackupScheduler {
             let mut archive_failures: u32 = 0;
             loop {
                 tokio::select! {
+                    biased;
+                    _ = &mut shutdown_rx => {
+                        break;
+                    }
+                    _ = cancel.cancelled() => {
+                        break;
+                    }
                     _ = ticker.tick() => {
                         let settings = match settings_repo.get_all().await {
                             Ok(settings) => settings,
@@ -148,12 +157,6 @@ impl BackupScheduler {
                             }
                         }
                     }
-                    _ = &mut shutdown_rx => {
-                        break;
-                    }
-                    _ = cancel.cancelled() => {
-                        break;
-                    }
                 }
             }
         });
@@ -170,7 +173,9 @@ impl BackupScheduler {
             let _ = shutdown.send(());
         }
         if let Some(handle) = state.handle.take() {
-            handle.abort();
+            if let Err(err) = handle.await {
+                warn!(error = %err, "Backup scheduler task exited abnormally while stopping");
+            }
         }
 
         Ok(())

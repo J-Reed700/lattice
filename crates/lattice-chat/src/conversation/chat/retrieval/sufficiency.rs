@@ -156,8 +156,12 @@ pub(super) fn assess_sufficiency(
 /// signal still describes the best scores available, not the presentation
 /// order chosen for the answer prompt.
 fn score_summary(results: &[SearchResultDto]) -> (f32, f32) {
-    let mut scores: Vec<f32> = results.iter().map(|result| result.score).collect();
-    scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    let mut scores: Vec<f32> = results
+        .iter()
+        .map(|result| result.score)
+        .filter(|score| score.is_finite())
+        .collect();
+    scores.sort_by(|a, b| b.total_cmp(a));
     let top = scores.first().copied().unwrap_or(0.0);
     let tail = scores
         .get(COVERAGE_TOP_N - 1)

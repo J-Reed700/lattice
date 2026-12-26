@@ -271,3 +271,62 @@ async fn first_bind_opens_the_index_as_startup_would() {
     assert!(path.exists());
     assert!(manifest_path_for(&path).exists());
 }
+
+#[tokio::test]
+async fn same_identity_dimension_change_hot_rebind_does_not_overwrite_rebuilt_index() {
+    use lattice_core::shared::hash::sha256_hex;
+    use lattice_core::shared::persistence::embedding_encoding;
+
+    let pool = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Arc::new(RuntimeVectorIndex::new(
+        Arc::new(USearchVectorIndex::new(384, None).unwrap()),
+        None,
+        dir.path().join("usearch-unconfigured.usearch"),
+        VectorIndexCompression::None,
+        None,
+        Database::new(pool.clone()),
+        Arc::default(),
+    ));
+
+    // Bind identity at dim=2 and mutate so the superseded index is dirty.
+    runtime.bind_first(&Model("sha256:same", 2)).await.unwrap();
+    let old_persistence = runtime.persistence().unwrap();
+    runtime
+        .add_embedding_with_content(
+            "v1".into(),
+            vec![1., 0.],
+            "Old".into(),
+            "c1".into(),
+            "doc1".into(),
+        )
+        .unwrap();
+    assert!(runtime.current().is_dirty());
+
+    // Seed dim=4 vectors under the SAME identity.
+    sqlx::query("INSERT INTO text_chunks (id, content, document_id) VALUES ('c2', 'New', 'doc2')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO embedding_generation_vectors (model_identity, chunk_id, content_hash, embedding, dimension) VALUES ('sha256:same', 'c2', ?, ?, 4)",
+    )
+    .bind(sha256_hex("New"))
+    .bind(embedding_encoding::encode_embedding(&[0., 1., 0., 0.]))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Hot-rebind the same identity with a new dimension (4).
+    runtime.bind_first(&Model("sha256:same", 4)).await.unwrap();
+    assert_eq!(runtime.dimension(), 4);
+    assert_eq!(runtime.count(), 1);
+    // Superseded persistence must refuse to flush over the new index.
+    assert!(!old_persistence.flush_if_dirty().await.unwrap());
+
+    // Reopening at dim=4 from disk must succeed and contain the rebuilt vector.
+    let reopened =
+        USearchVectorIndex::open_or_create(4, dir.path().join("usearch-sha256-same.usearch"))
+            .unwrap();
+    assert_eq!(reopened.count(), 1);
+}

@@ -205,7 +205,7 @@ impl WatchedFolder {
                     // slow copy that paused past the debounce window), leave
                     // it unrecorded so the next watcher event re-imports the
                     // finished contents.
-                    if self::stamp(&path).is_some_and(|after| after != stamp) {
+                    if stamp_async(&path).await.is_some_and(|after| after != stamp) {
                         continue;
                     }
                     Some(indexed.document_id)
@@ -308,9 +308,7 @@ fn is_document(path: &Path) -> bool {
         || FileFormat::from_path(path).is_some_and(FileFormat::is_indexable)
 }
 
-/// `None` for a file that is gone again.
-fn stamp(path: &Path) -> Option<FileStamp> {
-    let metadata = path.metadata().ok()?;
+fn stamp_from_metadata(metadata: &std::fs::Metadata) -> FileStamp {
     let modified_ms =
         metadata
             .modified()
@@ -320,10 +318,22 @@ fn stamp(path: &Path) -> Option<FileStamp> {
                     i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |ms| -ms)
                 }
             });
-    Some(FileStamp {
+    FileStamp {
         size_bytes: metadata.len(),
         modified_ms,
-    })
+    }
+}
+
+/// `None` for a file that is gone again.
+fn stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = path.metadata().ok()?;
+    Some(stamp_from_metadata(&metadata))
+}
+
+/// Non-blocking version of [`stamp`] for async loops.
+async fn stamp_async(path: &Path) -> Option<FileStamp> {
+    let metadata = tokio::fs::metadata(path).await.ok()?;
+    Some(stamp_from_metadata(&metadata))
 }
 
 /// Whether a file failed for what is in it, and would fail again until it

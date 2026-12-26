@@ -43,6 +43,11 @@ const QUERY_CACHE_CAPACITY: usize = 256;
 /// this equal to its `BATCH_SIZE`.
 const INDEXING_PASSAGES: usize = 16;
 
+/// Minimum wait before retrying a GPU move after an indexing batch could not
+/// seat the embedding server on the GPU, avoiding repeated admission probes and
+/// GGUF header reads on every 16-passage batch while the GPU is full.
+const MOVE_TO_GPU_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How a dead server is brought back: the starter that started it and what
 /// it was started for. Only a service that started its own server has one.
 struct Restart {
@@ -50,6 +55,9 @@ struct Restart {
     launch: EmbeddingLaunch,
     /// Held while one caller restarts, so concurrent failures restart once.
     gate: tokio::sync::Mutex<()>,
+    /// Earliest time `move_to_gpu` may probe GPU admission again after staying
+    /// off-GPU or failing to move.
+    next_gpu_move_attempt: parking_lot::Mutex<Option<std::time::Instant>>,
 }
 
 /// The server the service talks to now, and the tokenizer that counts on
@@ -170,6 +178,7 @@ impl LlamaEmbeddingService {
             starter,
             launch,
             gate: tokio::sync::Mutex::new(()),
+            next_gpu_move_attempt: parking_lot::Mutex::new(None),
         });
         Ok(service)
     }
@@ -262,6 +271,7 @@ impl LlamaEmbeddingService {
             .await?;
         let live = Live::new(&self.http, server);
         *self.live.lock() = Arc::clone(&live);
+        *restart.next_gpu_move_attempt.lock() = None;
         Ok(live)
     }
 
@@ -274,17 +284,43 @@ impl LlamaEmbeddingService {
             let live = self.current();
             live.process.alive() && live.process.gpu_bytes().is_none()
         };
-        if !restart.launch.gpu || !off_the_gpu() {
+        let retry_blocked = || {
+            restart
+                .next_gpu_move_attempt
+                .lock()
+                .is_some_and(|until| std::time::Instant::now() < until)
+        };
+        if !restart.launch.gpu || !off_the_gpu() || retry_blocked() {
             return;
         }
         let _gate = restart.gate.lock().await;
-        if !off_the_gpu() {
+        if !off_the_gpu() || retry_blocked() {
             return;
         }
         let launch = restart.launch.for_work(EmbeddingWork::Indexing);
         match restart.starter.start(&launch).await {
-            Ok(server) => *self.live.lock() = Live::new(&self.http, server),
-            Err(error) => tracing::warn!(%error, "embedding.server.move_to_gpu_failed"),
+            Ok(server) => {
+                let stayed_off_gpu = server.gpu_bytes().is_none();
+                {
+                    let mut live = self.live.lock();
+                    // Preserve `Live` (and its `ServerTokenizer` cache) when
+                    // the starter returned the exact same running server handle.
+                    if !Arc::ptr_eq(&live.process, &server) {
+                        *live = Live::new(&self.http, server);
+                    }
+                }
+                if stayed_off_gpu {
+                    *restart.next_gpu_move_attempt.lock() =
+                        Some(std::time::Instant::now() + MOVE_TO_GPU_RETRY_BACKOFF);
+                } else {
+                    *restart.next_gpu_move_attempt.lock() = None;
+                }
+            }
+            Err(error) => {
+                *restart.next_gpu_move_attempt.lock() =
+                    Some(std::time::Instant::now() + MOVE_TO_GPU_RETRY_BACKOFF);
+                tracing::warn!(%error, "embedding.server.move_to_gpu_failed");
+            }
         }
     }
 

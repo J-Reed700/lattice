@@ -568,11 +568,14 @@ impl ContextAssembler {
         let mut optional_memory_ids = Vec::new();
         let mut evidence: Vec<&RankedEvidence> =
             request.document_evidence.iter().chain(&optional).collect();
-        evidence.sort_by(|a, b| {
-            b.rank
-                .partial_cmp(&a.rank)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let finite_rank = |rank: f32| {
+            if rank.is_finite() {
+                rank
+            } else {
+                f32::NEG_INFINITY
+            }
+        };
+        evidence.sort_by(|a, b| finite_rank(b.rank).total_cmp(&finite_rank(a.rank)));
         let mut evidence_blocks = Vec::new();
         let mut evidence_tokens = 0usize;
         // Everything the history left, not only the evidence share: room a
