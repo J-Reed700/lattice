@@ -9,16 +9,12 @@ use tauri::{
 use crate::features::vault::events::VaultConflictDto;
 use crate::features::vault::watcher::RescanSummary;
 use crate::interfaces::di::Container;
-use lattice_core::shared::ipc::{ApiError, ErrorCode};
+use lattice_core::shared::ipc::ApiError;
 
 #[tauri::command]
 #[specta::specta]
 pub async fn rescan_vault(container: State<'_, Container>) -> Result<RescanSummary, ApiError> {
-    container.rescan_vault().await.map_err(|e| ApiError {
-        code: ErrorCode::InternalError,
-        message: e.to_string(),
-        details: None,
-    })
+    container.rescan_vault().await.map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -29,11 +25,7 @@ pub async fn list_vault_conflicts(
     container
         .list_vault_conflicts()
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e.to_string(),
-            details: None,
-        })
+        .map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -45,11 +37,7 @@ pub async fn dismiss_vault_conflicts(
     container
         .dismiss_vault_conflicts(ids)
         .await
-        .map_err(|e| ApiError {
-            code: ErrorCode::InternalError,
-            message: e.to_string(),
-            details: None,
-        })
+        .map_err(ApiError::from)
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {

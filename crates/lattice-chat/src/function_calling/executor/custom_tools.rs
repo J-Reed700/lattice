@@ -4,7 +4,6 @@ use super::FunctionExecutor;
 use lattice_core::application::contracts::settings::CustomToolSettingsDto;
 use lattice_core::application::contracts::tools::FunctionResult;
 use lattice_core::application::contracts::tools::*;
-use lattice_core::shared::error::WithCauses;
 use lattice_core::shared::error::{AppError, Result};
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE};
 use url::Url;
@@ -27,6 +26,12 @@ impl FunctionExecutor {
                     tool.name, e
                 ))
             })?;
+            if !matches!(parsed_url.scheme(), "http" | "https") {
+                return Err(AppError::InvalidInput(format!(
+                    "Custom tool '{}' endpoint must use http or https",
+                    tool.name
+                )));
+            }
 
             let requested_max_results = args
                 .get("max_results")
@@ -44,6 +49,7 @@ impl FunctionExecutor {
             }
 
             let request_url = parsed_url.to_string();
+            let safe_url = sanitize_custom_tool_url(&parsed_url, tool);
 
             let response = self
                 .custom_tool_client
@@ -53,10 +59,16 @@ impl FunctionExecutor {
                 .send()
                 .await
                 .map_err(|e| {
+                    let kind = if e.is_timeout() {
+                        "timed out"
+                    } else if e.is_connect() {
+                        "could not connect"
+                    } else {
+                        "transport error"
+                    };
                     AppError::Network(format!(
-                        "Custom tool '{}' request failed: {}",
-                        tool.name,
-                        WithCauses(&e)
+                        "Custom tool '{}' request to {} failed ({kind})",
+                        tool.name, safe_url
                     ))
                 })?;
 
@@ -71,17 +83,25 @@ impl FunctionExecutor {
                 });
             }
 
-            let payload = response.json::<serde_json::Value>().await.map_err(|e| {
+            let payload: serde_json::Value = lattice_core::shared::http::read_json_bounded(
+                response,
+                lattice_core::shared::http::MAX_UNTRUSTED_BODY_BYTES,
+            )
+            .await
+            .map_err(|e| {
                 AppError::Network(format!(
-                    "Custom tool '{}' returned non-JSON payload: {}",
-                    tool.name,
-                    WithCauses(&e)
+                    "Custom tool '{}' returned invalid or oversized JSON payload: {}",
+                    tool.name, e
                 ))
             })?;
 
+            // Strip embedded userinfo and any non-tool query parameters (e.g. API keys)
+            // before returning the URL into LLM context and conversation storage.
+            let sanitized_url = sanitize_custom_tool_url(&parsed_url, tool);
+
             let output = CustomQueryToolOutput {
                 tool_name: tool.name.clone(),
-                request_url,
+                request_url: sanitized_url,
                 data: payload,
             };
 
@@ -135,4 +155,27 @@ impl FunctionExecutor {
 
         Ok(())
     }
+}
+
+/// Strips userinfo and non-tool query parameters (e.g. embedded API keys)
+/// before echoing the request URL back into LLM tool output.
+fn sanitize_custom_tool_url(url: &Url, tool: &CustomToolSettingsDto) -> String {
+    let mut sanitized = url.clone();
+    let _ = sanitized.set_username("");
+    let _ = sanitized.set_password(None);
+    let allowed_query = tool.query_param.trim();
+    let allowed_max = tool.max_results_param.as_deref().map(str::trim);
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| k.as_ref() == allowed_query || allowed_max == Some(k.as_ref()))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    sanitized.set_query(None);
+    if !kept.is_empty() {
+        let mut pairs = sanitized.query_pairs_mut();
+        for (k, v) in kept {
+            pairs.append_pair(&k, &v);
+        }
+    }
+    sanitized.to_string()
 }

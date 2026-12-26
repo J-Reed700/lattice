@@ -5,7 +5,9 @@
 
 use crate::services::identity;
 use crate::services::status_error::status_error;
-use crate::services::web::{build_public_client, validate_url_resolved};
+use crate::services::web::{
+    build_public_client, read_text_bounded, validate_url_resolved, MAX_PAGE_BODY_BYTES,
+};
 use crate::traits::ArticleExtractorServiceTrait;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -252,9 +254,7 @@ impl ArticleExtractorService {
             debug!("YouTube URL redirected to: {}", final_url);
         }
 
-        let html = response.text().await.map_err(|e| {
-            AppError::Network(format!("Failed to read response body: {}", WithCauses(&e)))
-        })?;
+        let html = read_text_bounded(response, MAX_PAGE_BODY_BYTES).await?;
 
         self.extract_youtube_article_from_html(&html, &final_url)
     }
@@ -428,9 +428,7 @@ impl ArticleExtractorServiceTrait for ArticleExtractorService {
             debug!("URL redirected to: {}", final_url);
         }
 
-        let html = response.text().await.map_err(|e| {
-            AppError::Network(format!("Failed to read response body: {}", WithCauses(&e)))
-        })?;
+        let html = read_text_bounded(response, MAX_PAGE_BODY_BYTES).await?;
 
         self.extract_article(&html, &final_url).await
     }

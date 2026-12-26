@@ -73,6 +73,19 @@ pub fn resolve_against_existing_ancestor(path: &Path) -> Result<PathBuf, AppErro
     let mut cursor = path;
 
     loop {
+        // Reject dangling symlinks: if `cursor` itself exists as a symlink
+        // whose target does not exist, canonicalize() fails with NotFound and
+        // walking to parent would wrongly treat the symlink leaf as a new file
+        // inside root, letting a subsequent O_CREAT follow the symlink out.
+        if let Ok(meta) = std::fs::symlink_metadata(cursor) {
+            if meta.file_type().is_symlink() {
+                return Err(AppError::Security(format!(
+                    "Refusing to traverse dangling symlink: {}",
+                    cursor.display()
+                )));
+            }
+        }
+
         match cursor.parent() {
             Some(parent) => {
                 let name = cursor.file_name().ok_or_else(|| {
@@ -98,6 +111,158 @@ pub fn resolve_against_existing_ancestor(path: &Path) -> Result<PathBuf, AppErro
             }
         }
     }
+}
+
+/// Resolves `path` for comparison with the protected places, propagating
+/// `AppError::Security` from dangling symlinks or parent traversals rather than
+/// falling back to the raw unnormalized path.
+fn resolve_for_policy(path: &Path) -> Result<PathBuf, AppError> {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(AppError::Security(format!(
+            "Path traversal component is not allowed: {}",
+            path.display()
+        )));
+    }
+    match resolve_against_existing_ancestor(path) {
+        Ok(resolved) => Ok(one_spelling(resolved)),
+        Err(err @ AppError::Security(_)) => Err(err),
+        Err(_) => Ok(one_spelling(path.to_path_buf())),
+    }
+}
+
+/// macOS shows its writable volume twice: `/Users/me` is also
+/// `/System/Volumes/Data/Users/me`, and resolving a path keeps whichever was
+/// given. The short spelling is the one compared.
+fn one_spelling(path: PathBuf) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        if let Ok(inside) = path.strip_prefix("/System/Volumes/Data") {
+            return Path::new("/").join(inside);
+        }
+    }
+    path
+}
+
+/// A protected place as [`resolve_for_policy`] would spell it.
+fn protected(place: PathBuf) -> PathBuf {
+    one_spelling(resolve_against_existing_ancestor(&place).unwrap_or(place))
+}
+
+#[cfg(unix)]
+const SYSTEM_DIRS: &[&str] = &["/etc", "/private/etc", "/proc", "/sys", "/dev", "/System"];
+#[cfg(not(unix))]
+const SYSTEM_DIRS: &[&str] = &[];
+
+fn credential_dirs() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".docker",
+        ".azure",
+        ".config/gcloud",
+        "Library/Keychains",
+    ]
+    .iter()
+    .map(|relative| protected(home.join(relative)))
+    .collect()
+}
+
+/// Rejects files or directories inside sensitive OS system areas, credential
+/// stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, etc.), or Lattice's own `app_data_dir`
+/// (`lattice.db`, `backup/master.key`, `settings.json`).
+pub fn reject_sensitive_path(path: &Path, app_data_dir: Option<&Path>) -> Result<(), AppError> {
+    let resolved = resolve_for_policy(path)?;
+
+    if let Some(data_dir) = app_data_dir {
+        if resolved.starts_with(protected(data_dir.to_path_buf())) {
+            return Err(AppError::Security(
+                "Access to Lattice's internal application data directory is denied".to_string(),
+            ));
+        }
+    }
+
+    if SYSTEM_DIRS.iter().any(|dir| resolved.starts_with(dir)) {
+        return Err(AppError::Security(format!(
+            "Access to sensitive system directory is denied: {}",
+            resolved.display()
+        )));
+    }
+
+    #[cfg(windows)]
+    {
+        let lower = resolved.to_string_lossy().to_ascii_lowercase();
+        for blocked in ["c:\\windows", "\\\\?\\c:\\windows"] {
+            if lower == blocked || lower.starts_with(&format!("{blocked}\\")) {
+                return Err(AppError::Security(format!(
+                    "Access to sensitive system directory is denied: {}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    if credential_dirs()
+        .iter()
+        .any(|dir| resolved.starts_with(dir))
+    {
+        return Err(AppError::Security(format!(
+            "Access to sensitive credential directory is denied: {}",
+            resolved.display()
+        )));
+    }
+
+    Ok(())
+}
+
+/// Rejects a folder that is itself sensitive, or that holds a sensitive place
+/// (the home folder, a credential or system directory, `app_data_dir`), from
+/// being registered as a watched, indexed, or Explorer root: opening a folder
+/// opens everything below it.
+pub fn reject_sensitive_root(path: &Path, app_data_dir: Option<&Path>) -> Result<(), AppError> {
+    reject_sensitive_path(path, app_data_dir)?;
+
+    let resolved = resolve_for_policy(path)?;
+
+    if resolved.parent().is_none() {
+        return Err(AppError::Security(
+            "Filesystem root cannot be registered as a workspace or watch folder".to_string(),
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        for exact_blocked in ["/usr", "/bin", "/sbin", "/var", "/private/var"] {
+            if resolved == Path::new(exact_blocked) {
+                return Err(AppError::Security(format!(
+                    "System directory cannot be registered as a workspace or watch folder: {}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    let holds_a_sensitive_place = SYSTEM_DIRS
+        .iter()
+        .map(PathBuf::from)
+        .chain(credential_dirs())
+        .chain(dirs::home_dir().map(protected))
+        .chain(app_data_dir.map(|dir| protected(dir.to_path_buf())))
+        .any(|place| place.starts_with(&resolved));
+    if holds_a_sensitive_place {
+        return Err(AppError::Security(format!(
+            "{} holds your home folder, credentials, system files or Lattice's own data and cannot be registered as a workspace or watch folder; pick a folder inside it instead",
+            resolved.display()
+        )));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -185,5 +350,99 @@ mod tests {
     #[test]
     fn rejects_a_junction_pointing_outside_the_root() {
         link_cannot_leave_the_root(LinkKind::Junction);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_dangling_symlink_pointing_outside_the_root() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let dangling_target = outside.path().join("does-not-exist.txt");
+        let link = root.path().join("dangling-escape");
+        std::os::unix::fs::symlink(&dangling_target, &link).unwrap();
+
+        assert!(
+            confine_to_root(root.path(), &link).is_err(),
+            "a dangling symlink pointing outside the root must be rejected"
+        );
+    }
+
+    #[test]
+    fn reject_sensitive_path_blocks_system_and_app_data_locations() {
+        let app_data = tempdir().unwrap();
+        let user_dir = tempdir().unwrap();
+        let user_file = user_dir.path().join("notes.md");
+        std::fs::write(&user_file, "hello").unwrap();
+
+        assert!(reject_sensitive_path(&user_file, Some(app_data.path())).is_ok());
+        assert!(
+            reject_sensitive_path(&app_data.path().join("lattice.db"), Some(app_data.path()))
+                .is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            assert!(reject_sensitive_root(Path::new("/"), Some(app_data.path())).is_err());
+            assert!(reject_sensitive_path(Path::new("/etc/hosts"), Some(app_data.path())).is_err());
+            // Dangling symlink pointing into a sensitive location must fail closed.
+            let dangling = user_dir.path().join("dangling-etc");
+            std::os::unix::fs::symlink(Path::new("/etc/nonexistent-secret"), &dangling).unwrap();
+            assert!(reject_sensitive_path(&dangling, Some(app_data.path())).is_err());
+            // Non-existent path containing `..` traversal must fail closed.
+            assert!(reject_sensitive_path(
+                &user_dir.path().join("missing/../../etc/passwd"),
+                Some(app_data.path())
+            )
+            .is_err());
+        }
+        if let Some(home) = dirs::home_dir() {
+            assert!(reject_sensitive_root(&home, Some(app_data.path())).is_err());
+            assert!(reject_sensitive_path(
+                &home.join(".ssh").join("id_ed25519"),
+                Some(app_data.path())
+            )
+            .is_err());
+            assert!(reject_sensitive_path(
+                &home.join(".aws").join("credentials"),
+                Some(app_data.path())
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn a_root_that_holds_a_sensitive_place_is_refused() {
+        let outer = tempdir().unwrap();
+        let app_data = outer.path().join("support").join("lattice");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let sibling = outer.path().join("notes");
+        std::fs::create_dir_all(&sibling).unwrap();
+
+        assert!(reject_sensitive_root(outer.path(), Some(&app_data)).is_err());
+        assert!(reject_sensitive_root(&outer.path().join("support"), Some(&app_data)).is_err());
+        assert!(reject_sensitive_root(&sibling, Some(&app_data)).is_ok());
+
+        if let Some(home) = dirs::home_dir() {
+            for ancestor in home.ancestors() {
+                assert!(
+                    reject_sensitive_root(ancestor, None).is_err(),
+                    "{} holds the home folder",
+                    ancestor.display()
+                );
+            }
+            assert!(reject_sensitive_root(&home.join("Library"), None).is_err());
+            assert!(reject_sensitive_root(&home.join("lattice-notes"), None).is_ok());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_long_spelling_of_the_data_volume_is_no_way_round() {
+        let Some(home) = dirs::home_dir() else { return };
+        let long = Path::new("/System/Volumes/Data").join(home.strip_prefix("/").unwrap());
+        assert!(reject_sensitive_root(&long, None).is_err());
+        assert!(reject_sensitive_path(&long.join(".ssh/id_ed25519"), None).is_err());
+        assert!(reject_sensitive_root(Path::new("/System/Volumes/Data"), None).is_err());
+        assert!(reject_sensitive_root(Path::new("/System/Library"), None).is_err());
     }
 }

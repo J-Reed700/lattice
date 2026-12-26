@@ -14,7 +14,7 @@ use lattice_core::shared::path_safety::{reject_parent_components, PathUnsafe};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
 #[cfg(windows)]
-use std::path::Component;
+use std::path::{Component, Prefix};
 use std::path::{Path, PathBuf};
 
 /// Error type for path validation failures
@@ -92,10 +92,19 @@ impl PathSecurityValidator {
             }
         }
 
-        // Windows-specific: Block UNC paths (\\server\share)
+        // Windows-specific: Block UNC paths (\\server\share). `\\?\C:\` starts the
+        // same way, but is how Windows spells a local path it has resolved.
         #[cfg(windows)]
-        if let Some(path_str) = path.to_str() {
-            if path_str.starts_with("\\\\") || path_str.starts_with("//") {
+        {
+            let is_on_a_disk = matches!(
+                path.components().next(),
+                Some(Component::Prefix(prefix))
+                    if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            );
+            let looks_remote = path
+                .to_str()
+                .is_some_and(|text| text.starts_with("\\\\") || text.starts_with("//"));
+            if looks_remote && !is_on_a_disk {
                 return Err(ValidationError::UncPath);
             }
         }
@@ -412,6 +421,31 @@ mod tests {
             ),
             "Should block UNC paths"
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_resolved_local_path_is_not_a_network_share() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = create_test_file(temp_dir.path(), "note.md", "note");
+        let resolved = file.canonicalize().unwrap();
+        assert!(resolved.to_string_lossy().starts_with(r"\\?\"));
+
+        assert!(PathSecurityValidator::validate(&resolved).is_ok());
+        assert!(ValidatedFile::open(&resolved, &[temp_dir.path().to_path_buf()]).is_ok());
+        for remote in [
+            r"\\?\UNC\server\share\a.md",
+            r"\\.\C:\a.md",
+            "//server/share/a.md",
+        ] {
+            assert!(
+                matches!(
+                    PathSecurityValidator::validate(Path::new(remote)),
+                    Err(ValidationError::UncPath)
+                ),
+                "{remote}"
+            );
+        }
     }
 
     #[test]

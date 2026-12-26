@@ -40,7 +40,9 @@ it('converts only the file’s own bytes and shows sanitized HTML in a sandboxed
 
   const frame = await screen.findByTitle<HTMLIFrameElement>('Rotation notes');
   expect(screen.getByRole('heading', { name: 'Rotation notes' })).toBeInTheDocument();
-  expect(frame).toHaveAttribute('sandbox', 'allow-same-origin');
+  expect(frame).toHaveAttribute('sandbox', '');
+  expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
+  expect(frame.srcdoc).toContain("Content-Security-Policy");
   expect(frame.srcdoc).toContain(':root { color-scheme: dark; }');
   const content = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
   expect(content.body.textContent?.trim()).toBe('Crop rotationThree fields.');

@@ -29,9 +29,10 @@ impl BM25Search {
         match self.execute_bm25_query(&normalized, top_k).await {
             Ok(results) => Ok(results),
             Err(error) if Self::is_fts_syntax_error(&error) => {
-                let fallback = strict_tokenize(query);
-                let Some(fallback) = fallback.filter(|fallback| *fallback != normalized) else {
-                    return Err(error);
+                let fallback = match strict_tokenize(query) {
+                    None => return Ok(Vec::new()),
+                    Some(fallback) if fallback == normalized => return Err(error),
+                    Some(fallback) => fallback,
                 };
 
                 warn!(

@@ -63,10 +63,10 @@ pub(crate) fn git_review_service(
     );
     let document_repo: Arc<dyn DocumentRepositoryPort> =
         Arc::new(DocumentRepositoryImpl::new(database));
-    let documents: Arc<dyn ReviewDocumentPort> = Arc::new(LatticeReviewDocumentAdapter::new(
-        content_extractor,
-        document_repo,
-    ));
+    let documents: Arc<dyn ReviewDocumentPort> = Arc::new(
+        LatticeReviewDocumentAdapter::new(content_extractor, document_repo)
+            .with_data_dir(data_dir.to_path_buf()),
+    );
     service.set_documents(documents);
 
     service
@@ -79,6 +79,7 @@ pub(crate) fn git_review_service(
 pub struct LatticeReviewDocumentAdapter {
     content_extractor: Arc<dyn ContentExtractionPort>,
     document_repo: Arc<dyn DocumentRepositoryPort>,
+    data_dir: Option<std::path::PathBuf>,
 }
 
 impl LatticeReviewDocumentAdapter {
@@ -89,7 +90,13 @@ impl LatticeReviewDocumentAdapter {
         Self {
             content_extractor,
             document_repo,
+            data_dir: None,
         }
+    }
+
+    pub fn with_data_dir(mut self, data_dir: std::path::PathBuf) -> Self {
+        self.data_dir = Some(data_dir);
+        self
     }
 }
 
@@ -170,6 +177,10 @@ impl ReviewDocumentPort for LatticeReviewDocumentAdapter {
                 AppError::InvalidInput(format!("Could not open {}: {error}", path.display()))
             }
         })?;
+        lattice_core::shared::fs::confinement::reject_sensitive_path(
+            &canonical,
+            self.data_dir.as_deref(),
+        )?;
         let metadata = tokio::fs::metadata(&canonical).await.map_err(|error| {
             AppError::InvalidInput(format!(
                 "Could not read metadata for {}: {error}",

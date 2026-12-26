@@ -5,9 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "gateway-access",
     "core:window:default",
-    "core:window:allow-create",
     "core:window:allow-center",
     "core:window:allow-request-user-attention",
     "core:window:allow-set-resizable",
@@ -36,7 +34,6 @@
     "dialog:allow-ask",
     "dialog:allow-confirm",
     "shell:default",
-    "shell:allow-open",
     "learning:allow-get-learning-plan",
     "learning:allow-preview-learning-curriculum-revision",
     "learning:allow-accept-learning-curriculum-revision",

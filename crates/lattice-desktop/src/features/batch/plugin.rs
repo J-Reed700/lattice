@@ -41,6 +41,13 @@ pub async fn batch_import_files(
     request: StartBatchFileImportRequestDto,
     container: State<'_, Container>,
 ) -> Result<StartBatchFileImportResponseDto, ApiError> {
+    for path in &request.file_paths {
+        lattice_core::shared::fs::confinement::reject_sensitive_path(
+            std::path::Path::new(path),
+            Some(container.core.data_dir()),
+        )
+        .map_err(ApiError::from)?;
+    }
     let started = match require_embedding(&container).await {
         Ok(()) => {
             imports(&container)
@@ -127,6 +134,13 @@ pub async fn retry_failed_items(
     replacement_path: Option<String>,
     container: State<'_, Container>,
 ) -> Result<RetryFailedItemsResponseDto, ApiError> {
+    if let Some(ref path) = replacement_path {
+        lattice_core::shared::fs::confinement::reject_sensitive_path(
+            std::path::Path::new(path),
+            Some(container.core.data_dir()),
+        )
+        .map_err(ApiError::from)?;
+    }
     let (new_job_id, retried_count) = imports(&container)
         .retry(&job_id, item_id.as_deref(), replacement_path.as_deref())
         .await?;

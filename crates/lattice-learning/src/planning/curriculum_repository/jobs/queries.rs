@@ -119,16 +119,19 @@ pub(in super::super) async fn preparable_in(
     program_id: &str,
     lesson_ids: &[String],
 ) -> Result<HashSet<String>> {
-    let marks = vec!["?"; lesson_ids.len()].join(",");
-    let sql = format!(
-        "SELECT id FROM learning_lessons WHERE program_id=? AND id IN ({marks}) AND {PREPARABLE_LESSON}"
-    );
-    let mut query =
-        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.as_str())).bind(program_id);
-    for id in lesson_ids {
-        query = query.bind(id);
+    if lesson_ids.is_empty() {
+        return Ok(HashSet::new());
     }
-    Ok(query.fetch_all(connection).await?.into_iter().collect())
+    let ids_json = serde_json::to_string(lesson_ids)?;
+    let sql = format!(
+        "SELECT id FROM learning_lessons WHERE program_id=? AND id IN (SELECT value FROM json_each(?)) AND {PREPARABLE_LESSON}"
+    );
+    let rows = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(program_id)
+        .bind(ids_json)
+        .fetch_all(connection)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 fn job_scope_row(row: &sqlx::sqlite::SqliteRow) -> JobScope {

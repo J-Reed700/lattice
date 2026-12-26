@@ -19,7 +19,6 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     plugin::{Builder, TauriPlugin},
     AppHandle, Runtime, State, Theme,
@@ -79,14 +78,6 @@ pub struct TestCustomToolResponse {
 
 fn parse_category(category: &str) -> Result<SettingsCategory, AppError> {
     SettingsCategory::from_str(category).map_err(AppError::InvalidInput)
-}
-
-fn temp_settings_path(prefix: &str) -> std::path::PathBuf {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    std::env::temp_dir().join(format!("{}-{}.json", prefix, timestamp))
 }
 
 fn validate_and_normalize_ollama_url(raw_url: &str) -> Result<String, AppError> {
@@ -458,7 +449,17 @@ pub async fn reset_settings(container: State<'_, Container>) -> Result<SettingsD
 #[tauri::command]
 #[specta::specta]
 pub async fn export_settings(container: State<'_, Container>) -> Result<String, ApiError> {
-    let export_path = temp_settings_path("lattice-settings-export");
+    let temp_file = tempfile::Builder::new()
+        .prefix("lattice-settings-export-")
+        .suffix(".json")
+        .tempfile()
+        .map_err(|e| {
+            ApiError::from(AppError::Io {
+                message: format!("Failed to create temporary export file: {}", e),
+                kind: e.kind().to_string(),
+            })
+        })?;
+    let export_path = temp_file.path().to_path_buf();
     let request = ExportSettingsRequestDto {
         path: export_path.to_string_lossy().to_string(),
     };
@@ -476,8 +477,6 @@ pub async fn export_settings(container: State<'_, Container>) -> Result<String, 
         })
     })?;
 
-    let _ = tokio::fs::remove_file(&export_path).await;
-
     Ok(settings_json)
 }
 
@@ -487,7 +486,17 @@ pub async fn import_settings(
     request: ImportSettingsRequest,
     container: State<'_, Container>,
 ) -> Result<SettingsDto, ApiError> {
-    let import_path = temp_settings_path("lattice-settings-import");
+    let temp_file = tempfile::Builder::new()
+        .prefix("lattice-settings-import-")
+        .suffix(".json")
+        .tempfile()
+        .map_err(|e| {
+            ApiError::from(AppError::Io {
+                message: format!("Failed to create temporary import file: {}", e),
+                kind: e.kind().to_string(),
+            })
+        })?;
+    let import_path = temp_file.path().to_path_buf();
     tokio::fs::write(&import_path, request.settings)
         .await
         .map_err(|e| {
@@ -507,8 +516,6 @@ pub async fn import_settings(
         .execute(import_request)
         .await
         .map_err(ApiError::from)?;
-
-    let _ = tokio::fs::remove_file(&import_path).await;
 
     Ok(imported.settings)
 }
