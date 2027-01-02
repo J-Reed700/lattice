@@ -1,4 +1,5 @@
 pub mod db;
+pub mod listener;
 pub mod sync_repository;
 
 impl From<sqlx::Error> for crate::error::AppError {

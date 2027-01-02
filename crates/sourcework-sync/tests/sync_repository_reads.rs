@@ -13,8 +13,8 @@ use sourcework_sync::{
     error::AppError,
     persistence::{db::Database, sync_repository::PgSyncRepository},
     sync::{
-        repository::SyncRepository,
-        types::{ConflictResolution, ConflictStatus, PushChange, SyncAction},
+        repository::{PullChangesParams, SyncRepository},
+        types::{ConflictCursor, ConflictResolution, ConflictStatus, PushChange, SyncAction},
     },
 };
 use sqlx::PgPool;
@@ -22,18 +22,19 @@ use uuid::Uuid;
 
 fn create(path: &str) -> PushChange {
     PushChange {
-        client_op_id: Uuid::new_v4(),
+        client_op_id: Uuid::now_v7(),
         action: SyncAction::Create,
         path: path.into(),
         title: Some("Field notes".into()),
         content: Some("Observed three herons at dawn.".into()),
         content_hash: None,
         base_version: Some(0),
+        envelope: None,
     }
 }
 
 async fn device(repo: &PgSyncRepository, user: i64, name: &str) -> Uuid {
-    let id = Uuid::new_v4();
+    let id = Uuid::now_v7();
     repo.upsert_device(user, id, name.into()).await.unwrap();
     id
 }
@@ -84,7 +85,7 @@ async fn pull_pages_by_sequence_and_skips_the_readers_own_writes(pool: PgPool) {
         "a device never pulls its own writes"
     );
 
-    let stranger = Uuid::new_v4();
+    let stranger = Uuid::now_v7();
     assert!(matches!(
         repo.pull_changes(7, stranger, 0, 100).await,
         Err(AppError::NotFound(_))
@@ -156,7 +157,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
     assert!(matches!(
         repo.resolve_conflict(
             9,
-            Uuid::new_v4(),
+            Uuid::now_v7(),
             conflict_id,
             ConflictResolution::ResolvedLocal,
             None,
@@ -246,11 +247,11 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
     assert_eq!(status.pending_conflicts, 0);
     assert_eq!(status.last_acked_seq, first.high_watermark_seq);
     assert!(matches!(
-        repo.get_status(9, Uuid::new_v4()).await,
+        repo.get_status(9, Uuid::now_v7()).await,
         Err(AppError::NotFound(_))
     ));
     assert!(matches!(
-        repo.ack_checkpoint(9, Uuid::new_v4(), 1).await,
+        repo.ack_checkpoint(9, Uuid::now_v7(), 1).await,
         Err(AppError::NotFound(_))
     ));
 }
@@ -259,7 +260,7 @@ async fn conflicts_show_in_pull_and_status_until_resolved(pool: PgPool) {
 #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
 async fn registering_a_device_again_renames_it_in_place(pool: PgPool) {
     let repo = PgSyncRepository::new(Database::from(pool.clone()));
-    let uuid = Uuid::new_v4();
+    let uuid = Uuid::now_v7();
     let first = repo
         .upsert_device(5, uuid, "kitchen tablet".into())
         .await
@@ -285,7 +286,7 @@ async fn registering_a_device_again_renames_it_in_place(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
-async fn pull_bounds_pending_conflicts_per_response_and_orders_oldest_first(pool: PgPool) {
+async fn pull_paginates_all_pending_conflicts_via_keyset_cursor_oldest_first(pool: PgPool) {
     let repo = PgSyncRepository::new(Database::from(pool));
     let writer = device(&repo, 11, "desktop").await;
     let reader = device(&repo, 11, "tablet").await;
@@ -302,10 +303,81 @@ async fn pull_bounds_pending_conflicts_per_response_and_orders_oldest_first(pool
     let stale = repo.push_changes(11, writer, conflicting).await.unwrap();
     assert_eq!(stale.conflicts.len(), 205);
 
-    let pulled = repo.pull_changes(11, reader, 0, 50).await.unwrap();
-    assert_eq!(pulled.conflicts.len(), 200);
-    assert_eq!(pulled.conflicts[0].path, "note-000.md");
-    assert_eq!(pulled.conflicts[199].path, "note-199.md");
+    // Page 1 returns 200 conflicts + opaque keyset next_cursor.
+    let page1 = repo.pull_changes(11, reader, 0, 50).await.unwrap();
+    assert_eq!(page1.conflicts.len(), 200);
+    assert_eq!(page1.conflicts[0].path, "note-000.md");
+    assert_eq!(page1.conflicts[199].path, "note-199.md");
+    let cursor = ConflictCursor::decode(page1.next_cursor.as_deref().unwrap()).unwrap();
+
+    // Page 2 resumes cleanly after (created_at, id) and drains all remaining conflicts.
+    let page2 = repo
+        .pull_changes_page(PullChangesParams {
+            user_id: 11,
+            device_id: reader,
+            since_seq: page1.next_seq,
+            limit: 50,
+            conflict_cursor: Some(cursor),
+            conflict_limit: 200,
+        })
+        .await
+        .unwrap();
+    assert_eq!(page2.conflicts.len(), 5);
+    assert_eq!(page2.conflicts[0].path, "note-200.md");
+    assert_eq!(page2.conflicts[4].path, "note-204.md");
+    assert!(page2.next_cursor.is_none());
+
+    // Dedicated list_pending_conflicts traverses the exact same 205 items with custom page size.
+    let mut collected = Vec::new();
+    let mut next: Option<ConflictCursor> = None;
+    loop {
+        let page = repo.list_pending_conflicts(11, next, 75).await.unwrap();
+        collected.extend(page.conflicts.into_iter().map(|c| c.path));
+        match page.next_cursor {
+            Some(encoded) => next = Some(ConflictCursor::decode(&encoded).unwrap()),
+            None => break,
+        }
+    }
+    assert_eq!(collected.len(), 205);
+    assert_eq!(collected[0], "note-000.md");
+    assert_eq!(collected[204], "note-204.md");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+async fn conflict_keyset_pagination_uses_status_listing_index(pool: PgPool) {
+    sqlx::query(
+        "INSERT INTO conflicts (user_id, path, status)
+         SELECT 42, 'note-' || n || '.md', 'pending' FROM generate_series(1, 10000) n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE conflicts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT id, path, server_version, incoming_base_version, status::text, created_at, resolved_at
+         FROM conflicts
+         WHERE user_id = $1
+           AND status = 'pending'
+           AND (created_at, id) > ($2, $3)
+         ORDER BY created_at ASC, id ASC
+         LIMIT $4",
+    )
+    .bind(42_i64)
+    .bind(chrono::Utc::now())
+    .bind(500_i64)
+    .bind(50_i64)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("idx_conflicts_user_status")),
+        "{plan:?}"
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

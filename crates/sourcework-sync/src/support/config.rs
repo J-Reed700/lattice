@@ -11,6 +11,7 @@ pub struct AppConfig {
     pub database_url: String,
     pub max_db_connections: u32,
     pub run_migrations: bool,
+    pub enable_pg_notify_bridge: bool,
     pub auth: AuthConfig,
     pub cors_allowed_origins: Vec<HeaderValue>,
 }
@@ -31,6 +32,9 @@ impl AppConfig {
         let run_migrations = env::var("RUN_MIGRATIONS")
             .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
             .unwrap_or(true);
+        let enable_pg_notify_bridge = env::var("ENABLE_PG_NOTIFY_BRIDGE")
+            .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+            .unwrap_or(true);
         let bearer_token = env::var("API_BEARER_TOKEN")
             .context("API_BEARER_TOKEN is required; generate one with `openssl rand -hex 32`")?;
         let user_id = env::var("API_USER_ID")
@@ -49,6 +53,7 @@ impl AppConfig {
             database_url,
             max_db_connections,
             run_migrations,
+            enable_pg_notify_bridge,
             auth,
             cors_allowed_origins,
         })

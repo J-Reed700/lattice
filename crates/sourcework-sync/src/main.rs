@@ -6,7 +6,9 @@ use sourcework_sync::config::AppConfig;
 use sourcework_sync::http::router;
 use sourcework_sync::http::state::AppState;
 use sourcework_sync::persistence::db::Database;
+use sourcework_sync::persistence::listener::spawn_pg_notify_bridge;
 use sourcework_sync::persistence::sync_repository::PgSyncRepository;
+use sourcework_sync::sync::events::SyncEventHub;
 use sourcework_sync::sync::service::SyncServiceImpl;
 use tracing::info;
 
@@ -27,8 +29,19 @@ async fn main() -> anyhow::Result<()> {
             .context("failed to run database migrations")?;
     }
 
-    let sync_repo = Arc::new(PgSyncRepository::new(database.clone()));
-    let sync_service = Arc::new(SyncServiceImpl::new(sync_repo));
+    let event_hub = Arc::new(SyncEventHub::new());
+    let mut sync_repo = PgSyncRepository::new(database.clone());
+    sync_repo = sync_repo.with_instance_id(event_hub.instance_id());
+    let sync_repo = Arc::new(sync_repo);
+    let hub_for_service = Arc::clone(&event_hub);
+    let sync_service = Arc::new(SyncServiceImpl::with_event_hub(sync_repo, hub_for_service));
+    let notify_bridge = if config.enable_pg_notify_bridge {
+        let hub_for_bridge = Arc::clone(&event_hub);
+        Some(spawn_pg_notify_bridge(database.clone(), hub_for_bridge))
+    } else {
+        None
+    };
+
     let state = AppState::new(
         database,
         sync_service,
@@ -47,12 +60,16 @@ async fn main() -> anyhow::Result<()> {
 
     info!("sourcework-sync service listening on {}", socket);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+    let serve_result = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal(event_hub))
         .await
-        .context("server terminated with error")?;
+        .context("server terminated with error");
 
-    Ok(())
+    if let Some(handle) = notify_bridge {
+        handle.abort();
+    }
+
+    serve_result
 }
 
 fn init_tracing() {
@@ -66,7 +83,7 @@ fn init_tracing() {
         .init();
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(event_hub: Arc<SyncEventHub>) {
     let ctrl_c = async {
         if let Err(error) = tokio::signal::ctrl_c().await {
             tracing::error!(%error, "failed to install ctrl+c handler");
@@ -93,4 +110,5 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
+    event_hub.shutdown();
 }

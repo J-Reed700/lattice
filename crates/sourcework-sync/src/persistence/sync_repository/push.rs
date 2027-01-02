@@ -1,20 +1,29 @@
 //! Pushing batched document operations with idempotent replay, optimistic
-//! version-conflict detection, and transactional outbox publication.
+//! version-conflict detection, E2EE envelope persistence, monotonic watermark
+//! updates, and transactional `LISTEN`/`NOTIFY` + outbox publication.
 
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    ChangeRow, ConflictRow, DELETE_HEAD_SQL, HeadVersionRow, PgSyncRepository,
+    ChangeRow, ConflictRow, DELETE_HEAD_SQL, EnvelopeColumns, HeadVersionRow,
+    PUSH_ADVISORY_LOCK_SQL, PgSyncRepository, conflict_row_to_info, envelope_from_columns,
     has_version_conflict, resolve_effective_base_version,
 };
 use crate::error::{AppError, AppResult};
+use crate::sync::events::{SyncDeltaEvent, SyncHubEvent};
 use crate::sync::repository::{DeviceRecord, PushBatchResult};
-use crate::sync::types::{ConflictInfo, ConflictStatus, PushChange, SyncAction};
+use crate::sync::types::{ConflictInfo, PushChange, SyncAction};
 
 enum ReplayOutcome {
     Accepted(String),
     Conflict(ConflictInfo),
+}
+
+struct ConflictVersions {
+    op_seq: i64,
+    server_version: i64,
+    effective_base_version: i64,
 }
 
 impl PgSyncRepository {
@@ -29,17 +38,17 @@ impl PgSyncRepository {
         // sequences. FOR UPDATE cannot lock absent heads; this also prevents a
         // later sequence committing before an earlier push from the same user.
         // Different users remain independent. The transaction owns lock release.
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended('lattice-sync-push:' || $1::text, 0))",
-        )
-        .bind(user_id.to_string())
-        .execute(tx.as_mut())
-        .await?;
+        sqlx::query(PUSH_ADVISORY_LOCK_SQL)
+            .bind(user_id.to_string())
+            .execute(tx.as_mut())
+            .await?;
         let device = Self::get_device_tx(&mut tx, user_id, device_id).await?;
 
         let mut accepted_paths = Vec::new();
         let mut conflicts = Vec::new();
-        let mut max_seq = Self::high_watermark_tx(&mut tx, user_id).await?;
+        let initial_watermark = Self::high_watermark_tx(&mut tx, user_id).await?;
+        let mut max_seq = initial_watermark;
+        let mut newly_applied_count = 0usize;
 
         for change in changes {
             let effective_base_version =
@@ -83,9 +92,11 @@ impl PgSyncRepository {
                     user_id,
                     device.id,
                     &change,
-                    op_seq,
-                    server_version,
-                    effective_base_version,
+                    ConflictVersions {
+                        op_seq,
+                        server_version,
+                        effective_base_version,
+                    },
                 )
                 .await?;
                 conflicts.push(conflict);
@@ -97,6 +108,7 @@ impl PgSyncRepository {
             Self::commit_applied_op_tx(&mut tx, user_id, &device, &change, op_seq, applied_version)
                 .await?;
             accepted_paths.push(change.path);
+            newly_applied_count = newly_applied_count.saturating_add(1);
         }
 
         let _ = sqlx::query(
@@ -111,16 +123,32 @@ impl PgSyncRepository {
         .execute(tx.as_mut())
         .await?;
 
-        let high_watermark_seq = Self::high_watermark_tx(&mut tx, user_id)
-            .await?
-            .max(max_seq);
+        if max_seq > initial_watermark {
+            Self::advance_high_watermark_tx(&mut tx, user_id, max_seq).await?;
+        }
+
+        if newly_applied_count > 0 {
+            Self::notify_sync_event_tx(
+                &mut tx,
+                self.instance_id,
+                SyncHubEvent::Delta(SyncDeltaEvent {
+                    user_id,
+                    device_id: device.device_uuid,
+                    high_watermark_seq: max_seq,
+                    op_count: newly_applied_count,
+                    conflict_id: None,
+                }),
+            )
+            .await?;
+        }
 
         tx.commit().await?;
 
         Ok(PushBatchResult {
             accepted_paths,
             conflicts,
-            high_watermark_seq,
+            high_watermark_seq: max_seq,
+            newly_applied_count,
         })
     }
 
@@ -130,9 +158,11 @@ impl PgSyncRepository {
         device_id: i64,
         change: &PushChange,
     ) -> AppResult<Option<i64>> {
+        let env = EnvelopeColumns::from_option(change.envelope.as_ref());
         sqlx::query_scalar::<_, i64>(
             r#"
             INSERT INTO document_ops (
+              op_id,
               user_id,
               device_id,
               client_op_id,
@@ -142,14 +172,20 @@ impl PgSyncRepository {
               content,
               content_hash,
               base_version,
-              applied_version
+              applied_version,
+              ciphertext,
+              nonce,
+              key_epoch,
+              aad_version,
+              chunk_refs
             )
-            VALUES ($1, $2, $3, $4::sync_action, $5, $6, $7, $8, $9, NULL)
+            VALUES ($1, $2, $3, $4, $5::sync_action, $6, $7, $8, $9, $10, NULL, $11, $12, $13, $14, $15)
             ON CONFLICT (user_id, device_id, client_op_id)
             DO NOTHING
             RETURNING seq
             "#,
         )
+        .bind(Uuid::now_v7())
         .bind(user_id)
         .bind(device_id)
         .bind(change.client_op_id)
@@ -159,6 +195,11 @@ impl PgSyncRepository {
         .bind(&change.content)
         .bind(&change.content_hash)
         .bind(change.base_version)
+        .bind(env.ciphertext)
+        .bind(env.nonce)
+        .bind(env.key_epoch)
+        .bind(env.aad_version)
+        .bind(env.chunk_refs)
         .fetch_optional(tx.as_mut())
         .await
         .map_err(Into::into)
@@ -172,7 +213,8 @@ impl PgSyncRepository {
     ) -> AppResult<(i64, ReplayOutcome)> {
         let original = sqlx::query_as::<_, ChangeRow>(
             "SELECT seq, client_op_id, action::text AS action, path, title, content,
-                    content_hash, base_version, applied_version, created_at
+                    content_hash, base_version, applied_version, created_at,
+                    ciphertext, nonce, key_epoch, aad_version, chunk_refs
              FROM document_ops WHERE user_id=$1 AND device_id=$2 AND client_op_id=$3",
         )
         .bind(user_id)
@@ -180,12 +222,22 @@ impl PgSyncRepository {
         .bind(change.client_op_id)
         .fetch_one(tx.as_mut())
         .await?;
+
+        let original_envelope = envelope_from_columns(
+            original.ciphertext,
+            original.nonce,
+            original.key_epoch,
+            original.aad_version,
+            original.chunk_refs,
+        )?;
+
         if original.action != change.action.as_db_str()
             || original.path != change.path
             || original.title != change.title
             || original.content != change.content
             || original.content_hash != change.content_hash
             || original.base_version != change.base_version
+            || original_envelope != change.envelope
         {
             return Err(AppError::Conflict(
                 "client_op_id was already used with a different payload".into(),
@@ -198,7 +250,8 @@ impl PgSyncRepository {
         // return its conflict, even if the document head has moved.
         let row = sqlx::query_as::<_, ConflictRow>(
             "SELECT id, path, server_version, incoming_base_version,
-                    status::text AS status, created_at, resolved_at
+                    status::text AS status, created_at, resolved_at,
+                    ciphertext, nonce, key_epoch, aad_version, chunk_refs
              FROM conflicts WHERE user_id=$1 AND server_op_seq=$2
                AND incoming_device_id=$3 AND incoming_client_op_id=$4",
         )
@@ -219,10 +272,9 @@ impl PgSyncRepository {
         user_id: i64,
         device_id: i64,
         change: &PushChange,
-        op_seq: i64,
-        server_version: i64,
-        effective_base_version: i64,
+        versions: ConflictVersions,
     ) -> AppResult<ConflictInfo> {
+        let env = EnvelopeColumns::from_option(change.envelope.as_ref());
         let conflict_row = sqlx::query_as::<_, ConflictRow>(
             r#"
             INSERT INTO conflicts (
@@ -233,9 +285,14 @@ impl PgSyncRepository {
               incoming_client_op_id,
               server_version,
               incoming_base_version,
-              status
+              status,
+              ciphertext,
+              nonce,
+              key_epoch,
+              aad_version,
+              chunk_refs
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12)
             RETURNING
               id,
               path,
@@ -243,16 +300,26 @@ impl PgSyncRepository {
               incoming_base_version,
               status::text AS status,
               created_at,
-              resolved_at
+              resolved_at,
+              ciphertext,
+              nonce,
+              key_epoch,
+              aad_version,
+              chunk_refs
             "#,
         )
         .bind(user_id)
         .bind(&change.path)
-        .bind(op_seq)
+        .bind(versions.op_seq)
         .bind(device_id)
         .bind(change.client_op_id)
-        .bind(server_version)
-        .bind(effective_base_version)
+        .bind(versions.server_version)
+        .bind(versions.effective_base_version)
+        .bind(env.ciphertext)
+        .bind(env.nonce)
+        .bind(env.key_epoch)
+        .bind(env.aad_version)
+        .bind(env.chunk_refs)
         .fetch_one(tx.as_mut())
         .await?;
         conflict_row_to_info(conflict_row)
@@ -264,6 +331,7 @@ impl PgSyncRepository {
         device_id: i64,
         change: &PushChange,
     ) -> AppResult<i64> {
+        let env = EnvelopeColumns::from_option(change.envelope.as_ref());
         match change.action {
             SyncAction::Delete => sqlx::query_scalar::<_, i64>(DELETE_HEAD_SQL)
                 .bind(user_id)
@@ -284,14 +352,24 @@ impl PgSyncRepository {
                   last_modified_device_id,
                   updated_at,
                   deleted_at,
-                  deleted_by_device_id
+                  deleted_by_device_id,
+                  ciphertext,
+                  nonce,
+                  key_epoch,
+                  aad_version,
+                  chunk_refs
                 )
-                VALUES ($1, $2, $3, $4, $5, 1, $6, now(), NULL, NULL)
+                VALUES ($1, $2, $3, $4, $5, 1, $6, now(), NULL, NULL, $7, $8, $9, $10, $11)
                 ON CONFLICT (user_id, path)
                 DO UPDATE SET
                   title = EXCLUDED.title,
                   content = EXCLUDED.content,
                   content_hash = EXCLUDED.content_hash,
+                  ciphertext = EXCLUDED.ciphertext,
+                  nonce = EXCLUDED.nonce,
+                  key_epoch = EXCLUDED.key_epoch,
+                  aad_version = EXCLUDED.aad_version,
+                  chunk_refs = EXCLUDED.chunk_refs,
                   version = document_heads.version + 1,
                   last_modified_device_id = EXCLUDED.last_modified_device_id,
                   updated_at = now(),
@@ -306,6 +384,11 @@ impl PgSyncRepository {
             .bind(&change.content)
             .bind(&change.content_hash)
             .bind(device_id)
+            .bind(env.ciphertext)
+            .bind(env.nonce)
+            .bind(env.key_epoch)
+            .bind(env.aad_version)
+            .bind(env.chunk_refs)
             .fetch_one(tx.as_mut())
             .await
             .map_err(Into::into),
@@ -353,17 +436,4 @@ impl PgSyncRepository {
 
         Ok(())
     }
-}
-
-fn conflict_row_to_info(row: ConflictRow) -> AppResult<ConflictInfo> {
-    Ok(ConflictInfo {
-        id: row.id,
-        path: row.path,
-        server_version: row.server_version,
-        incoming_base_version: row.incoming_base_version,
-        status: ConflictStatus::from_db(&row.status)
-            .ok_or_else(|| AppError::Internal("invalid conflict status in database".to_string()))?,
-        created_at: row.created_at,
-        resolved_at: row.resolved_at,
-    })
 }

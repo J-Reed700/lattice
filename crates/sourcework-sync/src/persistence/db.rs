@@ -16,6 +16,15 @@ impl Database {
             .map(Self)
     }
 
+    /// Creates a lazy pool handle without opening any network sockets until a
+    /// query is executed. Useful for database-free HTTP router tests.
+    pub fn connect_lazy(database_url: &str) -> Result<Self, sqlx::Error> {
+        PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy(database_url)
+            .map(Self)
+    }
+
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
         sqlx::migrate!("./migrations").run(&self.0).await
     }

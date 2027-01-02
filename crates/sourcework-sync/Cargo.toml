@@ -23,19 +23,27 @@ string_slice = "deny"
 anyhow = "1.0"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "json"] }
+base64 = "0.22"
+bytes = "1"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 dotenvy = "0.15"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = { version = "0.11", default-features = false }
 subtle = "2.6"
 # SQLx 0.9.1+ from crates.io (matches root workspace; mitigates RUSTSEC-2026-0459).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "uuid", "json", "migrate", "macros"] }
 thiserror = "2.0"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["trace", "cors"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-uuid = { version = "1", features = ["serde", "v4"] }
+uuid = { version = "1", features = ["serde", "v4", "v7"] }
+
+[dev-dependencies]
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 # Not part of the app workspace at the repository root: the sync service has
 # its own lockfile and CI workflow.

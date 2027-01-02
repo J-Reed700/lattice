@@ -1,3 +1,5 @@
+mod chunks;
+mod devices;
 mod push;
 mod resolve;
 
@@ -8,20 +10,26 @@ use uuid::Uuid;
 
 use super::db::Database;
 use crate::error::{AppError, AppResult};
+use crate::sync::events::{PG_NOTIFY_CHANNEL, PgNotifyEnvelope, SyncHubEvent};
 use crate::sync::repository::{
-    AckResult, DeviceRecord, PullBatch, PushBatchResult, SyncRepository,
+    AckResult, ChunkPutOutcome, DeviceCredentialRegistration, DeviceRecord, PendingConflictsPage,
+    PullBatch, PullChangesParams, PushBatchResult, ResolveConflictParams, StoredChunk,
+    SyncDeviceAuthRecord, SyncRepository,
 };
 use crate::sync::types::{
-    ChangeSummary, ConflictInfo, ConflictResolution, ConflictStatus, PushChange, SyncAction,
-    SyncStatusResponse,
+    ChangeSummary, ConflictCursor, ConflictInfo, ConflictStatus, E2eeEnvelope, PushChange,
+    SyncAction, SyncStatusResponse,
 };
 
-/// Per-pull HTTP payload guard: `pull` is polled repeatedly and returns the
-/// oldest pending conflicts first without a separate conflict cursor. Capping
-/// each pull response at 200 conflicts prevents unbounded JSON responses on
-/// every poll while surfacing remaining conflicts automatically as earlier ones
-/// are resolved.
-const PENDING_CONFLICTS_SQL: &str = r#"
+/// Per-user transaction-scoped advisory lock serializing pushes and conflict
+/// resolutions so absent heads and `document_ops.seq` commit order stay linear.
+pub(super) const PUSH_ADVISORY_LOCK_SQL: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('sourcework-sync-push:' || $1::text, 0))";
+
+/// First page of pending conflicts ordered oldest-first by `(created_at, id)`.
+/// Served directly in index order by `idx_conflicts_user_status`; callers page
+/// beyond the first page via `PENDING_CONFLICTS_AFTER_CURSOR_SQL`.
+const PENDING_CONFLICTS_FIRST_PAGE_SQL: &str = r#"
 SELECT
   id,
   path,
@@ -29,12 +37,41 @@ SELECT
   incoming_base_version,
   status::text AS status,
   created_at,
-  resolved_at
+  resolved_at,
+  ciphertext,
+  nonce,
+  key_epoch,
+  aad_version,
+  chunk_refs
 FROM conflicts
 WHERE user_id = $1
   AND status = 'pending'
 ORDER BY created_at ASC, id ASC
-LIMIT 200
+LIMIT $2
+"#;
+
+/// Subsequent pages of pending conflicts using keyset pagination
+/// `(created_at, id) > ($2, $3)` over `idx_conflicts_user_status`.
+const PENDING_CONFLICTS_AFTER_CURSOR_SQL: &str = r#"
+SELECT
+  id,
+  path,
+  server_version,
+  incoming_base_version,
+  status::text AS status,
+  created_at,
+  resolved_at,
+  ciphertext,
+  nonce,
+  key_epoch,
+  aad_version,
+  chunk_refs
+FROM conflicts
+WHERE user_id = $1
+  AND status = 'pending'
+  AND (created_at, id) > ($2, $3)
+ORDER BY created_at ASC, id ASC
+LIMIT $4
 "#;
 
 /// Selects committed document operations for other devices to pull.
@@ -51,7 +88,12 @@ SELECT
   content_hash,
   base_version,
   applied_version,
-  created_at
+  created_at,
+  ciphertext,
+  nonce,
+  key_epoch,
+  aad_version,
+  chunk_refs
 FROM document_ops
 WHERE user_id = $1
   AND seq > $2
@@ -62,9 +104,9 @@ ORDER BY seq ASC
 LIMIT $4
 "#;
 
-/// Tombstones a document head on `SyncAction::Delete`, clearing `title`,
-/// `content`, and `content_hash` on both `INSERT` and `ON CONFLICT DO UPDATE`
-/// so deleted rows never retain stale content.
+/// Tombstones a document head on `SyncAction::Delete`, clearing both plaintext
+/// and E2EE envelope columns on `INSERT` and `ON CONFLICT DO UPDATE` so deleted
+/// rows never retain stale content or ciphertext.
 const DELETE_HEAD_SQL: &str = r#"
 INSERT INTO document_heads (
   user_id,
@@ -76,14 +118,24 @@ INSERT INTO document_heads (
   last_modified_device_id,
   updated_at,
   deleted_at,
-  deleted_by_device_id
+  deleted_by_device_id,
+  ciphertext,
+  nonce,
+  key_epoch,
+  aad_version,
+  chunk_refs
 )
-VALUES ($1, $2, NULL, NULL, NULL, 1, $3, now(), now(), $3)
+VALUES ($1, $2, NULL, NULL, NULL, 1, $3, now(), now(), $3, NULL, NULL, NULL, NULL, NULL)
 ON CONFLICT (user_id, path)
 DO UPDATE SET
   title = NULL,
   content = NULL,
   content_hash = NULL,
+  ciphertext = NULL,
+  nonce = NULL,
+  key_epoch = NULL,
+  aad_version = NULL,
+  chunk_refs = NULL,
   version = document_heads.version + 1,
   last_modified_device_id = EXCLUDED.last_modified_device_id,
   updated_at = now(),
@@ -91,6 +143,60 @@ DO UPDATE SET
   deleted_by_device_id = EXCLUDED.deleted_by_device_id
 RETURNING version
 "#;
+
+/// Borrowed E2EE envelope columns ready for `sqlx` parameter binding.
+pub(super) struct EnvelopeColumns<'a> {
+    pub ciphertext: Option<&'a [u8]>,
+    pub nonce: Option<&'a [u8]>,
+    pub key_epoch: Option<i32>,
+    pub aad_version: Option<i16>,
+    pub chunk_refs: Option<sqlx::types::Json<&'a [String]>>,
+}
+
+impl<'a> EnvelopeColumns<'a> {
+    pub fn from_option(envelope: Option<&'a E2eeEnvelope>) -> Self {
+        match envelope {
+            Some(env) => Self {
+                ciphertext: Some(env.ciphertext.as_slice()),
+                nonce: Some(env.nonce.as_slice()),
+                key_epoch: Some(env.key_epoch),
+                aad_version: Some(env.aad_version),
+                chunk_refs: env.chunk_refs.as_deref().map(sqlx::types::Json),
+            },
+            None => Self {
+                ciphertext: None,
+                nonce: None,
+                key_epoch: None,
+                aad_version: None,
+                chunk_refs: None,
+            },
+        }
+    }
+}
+
+pub(super) fn envelope_from_columns(
+    ciphertext: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    key_epoch: Option<i32>,
+    aad_version: Option<i16>,
+    chunk_refs: Option<sqlx::types::Json<Vec<String>>>,
+) -> AppResult<Option<E2eeEnvelope>> {
+    match (ciphertext, nonce, key_epoch, aad_version) {
+        (None, None, None, None) => Ok(None),
+        (Some(ciphertext), Some(nonce), Some(key_epoch), Some(aad_version)) => {
+            Ok(Some(E2eeEnvelope {
+                ciphertext,
+                nonce,
+                key_epoch,
+                aad_version,
+                chunk_refs: chunk_refs.map(|value| value.0),
+            }))
+        }
+        _ => Err(AppError::Internal(
+            "corrupted partial E2EE envelope columns in database".to_string(),
+        )),
+    }
+}
 
 /// Resolves the optimistic-concurrency base version required for `action`.
 ///
@@ -140,6 +246,7 @@ fn has_version_conflict(
 #[derive(Debug, Clone)]
 pub struct PgSyncRepository {
     pool: PgPool,
+    instance_id: Uuid,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for DeviceRecord {
@@ -160,7 +267,13 @@ impl PgSyncRepository {
     pub fn new(database: Database) -> Self {
         Self {
             pool: database.sqlx_pool().clone(),
+            instance_id: Uuid::now_v7(),
         }
+    }
+
+    pub fn with_instance_id(mut self, instance_id: Uuid) -> Self {
+        self.instance_id = instance_id;
+        self
     }
 
     async fn get_device_tx(
@@ -188,19 +301,122 @@ impl PgSyncRepository {
         .ok_or_else(|| AppError::NotFound(format!("device not registered: {device_id}")))
     }
 
-    async fn high_watermark_tx(tx: &mut Transaction<'_, Postgres>, user_id: i64) -> AppResult<i64> {
-        let max_seq = sqlx::query_scalar::<_, Option<i64>>(
+    /// O(1) primary-key lookup of a user's monotonic high-watermark sequence
+    /// from `user_sync_sequences`, eliminating `SELECT MAX(seq)` scans.
+    pub(super) async fn high_watermark_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        user_id: i64,
+    ) -> AppResult<i64> {
+        let next_seq = sqlx::query_scalar::<_, i64>(
             r#"
-            SELECT MAX(seq)
-            FROM document_ops
+            SELECT next_seq
+            FROM user_sync_sequences
             WHERE user_id = $1
             "#,
         )
         .bind(user_id)
-        .fetch_one(tx.as_mut())
+        .fetch_optional(tx.as_mut())
         .await?
         .unwrap_or(0);
-        Ok(max_seq)
+        Ok(next_seq)
+    }
+
+    /// Atomically advances a user's monotonic high-watermark sequence inside
+    /// the write transaction whenever new `document_ops` rows are inserted.
+    pub(super) async fn advance_high_watermark_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        user_id: i64,
+        seq: i64,
+    ) -> AppResult<()> {
+        let _ = sqlx::query(
+            r#"
+            INSERT INTO user_sync_sequences (user_id, next_seq, updated_at)
+            VALUES ($1, $2, now())
+            ON CONFLICT (user_id)
+            DO UPDATE SET
+              next_seq = GREATEST(user_sync_sequences.next_seq, EXCLUDED.next_seq),
+              updated_at = now()
+            "#,
+        )
+        .bind(user_id)
+        .bind(seq)
+        .execute(tx.as_mut())
+        .await?;
+        Ok(())
+    }
+
+    /// Emits a transaction-scoped `pg_notify('sourcework_sync_events', ...)`
+    /// delivered by PostgreSQL if and only if the enclosing transaction commits.
+    pub(super) async fn notify_sync_event_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        origin_instance_id: Uuid,
+        event: SyncHubEvent,
+    ) -> AppResult<()> {
+        let envelope = PgNotifyEnvelope {
+            origin_instance_id,
+            event,
+        };
+        let payload = serde_json::to_string(&envelope).map_err(|error| {
+            AppError::Internal(format!("failed to serialize sync notify event: {error}"))
+        })?;
+        let _ = sqlx::query("SELECT pg_notify($1, $2)")
+            .bind(PG_NOTIFY_CHANNEL)
+            .bind(payload)
+            .execute(tx.as_mut())
+            .await?;
+        Ok(())
+    }
+
+    async fn fetch_pending_conflicts_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        user_id: i64,
+        cursor: Option<ConflictCursor>,
+        limit: i64,
+    ) -> AppResult<PendingConflictsPage> {
+        let bounded_limit = limit.max(1);
+        let fetch_limit = bounded_limit.saturating_add(1);
+        let limit_usize = usize::try_from(bounded_limit).unwrap_or(1);
+
+        let mut rows = match cursor {
+            Some(after) => {
+                sqlx::query_as::<_, ConflictRow>(PENDING_CONFLICTS_AFTER_CURSOR_SQL)
+                    .bind(user_id)
+                    .bind(after.created_at)
+                    .bind(after.id)
+                    .bind(fetch_limit)
+                    .fetch_all(tx.as_mut())
+                    .await?
+            }
+            None => {
+                sqlx::query_as::<_, ConflictRow>(PENDING_CONFLICTS_FIRST_PAGE_SQL)
+                    .bind(user_id)
+                    .bind(fetch_limit)
+                    .fetch_all(tx.as_mut())
+                    .await?
+            }
+        };
+
+        let has_more = rows.len() > limit_usize;
+        if has_more {
+            rows.truncate(limit_usize);
+        }
+
+        let next_cursor = if has_more {
+            rows.last()
+                .map(|last| ConflictCursor::new(last.created_at, last.id).encode())
+        } else {
+            None
+        };
+
+        let conflicts = rows
+            .into_iter()
+            .map(conflict_row_to_info)
+            .collect::<AppResult<Vec<_>>>()?;
+
+        Ok(PendingConflictsPage {
+            conflicts,
+            next_cursor,
+        })
     }
 }
 
@@ -216,17 +432,49 @@ struct ChangeRow {
     base_version: Option<i64>,
     applied_version: Option<i64>,
     created_at: DateTime<Utc>,
+    ciphertext: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    key_epoch: Option<i32>,
+    aad_version: Option<i16>,
+    chunk_refs: Option<sqlx::types::Json<Vec<String>>>,
 }
 
 #[derive(sqlx::FromRow)]
-struct ConflictRow {
-    id: i64,
-    path: String,
-    server_version: Option<i64>,
-    incoming_base_version: Option<i64>,
-    status: String,
-    created_at: DateTime<Utc>,
-    resolved_at: Option<DateTime<Utc>>,
+pub(super) struct ConflictRow {
+    pub id: i64,
+    pub path: String,
+    pub server_version: Option<i64>,
+    pub incoming_base_version: Option<i64>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub ciphertext: Option<Vec<u8>>,
+    pub nonce: Option<Vec<u8>>,
+    pub key_epoch: Option<i32>,
+    pub aad_version: Option<i16>,
+    pub chunk_refs: Option<sqlx::types::Json<Vec<String>>>,
+}
+
+pub(super) fn conflict_row_to_info(row: ConflictRow) -> AppResult<ConflictInfo> {
+    let status = ConflictStatus::from_db(&row.status)
+        .ok_or_else(|| AppError::Internal(format!("unknown conflict status {}", row.status)))?;
+    let envelope = envelope_from_columns(
+        row.ciphertext,
+        row.nonce,
+        row.key_epoch,
+        row.aad_version,
+        row.chunk_refs,
+    )?;
+    Ok(ConflictInfo {
+        id: row.id,
+        path: row.path,
+        server_version: row.server_version,
+        incoming_base_version: row.incoming_base_version,
+        status,
+        created_at: row.created_at,
+        resolved_at: row.resolved_at,
+        envelope,
+    })
 }
 
 #[derive(sqlx::FromRow)]
@@ -237,36 +485,15 @@ struct HeadVersionRow {
 
 #[async_trait]
 impl SyncRepository for PgSyncRepository {
-    async fn upsert_device(
+    async fn upsert_device_with_auth(
         &self,
         user_id: i64,
         device_id: Uuid,
         device_name: String,
+        auth: Option<DeviceCredentialRegistration>,
     ) -> AppResult<DeviceRecord> {
-        let record = sqlx::query_as::<_, DeviceRecord>(
-            r#"
-            INSERT INTO devices (user_id, device_uuid, device_name, last_seen_at)
-            VALUES ($1, $2, $3, now())
-            ON CONFLICT (user_id, device_uuid)
-            DO UPDATE SET
-              device_name = EXCLUDED.device_name,
-              last_seen_at = now()
-            RETURNING
-              id,
-              user_id,
-              device_uuid,
-              device_name,
-              last_seen_at,
-              created_at
-            "#,
-        )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(device_name)
-        .fetch_one(&self.pool)
-        .await?;
-
-        Ok(record)
+        self.upsert_device_record(user_id, device_id, device_name, auth)
+            .await
     }
 
     async fn get_device(&self, user_id: i64, device_id: Uuid) -> AppResult<DeviceRecord> {
@@ -290,32 +517,35 @@ impl SyncRepository for PgSyncRepository {
         .ok_or_else(|| AppError::NotFound(format!("device not registered: {device_id}")))
     }
 
-    async fn pull_changes(
+    async fn find_active_device_by_token_hash(
         &self,
-        user_id: i64,
-        device_id: Uuid,
-        since_seq: i64,
-        limit: i64,
-    ) -> AppResult<PullBatch> {
-        let mut tx = self.pool.begin().await?;
-        let device = Self::get_device_tx(&mut tx, user_id, device_id).await?;
+        token_hash: &str,
+    ) -> AppResult<Option<SyncDeviceAuthRecord>> {
+        self.find_active_device_token(token_hash).await
+    }
 
-        // Bound this page to a committed watermark. Pushes commit in sequence
-        // order per user, so an exhausted page can safely advance past this
-        // device's own operations instead of scanning them again on every poll.
-        let high_watermark = sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT MAX(seq) FROM document_ops WHERE user_id=$1",
-        )
-        .bind(user_id)
-        .fetch_one(tx.as_mut())
-        .await?
-        .unwrap_or(0);
+    async fn touch_sync_device_last_seen(&self, device_id: Uuid) -> AppResult<()> {
+        self.touch_device_last_seen(device_id).await
+    }
+
+    async fn revoke_device(&self, user_id: i64, device_id: Uuid) -> AppResult<DateTime<Utc>> {
+        self.revoke_sync_device(user_id, device_id).await
+    }
+
+    async fn pull_changes_page(&self, params: PullChangesParams) -> AppResult<PullBatch> {
+        let mut tx = self.pool.begin().await?;
+        let device = Self::get_device_tx(&mut tx, params.user_id, params.device_id).await?;
+
+        // Bound this page to the user's committed watermark in O(1) via
+        // `user_sync_sequences`. Pushes commit in sequence order per user, so
+        // an exhausted page can safely advance past this device's own writes.
+        let high_watermark = Self::high_watermark_tx(&mut tx, params.user_id).await?;
 
         let rows = sqlx::query_as::<_, ChangeRow>(PULL_CHANGES_SQL)
-            .bind(user_id)
-            .bind(since_seq)
+            .bind(params.user_id)
+            .bind(params.since_seq)
             .bind(device.id)
-            .bind(limit)
+            .bind(params.limit)
             .bind(high_watermark)
             .fetch_all(tx.as_mut())
             .await?;
@@ -326,6 +556,13 @@ impl SyncRepository for PgSyncRepository {
                 let action = SyncAction::from_db(&row.action).ok_or_else(|| {
                     AppError::Internal(format!("unknown sync action {}", row.action))
                 })?;
+                let envelope = envelope_from_columns(
+                    row.ciphertext,
+                    row.nonce,
+                    row.key_epoch,
+                    row.aad_version,
+                    row.chunk_refs,
+                )?;
                 Ok(ChangeSummary {
                     seq: row.seq,
                     client_op_id: row.client_op_id,
@@ -337,35 +574,26 @@ impl SyncRepository for PgSyncRepository {
                     base_version: row.base_version,
                     applied_version: row.applied_version,
                     created_at: row.created_at,
+                    envelope,
                 })
             })
             .collect::<AppResult<Vec<_>>>()?;
 
-        let conflicts = sqlx::query_as::<_, ConflictRow>(PENDING_CONFLICTS_SQL)
-            .bind(user_id)
-            .fetch_all(tx.as_mut())
-            .await?
-            .into_iter()
-            .map(|row| {
-                let status = ConflictStatus::from_db(&row.status).ok_or_else(|| {
-                    AppError::Internal(format!("unknown conflict status {}", row.status))
-                })?;
-                Ok(ConflictInfo {
-                    id: row.id,
-                    path: row.path,
-                    server_version: row.server_version,
-                    incoming_base_version: row.incoming_base_version,
-                    status,
-                    created_at: row.created_at,
-                    resolved_at: row.resolved_at,
-                })
-            })
-            .collect::<AppResult<Vec<_>>>()?;
+        let conflict_page = Self::fetch_pending_conflicts_tx(
+            &mut tx,
+            params.user_id,
+            params.conflict_cursor,
+            params.conflict_limit,
+        )
+        .await?;
 
-        let next_seq = if changes.len() < usize::try_from(limit).unwrap_or(0) {
-            since_seq.max(high_watermark)
+        let next_seq = if changes.len() < usize::try_from(params.limit).unwrap_or(0) {
+            params.since_seq.max(high_watermark)
         } else {
-            changes.last().map(|item| item.seq).unwrap_or(since_seq)
+            changes
+                .last()
+                .map(|item| item.seq)
+                .unwrap_or(params.since_seq)
         };
 
         let _ = sqlx::query(
@@ -375,7 +603,7 @@ impl SyncRepository for PgSyncRepository {
             WHERE user_id = $1 AND id = $2
             "#,
         )
-        .bind(user_id)
+        .bind(params.user_id)
         .bind(device.id)
         .execute(tx.as_mut())
         .await?;
@@ -384,9 +612,22 @@ impl SyncRepository for PgSyncRepository {
 
         Ok(PullBatch {
             changes,
-            conflicts,
+            conflicts: conflict_page.conflicts,
             next_seq,
+            next_cursor: conflict_page.next_cursor,
         })
+    }
+
+    async fn list_pending_conflicts(
+        &self,
+        user_id: i64,
+        cursor: Option<ConflictCursor>,
+        limit: i64,
+    ) -> AppResult<PendingConflictsPage> {
+        let mut tx = self.pool.begin().await?;
+        let page = Self::fetch_pending_conflicts_tx(&mut tx, user_id, cursor, limit).await?;
+        tx.commit().await?;
+        Ok(page)
     }
 
     async fn push_changes(
@@ -428,24 +669,11 @@ impl SyncRepository for PgSyncRepository {
         Ok(AckResult { last_acked_seq })
     }
 
-    async fn resolve_conflict(
+    async fn resolve_conflict_with_params(
         &self,
-        user_id: i64,
-        device_id: Uuid,
-        conflict_id: i64,
-        resolution: ConflictResolution,
-        merged_content: Option<String>,
-        head_version: Option<i64>,
-    ) -> AppResult<()> {
-        self.resolve(
-            user_id,
-            device_id,
-            conflict_id,
-            resolution,
-            merged_content,
-            head_version,
-        )
-        .await
+        params: ResolveConflictParams,
+    ) -> AppResult<Option<i64>> {
+        self.resolve(params).await
     }
 
     async fn get_status(&self, user_id: i64, device_id: Uuid) -> AppResult<SyncStatusResponse> {
@@ -491,17 +719,7 @@ impl SyncRepository for PgSyncRepository {
         .fetch_one(tx.as_mut())
         .await?;
 
-        let server_high_watermark_seq = sqlx::query_scalar::<_, Option<i64>>(
-            r#"
-            SELECT MAX(seq)
-            FROM document_ops
-            WHERE user_id = $1
-            "#,
-        )
-        .bind(user_id)
-        .fetch_one(tx.as_mut())
-        .await?
-        .unwrap_or(0);
+        let server_high_watermark_seq = Self::high_watermark_tx(&mut tx, user_id).await?;
         tx.commit().await?;
 
         Ok(SyncStatusResponse {
@@ -512,22 +730,76 @@ impl SyncRepository for PgSyncRepository {
             server_high_watermark_seq,
         })
     }
+
+    async fn get_high_watermark(&self, user_id: i64) -> AppResult<i64> {
+        let next_seq = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT next_seq
+            FROM user_sync_sequences
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .unwrap_or(0);
+        Ok(next_seq)
+    }
+
+    async fn put_encrypted_chunk(
+        &self,
+        user_id: i64,
+        chunk_hash: &str,
+        ciphertext: Vec<u8>,
+    ) -> AppResult<ChunkPutOutcome> {
+        self.put_chunk(user_id, chunk_hash, ciphertext).await
+    }
+
+    async fn get_encrypted_chunk(
+        &self,
+        user_id: i64,
+        chunk_hash: &str,
+    ) -> AppResult<Option<StoredChunk>> {
+        self.get_chunk(user_id, chunk_hash).await
+    }
+
+    async fn head_encrypted_chunk(
+        &self,
+        user_id: i64,
+        chunk_hash: &str,
+    ) -> AppResult<Option<usize>> {
+        self.head_chunk(user_id, chunk_hash).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DELETE_HEAD_SQL, HeadVersionRow, PENDING_CONFLICTS_SQL, PULL_CHANGES_SQL,
+        DELETE_HEAD_SQL, HeadVersionRow, PENDING_CONFLICTS_AFTER_CURSOR_SQL,
+        PENDING_CONFLICTS_FIRST_PAGE_SQL, PULL_CHANGES_SQL, PUSH_ADVISORY_LOCK_SQL,
         creates_at_free_path, has_version_conflict, resolve_effective_base_version,
     };
     use crate::error::AppError;
     use crate::sync::types::SyncAction;
 
     #[test]
-    fn pending_conflicts_query_bounds_per_pull_payload_and_orders_oldest_first() {
-        let upper = PENDING_CONFLICTS_SQL.to_ascii_uppercase();
-        assert!(upper.contains("LIMIT 200"));
-        assert!(upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
+    fn pending_conflicts_queries_use_keyset_pagination_without_hardcoded_cap() {
+        let first_upper = PENDING_CONFLICTS_FIRST_PAGE_SQL.to_ascii_uppercase();
+        assert!(!first_upper.contains("LIMIT 200"));
+        assert!(first_upper.contains("LIMIT $2"));
+        assert!(first_upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
+
+        let after_upper = PENDING_CONFLICTS_AFTER_CURSOR_SQL.to_ascii_uppercase();
+        assert!(!after_upper.contains("LIMIT 200"));
+        assert!(after_upper.contains("(CREATED_AT, ID) > ($2, $3)"));
+        assert!(after_upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
+        assert!(after_upper.contains("LIMIT $4"));
+    }
+
+    #[test]
+    fn advisory_lock_uses_sourcework_prefix() {
+        assert!(PUSH_ADVISORY_LOCK_SQL.contains("sourcework-sync-push:"));
+        assert!(!PUSH_ADVISORY_LOCK_SQL.contains("lattice-sync-push:"));
     }
 
     #[test]
@@ -537,6 +809,7 @@ mod tests {
             "pull_changes must exclude rejected/conflicting document_ops with NULL applied_version"
         );
     }
+
     #[test]
     fn effective_base_version_prevents_conflict_bypass() {
         assert_eq!(
@@ -566,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_head_sql_clears_content_fields_on_conflict_update() {
+    fn delete_head_sql_clears_plaintext_and_e2ee_fields_on_conflict_update() {
         let update_part = DELETE_HEAD_SQL
             .split("DO UPDATE SET")
             .nth(1)
@@ -574,6 +847,11 @@ mod tests {
         assert!(update_part.contains("title = NULL"));
         assert!(update_part.contains("content = NULL"));
         assert!(update_part.contains("content_hash = NULL"));
+        assert!(update_part.contains("ciphertext = NULL"));
+        assert!(update_part.contains("nonce = NULL"));
+        assert!(update_part.contains("key_epoch = NULL"));
+        assert!(update_part.contains("aad_version = NULL"));
+        assert!(update_part.contains("chunk_refs = NULL"));
     }
 
     #[test]
