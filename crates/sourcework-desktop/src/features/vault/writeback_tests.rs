@@ -985,3 +985,90 @@ async fn conflict_notices_persist_for_startup_and_only_record_after_set_aside_wr
         super::super::events::VaultConflictDto::KeptCopy { .. }
     ));
 }
+
+/// Indexing a note can take far longer than writing its file, as embedding on
+/// a slow machine does, and no other file may wait for it.
+#[tokio::test]
+async fn a_deleted_note_loses_its_file_while_it_is_still_being_indexed() {
+    use sourcework_core::application::contracts::settings::SettingsDto;
+    use sourcework_core::shared::error::Result;
+
+    struct Enabled(SettingsDto);
+    #[async_trait::async_trait]
+    impl SettingsReaderPort for Enabled {
+        async fn current_settings(&self) -> Result<SettingsDto> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[derive(Default)]
+    struct SlowIndex {
+        started: Notify,
+        finish: Notify,
+        calls: parking_lot::Mutex<Vec<&'static str>>,
+    }
+    #[async_trait::async_trait]
+    impl NoteIndexSink for SlowIndex {
+        async fn index(&self, _path: &str) -> Result<()> {
+            self.started.notify_one();
+            self.finish.notified().await;
+            self.calls.lock().push("indexed");
+            Ok(())
+        }
+        async fn remove(&self, _path: &str) -> Result<()> {
+            self.calls.lock().push("removed");
+            Ok(())
+        }
+    }
+
+    let (pool, db, dir, target, suppression, _app_handle) = own_write_fixture().await;
+    let mut settings = SettingsDto::default();
+    settings.vault.enabled = true;
+    settings.vault.vault_path = dir.path().to_string_lossy().to_string();
+    let background = sourcework_core::shared::runtime::background::BackgroundTasks::default();
+    let writer = start_vault_writer(
+        Arc::new(Enabled(settings)),
+        suppression,
+        db.clone(),
+        &background,
+    );
+    let index = Arc::new(SlowIndex::default());
+    writer.set_note_index_sink(index.clone());
+    let limit = std::time::Duration::from_secs(60);
+
+    tokio::time::timeout(limit, index.started.notified())
+        .await
+        .expect("the written note must be indexed");
+    assert!(target.exists());
+
+    sqlx::query("DELETE FROM daily_notes_workspace WHERE id = 'n1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    spawn_delete_workspace_note(&writer);
+    tokio::time::timeout(limit, async {
+        while target.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the file must go without waiting for the index");
+    assert!(index.calls.lock().is_empty(), "the index was still busy");
+
+    index.finish.notify_one();
+    tokio::time::timeout(limit, async {
+        while !super::super::repository::pending(&db)
+            .await
+            .unwrap()
+            .is_empty()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the deletion must reach the index");
+    assert_eq!(*index.calls.lock(), ["indexed", "removed"]);
+
+    background.close();
+    background.wait().await;
+}

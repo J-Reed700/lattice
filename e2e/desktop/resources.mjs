@@ -30,15 +30,19 @@ export async function sampleProcessTree(rootPid) {
   return { processes, residentBytes: processes.reduce((sum, row) => sum + row.bytes, 0) };
 }
 
+// Only there so a stuck listing ends the test instead of hanging it. The first
+// PowerShell start on a busy Windows runner has taken over 10 seconds.
+const LISTING_TIMEOUT_MS = 60_000;
+
 // Every running process. `created` is only known on Windows.
 export async function listProcesses() {
   if (process.platform === 'win32') {
     const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name,@{n="Created";e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { $null }}} | ConvertTo-Json -Compress'], { timeout: 10000 });
+      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name,@{n="Created";e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { $null }}} | ConvertTo-Json -Compress'], { timeout: LISTING_TIMEOUT_MS });
     return JSON.parse(stdout).map(row => ({ pid: row.ProcessId, parent: row.ParentProcessId, bytes: Number(row.WorkingSetSize), name: row.Name, created: row.Created ?? null }));
   }
   // comm is last because a macOS executable path can contain spaces.
-  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,rss=,comm='], { timeout: 10000 });
+  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,rss=,comm='], { timeout: LISTING_TIMEOUT_MS });
   return stdout.trim().split('\n').map(line => {
     const [, pid, parent, kib, name] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/);
     return { pid: Number(pid), parent: Number(parent), bytes: Number(kib) * 1024, name: path.basename(name) };

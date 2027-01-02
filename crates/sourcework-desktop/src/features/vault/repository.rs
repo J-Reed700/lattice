@@ -22,7 +22,6 @@ pub(super) fn workspace_notes(db: &Database) -> impl WorkspaceNotesPort + use<> 
 pub(super) struct PendingWrite {
     pub note_id: String,
     pub revision: String,
-    pub mirror_complete: bool,
     pub last_mirrored_sha256: Option<String>,
     pub writing_sha256: Option<String>,
     pub mirrored_text_sha256: Option<String>,
@@ -52,14 +51,32 @@ pub(super) enum Reconciled {
     },
 }
 
+/// The notes whose file is still to be written or removed.
+pub(super) async fn pending_files(db: &Database) -> Result<Vec<PendingWrite>> {
+    pending_at(db, false).await
+}
+
+/// The notes whose file is settled and whose search entry is not.
+pub(super) async fn pending_index(db: &Database) -> Result<Vec<PendingWrite>> {
+    pending_at(db, true).await
+}
+
+#[cfg(test)]
 pub(super) async fn pending(db: &Database) -> Result<Vec<PendingWrite>> {
+    let mut writes = pending_files(db).await?;
+    writes.extend(pending_index(db).await?);
+    Ok(writes)
+}
+
+async fn pending_at(db: &Database, mirror_complete: bool) -> Result<Vec<PendingWrite>> {
     let mut read = db.begin_read().await?;
     let writes = sqlx::query_as(
-        "SELECT o.note_id, o.revision, o.mirror_complete, m.last_mirrored_sha256, m.writing_sha256, m.mirrored_text_sha256 \
+        "SELECT o.note_id, o.revision, m.last_mirrored_sha256, m.writing_sha256, m.mirrored_text_sha256 \
          FROM vault_write_outbox o \
          LEFT JOIN vault_mirror_state m ON m.note_id = o.note_id \
-         WHERE o.retry_at <= unixepoch() ORDER BY o.rowid LIMIT 64",
+         WHERE o.mirror_complete = ? AND o.retry_at <= unixepoch() ORDER BY o.rowid LIMIT 64",
     )
+    .bind(mirror_complete)
     .fetch_all(&mut *read)
     .await.map_err(sourcework_runtime::persistence::PersistenceError::from)?;
     read.commit().await?;
@@ -828,9 +845,8 @@ mod tests {
         // Subsequent external saves must NOT see mirror_complete = 0 from the v1 import.
         assert!(!has_pending(&db, "note-1").await.unwrap());
 
-        let writes = pending(&db).await.unwrap();
+        let writes = pending_index(&db).await.unwrap();
         assert_eq!(writes.len(), 1);
-        assert!(writes[0].mirror_complete);
         assert_eq!(writes[0].last_mirrored_sha256.as_deref(), Some("sha-v1"));
 
         // Saving v2 from disk immediately succeeds without waiting for writer ack.

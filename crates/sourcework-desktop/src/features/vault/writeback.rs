@@ -131,14 +131,24 @@ pub fn start_vault_writer(
     let note_index_sink = Arc::new(std::sync::RwLock::new(None));
     let cancel = background.token().child_token();
     let lifetime = Arc::new(WriterLifetime(cancel.clone()));
-    background.spawn(run_worker(
+    let index_wake = Arc::new(Notify::new());
+    let settings = settings_uc as Arc<dyn SettingsReaderPort>;
+    let outbox = || Outbox {
+        settings: settings.clone(),
+        database: database.clone(),
+        cancel: cancel.clone(),
+    };
+    background.spawn(run_file_worker(
         wake.clone(),
-        settings_uc as Arc<dyn SettingsReaderPort>,
+        index_wake.clone(),
         app_handle.clone(),
-        note_index_sink.clone(),
         suppression,
-        database,
-        cancel,
+        outbox(),
+    ));
+    background.spawn(run_index_worker(
+        index_wake,
+        note_index_sink.clone(),
+        outbox(),
     ));
     VaultWriterHandle {
         wake,
@@ -148,166 +158,207 @@ pub fn start_vault_writer(
     }
 }
 
-async fn run_worker(
-    wake: Arc<Notify>,
-    settings_uc: Arc<dyn SettingsReaderPort>,
-    app_handle: Arc<std::sync::RwLock<Option<tauri::AppHandle>>>,
-    note_index_sink: Arc<std::sync::RwLock<Option<Arc<dyn NoteIndexSink>>>>,
-    suppression: super::watcher::WriteSuppressionRegistry,
+/// What both workers need to read the outbox of the folder notes mirror to.
+struct Outbox {
+    settings: Arc<dyn SettingsReaderPort>,
     database: Database,
     cancel: tokio_util::sync::CancellationToken,
-) {
-    let repository = super::repository::workspace_notes(&database);
-    if let Err(error) = super::repository::backfill_missing_text_hashes(&database).await {
-        tracing::warn!(%error, "Vault writer could not backfill missing mirrored text digests");
-    }
-    loop {
-        // Intents survive process shutdown. Finish the current atomic write;
-        // leave the rest in SQLite for startup replay.
-        if cancel.is_cancelled() {
-            break;
-        }
-        let settings = match settings_uc.current_settings().await {
-            Ok(settings) => settings,
+}
+
+impl Outbox {
+    /// The folder notes are mirrored to, or `None` while mirroring is off.
+    async fn root(&self) -> Option<PathBuf> {
+        match self.settings.current_settings().await {
+            Ok(settings) if settings.vault.enabled => {
+                resolve_vault_root(&settings.vault.vault_path)
+            }
+            Ok(_) => None,
             Err(error) => {
                 tracing::warn!(%error, "Vault writer could not load settings");
-                tokio::select! { _ = cancel.cancelled() => break, _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {} }
-                continue;
+                None
             }
-        };
-        if settings.vault.enabled {
-            if let Some(root) =
-                sourcework_core::shared::fs::roots::resolve_vault_root(&settings.vault.vault_path)
-            {
-                let pending =
-                    match super::repository::mirrored_folder::follow_folder(&database, &root).await
-                    {
-                        Ok(()) => super::repository::pending(&database).await,
-                        Err(error) => Err(error),
-                    };
-                match pending {
-                    Ok(writes) => {
-                        let more = writes.len() == 64;
-                        let mut failed = false;
-                        for write in writes {
-                            if cancel.is_cancelled() {
-                                break;
-                            }
-                            // Imported front matter is untrusted: note ids
-                            // must never escape the flat notes directory.
-                            if !safe_note_id(&write.note_id) {
+        }
+    }
+
+    /// Waits for a signal or the periodic recovery tick; false once cancelled.
+    async fn wait(&self, wake: &Notify) -> bool {
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => false,
+            _ = wake.notified() => true,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => true,
+        }
+    }
+}
+
+/// Writes and removes note files. Search indexing has a worker of its own,
+/// since it can take far longer than a file and the next note's file must not
+/// wait for it.
+async fn run_file_worker(
+    wake: Arc<Notify>,
+    index_wake: Arc<Notify>,
+    app_handle: Arc<std::sync::RwLock<Option<tauri::AppHandle>>>,
+    suppression: super::watcher::WriteSuppressionRegistry,
+    outbox: Outbox,
+) {
+    let database = &outbox.database;
+    if let Err(error) = super::repository::backfill_missing_text_hashes(database).await {
+        tracing::warn!(%error, "Vault writer could not backfill missing mirrored text digests");
+    }
+    // Intents survive process shutdown. Finish the current atomic write;
+    // leave the rest in SQLite for startup replay.
+    while !outbox.cancel.is_cancelled() {
+        if let Some(root) = outbox.root().await {
+            let pending =
+                match super::repository::mirrored_folder::follow_folder(database, &root).await {
+                    Ok(()) => super::repository::pending_files(database).await,
+                    Err(error) => Err(error),
+                };
+            match pending {
+                Ok(writes) => {
+                    let more = writes.len() == 64;
+                    let mut failed = false;
+                    for write in writes {
+                        if outbox.cancel.is_cancelled() {
+                            break;
+                        }
+                        match settle_file(database, &suppression, &app_handle, &write, &root).await
+                        {
+                            Ok(()) => index_wake.notify_one(),
+                            Err((target, error)) => {
+                                failed = true;
                                 super::events::emit_write_error(
                                     &app_handle,
                                     Some(&write.note_id),
-                                    &root,
-                                    "Invalid note file identity",
+                                    &target,
+                                    &error,
                                 );
-                                let _ = super::repository::defer(&database, &write).await;
-                                failed = true;
-                                continue;
-                            }
-                            let target = root.join("notes").join(format!("{}.md", write.note_id));
-                            let mut mirrored = write.mirror_complete;
-                            let result = match repository.get(&write.note_id).await {
-                                Ok(note) => {
-                                    let mirror_outcome = if write.mirror_complete {
-                                        Ok(None)
-                                    } else {
-                                        mirror_note_to_disk(
-                                            &database,
-                                            &suppression,
-                                            &app_handle,
-                                            &write,
-                                            &note,
-                                            &target,
-                                        )
-                                        .await
-                                    };
-                                    match mirror_outcome {
-                                        Ok(preserved_external_body) => {
-                                            mirrored = true;
-                                            // Keep the markdown write durable even if this index
-                                            // action fails; retries skip the file rewrite.
-                                            let body_for_index = preserved_external_body
-                                                .as_deref()
-                                                .unwrap_or(&note.content);
-                                            apply_note_index_action(
-                                                &note_index_sink,
-                                                &target,
-                                                note_index_action(NoteSyncOutcome::Written {
-                                                    body: body_for_index,
-                                                }),
-                                            )
-                                            .await
-                                        }
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Err(sourcework_core::shared::error::AppError::NotFound(_)) => {
-                                    let mirror_result: std::result::Result<(), String> = async {
-                                        if !write.mirror_complete {
-                                            match tokio::fs::remove_file(&target).await {
-                                                Ok(()) => {}
-                                                Err(error)
-                                                    if error.kind()
-                                                        == std::io::ErrorKind::NotFound => {}
-                                                Err(error) => return Err(error.to_string()),
-                                            }
-                                            super::repository::mark_mirrored(
-                                                &database, &write, None,
-                                            )
-                                            .await
-                                            .map_err(|error| error.to_string())?;
-                                        }
-                                        Ok(())
-                                    }
-                                    .await;
-                                    match mirror_result {
-                                        Ok(()) => {
-                                            mirrored = true;
-                                            apply_note_index_action(
-                                                &note_index_sink,
-                                                &target,
-                                                NoteIndexAction::Remove,
-                                            )
-                                            .await
-                                        }
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Err(error) => Err(error.to_string()),
-                            };
-                            match settle_write(&database, &write, result).await {
-                                Ok(()) => {}
-                                Err(error) => {
-                                    // A note that reached its file but not the
-                                    // search index yet is not a failed write.
-                                    if !mirrored {
-                                        super::events::emit_write_error(
-                                            &app_handle,
-                                            Some(&write.note_id),
-                                            &target,
-                                            &error.to_string(),
-                                        );
-                                    }
-                                    tracing::warn!(%error, mirrored, "Vault write remains in the outbox for retry");
-                                    failed = true;
+                                tracing::warn!(%error, "Vault write remains in the outbox for retry");
+                                if let Err(error) = super::repository::defer(database, &write).await
+                                {
+                                    tracing::warn!(%error, "Vault write could not be deferred");
                                 }
                             }
-                        }
-                        if more && !failed {
-                            continue;
                         }
                     }
-                    Err(error) => tracing::warn!(%error, "Vault outbox read failed; retrying"),
+                    if more && !failed {
+                        continue;
+                    }
                 }
+                Err(error) => tracing::warn!(%error, "Vault outbox read failed; retrying"),
             }
         }
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => break,
-            _ = wake.notified() => {},
-            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {},
+        if !outbox.wait(&wake).await {
+            break;
+        }
+    }
+}
+
+/// Brings one note's file in line with the note. The outbox entry stays, for
+/// the index worker to settle. An error names the path it is about.
+async fn settle_file(
+    database: &Database,
+    suppression: &super::watcher::WriteSuppressionRegistry,
+    app_handle: &Arc<std::sync::RwLock<Option<tauri::AppHandle>>>,
+    write: &super::repository::PendingWrite,
+    root: &Path,
+) -> std::result::Result<(), (PathBuf, String)> {
+    // Imported front matter is untrusted: note ids must never escape the flat
+    // notes directory.
+    if !safe_note_id(&write.note_id) {
+        return Err((root.to_path_buf(), "Invalid note file identity".into()));
+    }
+    let target = note_file(root, &write.note_id);
+    let notes = super::repository::workspace_notes(database);
+    let result = match notes.get(&write.note_id).await {
+        Ok(note) => mirror_note_to_disk(database, suppression, app_handle, write, &note, &target)
+            .await
+            .map(drop),
+        Err(sourcework_core::shared::error::AppError::NotFound(_)) => {
+            remove_note_file(database, write, &target).await
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    result.map_err(|error| (target, error))
+}
+
+fn note_file(root: &Path, note_id: &str) -> PathBuf {
+    root.join("notes").join(format!("{note_id}.md"))
+}
+
+async fn remove_note_file(
+    database: &Database,
+    write: &super::repository::PendingWrite,
+    target: &Path,
+) -> std::result::Result<(), String> {
+    match tokio::fs::remove_file(target).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    super::repository::mark_mirrored(database, write, None)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Brings the search index in line with the note files, one note at a time so
+/// a note is never indexed twice at once. A note that changes meanwhile gets a
+/// new revision, which this one's acknowledgement leaves in the outbox.
+async fn run_index_worker(
+    wake: Arc<Notify>,
+    note_index_sink: Arc<std::sync::RwLock<Option<Arc<dyn NoteIndexSink>>>>,
+    outbox: Outbox,
+) {
+    let database = &outbox.database;
+    let notes = super::repository::workspace_notes(database);
+    while !outbox.cancel.is_cancelled() {
+        if let Some(root) = outbox.root().await {
+            // After the folder changes, no note is in the new one until the
+            // file worker has queued them all again.
+            let pending =
+                match super::repository::mirrored_folder::mirrors_into(database, &root).await {
+                    Ok(true) => super::repository::pending_index(database).await,
+                    Ok(false) => Ok(Vec::new()),
+                    Err(error) => Err(error),
+                };
+            match pending {
+                Ok(writes) => {
+                    let more = writes.len() == 64;
+                    let mut failed = false;
+                    for write in writes {
+                        if outbox.cancel.is_cancelled() {
+                            break;
+                        }
+                        let action = match notes.get(&write.note_id).await {
+                            Ok(note) => Ok(note_index_action(NoteSyncOutcome::Written {
+                                body: &note.content,
+                            })),
+                            Err(sourcework_core::shared::error::AppError::NotFound(_)) => {
+                                Ok(note_index_action(NoteSyncOutcome::Deleted))
+                            }
+                            Err(error) => Err(error.to_string()),
+                        };
+                        let result = match action {
+                            Ok(action) => {
+                                let target = note_file(&root, &write.note_id);
+                                apply_note_index_action(&note_index_sink, &target, action).await
+                            }
+                            Err(error) => Err(error),
+                        };
+                        if let Err(error) = settle_write(database, &write, result).await {
+                            tracing::warn!(%error, "Note index update remains in the outbox for retry");
+                            failed = true;
+                        }
+                    }
+                    if more && !failed {
+                        continue;
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "Vault outbox read failed; retrying"),
+            }
+        }
+        if !outbox.wait(&wake).await {
+            break;
         }
     }
 }
@@ -340,7 +391,7 @@ async fn settle_write(
 /// composition root installs once the container is built. A missing sink (boot
 /// order, test fixtures) retains the durable index intent for retry.
 ///
-/// Runs inline in the single worker so the same note is never indexed twice
+/// Runs inline in the one index worker so the same note is never indexed twice
 /// concurrently. Failed index work is deferred without rewriting its mirror.
 async fn apply_note_index_action(
     note_index_sink: &Arc<std::sync::RwLock<Option<Arc<dyn NoteIndexSink>>>>,
